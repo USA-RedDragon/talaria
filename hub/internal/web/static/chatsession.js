@@ -1,0 +1,1139 @@
+"use strict";
+// HubChatSession is the chat controller of the page: one chat's live
+// state (its stream, its snapshot and older rows, the messages the user
+// sent and what became of them, its approvals and its cards' context) on
+// top of the one chat view (chatview.js). The chat that fills the page
+// (app.js) and a subagent in Activity (activity.js) are both a ChatSession;
+// they differ in their ref, their transport and their host.
+//
+// define(P) gives the ChatSession class over the parts of the page that
+// every session shares (P: el, api, t, toast, env() the chat view's env,
+// splitAttachments, sameText, cards: the helpers tool cards use).
+// new ChatSession(ref, transport, host): ref names the chat ({ backend,
+// session, subagent }); transport is how it talks to the hub
+// (sessionTransport, subagentTransport); host is the place it shows in:
+// its log, ui, scroll, shown(c), and the hooks it calls (see app.js).
+window.HubChatSession = (() => {
+  // A snapshot renders its newest rows first: at least firstRows rows and
+  // firstChars characters, in whole turns. The older rows follow in the
+  // background, olderRows at a time.
+  const firstRows = 30;
+  const firstChars = 30000;
+  const olderRows = 60;
+  const olderChars = 60000;
+  // olderIdle is how many screens above the reader older rows render in
+  // idle time (all of them: a reader who scrolls up finds them ready, as
+  // before, but no frame waits for them), olderBatch and olderBatchChars
+  // the size of one batch.
+  const olderIdle = Infinity;
+  const olderBatch = 16;
+  const olderBatchChars = 16000;
+
+  // olderCut is where the rows to render next start: back from end until
+  // they have rows rows and chars characters, then back to the user
+  // message that starts the turn, so a turn and its tool cards render
+  // together.
+  function olderCut(msgs, end, rows, chars) {
+    let i = end;
+    let n = 0;
+    let size = 0;
+    while (i > 0 && (n < rows || size < chars)) {
+      i--;
+      n++;
+      const m = msgs[i] || {};
+      size += (typeof m.text === "string" ? m.text.length : 0) + (typeof m.content === "string" ? m.content.length : 0);
+    }
+    while (i > 0 && (msgs[i] || {}).role !== "user") i--;
+    return i;
+  }
+
+  // partHeight guesses the height of rows before they are laid out, for
+  // a part of older history the browser skips while it is out of view.
+  function partHeight(rows) {
+    let chars = 0;
+    for (const m of rows) chars += (typeof m.text === "string" ? m.text.length : 0) + (typeof m.content === "string" ? m.content.length : 0);
+    return Math.round(rows.length * 40 + chars * 0.3);
+  }
+
+  // later runs fn when the page is idle, soon in any case.
+  const later = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 100 }) : setTimeout(fn, 16));
+
+  // parkNodes is the most nodes one kept chat keeps: about its newest
+  // screens, which put back in the page cost a frame, not tens.
+  const parkNodes = 5000;
+
+  // rowPlace names where the reader is by the nearest message row the
+  // server numbered, which a snapshot draws again under the same number.
+  function rowPlace(log) {
+    const at = window.HubChatView.probe(log);
+    if (!at) return null;
+    const rows = Array.from(log.querySelectorAll("[data-row]"));
+    const before = rows.filter((r) => r === at.n || (r.compareDocumentPosition(at.n) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const r = before.length ? before[before.length - 1] : rows[0];
+    if (!r) return null;
+    return { row: r.dataset.row, off: r.getBoundingClientRect().top - log.getBoundingClientRect().top };
+  }
+  function rowTop(log, row) {
+    const r = log.querySelector('[data-row="' + CSS.escape(row) + '"]');
+    return r ? r.getBoundingClientRect().top - log.getBoundingClientRect().top : null;
+  }
+  function define(P) {
+    const { el, api, t, toast, splitAttachments, sameText } = P;
+
+    class ChatSession extends window.HubChatView.ChatView {
+      // ref names the chat ({ backend, session, subagent }); transport is how
+      // it talks to the hub (sessionTransport, subagentTransport); host is the
+      // place it shows in (its log, scroller, title, composer).
+      constructor(ref, transport, host) {
+        super(host.log, P.env(), { ui: host.ui, scroll: host.scroll, base: transport.base, shown: (c) => host.shown(c), cards: () => null });
+        this.ref = ref;
+        this.transport = transport;
+        this.host = host;
+        this.backend = ref.backend;
+        this.session = ref.session;
+        // loaded turns true with the first snapshot; until then the log
+        // shows a loading state, not an empty chat.
+        this.loaded = false;
+        this.reset();
+      }
+
+      // park takes the chat's log out of the page as it is, for unpark to
+      // put back.
+      park(nodes) {
+        this.releasePlace();
+        const log = this.log;
+        this.parkedView = this.host.keepTitle();
+        const frag = document.createDocumentFragment();
+        frag.append(...log.childNodes);
+        // A long chat keeps its newest rows: the oldest parts go back to the
+        // rows to render, as they were before they rendered. Out of the
+        // page, their removal lays nothing out.
+        const box = this.olderBox;
+        while (nodes > parkNodes && box && box.parentNode === frag && box.firstChild && box.firstChild.olderMsgs) {
+          const p = box.firstChild;
+          nodes -= p.getElementsByTagName("*").length + 1;
+          p.remove();
+          this.older.push(...p.olderMsgs);
+        }
+        this.parked = frag;
+        this.parkedNodes = nodes;
+      }
+
+      // unpark shows a parked chat again, at its newest message.
+      unpark() {
+        this.host.vreport.note("unpark");
+        const p = this.parkedView;
+        this.log.replaceChildren(this.parked);
+        this.parked = null;
+        this.parkedView = null;
+        this.host.putTitle(p);
+        this.setRunning(this.running);
+        if (this.running) this.host.activity.running(true);
+        this.host.drawInfo(this.info);
+        // A chat opens at its newest message, as one drawn afresh does.
+        this.bottom();
+        this.jumpTo();
+        this.scroll.drawn();
+        // Its rows have their buttons from before; the last row's may change.
+        this.host.afterPaint(() => { if (this.shown()) this.host.decorate(); });
+        this.topUp();
+      }
+
+      // drop is for a parked chat that is not kept.
+      drop() {
+        this.parked = null;
+        this.parkedView = null;
+        this.older = [];
+        for (const u of this.urls || []) URL.revokeObjectURL(u);
+        this.urls = [];
+        if (this.cards) this.cards.dispose();
+        this.cards = null;
+      }
+
+      reset() {
+        super.reset();
+        this.older = [];
+        this.olderBox = null;
+        this.olderGen = (this.olderGen || 0) + 1;
+        if (this.cards) this.cards.dispose();
+        this.cards = window.HubApprovals.create({ el, api, base: this.base, words: t, banner: this.host.banner, add: (box) => this.ask(box),
+          proc: (id) => (this.known ? this.known.proc(id) : "") });
+        this.info = {};
+        this.compactions = undefined;
+      }
+
+      // cardContext gives the chat's own cards what a subagent's do not have
+      // (mainCtx).
+      cardContext() { return this.mainCtx(); }
+
+      setRunning(on) {
+        this.running = !!on;
+        if (!on && this.afterTurn && this.afterTurn.length) this.afterTurn.splice(0).forEach((f) => f());
+        this.host.subtitle(on ? t("working") : "");
+        if (this.shown()) this.host.running(on);
+      }
+
+      // held marks a message the hub keeps until Hermes is back.
+      held(p, id) {
+        p.id = id;
+        p.held = true;
+        this.label(p, el("div", "queued", t("held")));
+      }
+
+      // heldEvent handles input.held: a message this page sent, or one sent
+      // from somewhere else while Hermes is away.
+      heldEvent(d) {
+        let p = this.pending.find((x) => x.id === d.id);
+        if (!p) {
+          const typed = splitAttachments(d.text || "").text;
+          p = this.pending.find((x) => !x.id && !x.admitted && sameText(x.text, typed));
+        }
+        if (!p) {
+          this.userText(d.text || "", true);
+          p = this.pending[this.pending.length - 1];
+        }
+        this.held(p, d.id);
+      }
+
+      sentEvent(d) {
+        let p = this.pending.find((x) => x.id === d.id);
+        if (!p) {
+          const i = this.failed.findIndex((x) => x.id === d.id);
+          if (i < 0) return;
+          p = this.failed.splice(i, 1)[0];
+          p.bubble.classList.remove("failed");
+          p.bubble.classList.add("pending");
+          this.pending.push(p);
+        }
+        p.held = false;
+        p.sent = true;
+        this.label(p, el("div", "queued", t("queued")));
+      }
+
+      notSentEvent(d) {
+        const i = this.pending.findIndex((x) => x.id === d.id);
+        const p = i >= 0 ? this.pending.splice(i, 1)[0] : null;
+        const text = p ? p.text : (d.text || "");
+        const box = el("div", "lost");
+        box.append(el("div", "", t("notsent") + (d.message ? " " + d.message : "")));
+        if (!p && text) box.append(el("div", "lost-text", text));
+        if (text || (p && p.files && p.files.length)) {
+          const b = el("button", "", t("again"));
+          b.type = "button";
+          b.onclick = () => this.resend(text, p, box);
+          box.append(b);
+        }
+        if (!p) {
+          this.add(box);
+          return;
+        }
+        p.id = d.id;
+        p.bubble.classList.remove("pending");
+        p.bubble.classList.add("failed");
+        this.label(p, box);
+        this.failed.push(p);
+      }
+
+      // queued marks a sent message the backend has accepted but not started.
+      // With an id (from a snapshot) it also offers Cancel.
+      queued(bubble, id, text) {
+        const p = this.pending.find((x) => x.bubble === bubble);
+        if (!p || (p.label && !id)) return;
+        if (id) p.admitted = true;
+        const label = el("div", "queued", id ? t("waiting") : t("queued"));
+        if (id) {
+          const c = el("button", "link", "Cancel");
+          c.type = "button";
+          c.onclick = () => this.inputAction(id, "cancel", c);
+          label.append(" ", c);
+        }
+        if (this.running) label.append(" ", this.nowButton(p));
+        this.label(p, label);
+      }
+
+      // steered marks a message Hermes hands to the running turn: the agent
+      // reads it after its current step.
+      steered(p) {
+        p.steered = true;
+        p.bubble.classList.remove("pending");
+        const label = el("div", "queued", t("steered"));
+        label.append(" ", this.nowButton(p));
+        this.label(p, label);
+      }
+
+      // nowButton stops the running turn and runs p as the next turn.
+      nowButton(p) {
+        const b = el("button", "link", t("now"));
+        b.type = "button";
+        b.title = "Stop the running turn, then run this message next";
+        b.onclick = () => this.stopAndSend(p, b);
+        return b;
+      }
+
+      async stopAndSend(p, btn) {
+        if (!p.id) return;
+        btn.disabled = true;
+        p.now = true;
+        try {
+          const r = await api("POST", this.base + "/inputs/" + encodeURIComponent(p.id) + "/now");
+          if (r && r.id) p.id = r.id;
+          p.steered = false;
+          if (this.pending.includes(p)) {
+            p.bubble.classList.add("pending");
+            this.label(p, el("div", "queued", t("queued")));
+          }
+          toast("Stopping; your message is next");
+        } catch (e) {
+          p.now = false;
+          this.host.banner("Could not stop and send: " + e.message, true);
+          if (this.pending.includes(p)) this.unread(p);
+        }
+      }
+
+      // transferEnded handles the end of a message Hermes handed to the
+      // running turn: read, or dropped when the turn stopped first.
+      transferEnded(d) {
+        const i = this.pending.findIndex((x) => (x.id && (x.id === d.submission_id || x.id === d.admission_id)) || (x.adm && x.adm === d.admission_id));
+        if (i < 0) return;
+        const p = this.pending[i];
+        if (d.outcome === "steered") {
+          this.pending.splice(i, 1);
+          p.bubble.classList.remove("pending");
+          if (p.label) p.label.remove();
+          return;
+        }
+        // Stop and send now sends it again; a cancelled queued message is not a steer.
+        if (p.now || !p.steered) return;
+        this.unread(p);
+      }
+
+      // unread marks a steer that no turn read, with Send again.
+      unread(p) {
+        const i = this.pending.indexOf(p);
+        if (i >= 0) this.pending.splice(i, 1);
+        const box = el("div", "lost");
+        box.append(el("div", "", t("unread")));
+        const b = el("button", "", t("again"));
+        b.type = "button";
+        b.onclick = () => this.resend(p.text, p, box);
+        box.append(b);
+        p.bubble.classList.add("failed");
+        this.label(p, box);
+        this.failed.push(p);
+      }
+
+      lost(id, text) {
+        const box = el("div", "lost");
+        box.append(el("div", "", t("lost")));
+        if (text) box.append(el("div", "lost-text", text));
+        const b = el("button", "", "Dismiss");
+        b.type = "button";
+        b.onclick = () => this.inputAction(id, "dismiss", b);
+        box.append(b);
+        this.add(box);
+      }
+
+      async inputAction(id, action, btn) {
+        btn.disabled = true;
+        try {
+          await api("POST", this.base + "/inputs/" + encodeURIComponent(id) + "/" + action);
+        } catch (e) {
+          btn.disabled = false;
+          this.host.banner((action === "cancel" ? "Could not cancel: " : "Could not dismiss: ") + e.message, true);
+        }
+      }
+
+      // started shows the input a turn started with: this page's own message
+      // when it sent it, else the message sent from another app.
+      started(text, note, id, admission, start) {
+        start = start || {};
+        // A producer's input (note, such as cron) is named the way Hermes names it.
+        const v = window.HubOrigin.classify({ text, display_kind: start.display_kind, display_text: start.display_text,
+          submission_id: note ? JSON.stringify([note]) : id });
+        if (this.originCard(v, text)) return;
+        let i = id || admission ? this.pending.findIndex((x) => (x.id && (x.id === id || x.id === admission)) || (x.adm && x.adm === admission)) : 0;
+        if (i < 0 && text) {
+          const typed = splitAttachments(v.text != null ? v.text : text).text;
+          // A stopped steer sent again starts under a new ID, maybe before the page learns it.
+          i = this.pending.findIndex((x) => (!x.id || x.now) && sameText(x.text, typed));
+        }
+        const p = i >= 0 ? this.pending.splice(i, 1)[0] : null;
+        if (p) {
+          p.bubble.classList.remove("pending");
+          if (p.label) p.label.remove();
+          this.when(p.bubble, this.at);
+        } else if (v.text) {
+          this.userText(v.text);
+          if (id) (this.begun = this.begun || new Set()).add(id);
+        }
+        this.afterCards(v);
+      }
+
+      // computerName is the name of the computer this chat runs its commands
+      // on, when it is one of the user's: cards do not name it again.
+      computerName() {
+        return this.host.computerName(this);
+      }
+
+      // cardCtx is what the tool cards of this chat may use, wherever they
+      // show: in the chat, or in a subagent's steps in Activity (subCtx). The
+      // chat's own cards can also fetch a cut output and move a command to
+      // the background (mainCtx); a subagent's calls are not the chat's rows.
+      cardCtx() {
+        if (!this.cctx) {
+          const C = P.cards;
+          this.cctx = { el, toast, highlight: C.highlight, diff: C.diff, page: (p) => this.publishedPage(p),
+            image: (p) => C.image(this.base, p), zoom: C.zoom,
+            seen: (id, thumb) => C.seen(this.base, id, thumb),
+            fileCard: (o) => C.fileCard(this.base, o),
+            here: () => this.computerName(),
+            activity: { opens: (n, a) => this.host.activity.opens(n, a), open: (n, a, r) => this.host.activity.fromTool(n, a, r) } };
+        }
+        return this.cctx;
+      }
+
+      // subCtx is cardCtx without Show in Activity: the subagent's steps are
+      // in Activity already.
+      subCtx() {
+        if (!this.sctx) this.sctx = Object.assign({}, this.cardCtx(), { activity: null });
+        return this.sctx;
+      }
+
+      mainCtx() {
+        if (!this.mctx) {
+          this.mctx = Object.assign({}, this.cardCtx(), {
+            more: (call, node) => this.loadOutput(node || [...this.tools.values()].find((c) => c.call === call)),
+            background: (key) => (this.canBackground ? this.backgroundActs(key) : null),
+            refusal: (node, text) => P.cards.refusal(node, text, this.backend, this.session),
+            question: () => this.cards.retire(),
+          });
+        }
+        return this.mctx;
+      }
+
+      // loadOutput fetches the rest of a tool output that the snapshot cut, and
+      // draws the card again with it.
+      async loadOutput(card) {
+        const cut = card && card.call.partial;
+        if (!cut) return;
+        const q = cut.row > 0 ? "row=" + cut.row : "call=" + encodeURIComponent(cut.call);
+        try {
+          const r = await this.transport.output(q);
+          const full = r && r.content != null ? r.content : r && r.text;
+          if (full == null || !card.call.partial) return;
+          const o = window.HubToolCard.outcome(card.toolName, { result: full });
+          card.result = full;
+          card.call.partial = null;
+          card.call.res = o.res;
+          card.call.out = o.out;
+          card.view.update(card.call);
+        } catch (e) {
+          toast("Could not load the output: " + e.message, { bad: true });
+        }
+      }
+
+      // publishedPage is the card of a page the agent published. The reply
+      // that names the same file shows no second card.
+      publishedPage(p) {
+        (this.published || (this.published = new Set())).add(p.path);
+        return P.cards.pageCard(this.base, p);
+      }
+
+      // waitingNotes marks the memory cards that still run as waiting for the
+      // user's approval while Hermes asks, and clears it when the question is
+      // answered. Only a question that is about notes or memory marks them.
+      waitingNotes(p, on) {
+        if (on && !/memory|note/i.test(String(p.description || "") + " " + String(p.command || "") + " " + String(p.tool || p.tool_name || ""))) return;
+        for (const card of this.tools.values()) {
+          if (card.finished || (card.toolName !== "memory" && card.toolName !== "project_memory") || !!card.call.pending === on) continue;
+          card.call.pending = on;
+          card.view.update(card.call);
+        }
+      }
+
+      // backgroundActs is the Run in background button of a running terminal
+      // card: Hermes moves the command to its background commands and the
+      // turn goes on.
+      backgroundActs(id) {
+        const acts = el("div", "acts");
+        const b = el("button", "", "Run in background");
+        b.type = "button";
+        b.title = "Keep the command running in the background and let the chat go on";
+        const back = () => {
+          b.disabled = false;
+          b.textContent = "Run in background";
+        };
+        b.onclick = async () => {
+          b.disabled = true;
+          try {
+            await api("POST", this.base + "/tools/" + encodeURIComponent(id) + "/background");
+          } catch (e) {
+            back();
+            if (e.status === 409) {
+              // The turn has no running command: this card's command ended and its result never came.
+              acts.replaceChildren(el("span", "note", "This command is no longer running. Talaria did not get its result."));
+              return;
+            }
+            this.host.banner("Could not move the command to the background: " + e.message, true);
+            return;
+          }
+          const card = this.tools.get(id);
+          if (!card || card.finished) return;
+          b.textContent = "Moving to the background";
+          // The card's own tool.complete ends the wait; when it does not come, read the state.
+          window.HubMoveBg.settle({
+            wait: window.HubMoveBg.wait,
+            finished: () => card.finished || !card.classList.contains("running"),
+            command: card.call && card.call.args ? card.call.args.command : "",
+            call: () => api("GET", this.base + "/tool-output?call=" + encodeURIComponent(id)),
+            processes: () => api("GET", this.base + "/activity"),
+            done: (result) => this.toolDone(card, { result }),
+            moved: (p) => this.toolDone(card, { result: window.HubMoveBg.movedResult(p) }),
+            back: () => {
+              back();
+              toast("The command did not move to the background. It may still be running.", { bad: true });
+            },
+          });
+        };
+        acts.append(b);
+        return acts;
+      }
+
+      showInfo(p) {
+        if (!p) return;
+        if (p.model && this.info.model && p.model !== this.info.model) {
+          // The old model's window is wrong for the new one; Hermes reports the new one on the next reply.
+          delete this.info.context_length;
+          if (this.info.usage) this.info.usage = { ...this.info.usage, context_max: undefined, context_used: undefined };
+        }
+        for (const k of ["model", "provider", "cwd", "reasoning_effort", "context_length"]) {
+          if (p[k] !== undefined && p[k] !== null) this.info[k] = p[k];
+        }
+        if (p.usage && typeof p.usage === "object") {
+          this.info.usage = p.usage;
+          this.countCompactions(p.usage.compressions);
+        }
+        this.host.drawInfo(this.info);
+      }
+
+      // countCompactions notes a compaction that the usage counter shows and
+      // no "compacted" status reported.
+      countCompactions(n) {
+        if (typeof n !== "number") return;
+        if (typeof this.compactions === "number" && n > this.compactions) this.compacted();
+        this.compactions = Math.max(n, this.compactions || 0);
+      }
+
+      // pickEvent shows what Hermes decided about a model pick that waited
+      // for the end of a turn: a question to answer, or a pick it dropped.
+      pickEvent(p) { this.host.pickEvent(p); }
+
+      deleted() {
+        this.dead = true;
+        if (!this.shown()) return;
+        this.host.deleted(this);
+      }
+
+      approval(p) { this.cards.offer(p); }
+
+      prompts(list) { for (const p of list) if (p && !this.cards.has(p.prompt_id)) this.approval(p); }
+
+      async fetchPrompts() {
+        if (this.fetchingPrompts) return;
+        this.fetchingPrompts = true;
+        try {
+          const r = await api("GET", this.base + "/prompts");
+          if (this.shown() && this.loaded && this.cards) this.prompts((r && r.prompts) || []);
+        } catch (_) {
+          // The next chat list asks again.
+        } finally {
+          this.fetchingPrompts = false;
+        }
+      }
+
+      settle(id, text) { this.cards.outcome(id, text); }
+
+      // adopt gives x, the pending message that the snapshot shows, what the
+      // page still holds of the one it is sending: its key, files and state,
+      // and when it was sent, so that drawing it again does not restart the
+      // time a snapshot that does not show it keeps it (HubReconcile.carry).
+      adopt(x, c) {
+        if (!c || !x) return;
+        x.cid = c.cid;
+        x.files = c.files;
+        x.atts = c.atts;
+        x.inflight = c.inflight;
+        if (c.at) x.at = c.at;
+      }
+
+      snapshot(s) {
+        this.host.clearAway();
+        // A scroll that waits for its frame decides whether the reader is at
+        // the end.
+        if (this.shown()) this.scroll.sync();
+        const kept = window.HubReconcile.anchor(this.log, this.scroll.pinned(), rowPlace(this.log));
+        this.host.vreport.note(kept ? "snap:kept" : "snap");
+        const carried = window.HubReconcile.carry(this.pending, s);
+        this.keep = new Set(carried.filter((c) => c.act === "again").flatMap((c) => (c.p.atts || []).map((a) => a.url)));
+        this.reset();
+        this.keep = null;
+        this.loaded = true;
+        // The reader's place comes back however the drawing ends: a step
+        // that throws must not leave the log emptied at its top, where the
+        // next scroll event reads as the reader going there (Firefox, a
+        // parked chat's fresh snapshot: the reader thrown into older rows).
+        try {
+          this.canBackground = !!s.tool_background;
+          this.host.setTitle(s.title);
+          this.setRunning(s.running);
+          this.host.activity.running(s.running);
+          this.showInfo(s.info || {});
+          // Stored tool rows carry no arguments; the assistant message that made the call has them.
+          this.calls = new Map();
+          this.filling = true;
+          this.host.mark("rows");
+          const msgs = s.messages || [];
+          const cut = olderCut(msgs, msgs.length, firstRows, firstChars);
+          this.older = msgs.slice(0, cut);
+          // A split snapshot sends its older rows next (snapshot.older).
+          this.olderWait = Number.isInteger(s.older) && s.older > 0;
+          this.afterOlder = undefined;
+          try {
+            for (let i = cut; i < msgs.length; i++) this.row(msgs[i]);
+          } finally {
+            this.filling = false;
+            this.at = 0;
+          }
+          this.host.mark("rows-end");
+          this.turn = null;
+          const users = this.log.querySelectorAll(".msg.user");
+          this.groupTools(s.running && users.length ? users[users.length - 1] : null);
+          this.host.mark("grouped");
+          this.agentWaiting = new Map();
+          const mine = new Map();
+          for (const c of carried) if (c.act === "adopt") mine.set(c.at, c.p);
+          const read = window.HubReconcile.readSteers(s);
+          (s.pending || []).forEach((p, i) => {
+            if (p.status === "lost") this.lost(p.id, p.text);
+            else if (p.status === "steering") {
+              // Hermes also hands a background result or another agent's message to the running turn; the
+              // sender named in the input ID decides if it is the user's bubble or a card.
+              const v = window.HubOrigin.classify(p);
+              // A steer the turn read shows in its row, where the turn read it.
+              if (read(v.text != null ? v.text : p.text)) return;
+              if (this.originCard(v, p.text, true)) return;
+              const bubble = this.userText(v.text, true);
+              this.afterCards(v, true);
+              const x = this.pending.find((y) => y.bubble === bubble);
+              if (!x) return;
+              x.id = window.HubReconcile.idOf(p);
+              x.adm = p.id;
+              this.adopt(x, mine.get(i));
+              this.steered(x);
+            } else if (!this.originCard(window.HubOrigin.classify(p), p.text, true)) {
+              const bubble = this.userText(window.HubOrigin.classify(p).text, true);
+              this.afterCards(window.HubOrigin.classify(p), true);
+              this.queued(bubble, p.id);
+              const x = this.pending.find((y) => y.bubble === bubble);
+              if (x) {
+                x.id = window.HubReconcile.idOf(p);
+                x.adm = p.id;
+                this.adopt(x, mine.get(i));
+              }
+            }
+          });
+          for (const c of carried) {
+            if (c.act !== "again") continue;
+            const bubble = this.userText(c.p.text, true, c.p.atts);
+            const x = this.pending.find((y) => y.bubble === bubble);
+            if (!x) continue;
+            this.adopt(x, c.p);
+            x.id = c.p.id;
+            x.adm = c.p.adm;
+            // A steer the hub handed to the turn that still runs reads as
+            // sent to it, not as a message still sending.
+            if (c.p.steered && s.running) this.steered(x);
+          }
+          // The questions subagents asked that are over, which the hub kept.
+          for (const q of s.questions || []) this.cards.restore(q);
+          for (const p of s.prompts || []) this.approval(p);
+          // A command's bubble and its progress or result line are the page's
+          // own: the snapshot Hermes sends after the command does not hold them.
+          for (const n of this.cmdKeep || []) if (!n.isConnected) this.add(n);
+        } catch (err) {
+          this.filling = false;
+          this.host.vreport.note("snap:err");
+          setTimeout(() => { throw err; }, 0);
+        }
+        if (this.olderWait && (kept !== null || this.host.restoring() || this.host.jumpFor(this))) {
+          // The place to show may be in the rows still coming: show the end
+          // and go to the place when they are here.
+          this.afterOlder = kept;
+          this.bottom();
+          // A reader who was away from the end must not see the log at its end
+          // for the moment the older rows take: hide it until they place the
+          // reader, and say the page moved the view.
+          if (kept !== null) this.holdPlace();
+        } else this.placeReader(kept);
+        if (this.onLoad) this.onLoad();
+        this.onLoad = null;
+      }
+
+      // holdPlace hides the log while the page shows its end for the older
+      // rows to come; releasePlace shows it again (at the latest after 2.5 s,
+      // should the rows never come).
+      holdPlace() {
+        this.host.vreport.excuse(3000, "restore");
+        this.log.classList.add("placing");
+        clearTimeout(this.placeTimer);
+        this.placeTimer = setTimeout(() => this.releasePlace(), 2500);
+      }
+
+      releasePlace() {
+        clearTimeout(this.placeTimer);
+        this.log.classList.remove("placing");
+      }
+
+      // placeReader puts the reader where the snapshot found them (kept), at the
+      // message a search opened, or where a reload left them; else at the end.
+      placeReader(kept) {
+        this.releasePlace();
+        if (kept !== null || this.host.restoring()) this.showOlder(() => true);
+        if (window.HubReconcile.restore(this.log, kept, (p) => rowTop(this.log, p.row))) {
+          // Back to where the reader was before the snapshot.
+          this.host.vreport.excuse(1500, "restore");
+          this.scroll.look();
+        } else this.bottom();
+        this.jumpTo();
+        this.topUp();
+        if (this.shown()) this.host.restoreView(this);
+        if (this.shown()) this.scroll.drawn();
+      }
+
+      // olderRows takes the rows a split snapshot sent after its newest ones.
+      olderRows(p) {
+        if (!this.olderWait) return;
+        this.olderWait = false;
+        const idle = !this.older.length;
+        this.older = (p.messages || []).concat(this.older);
+        if (this.afterOlder !== undefined) {
+          const kept = this.afterOlder;
+          this.afterOlder = undefined;
+          this.placeReader(kept);
+        } else if (idle) this.topUp();
+      }
+
+      // showOlder renders older history that the snapshot left out above
+      // what the log shows, newest first, about olderRows rows in whole
+      // turns at a time, until more says stop or the history is done. The
+      // rows render apart from the live turn. The parts go in one box at the
+      // top of the log, each in a box of its own that the browser skips while
+      // it is out of view (content-visibility): the log is a flex column, and
+      // Firefox lays out every message in it again on any change, and Chrome
+      // all its children when one goes in at the top. A reader who is not at
+      // the end keeps the same messages in view.
+      showOlder(more, rows, chars) {
+        if (!this.older.length) return;
+        this.host.vreport.note(more ? "older+" : "older");
+        // Judge a scroll that waits for its frame before the rows go in.
+        // Judged after, the reader's place is taken in the rows just put above
+        // them, and the log stays where those rows pushed it: a wheel or a
+        // swipe up from the newest message threw the reader thousands of
+        // pixels into older messages.
+        if (this.shown()) this.scroll.sync();
+        const frag = document.createDocumentFragment();
+        const turn = this.turn;
+        this.filling = true;
+        try {
+          do {
+            const cut = olderCut(this.older, this.older.length, rows || olderRows, chars || olderChars);
+            const part = this.older.slice(cut);
+            this.older.length = cut;
+            const chunk = el("div", "part");
+            chunk.olderMsgs = part;
+            chunk.style.containIntrinsicSize = "auto " + partHeight(part) + "px";
+            this.sink = chunk;
+            this.turn = null;
+            for (const m of part) this.row(m);
+            this.groupTools(null, chunk);
+            frag.prepend(chunk);
+          } while (this.older.length && more && more(frag));
+        } finally {
+          this.sink = null;
+          this.filling = false;
+          this.turn = turn;
+          this.at = 0;
+        }
+        const log = this.log;
+        if (!this.olderBox || this.olderBox.parentNode !== log) {
+          this.olderBox = el("div", "older");
+          log.insertBefore(this.olderBox, log.firstChild);
+        }
+        this.olderBox.insertBefore(frag, this.olderBox.firstChild);
+        this.scroll.sync();
+        if (this.shown()) this.host.decorate();
+      }
+
+      // topUp keeps older rows ready above the reader. Rows render in small
+      // batches in idle time while the reader is within olderIdle screens
+      // of the top of what the log shows; only a reader within a screen of
+      // it gets a batch at once, in the next frame. History renders ahead of
+      // the reader, not all of it: a long chat kept tens of thousands of
+      // nodes in the page, and each change laid them out and styled them.
+      topUp() {
+        if (!this.older.length) return;
+        const log = this.log;
+        if (log.scrollTop <= log.clientHeight) this.upNow();
+        else this.upIdle();
+      }
+
+      upNow() {
+        if (this.toppingUp) return;
+        this.toppingUp = true;
+        const gen = this.olderGen;
+        requestAnimationFrame(() => {
+          this.toppingUp = false;
+          if (!this.shown() || gen !== this.olderGen || !this.older.length || this.log.hidden) return;
+          if (this.log.scrollTop > this.log.clientHeight) { this.upIdle(); return; }
+          this.showOlder(null, olderBatch, olderBatchChars);
+          this.topUp();
+        });
+      }
+
+      upIdle() {
+        if (this.idling) return;
+        this.idling = true;
+        const gen = this.olderGen;
+        const run = (dl) => {
+          this.idling = false;
+          if (!this.shown() || gen !== this.olderGen || !this.older.length || this.log.hidden) return;
+          if (this.log.scrollTop > olderIdle * this.log.clientHeight) return;
+          // Not under a finger (also before its first move) or a wheel: rows put above a log that the
+          // reader moves are not made up for until the gesture ends.
+          if (this.scroll.hearing() || this.scroll.held()) { setTimeout(() => this.upIdle(), 200); return; }
+          // A frame is due: the next idle time.
+          if (dl && !dl.didTimeout && dl.timeRemaining() < 6) { this.upIdle(); return; }
+          this.showOlder(null, olderBatch, olderBatchChars);
+          this.topUp();
+        };
+        if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 300 });
+        else setTimeout(run, 30);
+      }
+
+      // fillOlder renders the rest of the history in the background, a few
+      // turns at a time: for a search of the page (Ctrl+F), which finds only
+      // what the page holds.
+      fillOlder() {
+        const gen = this.olderGen;
+        const step = () => {
+          if (!this.shown() || gen !== this.olderGen || !this.older.length) return;
+          this.showOlder();
+          if (this.older.length) later(step);
+          else this.host.mark("filled");
+        };
+        later(step);
+      }
+
+      // jumpTo scrolls to the message a search result opened the chat at.
+      jumpTo() {
+        const j = this.host.takeJump(this);
+        if (!j) return;
+        const sel = Number.isInteger(j.row) ? '[data-row="' + j.row + '"]' : "";
+        if (sel && !this.log.querySelector(sel)) this.showOlder((frag) => !frag.querySelector(sel));
+        const n = sel ? this.log.querySelector(sel) : null;
+        if (!n) {
+          this.add(el("div", "note", "The message you searched for is further back than this chat shows."));
+          return;
+        }
+        n.scrollIntoView({ block: "center" });
+        // The search put the reader there: not a view that went astray.
+        this.host.vreport.excuse(3000, "search");
+        this.scroll.look();
+        n.classList.add("flash");
+        setTimeout(() => n.classList.remove("flash"), 2500);
+      }
+
+      event(kind, p, at) {
+        p = p || {};
+        this.at = window.HubTimes.valid(at) ? at : 0;
+        this.dispatch(kind, p);
+        this.at = 0;
+        this.host.activity.event(kind, p);
+      }
+
+      dispatch(kind, p) {
+        switch (kind) {
+          case "snapshot": this.snapshot(p); break;
+          case "snapshot.older": this.olderRows(p); break;
+          case "backend.status": this.host.backendStatus(!!p.connected); break;
+          case "message.start":
+            // A message handed to the running turn can arrive while a reply
+            // streams. The reply goes on after it, so a reply that is inside
+            // an open fence stays one text: cut in two, its page block would
+            // lose its opening fence and show as raw text.
+            if (!(this.turn && this.turn.text && window.HubPageBlocks.open(this.turn.raw))) this.turn = null;
+            this.setRunning(true);
+            this.started(p.text, p.note, p.submission_id, p.admission_id, p);
+            break;
+          case "message.complete": {
+            // The end of a message handed to the running turn, not of a turn.
+            if (p.outcome && !p.status && p.admission_id) { this.transferEnded(p); break; }
+            this.turnEnd(p);
+            if (p.usage) this.showInfo({ usage: p.usage });
+            this.host.replied(this);
+            this.setRunning(false);
+            this.host.turnDone(this);
+            break;
+          }
+          case "session.info": this.showInfo(p); break;
+          case "session.usage": this.showInfo({ usage: p.usage }); break;
+          case "session.updated":
+            if (typeof p.title === "string") this.host.setTitle(p.title);
+            if (p.operation === "model" && p.model) this.showInfo({ model: p.model, provider: p.provider });
+            this.pickEvent(p);
+            if (p.operation === "delete") this.deleted();
+            break;
+          case "session.deleted": this.deleted(); break;
+          case "input.held": this.heldEvent(p); break;
+          case "input.sent": this.sentEvent(p); break;
+          case "input.not_sent": this.notSentEvent(p); break;
+          case "approval.request": case "clarify.request": this.approval(p); if (kind === "approval.request") this.waitingNotes(p, true); break;
+          case "approval.settled": case "clarify.settled": this.cards.settled(p.prompt_id, p); this.waitingNotes(p, false); break;
+          case "approval.outcome": this.cards.outcome(p.prompt_id, outcomeText(p)); break;
+          case "approval.cancelled": this.cards.cancelled(p.request_ids); this.waitingNotes(p, false); break;
+          case "prompt.lost": this.cards.lost(p.prompt_ids); this.waitingNotes(p, false); break;
+          case "claude.signin": this.add(this.host.signin(this.backend, p)); break;
+          default: this.draw(kind, p); break;
+        }
+      }
+
+      // listen opens the chat's event stream (transport.stream) and draws
+      // what it brings. fp names the transcript this page shows, while nothing
+      // has changed it since the snapshot: a reconnect to a replica that
+      // cannot resume from the event id then gets "snapshot.same" instead of
+      // the whole chat. A chat that still shows messages of its own as sending
+      // asks for the whole chat: the hub's word decides which of them still are.
+      listen() {
+        const H = this.host;
+        let first = true;
+        let fp = this.fp || "";
+        const s = this.transport.stream({
+          message: (m) => {
+            if (first) H.mark("event");
+            let e;
+            try { e = JSON.parse(m.data); } catch (_) { return; }
+            if (e.kind === "hub.reconnect") { H.vreport.reconnected(); s.moving(); return; }
+            // The hub's copy of a chat it is still fetching: a page that shows
+            // the chat already would swap it for an older one.
+            // Its prompts are current, though: the fresh copy may never come.
+            if (e.provisional && this.loaded) { this.prompts((e.data && e.data.prompts) || []); return; }
+            if (e.kind === "snapshot.same") return;
+            if (e.kind === "sessions.changed") { H.listChanged(); return; }
+            if (e.kind === "snapshot") fp = e.fp || "";
+            else if (e.kind !== "snapshot.older" && e.kind !== "backend.status") fp = "";
+            this.fp = fp;
+            if (first) H.mark("parsed");
+            (this.kinds = this.kinds || []).push(Math.round(Date.now() - this.openedAt) + ":" + e.kind + (e.provisional ? "*" : ""));
+            if (this.kinds.length > 40) this.kinds.shift();
+            this.event(e.kind, e.data, e.at);
+            if (e.kind === "snapshot" && this.shown()) H.painted();
+            if (first) {
+              first = false;
+              H.mark("handled");
+              requestAnimationFrame(() => setTimeout(() => H.mark("painted"), 0));
+            }
+          },
+          lost: () => H.streamLost(),
+          back: () => H.streamBack(),
+          healthy: () => H.streamHealthy(),
+          failed: () => H.streamFailed(),
+        // The quiet note waits 10 s, the grace of netgate.js, so a short drop shows nothing.
+        }, { showAfter: 10000, query: () => (fp && !this.pending.length ? "fp=" + encodeURIComponent(fp) : "") });
+        return s;
+      }
+
+      // resend sends a message that was not sent again, as a new message.
+      resend(text, p, box) {
+        if (!this.shown()) return;
+        box.remove();
+        if (p) {
+          p.bubble.remove();
+          this.failed = this.failed.filter((x) => x !== p);
+          if (p.files && p.files.length) this.host.attach(p.files);
+        }
+        this.host.resend(text);
+      }
+
+      // deliver sends text to chat as the user's message, as the message box
+      // does, so it steers a running turn or queues. A page's text (page set)
+      // leaves the message box and its files alone and throws when it fails.
+      async deliver(text, files, extra, page) {
+        const chat = this;
+        const H = this.host;
+        let steer = !!chat.running;
+        const cmd = !page ? window.HubCmd.parse(text) : null;
+        const cid = window.HubSend.newID();
+        const shown = files.map((a) => ({ name: a.file.name || "attachment", image: a.image,
+          url: a.url ? URL.createObjectURL(a.file) : "", pdf: a.pdf, pages: a.pages }));
+        const bubble = chat.userText(text, true, files.length ? shown : undefined);
+        const mine = chat.pending.find((x) => x.bubble === bubble);
+        if (mine) {
+          mine.files = files.map((a) => a.file);
+          mine.atts = files.length ? shown : undefined;
+          mine.cid = cid;
+          mine.id = cid;
+          mine.inflight = true;
+        }
+        const item = () => chat.pending.find((x) => x.cid === cid);
+        chat.bottom();
+        if (!page) H.clearInput();
+        // A command runs now, not in a queue: the bubble shows as received, and
+        // a line says what is going on until the result replaces it.
+        let line = null, tick = 0;
+        const endLine = (result) => {
+          clearInterval(tick);
+          if (!line) return;
+          if (result) {
+            line.className = "msg result";
+            line.textContent = result;
+            if (!line.isConnected) chat.add(line);
+          } else line.remove();
+          line = null;
+        };
+        if (cmd) {
+          bubble.classList.remove("pending");
+          bubble.classList.add("command");
+          line = chat.add(el("div", "status cmdline", window.HubCmd.waiting(cmd)));
+          if (mine) chat.pending = chat.pending.filter((x) => x !== mine);
+          chat.cmdKeep = (chat.cmdKeep || []).concat([bubble, line]).slice(-10);
+          if (cmd.compress && steer) {
+            // Hermes compresses only between turns: wait for this one to end.
+            chat.bottom();
+            await new Promise((done) => (chat.afterTurn = chat.afterTurn || []).push(done));
+            steer = false;
+          }
+          const t0 = Date.now();
+          const paint = () => { if (line) line.textContent = window.HubCmd.running(cmd, Date.now() - t0); };
+          paint();
+          tick = setInterval(paint, 1000);
+          chat.bottom();
+        }
+        let body = steer ? { text, steer: true, id: cid } : { text, id: cid };
+        if (extra) Object.assign(body, extra);
+        if (files.length) {
+          body = new FormData();
+          body.append("id", cid);
+          body.append("text", text);
+          if (steer) body.append("steer", "true");
+          for (const a of files) {
+            body.append("file", a.file, a.file.name || "attachment");
+            if (a.pdf && a.range) body.append("pages", a.range);
+          }
+          H.sending(1);
+        }
+        try {
+          const r = await window.HubSend.post(() => this.transport.send(body), {
+            retry: () => {
+              const p = item();
+              if (!p || p.label) return;
+              chat.label(p, el("div", "queued", "Not sent yet. Trying again."));
+              p.retrying = true;
+            },
+          });
+          if (cmd && mine) {
+            if (r && r.status === "command") endLine(window.HubCmd.result(cmd, r.output));
+            else {
+              // Hermes made a prompt of it: it goes on as a message.
+              endLine();
+              chat.cmdKeep = chat.cmdKeep.filter((n) => n !== bubble);
+              bubble.classList.remove("command");
+              bubble.classList.add("pending");
+              chat.pending.push(mine);
+              // The turn can start before this answer: its own bubble is then drawn already.
+              if (r && r.id && chat.begun && chat.begun.delete(r.id)) {
+                chat.pending = chat.pending.filter((x) => x !== mine);
+                bubble.remove();
+              }
+            }
+          }
+          const p = item();
+          if (p) {
+            p.inflight = false;
+            if (p.retrying && p.label) {
+              p.label.remove();
+              p.label = null;
+            }
+            p.retrying = false;
+          }
+          if (r && r.status === "held" && p) {
+            if (!p.sent) chat.held(p, r.id);
+          } else {
+            if (p && r) p.id = r.id;
+            if (r && r.status === "command" && p) {
+              chat.pending = chat.pending.filter((x) => x !== p);
+              p.bubble.classList.remove("pending");
+              if (p.label) p.label.remove();
+              if (cmd) endLine(window.HubCmd.result(cmd, r.output));
+              else if (r.output) chat.add(el("div", "msg result", r.output));
+            } else if (r && r.steered && p) {
+              chat.steered(p);
+              toast("Sent. Read after the current step.", { ok: true });
+            } else if (p) {
+              chat.queued(p.bubble);
+              if (steer) toast("Queued for the end of the turn");
+            }
+          }
+          H.sent(chat);
+          if (r && r.notice && chat.shown()) chat.add(el("div", "note", r.notice));
+          for (const a of files) if (a.url) URL.revokeObjectURL(a.url);
+        } catch (e) {
+          endLine();
+          if (cmd && mine) bubble.remove();
+          const p = item();
+          if (p) {
+            p.bubble.remove();
+            if (p.label) p.label.remove();
+            chat.pending = chat.pending.filter((x) => x !== p);
+          }
+          for (const a of shown) if (a.url) URL.revokeObjectURL(a.url);
+          if (page) throw e;
+          if (chat.shown()) {
+            H.restoreInput(text, files);
+          } else {
+            for (const a of files) if (a.url) URL.revokeObjectURL(a.url);
+          }
+          H.banner("Could not send: " + e.message + (e.mayBeSent ? ". It may have been delivered: look at the chat before you send it again." : ""), true);
+        } finally {
+          endLine(null);
+          H.sending(files.length ? -1 : 0);
+        }
+      }
+    }
+    return ChatSession;
+  }
+
+  // outcomeText says what became of an approval and where it got its answer,
+  // as the hub's approval.outcome event tells it. An outcome the hub worked out
+  // from the tool call has no choice, so it names no scope.
+  function outcomeText(p) {
+    const verbs = { once: "Allowed once", session: "Allowed for this chat", always: "Allowed always" };
+    const head = !p.allowed ? "Denied" : verbs[p.choice] || "Allowed";
+    const where = { hub: "in the hub", telegram: "in Telegram" }[p.via] ||
+      (p.via === "device" ? "on " + (p.device || "a paired device") : "in another app");
+    return head + " (" + where + ")";
+  }
+
+  // sessionTransport talks to a chat of its own: its events, its prompts
+  // and the full text of a tool result the snapshot cut.
+  function sessionTransport(api, backend, session) {
+    const base = "/api/sessions/" + encodeURIComponent(backend) + "/" + encodeURIComponent(session);
+    return {
+      base,
+      stream: (h, o) => window.HubStream(base + "/events", h, o),
+      send: (body) => api("POST", base + "/prompt", body),
+      output: (q) => api("GET", base + "/tool-output?" + q),
+    };
+  }
+
+  return { define, sessionTransport, outcomeText };
+})();

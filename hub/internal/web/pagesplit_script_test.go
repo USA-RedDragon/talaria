@@ -15,7 +15,7 @@ func TestPiecesInsideAFenceStayOneBubble(t *testing.T) {
 	t.Parallel()
 	// The chat draws rows and replies through the one chat view (chatview.js).
 	var src string
-	for _, f := range []string{"static/app.js", "static/chatview.js"} {
+	for _, f := range []string{"static/app.js", "static/chatsession.js", "static/chatview.js"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)

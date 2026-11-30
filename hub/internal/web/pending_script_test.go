@@ -12,7 +12,7 @@ import (
 // steering branch of the snapshot must ask HubOrigin like the queued one.
 func TestSteeringPendingAsksOrigin(t *testing.T) {
 	t.Parallel()
-	b, err := os.ReadFile("static/app.js")
+	b, err := os.ReadFile("static/chatsession.js")
 	if err != nil {
 		t.Fatal(err)
 	}
