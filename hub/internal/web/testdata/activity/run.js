@@ -33,7 +33,10 @@ sandbox.window = sandbox;
 const toasts = [];
 sandbox.window.HubToast = { show: (text, opts) => { toasts.push([text, opts]); } };
 sandbox.window.HubBackoff = () => ({ next: () => 3000, reset: () => {} });
-sandbox.window.HubIcons = { icon: (name) => el("svg", "ico i-" + name), button: (name, label, cls) => { const b = el("button", cls); b.title = label; return b; } };
+// An open subagent panel listens on its stream; here nothing comes on it.
+const streams = [];
+sandbox.window.HubStream = (url) => { const s = { url, closed: false, moving() {}, close() { s.closed = true; } }; streams.push(s); return s; };
+sandbox.window.HubIcons = { icon: (name) => el("svg", "ico i-" + name), button: (name, label, cls) => { const b = el("button", cls); b.title = label; return b; }, set() {} };
 // The names of the page's subagents, as app.js sets them: the Activity list's goals.
 sandbox.window.HubPeer = { names: { sub: () => "" }, who(ref, names) { return { name: names.sub(ref) }; } };
 vm.createContext(sandbox);
@@ -42,10 +45,11 @@ const cardFiles = ["toolcard.js", ...fs.readdirSync(dir + "/cards").filter((f) =
 // A subagent's steps draw with the chat's own view (chatview.js), which
 // listens to the page and observes its log.
 class Quiet { observe() {} unobserve() {} disconnect() {} }
-Object.assign(sandbox, { ResizeObserver: Quiet, MutationObserver: Quiet, AbortController, URL, addEventListener: () => {} });
+Object.assign(sandbox, { ResizeObserver: Quiet, MutationObserver: Quiet, AbortController, URL, addEventListener: () => {}, removeEventListener: () => {} });
+doc.removeEventListener = () => {};
 sandbox.hubMarkdown = { renderUser: (n, t) => n.append(t), render: (n, t) => n.replaceChildren(t) };
 for (const f of ["times.js", "attach.js", "peer.js", "notice.js", "origin.js", ...cardFiles, "toolgroup.js", "uistate.js", "stick.js", "pageblocks.js", "pagesend.js",
-  "plain.js", "chatview.js", "minichat.js", "todo.js", "activity.js"]) vm.runInContext(fs.readFileSync(dir + "/" + f, "utf8"), sandbox);
+  "plain.js", "reconcile.js", "approvals.js", "chatview.js", "chatsession.js", "composer.js", "todo.js", "activity.js"]) vm.runInContext(fs.readFileSync(dir + "/" + f, "utf8"), sandbox);
 
 // What the hub answers to the sidebar's reads.
 let list = [];
@@ -71,7 +75,11 @@ async function api(method, path) {
   return {};
 }
 const env = require("../chatenv.js")(el);
-const act = sandbox.window.HubActivity({ api, el, banner: () => {}, showText: () => {}, chat: () => ({ env, base: "/api/sessions/b/s", backend: "b", session: "s", cards: null }) });
+// A subagent's panel is the chat's ChatSession on the subagent's stream.
+const ChatSession = sandbox.window.HubChatSession.define({ el, api, t: env.t, toast() {}, env: () => env,
+  splitAttachments: (text) => ({ text, atts: [] }), sameText: (a, b) => a === b, cards: {} });
+const subagent = (ref, host) => new ChatSession(ref, sandbox.window.HubChatSession.subagentTransport(api, ref.backend, ref.session, ref.subagent), host);
+const act = sandbox.window.HubActivity({ api, el, banner: () => {}, showText: () => {}, subagent, chat: () => ({ env, base: "/api/sessions/b/s", backend: "b", session: "s", cards: null }) });
 
 (async () => {
 const chat = { base: "/api/sessions/b/s", backend: "b" };
@@ -431,7 +439,7 @@ assert.strictEqual(rowState("sa-w"), "Done");
 }
 // A Hermes without stored lists: nothing shows, no error, and it is not asked again.
 {
-  const old = sandbox.window.HubActivity({ api: async (m, p) => { if (/\/todos/.test(p)) { todoReads.push("old"); return { todos: [], revision: 0, supported: false }; } return { subagents: [], processes: [] }; }, el, banner: () => {}, showText: () => {} });
+  const old = sandbox.window.HubActivity({ api: async (m, p) => { if (/\/todos/.test(p)) { todoReads.push("old"); return { todos: [], revision: 0, supported: false }; } return { subagents: [], processes: [] }; }, el, banner: () => {}, showText: () => {}, subagent });
   old.show({ base: "/api/sessions/b/old", backend: "b" });
   const before = todoReads.filter((q) => q === "old").length;
   for (let i = 0; i < 3; i++) { await round(); await new Promise((r) => setImmediate(r)); }
@@ -452,7 +460,7 @@ assert.strictEqual(rowState("sa-w"), "Done");
     { id: "proc_gone", command: "make all", running: false, exit_code: 2, started_at: t0 - 400, exited_at: t0 - 100 },
     { id: "proc_fine", command: "go test ./...", running: false, exit_code: 0, started_at: t0 - 450, exited_at: t0 - 200 },
   ];
-  const two = sandbox.window.HubActivity({ api: async (m, path) => (path.endsWith("/activity") ? { subagents: list, processes: procs } : /\/todos/.test(path) ? { supported: true, todos: [], revision: 0 } : { events: [], epoch: 1, more: false, live: true, running: true }), el, banner: () => {}, showText: () => {} });
+  const two = sandbox.window.HubActivity({ api: async (m, path) => (path.endsWith("/activity") ? { subagents: list, processes: procs } : /\/todos/.test(path) ? { supported: true, todos: [], revision: 0 } : { events: [], epoch: 1, more: false, live: true, running: true }), el, banner: () => {}, showText: () => {}, subagent });
   ids.actbody.children.length = 0;
   two.show({ base: "/api/sessions/b/mix", backend: "b" });
   for (let i = 0; i < 4; i++) { await round(); await new Promise((r) => setImmediate(r)); }

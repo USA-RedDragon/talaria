@@ -54,6 +54,7 @@ class El {
   get textContent() { return this.childNodes.map((n) => n.textContent).join(""); }
   set textContent(v) { this.childNodes = []; if (v !== "" && v !== undefined && v !== null) this.append(String(v)); }
   append(...k) { for (const n of k) this.childNodes.push(this._adopt(n)); }
+  appendChild(n) { this.append(n); return n; }
   insertBefore(n, ref) { n = this._adopt(n); const i = ref ? this.childNodes.indexOf(ref) : -1; if (i < 0) this.childNodes.push(n); else this.childNodes.splice(i, 0, n); return n; }
   replaceChildren(...k) { for (const n of this.childNodes) n.parentNode = null; this.childNodes = []; this.append(...k); }
   after(n) { const p = this.parentNode; p.insertBefore(n, this.nextSibling); }

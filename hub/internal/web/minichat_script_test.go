@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// minichat.js draws a subagent's steps with the chat's own view
+// A subagent's panel (activity.js) is a ChatSession drawn with the chat's own view
 // (chatview.js): the chat's bubbles, notice cards, thinking, tool cards and
 // groups, the chat's jump to the latest message, and the chat's pending
 // bubbles for the messages the user sent, with whether the subagent read
@@ -18,7 +18,7 @@ func TestMiniChatScript(t *testing.T) {
 		t.Skip("node is not installed")
 	}
 	files := withCards(t, []string{"times.js", "attach.js", "peer.js", "notice.js", "origin.js", fileToolCard, "toolgroup.js", "uistate.js", "stick.js",
-		"pageblocks.js", "pagesend.js", "plain.js", "chatview.js", "minichat.js"})
+		"pageblocks.js", "pagesend.js", "plain.js", "reconcile.js", "approvals.js", "eventstream.js", "chatview.js", "chatsession.js", "composer.js", "todo.js", "activity.js"})
 	args := make([]string, 0, 1+len(files))
 	args = append(args, filepath.Join("testdata", "minichat", "run.js"))
 	for _, f := range files {

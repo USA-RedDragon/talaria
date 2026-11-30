@@ -1,6 +1,7 @@
 "use strict";
-// The subagent's steps as a small chat: the pure parts of minichat.js and
-// toolgroup.js, then a view drawn into a small fake DOM: what it shows, how
+// A subagent's panel in Activity is the chat's own panel: a ChatSession
+// (chatsession.js) fed by the subagent's stream, in a box Activity
+// (activity.js) builds. Drawn into a small fake DOM: what it shows, how
 // calls fold into the chat's groups, when it follows new steps and when
 // the pill counts them, and the state of the messages the user sent.
 const fs = require("fs");
@@ -9,14 +10,45 @@ const assert = require("assert");
 
 const { el, document } = require("../fakedom.js");
 const chatEnv = require("../chatenv.js");
+const { El } = require("../fakedom.js");
+const ids = {};
+for (const id of ["actbody", "actbtn", "actclose", "actcount", "actsum", "app", "todostrip", "tok", "toksub", "tokturn"]) ids[id] = new El("div");
+document.getElementById = (id) => ids[id];
 const sandbox = chatEnv.sandbox(document);
-sandbox.window.HubIcons = { icon: (name) => el("svg", "ico i-" + name), button: (name, label, cls) => el("button", cls) };
+Object.assign(sandbox, { clearTimeout() {}, Promise, Array, Set, Map, CSS: { escape: (x) => x }, location: { hash: "" }, localStorage: { getItem: () => null, setItem() {} } });
+sandbox.window.HubToast = { show() {} };
+sandbox.window.HubNet = { allow: () => true, quiet: () => false, failed() {}, answered() {}, on() {} };
+sandbox.matchMedia = () => ({ matches: false, addEventListener() {} });
+sandbox.window.HubIcons = { icon: (name) => el("svg", "ico i-" + name), button: (name, label, cls) => el("button", cls), set() {} };
 vm.createContext(sandbox);
 for (const f of process.argv.slice(2)) vm.runInContext(fs.readFileSync(f, "utf8"), sandbox);
-const { HubMiniChat: M, HubToolGroup: G } = sandbox.window;
-// create builds a subagent's view with the chat view of a chat.
+const { HubToolGroup: G } = sandbox.window;
 const env = chatEnv(el);
-const create = (o) => M.create(Object.assign({ el, chat: { env, base: "/api/sessions/pc/s1", cards: null } }, o));
+// The panel's ChatSession, as app.js makes it, over a hub that answers nothing.
+const ChatSession = sandbox.window.HubChatSession.define({ el, api: async () => ({}), t: env.t, toast() {}, env: () => env,
+  splitAttachments: (text) => sandbox.window.HubAttach.split(text), sameText: (a, b) => a === b, cards: {} });
+const act = sandbox.window.HubActivity({ api: async () => ({}), el, showText() {}, drawn() {},
+  chat: () => ({ env, base: "/api/sessions/pc/s1", backend: "pc", session: "s1", cards: null }),
+  subagent: (ref, host) => new ChatSession(ref, sandbox.window.HubChatSession.subagentTransport(async () => ({}), ref.backend, ref.session, ref.subagent), host) });
+// create builds a subagent's panel; add feeds it steps as its stream does,
+// set what its Activity row knows (model, end), reset the stream's reset.
+let panels = 0;
+const create = () => {
+  const r = { id: "sa-" + ++panels, state: "run", model: "" };
+  const m = act.panel(r, false);
+  const session = m.session;
+  return {
+    node: m.node, log: m.log, chat: session,
+    pinned: () => m.scroll.pinned(),
+    add: (evs) => { for (const e of evs) session.event("subagent.step", e); },
+    set: (info) => {
+      r.model = info.model || r.model;
+      if (m.started) m.started.replaceChildren(...["Started"].concat(r.model ? [" · " + r.model] : []));
+      session.ended(info.end || null);
+    },
+    reset: () => session.event("subagent.reset", { epoch: 2 }),
+  };
+};
 
 const T0 = Date.UTC(2026, 10, 12, 22, 0, 0);
 const iso = (s) => new Date(T0 + s * 1000).toISOString();
@@ -40,26 +72,6 @@ const ev = (o) => {
   return e;
 };
 
-// Pure parts.
-{
-  const box = { scrollHeight: 1000, clientHeight: 200, scrollTop: 760 };
-  assert.ok(M.near(box));
-  box.scrollTop = 700;
-  assert.ok(!M.near(box));
-}
-{
-  const a = ev({ type: "message", at: 5 });
-  const b = ev({ type: "steer", at: 2 });
-  assert.deepStrictEqual(M.order([a, b]).map((e) => e.seq), [b.seq, a.seq]);
-  const steer = ev({ type: "steer", at: 10 });
-  assert.strictEqual(M.steerState(steer, [steer], false), "waits");
-  assert.strictEqual(M.steerState(steer, [steer, ev({ type: "tool_end", at: 9 })], false), "waits");
-  assert.strictEqual(M.steerState(steer, [steer, ev({ type: "tool_end", at: 11 })], false), "read");
-  assert.strictEqual(M.steerState(steer, [steer, ev({ type: "message", at: 12 })], true), "missed");
-  assert.strictEqual(M.end({ state: "ok", durationS: 1300, result: "Added it." }).head, "Done in 21 min 40 s");
-  assert.strictEqual(M.end({ state: "bad", durationS: 723 }).head, "Failed after 12 min 3 s");
-  assert.ok(M.end({ state: "bad" }).bad && !M.end({ state: "ok" }).bad);
-}
 // The group line uses the chat's words and total time.
 {
   const card = (toolName, duration, failed) => ({ toolName, duration, failed, call: {} });
@@ -73,9 +85,10 @@ const ev = (o) => {
 const v = create();
 const box = v.log;
 assert.ok(v.node.classList.contains("mc") && box.classList.contains("log"));
+// The chat's message box is under the steps.
+assert.ok(v.node.querySelector("form.composer textarea"));
 const kidsOf = (b) => b.children.map((n) => n.className.split(" ")[0] + (n.classList.contains("running") ? ".running" : ""));
 const kids = () => kidsOf(box).filter((k) => k !== "when");
-v.set({ model: "claude-opus-5-5" });
 v.add([
   ev({ type: "goal", text: "Count the rows", at: 0 }),
   ev({ type: "thinking", text: "I need the log.", at: 1 }),
@@ -89,6 +102,7 @@ v.add([
   ev({ type: "tool_end", call_id: "c3", name: "terminal", result: '{"output": "0", "exit_code": 1}', result_size: 31, duration_ms: 100300, at: 108 }),
   ev({ type: "tool_start", call_id: "c4", name: "terminal", args: { command: "sed -i s/a/b/ x" }, at: 109 }),
 ]);
+v.set({ model: "claude-opus-5-5" });
 // The brief opens the chat, in full, then the start time and model.
 assert.ok(box.children[0].classList.contains("mc-brief"));
 assert.strictEqual(box.children[0].querySelector(".mc-brief-text").textContent, "Count the rows");
@@ -266,15 +280,10 @@ assert.deepStrictEqual(kids(), ["mc-end"]);
     assert.ok(!/\bms\b/.test(c.textContent), c.textContent);
   }
   assert.deepStrictEqual(w.log.querySelectorAll(".notice-title").map((n) => n.textContent), ["Ran ls", "Ran pwd"]);
-  // order keeps a step with no time next to the step before it.
-  const a = ev({ type: "message", at: 5 });
-  const u = Object.assign(ev({ type: "message", at: 0 }), { ts: undefined });
-  const c2 = ev({ type: "message", at: 7 });
-  assert.deepStrictEqual(M.order([c2, u, a]).map((e) => e.seq), [a.seq, u.seq, c2.seq]);
   // A message the user sent before a result with no time of its own counts as read.
-  const steer = ev({ type: "steer", at: 10 });
-  const later = Object.assign(ev({ type: "tool_end", at: 0 }), { ts: undefined });
-  assert.strictEqual(M.steerState(steer, [steer, later], false), "read");
+  const w2 = create();
+  w2.add([ev({ type: "steer", text: "look", at: 10 }), Object.assign(ev({ type: "tool_end", call_id: "z9", name: "terminal", result: "{}", at: 0 }), { ts: undefined })]);
+  assert.match(w2.log.querySelectorAll(".queued").pop().textContent, / · read by the subagent$/);
 }
 
 // The group line: calls that ran together show no sum.
@@ -294,7 +303,23 @@ assert.deepStrictEqual(kids(), ["mc-end"]);
   assert.strictEqual(G.summary([{ toolName: "session_search", call: {} }, { toolName: "browser_vault", call: {} }, { toolName: "mcp_device_call", call: {} }, { toolName: "tool_search", call: {} }, { toolName: "project_memory", call: {} }]).text,
     "Searched past chats, used a saved login, called a tool on your computer, looked up a tool, used the project notes");
 }
-console.log("ok");
+// Stop on a subagent: the messages it has not read come back into its
+// message box after what it holds, and their bubbles go.
+(async () => {
+  const w = create();
+  const box = w.node.querySelector("form.composer textarea");
+  w.add([ev({ type: "goal", text: "Do it", at: 0 }), ev({ type: "tool_start", call_id: "s1", name: "terminal", args: { command: "ls" }, at: 1 }),
+    ev({ type: "tool_end", call_id: "s1", name: "terminal", result: "{}", at: 2 }), ev({ type: "steer", text: "read this one", at: 1.5 }),
+    ev({ type: "steer", text: "use the other branch", at: 3 }), ev({ type: "steer", text: "and test it", at: 4 })]);
+  box.value = "half typed";
+  let stopped = 0;
+  w.chat.transport.stop = async () => { stopped++; };
+  await w.chat.stop();
+  assert.strictEqual(stopped, 1);
+  assert.strictEqual(box.value, "half typed\n\nuse the other branch\n\nand test it");
+  assert.deepStrictEqual(w.log.querySelectorAll(".msg.user").map((b) => b.rawText), ["read this one"]);
+  console.log("ok");
+})().catch((e) => { console.error(e); process.exit(1); });
 
 // A message the user sent shows once. Hermes stores a steer as a user row in
 // the steer marker; the bubble the page drew is its only copy.
@@ -356,10 +381,19 @@ console.log("ok");
   const jump = sandbox.window.HubChatView.jumpButton(el, env.t);
   const ui = sandbox.window.HubUIState(log);
   const scroll = sandbox.window.HubChatView.scroller(log, jump.button, { ui, t: env.t });
-  const main = new sandbox.window.HubChatView.ChatView(log, env, { ui, scroll, base: "/api/sessions/pc/s1", cards: () => ({ el, toast() {}, diff: (t) => el("pre", "", t) }) });
+  // The main chat as app.js makes it: the same ChatSession class on the chat's own transport.
+  const noop = () => {};
+  const host = new Proxy({ log, ui, scroll, shown: () => true, vreport: { note: noop, excuse: noop, reconnected: noop },
+    activity: { running: noop, event: noop, opens: () => false, fromTool: () => false } }, { get: (o, k) => (k in o ? o[k] : noop) });
+  const main = new ChatSession({ backend: "pc", session: "s1" }, sandbox.window.HubChatSession.sessionTransport(async () => ({}), "pc", "s1"), host);
   main.reset();
   for (const r of rows) main.row(r);
+  assert.ok(w.chat instanceof ChatSession && w.chat.constructor === main.constructor, "the panel is the chat's own controller");
   assert.strictEqual(dump(w.log), dump(log));
+  // Its message box is the chat's: the same parts, driven by composer.js.
+  const form = w.node.querySelector("form.composer");
+  assert.deepStrictEqual(form.children.map((n) => n.className), ["pop", "composer-row", "hint"]);
+  assert.deepStrictEqual(form.querySelector(".composer-row").children.map((n) => n.className), ["taw", "primary ib send"]);
 }
 
 // The brief: short ones show whole; a long one folds after six lines and opens

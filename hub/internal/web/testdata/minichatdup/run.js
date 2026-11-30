@@ -54,7 +54,8 @@ let chrome;
   const text1 = "just a note, look at the status bar in the screenshots";
   const text2 = "it's showing over some of the game";
   for (const t of [text1, text2]) {
-    await ev(`(() => { const f = document.querySelector(".act form.steer"); f.querySelector("input").value = ${JSON.stringify(t)}; f.requestSubmit(); return 1; })()`);
+    // The chat's message box under the subagent's steps.
+    await ev(`(() => { const f = document.querySelector(".act .mc form.composer"); const i = f.querySelector("textarea"); i.value = ${JSON.stringify(t)}; i.dispatchEvent(new Event("input")); f.requestSubmit(); return 1; })()`);
     await until(`document.querySelectorAll(".act .mc .msg.user").length >= ${t === text1 ? 1 : 2}`, "the bubble");
   }
   const r = await fetch(poke + "/?text=" + encodeURIComponent(text1 + "\n" + text2));

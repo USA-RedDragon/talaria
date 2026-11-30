@@ -61,6 +61,27 @@ window.HubChatSession = (() => {
   // parkNodes is the most nodes one kept chat keeps: about its newest
   // screens, which put back in the page cost a frame, not tens.
   const parkNodes = 5000;
+  // recallWait is how long a Stop waits for the hub's word on the steers it
+  // withdraws before it leaves them as unread.
+  const recallWait = 10000;
+
+  // stepMs reads a subagent step's time. A step Hermes gave no time has
+  // none (0): the hub sends year 1 for it.
+  const stepMs = (ts) => {
+    const v = typeof ts === "number" ? ts : Date.parse(ts) || 0;
+    return v > 0 ? v : 0;
+  };
+
+  // steerLines are the lines of a stored user row that is a steer (the
+  // steer marker around the user's words), or null for any other row.
+  function steerLines(text) {
+    const o = window.HubOrigin;
+    const inner = o ? o.unwrapSteer(text) : text;
+    if (inner === text) return null;
+    return String(inner).split("\n").map((l) => l.trim());
+  }
+
+  const steerWords = { read: "read by the subagent", waits: "waits for its next step", missed: "the subagent ended before reading it" };
   // pendingCheck is how often a chat asks the hub whether the messages it
   // shows as waiting still wait; pendingAge how old one must be to count.
   const pendingCheck = 30000;
@@ -243,7 +264,10 @@ window.HubChatSession = (() => {
       queued(bubble, id, text) {
         const p = this.pending.find((x) => x.bubble === bubble);
         if (!p || (p.label && !id)) return;
-        if (id) p.admitted = true;
+        if (id) {
+          p.admitted = true;
+          p.qid = id;
+        }
         const label = el("div", "queued", id ? t("waiting") : t("queued"));
         if (id) {
           const c = el("button", "link", "Cancel");
@@ -300,6 +324,7 @@ window.HubChatSession = (() => {
         const i = this.pending.findIndex((x) => (x.id && (x.id === d.submission_id || x.id === d.admission_id)) || (x.adm && x.adm === d.admission_id));
         if (i < 0) return;
         const p = this.pending[i];
+        if (this.recalled(p, d.outcome)) return;
         if (d.outcome === "steered") {
           this.pending.splice(i, 1);
           p.bubble.classList.remove("pending");
@@ -891,8 +916,194 @@ window.HubChatSession = (() => {
           case "approval.cancelled": this.cards.cancelled(p.request_ids); this.waitingNotes(p, false); break;
           case "prompt.lost": this.cards.lost(p.prompt_ids); this.waitingNotes(p, false); break;
           case "claude.signin": this.add(this.host.signin(this.backend, p)); break;
+          case "subagent.step": this.step(p); break;
+          case "subagent.state": this.stepState(p); break;
+          case "subagent.reset": this.reset(); this.stepsDone(); this.host.wasReset(this); break;
           default: this.draw(kind, p); break;
         }
+      }
+
+      // A subagent's steps come on its own stream (subagentTransport):
+      // subagent.step for each step, subagent.state for whether it runs, and
+      // subagent.reset when the hub read its transcript again. A step is a
+      // transcript row, drawn as the chat draws its stored rows; a call with
+      // no result yet is a running card, as a live call is in the chat; the
+      // calls a tool_call wraps are drawn as the chat draws them live. The
+      // task, its context and the closing card are the host's (brief, end).
+      steps() {
+        if (!this.st) this.st = { open: new Map(), wrapped: new Set(), steers: [], rows: [], tools: [], any: false, ended: false, info: null, endNode: null };
+        return this.st;
+      }
+
+      stepsDone() {
+        const s = this.st;
+        this.st = null;
+        if (s) {
+          this.steps().ended = s.ended;
+          this.steps().info = s.info;
+        }
+        this.drawEnd();
+      }
+
+      step(e) {
+        const s = this.steps();
+        if (s.endNode) s.endNode.remove();
+        s.any = true;
+        this.at = stepMs(e.ts);
+        switch (e.type) {
+          case "goal": case "context": this.host.brief(this, e); break;
+          case "row": this.stepRow(e); break;
+          case "compaction": this.compacted(); break;
+          case "steer": this.stepSteer(e); break;
+        }
+        this.at = 0;
+        for (const [id, c] of s.open) {
+          if (this.tools.has(id)) continue;
+          this.at = c.at;
+          this.draw("tool.start", { tool_id: id, name: c.name, args: c.args });
+        }
+        this.at = 0;
+        if (s.endNode) this.log.append(s.endNode);
+        this.foldSteps();
+        this.drawSteers();
+        this.host.stepped(this, e);
+      }
+
+      stepRow(e) {
+        const r = e.row;
+        const s = this.steps();
+        if (r.role === "user") { this.stepUser(e); return; }
+        if (r.role === "tool") {
+          s.tools.push({ seq: e.seq, at: stepMs(e.ts) });
+          if (r.tool_call_id) s.open.delete(r.tool_call_id);
+          if (s.wrapped.has(r.tool_call_id)) {
+            const oc = window.HubChatView.toolOutcome(r.display_metadata);
+            this.draw("tool.complete", { tool_id: r.tool_call_id, name: r.name, args: null, result: r.content, is_error: oc.is_error === true, one: true,
+              duration_s: typeof oc.duration_ms === "number" ? oc.duration_ms / 1000 : undefined, size: r.result_size,
+              seen_images: window.HubChatView.seenOf(r.display_metadata) });
+            return;
+          }
+          this.row(Object.assign({ row_id: e.seq }, r));
+          return;
+        }
+        this.row(r);
+        for (const c of r.tool_calls || []) {
+          const fn = c.function || {};
+          let args = fn.arguments;
+          try { args = JSON.parse(args); } catch (_) { args = {}; }
+          if (window.HubToolCard.wrapped(fn.name, args)) {
+            s.wrapped.add(c.id);
+            this.draw("tool.start", { tool_id: c.id, name: fn.name, args });
+          } else {
+            s.open.set(c.id, { name: fn.name, args, at: this.at });
+          }
+        }
+      }
+
+      // stepUser draws a stored user row as the chat draws it. A steer row
+      // whose lines the panel already shows as the user's bubbles keeps
+      // only the rest.
+      stepUser(e) {
+        const s = this.steps();
+        let text = e.row.text || "";
+        const lines = steerLines(text);
+        if (lines) {
+          let body = "\n" + lines.join("\n") + "\n";
+          for (const x of s.steers) {
+            if (x.used || !x.text) continue;
+            const at = body.indexOf("\n" + x.text + "\n");
+            if (at < 0) continue;
+            x.used = true;
+            body = body.slice(0, at) + body.slice(at + x.text.length + 1);
+          }
+          const left = body.split("\n").map((l) => l.trim()).filter(Boolean).join("\n");
+          if (!left) return;
+          if (left !== lines.filter(Boolean).join("\n")) text = left;
+        }
+        const before = this.log.lastElementChild;
+        this.row(Object.assign({}, e.row, { text, display_kind: lines && text !== e.row.text ? "steer" : e.row.display_kind }));
+        const nodes = [];
+        for (let n = before ? before.nextElementSibling : this.log.firstElementChild; n; n = n.nextElementSibling) nodes.push(n);
+        if (lines) s.rows.push({ text: lines.filter(Boolean).join("\n"), nodes, used: false });
+      }
+
+      // stepSteer is the hub's word that the user sent the subagent a
+      // message: the bubble the panel drew when it sent it, or one of its
+      // own. A stored steer row that came first with the same words goes.
+      stepSteer(e) {
+        const s = this.steps();
+        const text = String(e.text || "").trim();
+        const row = s.rows.find((r) => !r.used && r.text === text);
+        if (row) {
+          row.used = true;
+          for (const n of row.nodes) n.remove();
+        }
+        let p = this.pending.find((x) => x.steer && !x.e && sameText(String(x.text).trim(), text));
+        if (!p) {
+          const bubble = this.userText(e.text || "", true);
+          p = this.pending.find((x) => x.bubble === bubble);
+          p.steer = true;
+        }
+        p.e = e;
+        s.steers.push({ e, p, text, used: !!row });
+      }
+
+      // steerState says what became of a message to the subagent. Hermes
+      // hands it over with the subagent's next tool result, so a result
+      // after it means the subagent read it.
+      steerState(e) {
+        const s = this.steps();
+        const at = stepMs(e.ts);
+        if (s.tools.some((x) => (x.at ? x.at >= at : x.seq > e.seq))) return "read";
+        return s.ended ? "missed" : "waits";
+      }
+
+      drawSteers() {
+        const s = this.steps();
+        for (const p of this.pending) {
+          if (!p.steer) continue;
+          const state = p.e ? this.steerState(p.e) : s.ended ? "missed" : "waits";
+          p.bubble.classList.toggle("pending", state === "waits");
+          const line = el("div", "queued");
+          line.append(window.HubTimes.stamp(el("span", "ts"), (p.e && stepMs(p.e.ts)) || p.at || Date.now()), " · " + steerWords[state]);
+          this.label(p, line);
+        }
+      }
+
+      // foldSteps folds the finished calls into the chat's groups, as the
+      // chat does at the end of a turn; while the subagent runs, its newest
+      // calls stay cards, as in a chat's running turn.
+      foldSteps() {
+        let keep = null;
+        if (!this.steps().ended) {
+          for (let n = this.lastNode(); n && n.classList.contains("tool"); n = n.previousElementSibling) keep = n;
+        }
+        this.groupTools(keep);
+      }
+
+      // stepState takes the subagent's state from its stream.
+      stepState(p) {
+        this.setRunning(!!p.running);
+        this.host.stated(this, p);
+      }
+
+      // ended says the subagent ended (info: what its Activity row knows, for
+      // the closing card) or runs (null).
+      ended(info) {
+        const s = this.steps();
+        if (!!info === s.ended && JSON.stringify(info || null) === JSON.stringify(s.info || null)) return;
+        s.ended = !!info;
+        s.info = info;
+        this.drawEnd();
+        this.foldSteps();
+        this.drawSteers();
+      }
+
+      drawEnd() {
+        const s = this.steps();
+        if (s.endNode) s.endNode.remove();
+        s.endNode = s.ended && s.info ? this.host.end(this, s.info) : null;
+        if (s.endNode) this.add(s.endNode);
       }
 
       // listen opens the chat's event stream (transport.stream) and draws
@@ -980,6 +1191,74 @@ window.HubChatSession = (() => {
         }
       }
 
+      // stop stops the running turn (a subagent: the subagent). The messages
+      // the user sent that the model has not read come back into the
+      // message box, in the order they were sent, after what it holds: a
+      // queued one is withdrawn from the queue first, a steer is withdrawn
+      // by the stop (the hub settles it cancelled). One the model read
+      // stays where it is.
+      async stop() {
+        const H = this.host;
+        const open = this.pending.filter((p) => !p.inflight && !p.held && !p.now && (p.steered || p.qid || p.steer));
+        const back = new Map(open.map((p) => [p, "wait"]));
+        let done = null;
+        const settled = new Promise((r) => { done = r; });
+        const check = () => { if ([...back.values()].every((v) => v !== "wait")) done(); };
+        this.recall = { back, check };
+        await Promise.all(open.filter((p) => p.qid && !p.steered && !p.steer).map(async (p) => {
+          try {
+            await api("POST", this.base + "/inputs/" + encodeURIComponent(p.qid) + "/cancel");
+            back.set(p, "back");
+          } catch (_) {
+            // It started already: it stays as the turn's message.
+            back.set(p, "kept");
+          }
+        }));
+        try {
+          await this.transport.stop();
+        } catch (e) {
+          this.recall = null;
+          // Activity says it for a subagent.
+          if (this.ref.subagent) throw e;
+          H.banner("Could not stop: " + e.message, true);
+          return;
+        }
+        // A subagent that stopped reads nothing more: what waits comes back.
+        for (const p of open) if (p.steer && back.get(p) === "wait") back.set(p, p.e && this.steerState(p.e) === "read" ? "kept" : "back");
+        check();
+        await Promise.race([settled, new Promise((r) => setTimeout(r, recallWait))]);
+        this.recall = null;
+        const texts = [];
+        for (const p of open) {
+          const v = back.get(p);
+          if (v === "wait") {
+            if (p.steered && this.pending.includes(p)) this.unread(p);
+            continue;
+          }
+          if (v !== "back") continue;
+          texts.push(String(p.text).trim());
+          this.pending = this.pending.filter((x) => x !== p);
+          p.bubble.remove();
+          if (p.label) p.label.remove();
+        }
+        if (texts.length) H.recall(texts.join("\n\n"));
+      }
+
+      // recalled settles a message the user's Stop waits for: true when
+      // the stop takes care of it.
+      recalled(p, outcome) {
+        const r = this.recall;
+        if (!r || !r.back.has(p)) return false;
+        r.back.set(p, outcome === "steered" ? "kept" : "back");
+        if (outcome === "steered") {
+          this.pending = this.pending.filter((x) => x !== p);
+          p.bubble.classList.remove("pending");
+          if (p.label) p.label.remove();
+        }
+        r.check();
+        return true;
+      }
+
       // resend sends a message that was not sent again, as a new message.
       resend(text, p, box) {
         if (!this.shown()) return;
@@ -999,7 +1278,7 @@ window.HubChatSession = (() => {
         const chat = this;
         const H = this.host;
         let steer = !!chat.running;
-        const cmd = !page ? window.HubCmd.parse(text) : null;
+        const cmd = !page && this.transport.commands !== false ? window.HubCmd.parse(text) : null;
         const cid = window.HubSend.newID();
         const shown = files.map((a) => ({ name: a.file.name || "attachment", image: a.image,
           url: a.url ? URL.createObjectURL(a.file) : "", pdf: a.pdf, pages: a.pages }));
@@ -1011,6 +1290,7 @@ window.HubChatSession = (() => {
           mine.cid = cid;
           mine.id = cid;
           mine.inflight = true;
+          mine.steer = !!this.ref.subagent;
         }
         const item = () => chat.pending.find((x) => x.cid === cid);
         chat.bottom();
@@ -1103,6 +1383,9 @@ window.HubChatSession = (() => {
               if (p.label) p.label.remove();
               if (cmd) endLine(window.HubCmd.result(cmd, r.output));
               else if (r.output) chat.add(el("div", "msg result", r.output));
+            } else if (r && r.steered && p && p.steer) {
+              this.drawSteers();
+              toast("Sent. Read at its next step.", { ok: true });
             } else if (r && r.steered && p) {
               chat.steered(p);
               toast("Sent. Read after the current step.", { ok: true });
@@ -1183,8 +1466,11 @@ window.HubChatSession = (() => {
       base,
       subagent,
       stream: (h, o) => window.HubStream(sub + "/stream", h, o),
-      send: (body) => api("POST", sub + "/steer", { text: body.text }),
+      // A message to a subagent is always handed to it at its next step.
+      send: (body) => api("POST", sub + "/steer", { text: body.text }).then(() => ({ id: body.id, steered: true })),
+      commands: false,
       output: (q) => api("GET", sub + "/tool-output?" + q),
+      stop: () => api("POST", sub + "/stop"),
     };
   }
 
@@ -1197,6 +1483,7 @@ window.HubChatSession = (() => {
       stream: (h, o) => window.HubStream(base + "/events", h, o),
       send: (body) => api("POST", base + "/prompt", body),
       output: (q) => api("GET", base + "/tool-output?" + q),
+      stop: () => api("POST", base + "/interrupt"),
       inputs: () => api("GET", base + "/inputs"),
     };
   }

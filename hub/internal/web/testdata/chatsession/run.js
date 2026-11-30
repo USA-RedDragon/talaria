@@ -145,6 +145,9 @@ const bubbles = (log) => log.querySelectorAll(".msg.user").map((n) => (n.classLi
       { role: "user", text: "we should ack that", timestamp: sentAt / 1000 + 20 }];
     for (let i = 0; i < 150; i++) long.push({ role: "assistant", tool_calls: [{ id: "c" + i }] }, { role: "tool", tool_call_id: "c" + i, content: "ok" });
     assert.strictEqual(R.carry([q], { messages: long, pending: [], running: true }, sentAt + 240000)[0].act, "done");
+    // A row that holds several steers names each in steer_parts.
+    const joined = { messages: [{ role: "user", text: "a\nb", submission_id: "hub:x-5", display_metadata: { steer_parts: [{ submission_id: "hub:x-5", text: "a" }, { submission_id: "hub:x-6", text: "b" }] } }], pending: [] };
+    assert.strictEqual(R.carry([{ id: "hub:x-6", text: "b", at: sentAt, inflight: true }], joined, sentAt + 1000)[0].act, "done");
     // The same words stored before the message was sent are another message.
     const old = [{ role: "user", text: "yes", timestamp: sentAt / 1000 - 3600 }];
     assert.strictEqual(R.carry([{ id: "hub:x-3", text: "yes", at: sentAt }], { messages: old, pending: [] }, sentAt + 1000)[0].act, "again");

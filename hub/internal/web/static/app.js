@@ -915,6 +915,14 @@
     sending: (d) => { sending += d; composer.update(); },
     sent: (c) => composer.sent(c),
     attach: (files) => attachments.add(files),
+    // recall puts the words of messages a Stop took back after what the box holds.
+    recall: (text) => {
+      const input = $("input");
+      input.value = input.value.trim() ? input.value.replace(/\s+$/, "") + "\n\n" + text : text;
+      grow();
+      composer.update();
+      composer.changed();
+    },
     resend: (text) => { $("input").value = text; send({ preventDefault() {} }); },
   };
 
@@ -3002,7 +3010,8 @@
   // A subagent's steps draw with the chat view of the chat it belongs to:
   // its page, its files and its cards' context.
   const activity = window.HubActivity({ api, el, showText, drawn: () => drawSubs(),
-    chat: () => (view ? { env: chatEnv(), base: view.base, backend: view.backend, session: view.session, cards: view.subCtx() } : null) });
+    chat: () => (view ? { env: chatEnv(), base: view.base, backend: view.backend, session: view.session, cards: view.subCtx(), here: () => view.computerName() } : null),
+    subagent: (ref, host) => new ChatSession(ref, window.HubChatSession.subagentTransport(api, ref.backend, ref.session, ref.subagent), host) });
   // The names of the other end of an agent message: a subagent by its goal
   // (from the Activity list), a chat by its title (from the sidebar's list).
   window.HubPeer.names = {
@@ -3150,7 +3159,7 @@
 
   async function stopTurn() {
     if (!view) return;
-    try { await api("POST", view.base + "/interrupt"); } catch (e) { banner("Could not stop: " + e.message, true); }
+    await view.stop();
   }
 
   const modelsUI = window.HubModels.create({ api, el, me: () => me, toast,

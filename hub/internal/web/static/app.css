@@ -965,13 +965,9 @@ a.mem-button { border: 1px solid var(--line); background: var(--card); color: va
 .act .tail .e { color: var(--bad); }
 .act .tail .think { color: var(--muted); font-style: italic; }
 .act .acts { display: flex; gap: .35rem; flex-wrap: wrap; }
-.act .acts button, .act .confirm button, .act .steer button, .tool-live .acts button { font-size: .8rem; padding: .2rem .55rem; }
+.act .acts button, .act .confirm button, .tool-live .acts button { font-size: .8rem; padding: .2rem .55rem; }
 .tool-live .acts { display: flex; gap: .35rem; flex-wrap: wrap; }
 .act .danger-text { color: var(--bad); }
-.act .steer { display: flex; gap: .35rem; }
-.act .steer input { flex: 1; min-width: 0; font: inherit; font-size: 16px; padding: .25rem .45rem; border-radius: 7px;
-  border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
-@media (pointer: fine) { .act .steer input { font-size: .82rem; } }
 .act .result { font-size: .82rem; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow-y: auto; }
 .act .result.muted { color: var(--muted); }
 .act .confirm { font-size: .82rem; display: flex; gap: .35rem; align-items: center; flex-wrap: wrap; overflow-wrap: anywhere; }
@@ -983,6 +979,10 @@ a.mem-button { border: 1px solid var(--line); background: var(--card); color: va
 .mc > .log { flex: 1 1 auto; padding: .55rem; overscroll-behavior: contain; }
 .mc > .log:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .mc.full { max-height: none; border: 0; background: none; }
+/* The chat's message box under a subagent's steps, at the width of the panel. */
+.mc > .mc-composer { padding: .45rem .5rem .55rem; border-top: 1px solid var(--line); gap: 0; }
+.mc > .mc-composer .hint { display: none; }
+.mc > .mc-composer[hidden] { display: none; }
 .mc.full > .log { padding: 0; overflow: visible; }
 .mc-brief { border: 1px solid var(--line); border-radius: 10px; padding: .5rem .7rem; font-size: .86rem; user-select: text; -webkit-user-select: text; }
 .mc-brief-head { font-size: .72rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-bottom: .2rem; }

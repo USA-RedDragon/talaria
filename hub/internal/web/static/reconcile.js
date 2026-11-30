@@ -48,7 +48,12 @@ window.HubReconcile = (() => {
     const steers = [];
     // A row Hermes no longer counts (an inactive copy) proves nothing.
     const msgs = (snap.messages || []).filter((m) => m && m.active !== 0 && m.active !== false);
-    for (const m of msgs) if (m.submission_id) started.add(m.submission_id);
+    for (const m of msgs) {
+      if (m.submission_id) started.add(m.submission_id);
+      // One stored row for several steers names each (steer_parts).
+      const parts = m.display_metadata && m.display_metadata.steer_parts;
+      if (Array.isArray(parts)) for (const x of parts) if (x && x.submission_id) started.add(x.submission_id);
+    }
     // Every user row counts, not only the last few: a long turn stores a
     // queued message where it read it, maybe hundreds of rows back.
     for (const m of msgs) {

@@ -6,15 +6,19 @@
 // running ones (subagent.list) and the background commands (process.list).
 // /bg prompts come from background.start (sent by the hub) and
 // background.complete. ctx gives it the app's api, el, showText (a dialog
-// with a long text), drawn, and chat(): the chat view a subagent's steps
-// draw with ({ env, base, backend, session, cards }, see minichat.js), or
-// null when no chat is open.
+// with a long text), drawn, chat(): the chat a subagent belongs to ({ env,
+// base, backend, session, cards, here }) or null when no chat is open, and
+// subagent(ref, host): a subagent's ChatSession (chatsession.js).
 // The chat's to-do list (Hermes patch 0126, todo.js) is the Plan section above
 // the subagents, a line above the message box, and, for a subagent, the list
 // of its own in its row: from GET .../todos, from each todo.updated event and
 // from the todo tool's own results.
-// An open subagent row shows its steps as a small chat (minichat.js), read
-// from GET .../subagents/{id}/events after the last seq it holds.
+// An open subagent row is the chat's own panel: a ChatSession on the
+// subagent's stream (GET .../subagents/{id}/stream) and the chat's message
+// box (composer.js), whose messages go to the subagent. Only these differ
+// from the chat: the task and context cards at the top, the Done or Failed
+// card at the end, Pause and Stop, the line under a message that says
+// whether the subagent read it, and that a message is always a steer.
 window.HubActivity = (ctx) => {
   const { api, el } = ctx;
   const $ = (id) => document.getElementById(id);
@@ -457,7 +461,6 @@ window.HubActivity = (ctx) => {
       if (chat !== S.chat) return;
       await loadSubTodos();
       await verify();
-      await refreshMinis();
       if (chat !== S.chat) return;
       draw();
     }
@@ -528,17 +531,17 @@ window.HubActivity = (ctx) => {
     return window.HubChatSession.subagentTransport(api, c.backend, c.session, id);
   }
 
-  // mini is the small chat of a subagent's steps, kept across draws so it
-  // keeps its place and what the reader opened.
-  function mini(r) {
+  // panel is the chat panel of subagent r, kept across draws so it keeps
+  // its place, what the reader opened and what they typed.
+  function panel(r) {
     let m = S.minis.get(r.id);
     if (!m) {
-      m = { view: window.HubMiniChat.create({ el, chat: ctx.chat(), output: outputOf(r.id) }), seq: 0, epoch: null,
-        busy: false, done: false, top: 0, end: true };
+      m = makePanel(r, false);
       S.minis.set(r.id, m);
-      m.view.empty("Loading the steps…");
     }
-    m.view.set(miniInfo(r));
+    m.r = r;
+    m.session.ended(miniInfo(r).end || null);
+    if (m.started) m.started.replaceChildren(...startedText(r));
     return m;
   }
 
@@ -549,58 +552,220 @@ window.HubActivity = (ctx) => {
       endedAt: r.endedAt } };
   }
 
-  // readSteps reads the steps of subagent r after the last one its small
-  // chat holds, until the hub has no more. A transcript Hermes rewrote
-  // (a new epoch) is read again from the start.
-  async function readSteps(r) {
-    const chat = S.chat;
-    const m = mini(r);
-    if (m.busy) return;
-    m.busy = true;
-    try {
-      for (let i = 0; i < 20; i++) {
-        const got = await api("GET", chat.base + "/subagents/" + encodeURIComponent(r.id) + "/events?after=" + m.seq);
-        if (chat !== S.chat) return;
-        if (m.epoch !== null && got.epoch !== m.epoch && m.seq > 0) {
-          m.view.reset();
-          m.seq = 0;
-          m.epoch = got.epoch;
-          continue;
+  // makePanel builds a subagent's panel: the chat's log and jump button in
+  // a box the height of the row (or of the steps dialog, full), and the
+  // chat's message box under it.
+  function makePanel(r, full) {
+    const c = ctx.chat();
+    const env = c.env;
+    const box = el("div", "mc" + (full ? " full" : ""));
+    const log = el("div", "log mc-log");
+    log.setAttribute("role", "log");
+    log.setAttribute("aria-label", "Subagent steps");
+    log.tabIndex = 0;
+    const jump = window.HubChatView.jumpButton(el, env.t);
+    box.append(log, jump.hold);
+    const ui = window.HubUIState(log);
+    const scroll = window.HubChatView.scroller(log, jump.button, { ui, t: env.t });
+    const m = { r, node: box, log, ui, scroll, full, stream: null, composer: null, form: null, started: null, top: 0, end: true };
+    m.session = ctx.subagent({ backend: c.backend, session: c.session, subagent: r.id }, subHost(m, c));
+    m.session.reset();
+    m.session.loaded = true;
+    m.session.openedAt = Date.now();
+    if (!full) m.form = messageBox(m);
+    note(m, "Loading the steps…");
+    return m;
+  }
+
+  // note says something in a panel that has no steps.
+  function note(m, text) {
+    const old = m.log.querySelector(".mc-empty");
+    if (old) old.remove();
+    if (text && !m.session.steps().any) m.log.append(el("div", "note mc-empty", text));
+  }
+
+  const noop = () => {};
+
+  // subHost is the place a subagent's ChatSession shows in: its panel.
+  function subHost(m, c) {
+    return {
+      log: m.log, ui: m.ui, scroll: m.scroll, shown: () => m.node.isConnected,
+      vreport: { note: noop, excuse: noop, reconnected: noop }, mark: noop,
+      activity: { running: noop, event: noop, opens: () => false, fromTool: () => false },
+      keepTitle: () => null, putTitle: noop, setTitle: noop, subtitle: noop,
+      running: (on) => { if (m.composer) m.composer.setRunning(on); },
+      decorate: noop, afterPaint: (fn) => requestAnimationFrame(fn), drawInfo: noop,
+      banner: (text, bad) => { if (text) toast(text, { bad: !!bad }); },
+      computerName: () => (c.here ? c.here() : ""),
+      pickEvent: noop, deleted: noop, clearAway: noop, backendStatus: noop,
+      restoring: () => false, jumpFor: () => false, takeJump: () => null, restoreView: noop,
+      replied: noop, turnDone: noop, signin: () => null, listChanged: noop, painted: noop,
+      streamLost: noop, streamBack: noop, streamHealthy: noop, restream: noop,
+      wasReset: () => { m.started = null; },
+      streamFailed: () => note(m, "Could not load the steps. Trying again."),
+      clearInput: () => { if (m.input) { m.input.value = ""; m.composer.grow(); m.composer.update(); } },
+      restoreInput: (text) => { if (m.input) { m.input.value = text; m.composer.grow(); m.composer.update(); } },
+      sending: noop, sent: noop, attach: noop,
+      recall: (text) => {
+        if (!m.input) return;
+        m.input.value = m.input.value.trim() ? m.input.value.replace(/\s+$/, "") + "\n\n" + text : text;
+        m.composer.grow();
+        m.composer.update();
+      },
+      resend: (text) => { if (m.input) { m.input.value = text; m.composer.update(); submit(m); } },
+      brief: (session, e) => brief(m, session, e),
+      end: (session, info) => endCard(info),
+      stepped: (session, e) => {
+        note(m, "");
+        if (e.type === "goal" && e.text && !m.r.goal) {
+          m.r.goal = firstLine(e.text);
+          draw();
         }
-        m.epoch = got.epoch;
-        const evs = got.events || [];
-        if (evs.length) {
-          m.view.clearEmpty();
-          m.view.add(evs);
-          m.seq = evs[evs.length - 1].seq;
-          const g = evs.find((e) => e.type === "goal");
-          if (g && g.text && !r.goal) {
-            r.goal = firstLine(g.text);
-            draw();
-          }
-        }
-        if (!got.more) break;
+      },
+      stated: () => {
+        if (!m.session.steps().any) note(m, live.has(m.r.state) ? "No steps yet." : "The agent kept no steps of this subagent.");
+      },
+    };
+  }
+
+  // briefLines is how many lines of the brief show before "Show all".
+  const briefLines = 6;
+  const briefChars = 360;
+
+  // briefLong tells whether a brief needs the fold: more than briefLines
+  // lines, or enough text to wrap past them on a narrow screen.
+  const briefLong = (t) => t.split("\n").length > briefLines || t.length > briefChars;
+
+  // briefCard is one of the subagent's first entries, the task it was given
+  // ("Task") or the context that came with it ("Context"), in full as plain
+  // text (line breaks kept, selectable), folded after briefLines lines with
+  // Show all / Show less.
+  function briefCard(text, head) {
+    const b = el("div", "mc-brief");
+    const body = el("div", "mc-brief-text", String(text).trim());
+    b.append(el("div", "mc-brief-head", head || "Task"), body);
+    if (briefLong(body.textContent)) {
+      body.classList.add("clamped");
+      const more = el("button", "mc-brief-more", "Show all");
+      more.type = "button";
+      more.setAttribute("aria-expanded", "false");
+      more.setAttribute("aria-label", (head || "Task") + ": show all");
+      more.onclick = () => {
+        const open = body.classList.toggle("clamped") === false;
+        more.textContent = open ? "Show less" : "Show all";
+        more.setAttribute("aria-expanded", String(open));
+        more.setAttribute("aria-label", (head || "Task") + ": " + (open ? "show less" : "show all"));
+      };
+      b.append(more);
+    }
+    return b;
+  }
+
+  const startedText = (r) => ["Started"].concat(r.model ? [" · " + r.model] : []);
+
+  // brief draws the task (with the note that the subagent started) and the
+  // context, which belongs under the task, before that note.
+  function brief(m, session, e) {
+    if (e.type === "goal") {
+      if (e.text) session.add(briefCard(e.text));
+      const n = el("div", "note");
+      n.append(...startedText(m.r));
+      m.started = n;
+      session.add(n);
+      return;
+    }
+    if (!String(e.text || "").trim()) return;
+    const c = briefCard(e.text, "Context");
+    if (m.started && m.started.parentNode === m.log) m.log.insertBefore(c, m.started);
+    else session.add(c);
+  }
+
+  // endCard is the closing card of a subagent that ended: state ("ok",
+  // "bad", "stopped"), how long it ran, its result and tokens.
+  function endCard(info) {
+    const T = window.HubTimes;
+    const took = info.durationS > 0 ? T.span(info.durationS) : "";
+    const head = info.state === "ok" ? "Done" + (took ? " in " + took : "")
+      : info.state === "stopped" ? "Stopped" + (took ? " after " + took : "")
+        : "Failed" + (took ? " after " + took : "");
+    const lines = [];
+    if (info.result) lines.push(cutText(info.result, 600));
+    if (info.tokens) lines.push(info.tokens);
+    const bad = info.state !== "ok";
+    const n = el("div", "mc-end" + (bad ? " bad" : ""));
+    const text = el("div");
+    text.append(el("b", "", head));
+    const body = lines.filter(Boolean).join("\n");
+    if (body) text.append(el("p", "", body));
+    n.append(window.HubIcons.icon(bad ? "alert" : "checkcircle"), text);
+    return n;
+  }
+
+  const cutText = (s, n) => {
+    const r = Array.from(String(s || "").trim());
+    return r.length <= n ? r.join("") : r.slice(0, n).join("").trim() + "…";
+  };
+
+  // messageBox is the chat's message box (composer.js) for a subagent:
+  // what the user sends goes to the subagent at its next step.
+  function messageBox(m) {
+    const form = el("form", "composer mc-composer");
+    const pop = el("div", "pop");
+    pop.setAttribute("role", "listbox");
+    pop.hidden = true;
+    const row = el("div", "composer-row");
+    const taw = el("div", "taw");
+    const input = el("textarea");
+    input.rows = 1;
+    input.value = "";
+    input.placeholder = "Message this subagent";
+    input.setAttribute("aria-label", "Message this subagent");
+    input.maxLength = 16384;
+    const send = window.HubIcons.button("send", "Send message", "primary ib send");
+    send.type = "submit";
+    taw.append(input);
+    row.append(taw, send);
+    const hint = el("div", "hint");
+    const draft = el("span");
+    hint.append(draft);
+    hint.hidden = true;
+    form.append(pop, row, hint);
+    m.input = input;
+    m.composer = window.HubComposer({ api, el, chat: () => m.session, nodes: { input, pop, note: draft, send }, steerOnly: true, drafts: false, suggest: false,
+      canFiles: () => false, submit: () => submit(m), stop: noop, busy: () => false, hasFiles: () => false, prompts: () => false, managePrompts: noop });
+    form.onsubmit = (e) => { e.preventDefault(); submit(m); };
+    m.composer.setRunning(true);
+    m.node.append(form);
+    return form;
+  }
+
+  // submit sends what the box of panel m holds to the subagent.
+  function submit(m) {
+    const text = m.input.value.trim();
+    if (!text) return;
+    m.session.deliver(text, []).then(() => draw());
+  }
+
+  // follow keeps the stream of each open panel open, and closes the others.
+  function follow() {
+    const on = isOpen() && !document.hidden;
+    for (const [id, m] of S.minis) {
+      const want = on && S.open.has(id) && m.node.isConnected;
+      if (want && !m.stream) m.stream = m.session.listen();
+      else if (!want && m.stream) {
+        m.stream.close();
+        m.stream = null;
       }
-      if (!m.view.events().length) {
-        m.view.clearEmpty();
-        m.view.empty(live.has(r.state) ? "No steps yet." : "The agent kept no steps of this subagent.");
-      }
-      m.done = !live.has(r.state);
-    } catch (e) {
-      if (chat === S.chat && !m.view.events().length) {
-        m.view.clearEmpty();
-        m.view.empty("Could not load the steps: " + e.message);
-      }
-    } finally {
-      m.busy = false;
     }
   }
 
-  // refreshMinis reads the new steps of each open subagent: a running one
-  // on every poll, an ended one until it has its last steps.
-  async function refreshMinis() {
-    const want = [...S.open].map((id) => S.subs.get(id)).filter((r) => r && (live.has(r.state) || !(S.minis.get(r.id) || {}).done));
-    await Promise.all(want.map(readSteps));
+  // dropPanels closes the streams and message boxes of the panels of S.
+  function dropPanels() {
+    for (const m of S.minis.values()) {
+      if (m.stream) m.stream.close();
+      m.stream = null;
+      if (m.composer) m.composer.dispose();
+    }
   }
 
   // tokensLater reads a finished /bg prompt's tokens from Hermes's records,
@@ -670,6 +835,7 @@ window.HubActivity = (ctx) => {
   function show(chat) {
     clearTimeout(S.timer);
     clearInterval(S.tick);
+    dropPanels();
     S = fresh(chat);
     $("actbtn").hidden = !chat;
     $("tok").hidden = true;
@@ -755,7 +921,7 @@ window.HubActivity = (ctx) => {
   function nowLine(r) {
     if (!(r.kind === "sub" && r.tool && live.has(r.state) && r.state !== "wait" && r.state !== "hold")) return [el("div", "now", r.now || "")];
     const m = S.minis.get(r.id);
-    const line = window.HubToolCard.statusLine(r.tool.name, r.tool.preview, m ? m.view.memory() : null);
+    const line = window.HubToolCard.statusLine(r.tool.name, r.tool.preview, m ? m.session.known || null : null);
     const raw = r.tool.preview; // what the tool was given (the command), never its name
     const open = S.raw.has(r.id);
     // With only the tool's name there is no raw text worth showing: no box to open.
@@ -812,7 +978,7 @@ window.HubActivity = (ctx) => {
     let line = "";
     if (r.kind === "sub" && r.tool && live.has(r.state) && r.state !== "wait" && r.state !== "hold") {
       const m = S.minis.get(r.id);
-      const l = window.HubToolCard.statusLine(r.tool.name, r.tool.preview, m ? m.view.memory() : null);
+      const l = window.HubToolCard.statusLine(r.tool.name, r.tool.preview, m ? m.session.known || null : null);
       line = l.icon + "|" + l.text + "|" + (r.tool.at && ago((Date.now() - r.tool.at) / 1000) ? 1 : 0) + "|" + S.raw.has(r.id) + "|" + r.tool.name + " " + r.tool.preview;
     }
     return JSON.stringify([child, r.id, r.kind, r.state, r.goal, r.startedAt, r.endedAt, r.model, r.tools, r.tin, r.tout, r.now, line,
@@ -972,7 +1138,12 @@ window.HubActivity = (ctx) => {
     const b = el("div", "row-body");
     for (const [id, a] of S.approvals) if (a.sub === r.id) b.append(approvalBox(id, a.p));
     if (r.result && !live.has(r.state) && r.kind !== "sub") b.append(el("div", "result", r.result));
-    if (r.kind === "sub") b.append(mini(r).view.node);
+    const running = live.has(r.state);
+    if (r.kind === "sub") {
+      const m = panel(r);
+      m.form.hidden = !(running && r.steer);
+      b.append(m.node);
+    }
     const lines = r.kind === "sub" ? [] : r.tail;
     if (lines.length) {
       const tail = el("div", "tail");
@@ -983,32 +1154,6 @@ window.HubActivity = (ctx) => {
       requestAnimationFrame(() => { tail.scrollTop = tail.scrollHeight; });
     } else if (r.kind === "prompt" && live.has(r.state)) {
       b.append(el("div", "result muted", "The reply comes when it is done."));
-    }
-    const running = live.has(r.state);
-    if (r.kind === "sub" && running && r.steer) {
-      const form = el("form", "steer");
-      const inp = el("input");
-      inp.placeholder = "Message this subagent";
-      inp.setAttribute("aria-label", "Message this subagent");
-      inp.maxLength = 16384;
-      const send = el("button", "", "Send");
-      send.type = "submit";
-      form.append(inp, send);
-      form.onsubmit = (e) => {
-        e.preventDefault();
-        const text = inp.value.trim();
-        if (!text) return;
-        send.disabled = true;
-        const woke = r.state === "hold"; // a waiting subagent is woken by the message at once
-        act(async () => {
-          await api("POST", chat.base + "/subagents/" + encodeURIComponent(r.id) + "/steer", { text });
-          push(r, "k", "You: " + text);
-          inp.value = "";
-          await readSteps(r);
-          draw();
-        }, woke ? "Sent to {name}. It was waiting on its job and woke up to read it." : "Sent to {name}. It reads it at its next step.", "Could not send", r.goal || "the subagent").finally(() => { send.disabled = false; });
-      };
-      b.append(form);
     }
     const acts = el("div", "acts");
     if (r.kind === "sub" && running) {
@@ -1047,7 +1192,9 @@ window.HubActivity = (ctx) => {
       stop.onclick = () => {
         stop.disabled = true;
         const path = r.kind === "sub" ? "/subagents/" : "/processes/";
-        act(() => api("POST", chat.base + path + encodeURIComponent(r.id) + "/stop"), "Stopped", "Could not stop it")
+        // A subagent stops through its panel, so its unread messages come back into its box.
+        const m = r.kind === "sub" ? S.minis.get(r.id) : null;
+        act(() => (m ? m.session.stop() : api("POST", chat.base + path + encodeURIComponent(r.id) + "/stop")), "Stopped", "Could not stop it")
           .finally(() => { stop.disabled = false; });
       };
       acts.append(stop);
@@ -1060,23 +1207,22 @@ window.HubActivity = (ctx) => {
   // the height of the row.
   function fullSteps(r) {
     if (document.querySelector("dialog.steps")) return;
-    const m = S.minis.get(r.id);
     const d = el("dialog", "picker steps");
     d.append(el("h2", "", r.goal || "Subagent"));
-    const v = window.HubMiniChat.create({ el, chat: ctx.chat(), full: true, output: outputOf(r.id) });
+    const m = makePanel(r, true);
+    m.session.ended(miniInfo(r).end || null);
     const body = el("div", "pbody");
-    body.append(v.node);
+    body.append(m.node);
     const foot = el("div", "pfoot");
     const shut = el("button", "primary", "Close");
     shut.type = "button";
     shut.onclick = () => d.close();
     foot.append(shut);
     d.append(body, foot);
-    d.addEventListener("close", () => { v.dispose(); d.remove(); });
+    d.addEventListener("close", () => { if (m.stream) m.stream.close(); m.scroll.dispose(); d.remove(); });
     document.body.append(d);
     d.showModal();
-    v.set(miniInfo(r));
-    v.add(m ? m.view.events() : []);
+    m.stream = m.session.listen();
   }
 
   function approvalBox(id, p) {
@@ -1182,10 +1328,10 @@ window.HubActivity = (ctx) => {
     const top = body.scrollTop;
     // A small chat loses its place when its row is drawn again: keep it.
     for (const m of S.minis.values()) {
-      const n = m.view.log;
-      if (n.isConnected) { m.top = n.scrollTop; m.end = m.view.pinned(); }
+      const n = m.log;
+      if (n.isConnected) { m.top = n.scrollTop; m.end = m.scroll.pinned(); }
     }
-    const focus = document.activeElement && body.contains(document.activeElement) && document.activeElement.tagName === "INPUT"
+    const focus = document.activeElement && body.contains(document.activeElement) && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)
       ? { row: document.activeElement.closest("[data-act]"), value: document.activeElement.value, pos: document.activeElement.selectionStart }
       : null;
     const out = [];
@@ -1218,12 +1364,13 @@ window.HubActivity = (ctx) => {
     for (const id of [...S.nodes.keys()]) if (!out.includes(S.nodes.get(id).node)) S.nodes.delete(id);
     clocks();
     for (const m of S.minis.values()) {
-      const n = m.view.log;
+      const n = m.log;
       if (n.isConnected) n.scrollTop = m.end ? n.scrollHeight : m.top;
     }
+    follow();
     body.scrollTop = top;
     if (focus && focus.row) {
-      const again = body.querySelector('[data-act="' + CSS.escape(focus.row.dataset.act) + '"] input');
+      const again = body.querySelector('[data-act="' + CSS.escape(focus.row.dataset.act) + '"] input, [data-act="' + CSS.escape(focus.row.dataset.act) + '"] textarea');
       if (again) { again.value = focus.value; again.focus(); try { again.setSelectionRange(focus.pos, focus.pos); } catch (_) { /* not text */ } }
     }
   }
@@ -1313,6 +1460,6 @@ window.HubActivity = (ctx) => {
     return [...S.subs.values()].filter((r) => r.kind === "sub" && r.goal).map((r) => r.id);
   }
 
-  return { stays, revealPlan, goalOf, goalIds, view, restore, show, event: (kind, p) => { if (S.chat && event(kind, p)) draw(); }, opens, fromTool, background, liveModels,
+  return { panel: (r, full) => makePanel(r, full), stays, revealPlan, goalOf, goalIds, view, restore, show, event: (kind, p) => { if (S.chat && event(kind, p)) draw(); }, opens, fromTool, background, liveModels,
     running: (on) => { S.running = !!on; draw(); }, usage: (u) => { if (u) { S.usage = u; draw(); } } };
 };

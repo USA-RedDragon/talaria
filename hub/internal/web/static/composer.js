@@ -7,13 +7,19 @@
 // ctx: api, el, chat() (the open chat or null), canFiles(chat), submit(),
 // stop(), editLast(), busy() (attachments still uploading), hasFiles(),
 // prompts() (the hub keeps saved prompts), managePrompts().
+// nodes (input, pop, note, send) is a message box of its own (a subagent's
+// in Activity); without it, the page's. steerOnly: every message goes to the
+// running turn, and an empty box stops nothing. drafts and suggest false
+// keep no draft and offer no suggestions.
 window.HubComposer = (ctx) => {
   const { api, el } = ctx;
   const $ = (id) => document.getElementById(id);
   const I = window.HubIcons;
-  const input = $("input");
-  const pop = $("pop");
-  const note = $("draftnote");
+  const nodes = ctx.nodes || { input: $("input"), pop: $("pop"), note: $("draftnote"), send: $("send") };
+  const input = nodes.input;
+  const pop = nodes.pop;
+  const note = nodes.note;
+  const drafts = ctx.drafts !== false;
   let running = false;
 
   const coarse = () => matchMedia("(pointer: coarse)").matches;
@@ -21,6 +27,7 @@ window.HubComposer = (ctx) => {
 
   // mode is what the send button does now.
   function mode() {
+    if (ctx.steerOnly) return "steer";
     if (!running) return "send";
     return text() || ctx.hasFiles() ? "steer" : "stop";
   }
@@ -32,7 +39,7 @@ window.HubComposer = (ctx) => {
   };
 
   function update() {
-    const b = $("send");
+    const b = nodes.send;
     const m = mode();
     const [title, label, ico] = labels[m];
     b.title = title;
@@ -104,7 +111,7 @@ window.HubComposer = (ctx) => {
 
   function changed() {
     const chat = ctx.chat();
-    if (!chat) return;
+    if (!chat || !drafts) return;
     if (draft.base !== chat.base) return;
     if (input.value === draft.saved && !draft.timer) return;
     draft.text = input.value;
@@ -124,7 +131,7 @@ window.HubComposer = (ctx) => {
     draft.saved = "";
     grow();
     update();
-    if (!chat) return;
+    if (!chat || !drafts) return;
     try {
       const d = await api("GET", chat.base + "/draft");
       if (ctx.chat() !== chat || input.value || !d || !d.text) return;
@@ -138,7 +145,7 @@ window.HubComposer = (ctx) => {
 
   // sent clears the draft of the chat a message just went to.
   function sent(chat) {
-    if (!chat) return;
+    if (!chat || !drafts) return;
     if (draft.base === chat.base) {
       clearTimeout(draft.timer);
       draft.timer = 0;
@@ -230,6 +237,7 @@ window.HubComposer = (ctx) => {
 
   let seq = 0;
   async function suggest() {
+    if (ctx.suggest === false) { closePop(); return; }
     const chat = ctx.chat();
     const before = input.value.slice(0, input.selectionStart);
     const slash = before.match(/^\/(\S*)$/);
@@ -524,11 +532,11 @@ window.HubComposer = (ctx) => {
     }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !coarse()) {
       e.preventDefault();
-      if (mode() !== "stop" && !$("send").disabled) ctx.submit();
+      if (mode() !== "stop" && !nodes.send.disabled) ctx.submit();
       return;
     }
     if (e.key === "ArrowUp" && !input.value && !e.altKey && !e.ctrlKey && !e.metaKey) {
-      if (ctx.editLast()) e.preventDefault();
+      if (ctx.editLast && ctx.editLast()) e.preventDefault();
     }
   }
 
@@ -536,9 +544,17 @@ window.HubComposer = (ctx) => {
   input.addEventListener("click", suggest);
   input.addEventListener("keydown", onKey);
   input.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== input) closePop(); }, 150));
+  const hidden = () => { if (document.hidden) flush(); };
   window.addEventListener("resize", grow);
   window.addEventListener("pagehide", flush);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
+  document.addEventListener("visibilitychange", hidden);
+  // dispose is for a message box that is gone (a subagent's row closed).
+  function dispose() {
+    flush();
+    window.removeEventListener("resize", grow);
+    window.removeEventListener("pagehide", flush);
+    document.removeEventListener("visibilitychange", hidden);
+  }
 
-  return { open, sent, update, grow, setRunning, mode, changed, flush, popOpen: () => !pop.hidden, closePop, promptsChanged };
+  return { open, sent, update, grow, setRunning, mode, changed, flush, popOpen: () => !pop.hidden, closePop, promptsChanged, dispose };
 };
