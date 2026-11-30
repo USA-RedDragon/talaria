@@ -45,7 +45,7 @@ internal/device/rpc.go	229	210
 internal/device/sessioncheck.go	23	22
 internal/device/usage.go	50	40
 internal/device/views.go	19	19
-internal/gateway/client.go	293	253
+internal/gateway/client.go	293	247
 internal/gateway/gatewaytest/activity.go	109	91
 internal/gateway/gatewaytest/compose.go	226	202
 internal/gateway/gatewaytest/fake.go	843	771
@@ -97,7 +97,7 @@ internal/origin/fallback.go	76	74
 internal/origin/joined.go	36	33
 internal/origin/origin.go	163	145
 internal/origin/skill.go	27	27
-internal/pdf/pdf.go	185	164
+internal/pdf/pdf.go	185	165
 internal/pdf/pdftest/pdftest.go	32	32
 internal/scheduled/client.go	110	88
 internal/scheduled/clock.go	75	66
@@ -105,14 +105,14 @@ internal/scheduled/scheduledtest/scheduledtest.go	183	171
 internal/scheduled/service.go	480	418
 internal/secretbox/secretbox.go	37	31
 internal/server/server.go	40	0
-internal/service/activity.go	176	151
+internal/service/activity.go	176	150
 internal/service/agents.go	26	21
 internal/service/attach.go	100	85
 internal/service/claude.go	41	34
 internal/service/compose.go	269	229
 internal/service/files.go	118	90
-internal/service/handover.go	158	122
-internal/service/hold.go	233	205
+internal/service/handover.go	158	129
+internal/service/hold.go	233	202
 internal/service/live.go	469	412
 internal/service/logingrant.go	88	75
 internal/service/manage.go	159	145
@@ -123,7 +123,7 @@ internal/service/page.go	63	57
 internal/service/pdf.go	74	56
 internal/service/rows.go	22	21
 internal/service/seenimages.go	29	21
-internal/service/service.go	1007	931
+internal/service/service.go	1007	930
 internal/service/stopsend.go	93	77
 internal/service/subagentlog.go	208	177
 internal/service/toolout.go	39	32
@@ -176,7 +176,7 @@ internal/web/accounts.go	255	192
 internal/web/activity.go	144	100
 internal/web/admin.go	119	81
 internal/web/agent.go	263	169
-internal/web/api.go	361	281
+internal/web/api.go	361	287
 internal/web/assets.go	40	36
 internal/web/auth.go	145	112
 internal/web/authpages.go	44	40
