@@ -475,6 +475,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/sessions/{backend}/{session}/todos", s.api(s.handleTodos))
 	mux.Handle("GET /api/sessions/{backend}/{session}/subagents/{subagent}/tail", s.api(s.handleSubagentTail))
 	mux.Handle("GET /api/sessions/{backend}/{session}/subagents/{subagent}/events", s.api(s.handleSubagentEvents))
+	mux.Handle("GET /api/sessions/{backend}/{session}/subagents/{subagent}/stream", s.api(s.handleSubagentStream))
+	mux.Handle("GET /api/sessions/{backend}/{session}/subagents/{subagent}/tool-output", s.api(s.handleSubagentToolOutput))
 	mux.Handle("POST /api/sessions/{backend}/{session}/subagents/{subagent}/steer", s.api(s.handleSteerSubagent))
 	mux.Handle("POST /api/sessions/{backend}/{session}/subagents/{subagent}/stop", s.api(s.handleStopSubagent))
 	mux.Handle("POST /api/sessions/{backend}/{session}/processes/{process}/stop", s.api(s.handleStopProcess))

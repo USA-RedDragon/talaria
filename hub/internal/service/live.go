@@ -32,6 +32,9 @@ type live struct {
 	// steps named them: a step's card asks for the file through this chat,
 	// whose own rows never name it (ls.mu; see noteSubagentImages).
 	subImages map[string]struct{}
+	// subWatch are the streams of the chat's subagents (WatchSubagent),
+	// each told when the session reports on its subagent.
+	subWatch map[chan struct{}]string
 	// withPrompts is the last snapshot with prompts made (ls.mu).
 	withPrompts promptedSnapshot
 	// questions are the settled questions of subagents, oldest first
@@ -615,6 +618,7 @@ func (ls *live) apply(ev gateway.Event) {
 		ls.emit(ev.Type, ev.Payload)
 	}
 	ls.trackOutcomes(ev)
+	ls.wakeSubagents(ev)
 }
 
 // holdLate says whether ev is held back from viewers because the turn was

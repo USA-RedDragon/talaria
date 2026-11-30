@@ -418,24 +418,7 @@ window.HubChatSession = (() => {
 
       // loadOutput fetches the rest of a tool output that the snapshot cut, and
       // draws the card again with it.
-      async loadOutput(card) {
-        const cut = card && card.call.partial;
-        if (!cut) return;
-        const q = cut.row > 0 ? "row=" + cut.row : "call=" + encodeURIComponent(cut.call);
-        try {
-          const r = await this.transport.output(q);
-          const full = r && r.content != null ? r.content : r && r.text;
-          if (full == null || !card.call.partial) return;
-          const o = window.HubToolCard.outcome(card.toolName, { result: full });
-          card.result = full;
-          card.call.partial = null;
-          card.call.res = o.res;
-          card.call.out = o.out;
-          card.view.update(card.call);
-        } catch (e) {
-          toast("Could not load the output: " + e.message, { bad: true });
-        }
-      }
+      loadOutput(card) { return loadOutput(card, this.transport, toast); }
 
       // publishedPage is the card of a page the agent published. The reply
       // that names the same file shows no second card.
@@ -1168,6 +1151,43 @@ window.HubChatSession = (() => {
     return head + " (" + where + ")";
   }
 
+  // loadOutput fetches the rest of a tool output that a row cut, through
+  // transport.output, and draws the card again with it.
+  async function loadOutput(card, transport, toast) {
+    const cut = card && card.call.partial;
+    if (!cut) return;
+    // Both names, when the row has both: a subagent's rows are found by call.
+    const q = [cut.row > 0 ? "row=" + cut.row : "", cut.call ? "call=" + encodeURIComponent(cut.call) : ""].filter(Boolean).join("&");
+    try {
+      const r = await transport.output(q);
+      const full = r && r.content != null ? r.content : r && r.text;
+      if (full == null || !card.call.partial) return;
+      const o = window.HubToolCard.outcome(card.toolName, { result: full });
+      card.result = full;
+      card.call.partial = null;
+      card.call.res = o.res;
+      card.call.out = o.out;
+      card.view.update(card.call);
+    } catch (e) {
+      toast("Could not load the output: " + e.message, { bad: true });
+    }
+  }
+
+  // subagentTransport talks to a subagent of a chat: its own stream of
+  // steps (subagent.step, subagent.state, subagent.reset), messages to it
+  // (a steer), and the whole result of a call its step cut.
+  function subagentTransport(api, backend, session, subagent) {
+    const base = "/api/sessions/" + encodeURIComponent(backend) + "/" + encodeURIComponent(session);
+    const sub = base + "/subagents/" + encodeURIComponent(subagent);
+    return {
+      base,
+      subagent,
+      stream: (h, o) => window.HubStream(sub + "/stream", h, o),
+      send: (body) => api("POST", sub + "/steer", { text: body.text }),
+      output: (q) => api("GET", sub + "/tool-output?" + q),
+    };
+  }
+
   // sessionTransport talks to a chat of its own: its events, its prompts
   // and the full text of a tool result the snapshot cut.
   function sessionTransport(api, backend, session) {
@@ -1181,5 +1201,5 @@ window.HubChatSession = (() => {
     };
   }
 
-  return { define, sessionTransport, outcomeText };
+  return { define, sessionTransport, subagentTransport, loadOutput, outcomeText };
 })();

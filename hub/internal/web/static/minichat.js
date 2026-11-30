@@ -106,7 +106,9 @@ window.HubMiniChat = (() => {
     const scroll = window.HubChatView.scroller(log, jump.button, { ui, t: env.t });
     // The cards get the context of the chat's own cards in Activity
     // (Chat.subCtx); without a chat, the plain one.
-    const cards = chat.cards || { el, toast: env.toast, diff: (t) => el("pre", "", t) };
+    const base = chat.cards || { el, toast: env.toast, diff: (t) => el("pre", "", t) };
+    const tr = ctx.output;
+    const cards = tr ? Object.assign({}, base, { more: (call, node) => window.HubChatSession.loadOutput(node || [...v.tools.values()].find((c) => c.call === call), tr, env.toast) }) : base;
     const v = new window.HubChatView.ChatView(log, env, { ui, scroll, base: chat.base, cards: () => cards });
     v.backend = chat.backend;
     v.session = chat.session;

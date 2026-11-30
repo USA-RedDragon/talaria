@@ -111,6 +111,7 @@ func (s *Service) SubagentEvents(ctx context.Context, user, backendID, sessionID
 		if len(evs) > subagentEventsMax {
 			evs, out.More = evs[:subagentEventsMax], true
 		}
+		markCut(evs)
 		out.Events = evs
 		if liveErr == nil {
 			out.Live = true
@@ -132,6 +133,7 @@ func (s *Service) SubagentEvents(ctx context.Context, user, backendID, sessionID
 		}
 		return err
 	})
+	markCut(out.Events)
 	if err == nil {
 		out.Live = true
 		s.noteSubagentImages(ctx, user, backendID, sessionID, out.Events)

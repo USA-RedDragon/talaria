@@ -520,12 +520,20 @@ window.HubActivity = (ctx) => {
     }));
   }
 
+  // outputOf is how a subagent's cards load the whole result of a call
+  // its step cut.
+  function outputOf(id) {
+    const c = ctx.chat();
+    if (!c || !window.HubChatSession) return null;
+    return window.HubChatSession.subagentTransport(api, c.backend, c.session, id);
+  }
+
   // mini is the small chat of a subagent's steps, kept across draws so it
   // keeps its place and what the reader opened.
   function mini(r) {
     let m = S.minis.get(r.id);
     if (!m) {
-      m = { view: window.HubMiniChat.create({ el, chat: ctx.chat() }), seq: 0, epoch: null,
+      m = { view: window.HubMiniChat.create({ el, chat: ctx.chat(), output: outputOf(r.id) }), seq: 0, epoch: null,
         busy: false, done: false, top: 0, end: true };
       S.minis.set(r.id, m);
       m.view.empty("Loading the steps…");
@@ -1055,7 +1063,7 @@ window.HubActivity = (ctx) => {
     const m = S.minis.get(r.id);
     const d = el("dialog", "picker steps");
     d.append(el("h2", "", r.goal || "Subagent"));
-    const v = window.HubMiniChat.create({ el, chat: ctx.chat(), full: true });
+    const v = window.HubMiniChat.create({ el, chat: ctx.chat(), full: true, output: outputOf(r.id) });
     const body = el("div", "pbody");
     body.append(v.node);
     const foot = el("div", "pfoot");
