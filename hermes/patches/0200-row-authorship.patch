@@ -1,0 +1,3083 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: USA-RedDragon <USA-RedDragon@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 17:17:15 -0600
+Subject: [PATCH] hermes: 0200 every user-role row says who wrote it
+
+---
+ acp_adapter/commands.py                       |   3 +-
+ acp_adapter/server.py                         |   5 +-
+ agent/agent_runtime_helpers.py                |   4 +-
+ agent/authorship.py                           | 264 +++++++++++++++++
+ agent/background_review.py                    |   4 +-
+ agent/chat_completion_helpers.py              |   3 +-
+ agent/context_compressor.py                   |  13 +-
+ agent/conversation_compression.py             |   9 +-
+ agent/conversation_loop.py                    |  17 +-
+ agent/curator.py                              |   3 +-
+ agent/interrupt_control.py                    |  72 +++--
+ agent/prompt_builder.py                       |  21 +-
+ agent/side_question.py                        |   4 +-
+ agent/subagent_lifecycle.py                   |  11 +-
+ agent/turn_context.py                         |   4 +
+ agent/turn_empty_response.py                  |   5 +-
+ agent/turn_facade.py                          |   7 +-
+ agent/turn_facade_lease.py                    |   2 +
+ agent/turn_final_response.py                  |   6 +-
+ agent/turn_finalizer.py                       |   2 +
+ agent/turn_iteration_prep.py                  |   7 +-
+ agent/turn_stop_gates.py                      |   6 +-
+ agent/turn_truncation.py                      |  10 +-
+ apps/shared/src/gateway-contract.generated.ts |   9 +
+ apps/shared/src/gateway-contract.openrpc.json |  79 +++++
+ batch_runner.py                               |   3 +-
+ cron/scheduler.py                             |   4 +-
+ default/SOUL.md                               |   1 +
+ gateway/mirror.py                             |   5 +-
+ gateway/platforms/api_server.py               |   4 +-
+ gateway/platforms/api_server_runs.py          |   8 +-
+ gateway/response_filters.py                   |   3 +-
+ gateway/run_background.py                     |   4 +-
+ gateway/run_busy.py                           |  36 ++-
+ gateway/run_turn.py                           |  12 +-
+ gateway/session_ancillary.py                  |   3 +-
+ gateway/session_authority.py                  |   9 +-
+ gateway/session_authorship.py                 | 120 ++++++++
+ gateway/session_busy_controls.py              |   6 +-
+ gateway/session_contract.py                   |   2 +
+ gateway/session_display.py                    |  27 +-
+ gateway/session_ingress.py                    |   2 +
+ gateway/session_kanban.py                     |  16 +-
+ gateway/session_queued_controls.py            |  14 +-
+ gateway/session_tui_side.py                   |   8 +-
+ gateway/shutdown_flush.py                     |   3 +-
+ gateway/turn_carry.py                         |   9 +-
+ hermes_cli/cli_chat_turn_mixin.py             |   8 +-
+ hermes_cli/cli_commands_mixin.py              |   4 +-
+ hermes_cli/cli_info_mixin.py                  |   8 +-
+ hermes_cli/cli_loops_mixin.py                 |   3 +-
+ hermes_cli/cli_single_query.py                |  17 +-
+ hermes_cli/cli_tui_mixin.py                   |   3 +-
+ hermes_cli/foreign_sessions.py                |   3 +-
+ hermes_cli/gateway_agent.py                   |  11 +-
+ hermes_state_detached_results.py              |   3 +
+ hermes_state_messages.py                      |  21 +-
+ hermes_state_portability.py                   |   2 +-
+ hermes_state_sessions.py                      |   3 +
+ plugins/platforms/feishu/feishu_comment.py    |   4 +-
+ run_agent.py                                  |   3 +-
+ tests/agent/test_replay_cleanup.py            |   2 +-
+ tests/agent/test_row_authorship.py            | 269 ++++++++++++++++++
+ tests/agent/test_seamless_compaction.py       |   4 +-
+ .../agent/test_synthetic_turn_display_kind.py |   2 +-
+ tests/gateway/test_busy_event_digest.py       |   2 +-
+ tests/gateway/test_restart_turn_boundary.py   |   2 +-
+ tests/gateway/test_shutdown_flush.py          |   4 +-
+ tests/hermes_cli/test_gateway_tools_notify.py |   3 +-
+ .../test_runtime_worker_compaction.py         |   9 +-
+ .../test_runtime_worker_metadata.py           |   5 +-
+ tools/approval_automode.py                    |   2 +-
+ tools/bot_mode_dm.py                          |   2 +
+ tools/delegate_tool_child_run.py              |   8 +-
+ tools/delegate_tool_registry.py               |  12 +-
+ tools/kanban_tools.py                         |   3 +-
+ tools/process_hub_stop.py                     |   3 +-
+ tui_gateway/agent_callbacks.py                |   3 +-
+ tui_gateway/contracts/canonical_sessions.py   |  14 +
+ tui_gateway/contracts/events.py               |   2 +
+ tui_gateway/methods_prompt.py                 |  10 +-
+ tui_gateway/methods_session.py                |   3 +-
+ tui_gateway/methods_tools.py                  |   3 +-
+ tui_gateway/prompt_turn.py                    |   3 +
+ tui_gateway/server.py                         |   4 +-
+ tui_gateway/session_workdir.py                |   6 +-
+ 86 files changed, 1167 insertions(+), 175 deletions(-)
+ create mode 100644 agent/authorship.py
+ create mode 100644 default/SOUL.md
+ create mode 100644 gateway/session_authorship.py
+ create mode 100644 tests/agent/test_row_authorship.py
+
+diff --git a/acp_adapter/commands.py b/acp_adapter/commands.py
+index 184c4ba7..b3adc345 100644
+--- a/acp_adapter/commands.py
++++ b/acp_adapter/commands.py
+@@ -293,7 +293,8 @@ class SlashCommandsMixin:
+ 
+         if state.is_running and hasattr(state.agent, "steer"):
+             try:
+-                if state.agent.steer(steer_text):
++                from agent.authorship import call_steer, typed
++                if call_steer(state.agent.steer, steer_text, typed(steer_text)):
+                     preview = steer_text[:80] + ("..." if len(steer_text) > 80 else "")
+                     return f"⏩ Steer queued for the active turn: {preview}"
+             except Exception as exc:
+diff --git a/acp_adapter/server.py b/acp_adapter/server.py
+index 4eea8c63..f9261ecd 100644
+--- a/acp_adapter/server.py
++++ b/acp_adapter/server.py
+@@ -1,6 +1,7 @@
+ """ACP agent server — exposes Hermes Agent via the Agent Client Protocol."""
+ 
+ from __future__ import annotations
++from agent.authorship import call_turn
+ 
+ import asyncio
+ from datetime import datetime, timezone, UTC
+@@ -851,9 +852,9 @@ class HermesACPAgent(SlashCommandsMixin, acp.Agent):
+ 
+             agent._on_session_title = _notify_title_update
+             try:
+-                return agent.run_conversation(
++                return call_turn(agent.run_conversation,
+                     user_message=user_content, conversation_history=state.history, task_id=session_id,
+-                    persist_user_message=user_text or "[Image attachment]",
++                    persist_user_message=user_text or "[Image attachment]", user_authorship={"by": "user"},
+                 )
+             except Exception as e:
+                 logger.exception("Agent error in session %s", session_id)
+diff --git a/agent/agent_runtime_helpers.py b/agent/agent_runtime_helpers.py
+index 5749ef01..6c39f8fa 100644
+--- a/agent/agent_runtime_helpers.py
++++ b/agent/agent_runtime_helpers.py
+@@ -22,7 +22,7 @@ from agent.message_sanitization import (
+ from agent.message_metadata import (
+     TOOL_CALL_UIDS, merge_tool_call_uids, per_occurrence_tool_call_uids, record_absorbed_message)
+ from agent.cache_bounds import publish_lru
+-from agent.prompt_builder import STEER_DISPLAY_KIND, steer_user_row
++from agent.prompt_builder import STEER_DISPLAY_KIND, steer_user_rows
+ from agent.tool_dispatch_helpers import _trajectory_normalize_msg, make_tool_result_message
+ from agent.route_verdicts import ROUTE_VERDICT_FIELDS, reset_route_verdicts, reset_route_verdicts_if_moved
+ from agent.think_scrubber import THINK_TAG_NAMES
+@@ -3706,7 +3706,7 @@ def apply_pending_steer_to_tool_results(agent, messages: list, num_tool_msgs: in
+         # user message (which persists like any other user turn).
+         _requeue_pending_steer(agent, steer_text)
+         return
+-    messages.append(steer_user_row(steer_text))
++    messages.extend(steer_user_rows(agent, steer_text))
+     _ra().logger.info(
+         "Delivered /steer to agent after tool batch (%d chars) as new user message: %s", len(steer_text),
+         steer_text[:120] + ("..." if len(steer_text) > 120 else ""),
+diff --git a/agent/authorship.py b/agent/authorship.py
+new file mode 100644
+index 00000000..7526f188
+--- /dev/null
++++ b/agent/authorship.py
+@@ -0,0 +1,264 @@
++"""Who wrote a stored ``role:user`` message: the person, or Hermes.
++
++Hermes stores much more than the user's words under ``role="user"``: background results, notices, nudges,
++compaction handoffs, skill text, other agents' messages, steer markers. Clients used to tell them apart by
++reading the text, one pattern at a time, and every missed pattern showed Hermes' text as the user's own
++message. Every user-role row now carries ``display_metadata.authorship``:
++
++* ``{"by": "user"}``: the content is exactly what the person sent (hub, Telegram, CLI, any client).
++* ``{"by": "user", "typed_text": "..."}``: the person sent ``typed_text``; Hermes added to it (a steer marker,
++  notes, an expansion) or replaced it in ``content``. A client shows ``typed_text`` as the person's message
++  and the rest as Hermes' notices.
++* ``{"by": "hermes", "kind": "..."}``: Hermes (or a plugin, another agent, a scheduled job) wrote all of it.
++
++The store refuses a fresh user-role row without it when ``HERMES_STRICT_AUTHORSHIP=1`` and otherwise stores
++it as Hermes' (``unattributed``), so a missed path can never show as the user's words. Rows written before
++this field existed keep none; clients read those as before.
++"""
++
++from __future__ import annotations
++
++import json
++import logging
++import os
++from typing import Any, Mapping, MutableMapping, Optional
++
++logger = logging.getLogger(__name__)
++
++AUTHORSHIP = "authorship"
++BY_USER = "user"
++BY_HERMES = "hermes"
++TYPED_TEXT = "typed_text"
++STRICT_ENV = "HERMES_STRICT_AUTHORSHIP"
++
++PROCESS_NOTICE = "process_notice"
++BATCH_HEADER = "batch_header"
++SUBAGENT_RESULT = "subagent_result"
++SUBAGENT_TASK = "subagent_task"
++AGENT_MESSAGE = "agent_message"
++CRON = "cron"
++NOTE = "note"
++SKILL = "skill"
++NUDGE = "nudge"
++COMPACTION = "compaction"
++MODEL_SWITCH = "model_switch"
++PERSONALITY_SWITCH = "personality_switch"
++AUTO_CONTINUE = "auto_continue"
++FAILED_TURN = "failed_turn"
++HEARTBEAT = "heartbeat"
++GOAL = "goal"
++KANBAN = "kanban"
++WAKE = "wake"
++PLUGIN = "plugin"
++IMPORTED = "imported"
++HIDDEN = "hidden"
++TOOL_RESULT = "tool_result"
++MIRROR = "mirror"
++UNATTRIBUTED = "unattributed"
++
++KINDS = frozenset({
++    PROCESS_NOTICE, BATCH_HEADER, SUBAGENT_RESULT, SUBAGENT_TASK, AGENT_MESSAGE, CRON, NOTE, SKILL, NUDGE,
++    COMPACTION, MODEL_SWITCH, PERSONALITY_SWITCH, AUTO_CONTINUE, FAILED_TURN, HEARTBEAT, GOAL, KANBAN, WAKE,
++    PLUGIN, IMPORTED, HIDDEN, TOOL_RESULT, MIRROR, UNATTRIBUTED,
++})
++
++# Display kinds of rows whose words the user typed (Hermes wraps or expands them; the row keeps them).
++TYPED_DISPLAY_KINDS = frozenset({"steer", "skill_invocation", "content_refused"})
++_DISPLAY_KIND_TO_KIND = {
++    "internal_notification": NOTE,
++    "process_complete": PROCESS_NOTICE,
++    "async_delegation_complete": SUBAGENT_RESULT,
++    "model_switch": MODEL_SWITCH,
++    "personality_switch": PERSONALITY_SWITCH,
++    "auto_continue": AUTO_CONTINUE,
++    "failed_turn": FAILED_TURN,
++    "tool_result": TOOL_RESULT,
++    "hidden": HIDDEN,
++}
++
++
++class AuthorshipMissing(RuntimeError):
++    """A fresh user-role row reached the store without ``display_metadata.authorship`` (strict mode)."""
++
++
++def strict() -> bool:
++    """``HERMES_STRICT_AUTHORSHIP=1``: every fresh user-role row needs authorship. ``=product``: only rows
++    Hermes' own code writes (a test that stores a raw row itself, as old data, is let through)."""
++    mode = os.environ.get(STRICT_ENV)
++    if mode == "product":
++        return not _written_by_a_test()
++    return mode == "1"
++
++
++def _written_by_a_test() -> bool:
++    import sys
++    frame = sys._getframe(2)
++    while frame is not None:
++        name = frame.f_code.co_filename.replace("\\", "/")
++        base = name.rsplit("/", 1)[-1]
++        if not (base.startswith("hermes_state") or name.endswith("agent/authorship.py")):
++            return "/tests/" in name
++        frame = frame.f_back
++    return False
++
++
++def typed(text: Any = None) -> dict[str, Any]:
++    """The person sent this. ``text``: what they sent, when the stored content may differ from it."""
++    out: dict[str, Any] = {"by": BY_USER}
++    if isinstance(text, str):
++        out[TYPED_TEXT] = text
++    return out
++
++
++def injected(kind: str) -> dict[str, Any]:
++    """Hermes wrote this row; ``kind`` names what it is."""
++    return {"by": BY_HERMES, "kind": kind if kind in KINDS else NOTE}
++
++
++def kind_for_display_kind(display_kind: Any) -> Optional[str]:
++    """The injected kind of a non-typed display kind, or None for a typed one (or none)."""
++    if not isinstance(display_kind, str) or not display_kind or display_kind in TYPED_DISPLAY_KINDS:
++        return None
++    return _DISPLAY_KIND_TO_KIND.get(display_kind, NOTE)
++
++
++def for_display_kind(display_kind: Any, typed_text: Any = None) -> dict[str, Any]:
++    """Authorship of a turn row from its display kind: typed when the kind is a typed one or none."""
++    kind = kind_for_display_kind(display_kind)
++    return injected(kind) if kind else typed(typed_text)
++
++
++def normalize(value: Any) -> Optional[dict[str, Any]]:
++    """A well-formed authorship dict, or None."""
++    if not isinstance(value, Mapping):
++        return None
++    if value.get("by") == BY_USER:
++        out: dict[str, Any] = {"by": BY_USER}
++        if isinstance(value.get(TYPED_TEXT), str):
++            out[TYPED_TEXT] = value[TYPED_TEXT]
++        return out
++    if value.get("by") == BY_HERMES:
++        kind = value.get("kind")
++        return {"by": BY_HERMES, "kind": kind if kind in KINDS else NOTE}
++    return None
++
++
++def authorship_of(message: Any) -> Optional[dict[str, Any]]:
++    metadata = message.get("display_metadata") if isinstance(message, Mapping) else None
++    if isinstance(metadata, str):
++        try:
++            metadata = json.loads(metadata)
++        except ValueError:
++            return None
++    return normalize(metadata.get(AUTHORSHIP)) if isinstance(metadata, Mapping) else None
++
++
++def is_typed(message: Any) -> bool:
++    found = authorship_of(message)
++    return found is not None and found["by"] == BY_USER
++
++
++def stamp(message: MutableMapping[str, Any], authorship: Mapping[str, Any]) -> MutableMapping[str, Any]:
++    """Set *message*'s authorship (a new ``display_metadata`` dict; the old one is never mutated)."""
++    value = normalize(authorship)
++    if value is None:
++        raise ValueError(f"not an authorship: {authorship!r}")
++    metadata = message.get("display_metadata")
++    if isinstance(metadata, str):
++        try:
++            metadata = json.loads(metadata)
++        except ValueError:
++            metadata = None
++    message["display_metadata"] = {**(metadata if isinstance(metadata, Mapping) else {}), AUTHORSHIP: value}
++    return message
++
++
++def stamp_missing(message: MutableMapping[str, Any], authorship: Mapping[str, Any]) -> MutableMapping[str, Any]:
++    """Stamp only when *message* carries no authorship yet."""
++    if authorship_of(message) is None:
++        stamp(message, authorship)
++    return message
++
++
++def complete_typed_text(message: MutableMapping[str, Any], *candidates: Any) -> None:
++    """A typed row with no ``typed_text`` yet records the first text candidate (what the person sent, before
++    Hermes adds to the content). The store drops it again when the content stayed exactly that."""
++    found = authorship_of(message)
++    if found is None or found["by"] != BY_USER or TYPED_TEXT in found:
++        return
++    for candidate in candidates:
++        text = _flat_text(candidate)
++        if text is not None:
++            stamp(message, typed(text))
++            return
++
++
++def call_turn(run: Any, *args: Any, user_authorship: Mapping[str, Any], **kwargs: Any) -> Any:
++    """``run(*args, user_authorship=..., **kwargs)`` (an agent's ``run_conversation``); a runner that takes no
++    ``user_authorship`` (an older agent, a test double) gets the call without it."""
++    if _names(run, "user_authorship"):
++        kwargs["user_authorship"] = dict(user_authorship)
++    return run(*args, **kwargs)
++
++
++def _names(fn: Any, param: str) -> bool:
++    """Whether *fn* declares *param* by name (a ``**kwargs`` catch-all or a mock does not count)."""
++    import inspect
++    try:
++        found = inspect.signature(fn).parameters.get(param)
++    except (TypeError, ValueError):
++        return False
++    return found is not None and found.kind in (inspect.Parameter.KEYWORD_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
++
++
++def call_steer(steer: Any, text: str, authorship: Mapping[str, Any], **kwargs: Any) -> Any:
++    """``steer(text, authorship=..., **kwargs)``; a steer that takes no authorship (an older seam) gets the
++    text alone, and the row it becomes is then stored as Hermes' (``unattributed``)."""
++    if _names(steer, "authorship"):
++        return steer(text, authorship=dict(authorship), **kwargs)
++    return steer(text, **kwargs)
++
++
++def user_row(content: Any, authorship: Mapping[str, Any], **fields: Any) -> dict[str, Any]:
++    """A new ``role:user`` message dict carrying *authorship*."""
++    row: dict[str, Any] = {"role": "user", "content": content, **fields}
++    return stamp(row, authorship)  # type: ignore[return-value]
++
++
++def metadata(authorship: Mapping[str, Any], base: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
++    """``display_metadata`` (*base* plus *authorship*) for a store call that takes it as an argument."""
++    value = normalize(authorship)
++    if value is None:
++        raise ValueError(f"not an authorship: {authorship!r}")
++    return {**(base or {}), AUTHORSHIP: value}
++
++
++def _flat_text(content: Any) -> Optional[str]:
++    if isinstance(content, str):
++        return content
++    if isinstance(content, list):
++        parts = [p.get("text") for p in content if isinstance(p, Mapping) and isinstance(p.get("text"), str)]
++        return "\n".join(parts)
++    return None
++
++
++def settle(message: MutableMapping[str, Any], *, fresh: bool) -> Optional[dict[str, Any]]:
++    """Called by the store for every user-role row it inserts. A ``typed_text`` equal to the content is
++    dropped (the content says it). A fresh row without authorship raises in strict mode and is otherwise
++    stored as Hermes' (``unattributed``): the return value is then the ``display_metadata`` the row is stored
++    with, and the caller's dict is left as it was. A copy of a stored row written before authorship existed
++    is left as it was: its clients read it as before."""
++    found = authorship_of(message)
++    if found is None:
++        if not fresh:
++            return None
++        if strict():
++            raise AuthorshipMissing(
++                f"user-role row without display_metadata.authorship: {str(message.get('content'))[:120]!r}")
++        logger.warning("Stored a user-role row without authorship as Hermes' own: %.120r", message.get("content"))
++        return stamp({"display_metadata": message.get("display_metadata")}, injected(UNATTRIBUTED))["display_metadata"]
++    if found["by"] == BY_USER and TYPED_TEXT in found and found[TYPED_TEXT] == _flat_text(message.get("content")):
++        found = {"by": BY_USER}
++    if authorship_of(message) != found or not isinstance(message.get("display_metadata"), Mapping):
++        stamp(message, found)
++    return None
+diff --git a/agent/background_review.py b/agent/background_review.py
+index f53ad532..774c2d3a 100644
+--- a/agent/background_review.py
++++ b/agent/background_review.py
+@@ -6,6 +6,7 @@ The fork inherits the parent's live runtime (provider, model, credentials, cache
+ so it hits the same prefix cache, and runs under a dispatch-side tool whitelist."""
+ 
+ from __future__ import annotations
++from agent.authorship import call_turn
+ 
+ import copy
+ import json
+@@ -1225,7 +1226,8 @@ def _run_review_fork(
+     try:
+         if review_run is None or review_run.begin_request(st.review_agent):
+             # Routed -> digest (cache cold anyway); same model -> full snapshot (warm cache reads).
+-            st.review_agent.run_conversation(
++            call_turn(st.review_agent.run_conversation,
++                user_authorship={"by": "hermes", "kind": "note"},
+                 user_message=(
+                     prompt + "\n\nYou can only call " + memory_phrase_prompt +
+                     "management tools. Other tools will be denied "
+diff --git a/agent/chat_completion_helpers.py b/agent/chat_completion_helpers.py
+index b16997d1..7b8e8ef6 100644
+--- a/agent/chat_completion_helpers.py
++++ b/agent/chat_completion_helpers.py
+@@ -2284,7 +2284,8 @@ def handle_max_iterations(agent, messages: list, api_call_count: int) -> str:
+     # Shared constant so compaction recognizers can identify this runtime nudge by its stable
+     # content after SessionDB projection strips metadata flags.
+     from agent.context_compressor import MAX_ITERATIONS_SUMMARY_REQUEST
+-    nudge = append_message(messages, {"role": "user", "content": MAX_ITERATIONS_SUMMARY_REQUEST})
++    from agent.authorship import NUDGE, injected, user_row
++    nudge = append_message(messages, user_row(MAX_ITERATIONS_SUMMARY_REQUEST, injected(NUDGE)))
+ 
+     try:
+         api_messages = _iteration_summary_api_messages(agent, messages)
+diff --git a/agent/context_compressor.py b/agent/context_compressor.py
+index a2ea92f6..f6fbdc27 100644
+--- a/agent/context_compressor.py
++++ b/agent/context_compressor.py
+@@ -5081,7 +5081,9 @@ Write only the summary body. Do not include any preamble or prefix."""
+         from agent.message_metadata import MESSAGE_UID, mark_inflight_restatement, message_uid_or_none, record_absorbed_message, typed_ask_fields
+         if self._has_merged_inflight_replay(inflight):
+             # Never copy a summary carrier (its metadata marks it synthetic): a plain user row, keeping only the ask stamp.
+-            replay = {"role": "user", "content": task_text, "display_metadata": typed_ask_fields(inflight)}
++            from agent.authorship import COMPACTION, injected, metadata
++            replay = {"role": "user", "content": task_text,
++                      "display_metadata": metadata(injected(COMPACTION), typed_ask_fields(inflight))}
+         else:
+             replay = _fresh_compaction_message_copy(inflight)
+         replay.pop(_COMPACTION_TAIL_MARKER, None)
+@@ -5607,8 +5609,11 @@ Write only the summary body. Do not include any preamble or prefix."""
+     def _merge_summary_into_tail_row(
+         self, msg: dict[str, Any], summary: str, summary_role: str, force_user_leading: bool,
+     ) -> None:
+-        """Fold the summary into a carried tail row (in place) when no standalone role alternates."""
++        """Fold the summary into a carried tail row (in place) when no standalone role alternates. A row the
++        user typed keeps their words as its ``typed_text``: the summary in front of them is Hermes'."""
+         old_content = msg.get("content", "")
++        from agent.authorship import complete_typed_text
++        complete_typed_text(msg, old_content)
+         if force_user_leading and summary_role == "user":
+             # Anthropic/Bedrock: summary must lead the first visible message; the real request
+             # follows the end marker.
+@@ -5871,10 +5876,12 @@ Write only the summary body. Do not include any preamble or prefix."""
+         if not merge_into_tail:
+             # End marker stops weak models treating the quoted summary as fresh input (#11475) or
+             # regurgitating it (#33256).
++            from agent.authorship import COMPACTION, injected
+             compressed.append({
+                 "role": summary_role, "content": summary + "\n\n" + _SUMMARY_END_MARKER,
+                 COMPRESSED_SUMMARY_METADATA_KEY: True,
+                 COMPRESSED_SUMMARY_HAS_USER_TURN_KEY: bool(self._summary_has_user_turn),
++                **({"display_metadata": {"authorship": injected(COMPACTION)}} if summary_role == "user" else {}),
+             })
+         # Default carrier is tail[0]: an exempt row absorbs the summary invisibly. The forced repair
+         # path needs a non-empty role=user row, so it targets the template-visible row.
+@@ -5945,9 +5952,11 @@ def split_user_originated_turn(message: Any) -> tuple[Optional[dict[str, Any]],
+     is_summary = is_compaction_summary_message(message)
+     handoff: Optional[dict[str, Any]] = None
+     if is_summary:
++        from agent.authorship import COMPACTION, injected
+         handoff = {
+             "role": "user", "content": _handoff_only_content(message.get("content")),
+             COMPRESSED_SUMMARY_METADATA_KEY: True, "display_kind": "hidden",
++            "display_metadata": {"authorship": injected(COMPACTION)},
+         }
+         if COMPRESSED_SUMMARY_HAS_USER_TURN_KEY in message:
+             handoff[COMPRESSED_SUMMARY_HAS_USER_TURN_KEY] = bool(message.get(COMPRESSED_SUMMARY_HAS_USER_TURN_KEY))
+diff --git a/agent/conversation_compression.py b/agent/conversation_compression.py
+index 434146c0..986eb341 100644
+--- a/agent/conversation_compression.py
++++ b/agent/conversation_compression.py
+@@ -2372,9 +2372,11 @@ def _ensure_compressed_has_user_turn(original_messages: list, compressed: list)
+             continue
+         steer_text = _extract_steer_text_from_message(message)
+         if steer_text:
+-            return _insert_real_user_anchor(compressed, {"role": "user", "content": steer_text})
++            from agent.authorship import typed, user_row
++            return _insert_real_user_anchor(compressed, user_row(steer_text, typed()))
++    from agent.authorship import COMPACTION, injected, user_row
+     from agent.message_metadata import append_message
+-    append_message(compressed, {"role": "user", "content": COMPRESSION_CONTINUATION_USER_CONTENT})
++    append_message(compressed, user_row(COMPRESSION_CONTINUATION_USER_CONTENT, injected(COMPACTION)))
+     return "placeholder_appended"
+ 
+ 
+@@ -3047,7 +3049,8 @@ def _fold_todo_snapshot(agent: Any, compressed: list) -> None:
+                 _tail["_todo_snapshot_synthetic"] = True
+                 merged = True
+         if not merged:
+-            compressed.append({"role": "user", "content": todo_snapshot, "_todo_snapshot_synthetic": True})
++            from agent.authorship import COMPACTION, injected, user_row
++            compressed.append(user_row(todo_snapshot, injected(COMPACTION), _todo_snapshot_synthetic=True))
+ 
+ 
+ def _rebuild_system_prompt_at_boundary(agent: Any, system_message: str, compressed: Optional[list] = None) -> str:
+diff --git a/agent/conversation_loop.py b/agent/conversation_loop.py
+index 8719db07..dfe7d06f 100644
+--- a/agent/conversation_loop.py
++++ b/agent/conversation_loop.py
+@@ -172,7 +172,8 @@ def _restore_user_after_reference_handoff(
+     last = messages[-1] if messages else None
+     if isinstance(last, dict) and last.get("role") == "user" and last.get("content") == user_message:
+         return False
+-    append_message(messages, {"role": "user", "content": user_message})
++    from agent.authorship import typed, user_row
++    append_message(messages, user_row(user_message, typed()))
+     return True
+ 
+ 
+@@ -351,7 +352,8 @@ def _apply_active_turn_redirect(agent: Any, messages: list[dict[str, Any]], text
+         # as assistant text the model echoes it (#81841).
+         append_message(messages, {"role": "assistant", "content": visible} if visible else hidden_interrupt_placeholder_row())
+     # Transcript shows the user's own words; the provider replays the scaffolded form.
+-    append_message(messages, {"role": "user", "content": text, "api_content": correction})
++    from agent.authorship import typed, user_row
++    append_message(messages, user_row(text, typed(text), api_content=correction))
+ 
+     # Stateful scrubber for <memory-context> spans split across stream deltas (#5719).  sanitize_context()
+     # alone can't survive chunk boundaries because the block regex needs both tags in one string.
+@@ -1661,6 +1663,7 @@ def _run_conversation_turn(
+     moa_config: Optional[dict[str, Any]] = None,
+     title_user_message: Optional[str] = None,
+     prelude: Optional[Prelude] = None,
++    user_authorship: Optional[dict[str, Any]] = None,
+ ) -> dict[str, Any]:
+     """Run a complete conversation with tool calling until completion; returns the result dict.
+ 
+@@ -1671,7 +1674,11 @@ def _run_conversation_turn(
+     model-facing message; an empty string suppresses titling for this turn).
+     ``persist_user_display_*``:
+     display-only event rendering; the model still receives the message unchanged.
+-    ``prelude``: scripted tool calls played before the first model call (``agent/turn_scripted_prelude.py``)."""
++    ``prelude``: scripted tool calls played before the first model call (``agent/turn_scripted_prelude.py``).
++    ``user_authorship``: who wrote ``user_message`` (agent/authorship.py), stored on its row."""
++    if user_authorship is not None:
++        from agent.authorship import metadata as _authorship_metadata
++        persist_user_display_metadata = _authorship_metadata(user_authorship, persist_user_display_metadata)
+     if moa_config is None:
+         user_message, moa_config, persist_user_message = _decode_inline_moa_turn(
+             user_message, persist_user_message
+@@ -1831,6 +1838,7 @@ def run_conversation(
+     turn_author: Optional[dict[str, Any]] = None,
+     title_user_message: Optional[str] = None,
+     prelude: Optional[Prelude] = None,
++    user_authorship: Optional[dict[str, Any]] = None,
+ ) -> dict[str, Any]:
+     """Run one turn (see ``_run_conversation_turn``) and export the current-turn boundary.
+ 
+@@ -1866,6 +1874,7 @@ def run_conversation(
+                 turn_author=turn_author,
+                 title_user_message=title_user_message,
+                 prelude=prelude,
++                user_authorship=user_authorship,
+             )
+         finally:
+             end_voice_turn_route(agent)
+@@ -1911,6 +1920,8 @@ def _hand_back_leftover_steer(agent, result: Any) -> None:
+         return
+     if isinstance(leftover, str) and leftover.strip():
+         result["pending_steer"] = leftover
++        from agent.interrupt_control import drained_steer_authorship
++        result["pending_steer_authorship"] = drained_steer_authorship(agent, leftover)
+ 
+ 
+ _FAILED_TURN_ERROR_MAX_CHARS = 2000
+diff --git a/agent/curator.py b/agent/curator.py
+index 15a18d02..f68a500e 100644
+--- a/agent/curator.py
++++ b/agent/curator.py
+@@ -7,6 +7,7 @@ Invariants: only curator-managed skills are touched; never delete, only archive
+ all auto-transitions; the fork uses the auxiliary client and never touches the main session's prompt cache."""
+ 
+ from __future__ import annotations
++from agent.authorship import call_turn
+ 
+ import contextlib
+ import json
+@@ -1159,7 +1160,7 @@ def _run_llm_review(prompt: str) -> dict[str, Any]:
+         # Silence the fork's tool-call chatter (CLI synchronous foreground runs).
+         with open(os.devnull, "w", encoding="utf-8") as devnull, \
+              contextlib.redirect_stdout(devnull), contextlib.redirect_stderr(devnull):
+-            conv_result = review_agent.run_conversation(user_message=prompt)
++            conv_result = call_turn(review_agent.run_conversation, user_message=prompt, user_authorship={"by": "hermes", "kind": "note"})
+         final = str(conv_result.get("final_response") or "").strip() if isinstance(conv_result, dict) else ""
+         result_meta["final"] = final
+         result_meta["summary"] = (final[:240] + "…") if len(final) > 240 else (final or "no change")
+diff --git a/agent/interrupt_control.py b/agent/interrupt_control.py
+index 9a7560f2..b853a222 100644
+--- a/agent/interrupt_control.py
++++ b/agent/interrupt_control.py
+@@ -94,19 +94,49 @@ def _ic_slot(agent, lock_attr: str, slot: str):
+     return getattr(agent, slot)
+ 
+ 
++def _part(part) -> tuple:
++    """``(ticket, text, authorship)`` of a buffered part (a pair from an older writer has no authorship)."""
++    return (part[0], part[1], part[2] if len(part) > 2 else None)
++
++
+ def _steer_parts(agent) -> list:
+-    """The buffered steers as ``(ticket, text)`` pairs; ``_pending_steer`` is their newline join. A ticket
+-    names one submission (a gateway transfer). A buffer another writer set directly is one ticketless part."""
++    """The buffered steers as ``(ticket, text, authorship)`` triples; ``_pending_steer`` is their newline join.
++    A ticket names one submission (a gateway transfer); authorship (agent/authorship.py) who wrote the text. A
++    buffer another writer set directly is one ticketless part of unknown authorship."""
+     pending = _ic_slot(agent, "_pending_steer_lock", "_pending_steer")
+-    parts = vars(agent).get("_pending_steer_parts") or []
+-    if "\n".join(text for _, text in parts) != (pending or ""):
+-        return [(None, pending)] if pending else []
+-    return list(parts)
++    parts = [_part(p) for p in vars(agent).get("_pending_steer_parts") or []]
++    if "\n".join(p[1] for p in parts) != (pending or ""):
++        return [(None, pending, None)] if pending else []
++    return parts
+ 
+ 
+ def _set_steer_parts(agent, parts: list) -> None:
+-    agent._pending_steer_parts = parts
+-    agent._pending_steer = "\n".join(text for _, text in parts) or None
++    agent._pending_steer_parts = [_part(p) for p in parts]
++    agent._pending_steer = "\n".join(p[1] for p in agent._pending_steer_parts) or None
++
++
++def drained_steer_authorship(agent, steer_text: str) -> Optional[dict]:
++    """Who wrote *steer_text* (what the last drain returned; agent/authorship.py). Typed when any part is the
++    user's, with ``typed_text`` the user's parts alone; else Hermes', of the parts' one kind (``note`` when
++    they differ). None when a part's author is unknown and no part is the user's."""
++    from agent import authorship as A
++    drained, parts = vars(agent).get("_steer_last_drain", (None, None)) if hasattr(agent, "__dict__") else (None, None)
++    if drained != steer_text or not parts:
++        return None
++    typed_parts, kinds, unknown = [], set(), False
++    for _ticket, text, authorship in (_part(p) for p in parts):
++        found = A.normalize(authorship)
++        if found is None:
++            unknown = True
++        elif found["by"] == A.BY_USER:
++            typed_parts.append(found.get(A.TYPED_TEXT, text))
++        else:
++            kinds.add(found["kind"])
++    if typed_parts:
++        return A.typed("\n".join(typed_parts))
++    if unknown:
++        return None
++    return A.injected(kinds.pop() if len(kinds) == 1 else A.NOTE)
+ 
+ 
+ def _steer_fates(agent) -> dict:
+@@ -121,8 +151,8 @@ def requeue_drained_steer(agent, steer_text: str) -> None:
+     with _ic_lock(agent, "_pending_steer_lock"):
+         drained, parts = vars(agent).pop("_steer_last_drain", (None, None))
+         if drained != steer_text or not parts:
+-            parts = [(None, steer_text)]
+-        for ticket, _ in parts:
++            parts = [(None, steer_text, None)]
++        for ticket, *_ in parts:
+             _steer_fates(agent).pop(ticket, None)
+         _set_steer_parts(agent, _steer_parts(agent) + parts)
+ 
+@@ -342,21 +372,22 @@ class InterruptControlMixin:
+             # claimed a hard interrupt supersedes the steer — but nothing gated this wipe on
+             # hard_cancel, so a soft clear dropped a live user message with no trace.
+             with _ic_lock(self, "_pending_steer_lock"):
+-                for ticket, _ in _steer_parts(self):
++                for ticket, *_ in _steer_parts(self):
+                     if ticket is not None:
+                         _steer_fates(self)[ticket] = False
+                 _set_steer_parts(self, [])
+         return True
+ 
+-    def steer(self, text: str, *, ticket=None) -> bool:
++    def steer(self, text: str, *, ticket=None, authorship=None) -> bool:
+         """Queue user text for delivery as its own user row after the current tool batch finishes (no
+         interrupt); multiple calls concatenate with newlines. Returns False for empty text. ``ticket``
+-        names the submission, so ``withdraw_steer`` can settle exactly it, whatever text others carry."""
++        names the submission, so ``withdraw_steer`` can settle exactly it, whatever text others carry.
++        ``authorship`` (agent/authorship.py): who wrote *text*; the row it becomes carries it."""
+         if not text or not text.strip():
+             return False
+         cleaned = text.strip()
+         with _ic_lock(self, "_pending_steer_lock"):
+-            _set_steer_parts(self, _steer_parts(self) + [(ticket, cleaned)])
++            _set_steer_parts(self, _steer_parts(self) + [(ticket, cleaned, authorship)])
+         # The turn no longer ran on its own (first-task-done detection reads this off the result).
+         self._turn_user_intervened = True
+         return True
+@@ -391,10 +422,12 @@ class InterruptControlMixin:
+         """Redirect the active turn without converting it into a new task: during a model request only that
+         request is cancelled (completed messages kept, partial reasoning becomes assistant context, the
+         correction is appended as a real user message, the loop retries); during tool execution it degrades
+-        to ``steer()``; Codex app-server uses native ``turn/steer``. False when no live turn / empty text."""
++        to ``steer()``; Codex app-server uses native ``turn/steer``. False when no live turn / empty text.
++        The correction is the user's own words (agent/authorship.py ``typed``)."""
+         if not text or not text.strip():
+             return False
+         cleaned = text.strip()
++        from agent.authorship import typed
+ 
+         _native_steer = _ic_codex_method(self, "request_steer")
+         if _native_steer is not None:
+@@ -415,7 +448,7 @@ class InterruptControlMixin:
+         # `sleep` poller, a build), so ask the tool workers to YIELD: terminal hands the live
+         # process to the background registry and returns; tools that don't yield are unaffected.
+         if getattr(self, "_executing_tools", False):
+-            accepted = self.steer(cleaned)
++            accepted = self.steer(cleaned, authorship=typed())
+             if accepted:
+                 self.request_tool_yield()
+             return accepted
+@@ -462,7 +495,7 @@ class InterruptControlMixin:
+             text = _ic_slot(self, "_pending_steer_lock", "_pending_steer")
+             parts = _steer_parts(self)
+             _set_steer_parts(self, [])
+-            for ticket, _ in parts:
++            for ticket, *_ in parts:
+                 if ticket is not None:
+                     _steer_fates(self)[ticket] = True
+             self._steer_last_drain = (text, parts)  # requeue_drained_steer restores its tickets
+@@ -475,7 +508,10 @@ class InterruptControlMixin:
+         with _ic_lock(self, "_pending_steer_lock"):
+             parts = _steer_parts(self)
+             _set_steer_parts(self, [part for part in parts if part[0] is not None])
+-        return "\n".join(text for ticket, text in parts if ticket is None) or None
++            leftover = [part for part in parts if part[0] is None]
++            text = "\n".join(part[1] for part in leftover) or None
++            self._steer_last_drain = (text, leftover)  # drained_steer_authorship reads who wrote it
++        return text
+ 
+     def withdraw_steer(self, ticket) -> bool:
+         """Settle one ``steer(text, ticket=...)`` by identity (the gateway's transfer of a queued prompt):
+diff --git a/agent/prompt_builder.py b/agent/prompt_builder.py
+index 52bcc620..1a4dba51 100644
+--- a/agent/prompt_builder.py
++++ b/agent/prompt_builder.py
+@@ -591,13 +591,26 @@ def format_steer_marker(steer_text: str) -> str:
+ STEER_DISPLAY_KIND = "steer"
+ 
+ 
+-def steer_user_row(steer_text: str) -> dict[str, Any]:
++def steer_user_row(steer_text: str, authorship: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+     """The standalone ``role:user`` row a mid-turn /steer is delivered as (after the newest tool
+     result). Its own row — never smeared onto the already-persisted tool row, which append-only
+     persistence would leave divergent from the live request — and typed so the alternation repair
+-    never merges the next real prompt into it and history renderers can label it."""
+-    return {"role": "user", "content": format_steer_marker(steer_text).lstrip(),
+-            "display_kind": STEER_DISPLAY_KIND}
++    never merges the next real prompt into it and history renderers can label it. ``authorship``
++    (agent/authorship.py): who wrote *steer_text*; the person's own steer keeps its words as
++    ``typed_text``. None leaves it to the store (an unattributed row)."""
++    row = {"role": "user", "content": format_steer_marker(steer_text).lstrip(), "display_kind": STEER_DISPLAY_KIND}
++    if authorship:
++        from agent.authorship import BY_USER, TYPED_TEXT, stamp, typed
++        if authorship.get("by") == BY_USER:
++            authorship = typed(authorship.get(TYPED_TEXT, steer_text))
++        stamp(row, authorship)
++    return row
++
++
++def steer_user_rows(agent: Any, steer_text: str) -> list[dict[str, Any]]:
++    """The row of the text the agent's last steer drain returned, with who wrote it."""
++    from agent.interrupt_control import drained_steer_authorship
++    return [steer_user_row(steer_text, drained_steer_authorship(agent, steer_text))]
+ 
+ 
+ STEER_CHANNEL_NOTE = (
+diff --git a/agent/side_question.py b/agent/side_question.py
+index f7a89619..2dadad80 100644
+--- a/agent/side_question.py
++++ b/agent/side_question.py
+@@ -7,6 +7,7 @@ detached, usage attributed to the parent). Fallback (no live parent, e.g. gatewa
+ the agent): a rendered transcript through :func:`agent.oneshot.run_oneshot`.
+ ``auxiliary.side_question.provider``/``.model`` route the fork elsewhere with a compact digest.
+ """
++from agent.authorship import call_turn
+ 
+ import logging
+ from typing import Any, Callable, Dict, List, Optional
+@@ -120,7 +121,8 @@ def _answer_via_fork(parent_agent: Any, question: str, history: Optional[list[di
+             "Side question (/btw) denied tool call: {tool_name}. "
+             "Tools are disabled here — answer directly from the conversation context."))
+         snapshot = trim_snapshot_for_fork(history)
+-        result = fork.run_conversation(user_message=f"{_FORK_PROMPT}\n\nSide question: {question}",
++        result = call_turn(fork.run_conversation, user_authorship={"by": "hermes", "kind": "note"},
++                                       user_message=f"{_FORK_PROMPT}\n\nSide question: {question}",
+                                        conversation_history=_digest_history(snapshot) if routed else snapshot)
+         answer = (result or {}).get("final_response", "") or ""
+         if not answer and result and result.get("error"):
+diff --git a/agent/subagent_lifecycle.py b/agent/subagent_lifecycle.py
+index c4140889..3ea4be9d 100644
+--- a/agent/subagent_lifecycle.py
++++ b/agent/subagent_lifecycle.py
+@@ -399,8 +399,9 @@ class SubagentLifecycleService:
+         with _REGISTRY.lock:
+             if record.result is not None:
+                 return False
++        from agent.authorship import AGENT_MESSAGE, injected
+         from tools.delegate_tool_registry import steer_subagent
+-        return steer_subagent(record.handle.subagent_id, text.strip())
++        return steer_subagent(record.handle.subagent_id, text.strip(), authorship=injected(AGENT_MESSAGE))
+ 
+     @staticmethod
+     def list_active() -> tuple[ActiveSubagent, ...]:
+@@ -422,14 +423,16 @@ class SubagentLifecycleService:
+         )
+ 
+     @staticmethod
+-    def steer_active(subagent_id: str, text: str) -> bool:
++    def steer_active(subagent_id: str, text: str, authorship: Optional[dict[str, Any]] = None) -> bool:
+         """Queue text for a running child listed by :meth:`list_active`, by id and without a handle.
+         This is the in-process contract of ``delegate_task``'s own steering: the caller authorizes it.
+-        ``False`` for an unknown or finished child, a child that stopped accepting steering, or empty text."""
++        ``False`` for an unknown or finished child, a child that stopped accepting steering, or empty text.
++        ``authorship``: who wrote *text* (agent/authorship.py); another agent's message when not given."""
+         if not isinstance(subagent_id, str) or not subagent_id or not isinstance(text, str) or not text.strip():
+             return False
++        from agent.authorship import AGENT_MESSAGE, injected
+         from tools.delegate_tool_registry import steer_subagent
+-        return steer_subagent(subagent_id, text.strip())
++        return steer_subagent(subagent_id, text.strip(), authorship=authorship or injected(AGENT_MESSAGE))
+ 
+     def _record(self, handle: SubagentHandle | Mapping[str, Any]) -> Optional[_Record]:
+         """Registry record for a well-formed, capability-verified handle owned by the active parent."""
+diff --git a/agent/turn_context.py b/agent/turn_context.py
+index 44813a2d..af038b7a 100644
+--- a/agent/turn_context.py
++++ b/agent/turn_context.py
+@@ -764,6 +764,10 @@ def _stage_turn_user_message(
+         user_msg["display_kind"] = persist_user_display_kind
+     if persist_user_display_metadata:
+         user_msg["display_metadata"] = persist_user_display_metadata
++    from agent.authorship import complete_typed_text, injected, kind_for_display_kind, stamp_missing
++    if kind_for_display_kind(persist_user_display_kind):  # a synthesized turn: Hermes wrote it
++        stamp_missing(user_msg, injected(kind_for_display_kind(persist_user_display_kind)))
++    complete_typed_text(user_msg, persist_user_message, user_message)
+     # Images the user sent natively: a copy of the bytes the model gets, for a client that cannot reach the file.
+     if isinstance(user_message, list):
+         from agent.message_metadata import SEEN_IMAGES, _set_display_metadata_key
+diff --git a/agent/turn_empty_response.py b/agent/turn_empty_response.py
+index b6c7f23f..7f0d8a16 100644
+--- a/agent/turn_empty_response.py
++++ b/agent/turn_empty_response.py
+@@ -252,9 +252,8 @@ def recover_empty_response(
+         _nudge_msg["content"] = "(empty)"
+         _nudge_msg["_empty_recovery_synthetic"] = True
+         append_message(messages, _nudge_msg)
+-        append_message(messages, {
+-            "role": "user", "content": _EMPTY_TOOL_RESPONSE_NUDGE, "_empty_recovery_synthetic": True
+-        })
++        from agent.authorship import NUDGE, injected, user_row
++        append_message(messages, user_row(_EMPTY_TOOL_RESPONSE_NUDGE, injected(NUDGE), _empty_recovery_synthetic=True))
+         return _verdict("continue")
+ 
+     # Thinking-only prefill: append the reasoning as-is and continue so the model sees
+diff --git a/agent/turn_facade.py b/agent/turn_facade.py
+index da9a72d3..5ffa1f3b 100644
+--- a/agent/turn_facade.py
++++ b/agent/turn_facade.py
+@@ -30,8 +30,12 @@ class TurnFacadeMixin:
+         relay_metadata: Optional[dict[str, Any]] = None,
+         title_user_message: Optional[str]=None,
+         prelude: Optional[Generator]=None,
++        user_authorship: Optional[dict[str, Any]]=None,
+     ) -> dict[str, Any]:
+         """Forwarder — see ``agent.conversation_loop.run_conversation``."""
++        if user_authorship is not None:
++            from agent.authorship import metadata as _authorship_metadata
++            persist_user_display_metadata = _authorship_metadata(user_authorship, persist_user_display_metadata)
+         # A review shares this session_id for cache parity: fence review startup or interrupt
+         # an admitted request and await its exit before opening live-turn instrumentation.
+         # Foreground priority is retained if the review does not acknowledge within the bounded deadline
+@@ -226,6 +230,7 @@ class TurnFacadeMixin:
+ 
+     def chat(self, message: str, stream_callback: Optional[callable] = None) -> str:
+         """Final response string of one turn; ``stream_callback`` receives each text delta."""
+-        return self.run_conversation(message, stream_callback=stream_callback)["final_response"]
++        return self.run_conversation(message, stream_callback=stream_callback,
++                                     user_authorship={"by": "user"})["final_response"]
+ 
+     _run_codex_app_server_turn = _forward("agent.codex_runtime", "run_codex_app_server_turn")
+diff --git a/agent/turn_facade_lease.py b/agent/turn_facade_lease.py
+index 3359e2e1..1fe7a078 100644
+--- a/agent/turn_facade_lease.py
++++ b/agent/turn_facade_lease.py
+@@ -461,6 +461,8 @@ def carry_unadmitted_user_message(
+         deferred_user["display_kind"] = display_kind
+     if display_metadata:
+         deferred_user["display_metadata"] = display_metadata
++    from agent.authorship import complete_typed_text
++    complete_typed_text(deferred_user, persist_user_message, user_message)
+     if platform_id is not None:
+         deferred_user["platform_message_id"] = platform_id
+     append_message(early_result["messages"], deferred_user, timestamp=timestamp)
+diff --git a/agent/turn_final_response.py b/agent/turn_final_response.py
+index 39d1e735..b9bb895a 100644
+--- a/agent/turn_final_response.py
++++ b/agent/turn_final_response.py
+@@ -284,8 +284,9 @@ def finish_text_response(
+             interim_msg["api_content"] = final_response
+         append_message(messages, interim_msg)
+         agent._emit_interim_assistant_message(interim_msg)
++        from agent.authorship import NUDGE, injected
+         append_message(messages, {
+-            "role": "user",
++            "role": "user", "display_metadata": {"authorship": injected(NUDGE)},
+             "content": (
+                 _DEGENERATE_FINAL_NUDGE if _continuation_kind == "degenerate"
+                 else _CODEX_ACK_CONTINUATION_NUDGE
+@@ -351,8 +352,9 @@ def finish_text_response(
+         # and the finalization pop strips an unanswered tail pair.
+         final_msg["_dropped_toolcall_nudge"] = True
+         append_message(messages, final_msg)
++        from agent.authorship import NUDGE, injected
+         append_message(messages, {
+-            "role": "user",
++            "role": "user", "display_metadata": {"authorship": injected(NUDGE)},
+             "content": _DROPPED_TOOLCALL_NUDGE_CONTENT,
+             "_dropped_toolcall_nudge": True,
+         })
+diff --git a/agent/turn_finalizer.py b/agent/turn_finalizer.py
+index 7cb9f3da..fb378078 100644
+--- a/agent/turn_finalizer.py
++++ b/agent/turn_finalizer.py
+@@ -851,6 +851,8 @@ def finalize_turn(
+     _leftover_steer = (getattr(agent, "_drain_leftover_steer", None) or agent._drain_pending_steer)()
+     if _leftover_steer:
+         result["pending_steer"] = _leftover_steer
++        from agent.interrupt_control import drained_steer_authorship
++        result["pending_steer_authorship"] = drained_steer_authorship(agent, _leftover_steer)
+     agent._response_was_previewed = False
+     agent._reused_response_text = None
+     if interrupted and agent._interrupt_message:
+diff --git a/agent/turn_iteration_prep.py b/agent/turn_iteration_prep.py
+index bf1ec955..c0fc9dad 100644
+--- a/agent/turn_iteration_prep.py
++++ b/agent/turn_iteration_prep.py
+@@ -346,8 +346,8 @@ def _inject_steer_after_newest_tool_result(agent: Any, messages: Any, steer_text
+     for _si in range(len(messages) - 1, _stop, -1):
+         _sm = messages[_si]
+         if isinstance(_sm, dict) and _sm.get("role") == "tool":
+-            from agent.prompt_builder import steer_user_row
+-            messages.insert(_si + 1, steer_user_row(steer_text))
++            from agent.prompt_builder import steer_user_rows
++            messages[_si + 1:_si + 1] = steer_user_rows(agent, steer_text)
+             logger.debug("Pre-API-call steer drain: appended user row after tool msg at index %d", _si)
+             return
+     from agent.agent_runtime_helpers import _requeue_pending_steer
+@@ -550,7 +550,8 @@ def apply_retry_restarts(
+             # next user turn (result["pending_steer"]) instead of losing it to clear_interrupt().
+             _unapplied = agent._drain_pending_redirect()
+             if _unapplied:
+-                agent.steer(_unapplied)
++                from agent.authorship import call_steer, typed
++                call_steer(agent.steer, _unapplied, typed(_unapplied))
+             return _verdict("break")
+         # Cancelled request produced no valid assistant item: reuse the same logical
+         # iteration after the outer loop appends partial context + correction.
+diff --git a/agent/turn_stop_gates.py b/agent/turn_stop_gates.py
+index 7ac100a1..950aaad1 100644
+--- a/agent/turn_stop_gates.py
++++ b/agent/turn_stop_gates.py
+@@ -143,7 +143,8 @@ def apply_stop_gates(
+ 
+     def _continue(nudge: str, flag: str) -> StopGateVerdict:
+         """Append the synthetic nudge row and hand the turn back to the loop."""
+-        append_message(messages, {"role": "user", "content": nudge, flag: True})
++        from agent.authorship import NUDGE, injected, user_row
++        append_message(messages, user_row(nudge, injected(NUDGE), **{flag: True}))
+         agent._session_messages = messages
+         # Keep the answer only as a budget-exhaustion fallback; clear ``final_response`` so
+         # the finalizer can tell this gate from error exits. Mark previewed only if the
+@@ -166,7 +167,8 @@ def apply_stop_gates(
+             agent, final_msg, messages, conversation_history, "late-LSP interim flush failed"
+         )
+         # A durable row (no scaffolding flag): it is never stripped, so no sent byte changes later.
+-        append_message(messages, {"role": "user", "content": _lsp_note})
++        from agent.authorship import NOTE, injected, user_row
++        append_message(messages, user_row(_lsp_note, injected(NOTE)))
+         agent._session_messages = messages
+         logger.debug("late LSP verdicts delivered before the final answer (%d)", agent._lsp_turn_end_notes)
+         return StopGateVerdict(
+diff --git a/agent/turn_truncation.py b/agent/turn_truncation.py
+index df38b757..9d20603c 100644
+--- a/agent/turn_truncation.py
++++ b/agent/turn_truncation.py
+@@ -343,10 +343,9 @@ def _continue_text(st: _Trunc, _retry: TurnRetryState, assistant_message: Any) -
+             agent._vprint(f"{agent.log_prefix}↻ Stream interrupted — requesting continuation ({n}/4)...", diagnostic=True)
+         else:
+             agent._vprint(f"{agent.log_prefix}↻ Requesting continuation ({n}/4)...", diagnostic=True)
+-        append_message(messages, {
+-            "role": "user", "content": _get_continuation_prompt(st.is_stub, _dropped_tools),
+-            "_length_continuation_nudge": True,
+-        })
++        from agent.authorship import NUDGE, injected, user_row
++        append_message(messages, user_row(_get_continuation_prompt(st.is_stub, _dropped_tools), injected(NUDGE),
++                                          _length_continuation_nudge=True))
+         agent._session_messages = messages
+         _retry.restart_with_length_continuation = True
+         return st.done("break")
+@@ -668,7 +667,8 @@ def continue_codex_incomplete(
+                 )
+                 # Alternation guard: the nudge may only follow an assistant row.
+                 if not _already_nudged and _last_msg.get("role") == "assistant":
+-                    append_message(messages, {"role": "user", "content": _CODEX_INCOMPLETE_NUDGE})
++                    from agent.authorship import NUDGE, injected, user_row
++                    append_message(messages, user_row(_CODEX_INCOMPLETE_NUDGE, injected(NUDGE)))
+         if not interim_has_content and _codex_finish_reason(response) == "incomplete":
+             agent._ephemeral_reasoning_off = True
+             # No configured cap means the provider's own ceiling was hit: the observed
+diff --git a/apps/shared/src/gateway-contract.generated.ts b/apps/shared/src/gateway-contract.generated.ts
+index 439b6caa..e87dc81f 100644
+--- a/apps/shared/src/gateway-contract.generated.ts
++++ b/apps/shared/src/gateway-contract.generated.ts
+@@ -5194,6 +5194,13 @@ export interface CanonicalPendingAdmission {
+   text: string
+   controls?: ('steer' | 'replace')[] | null
+   steering?: boolean | null
++  authorship?: CanonicalAuthorship | null
++}
++/** Who wrote a user-role row or an admitted input (agent/authorship.py). */
++export interface CanonicalAuthorship {
++  by: 'user' | 'hermes'
++  kind?: string | null
++  typed_text?: string | null
+ }
+ export interface CanonicalPendingPrompt {
+   kind: 'approval' | 'clarify'
+@@ -5404,6 +5411,7 @@ export interface CanonicalSubmitParams {
+   voice_turn?: boolean
+   display_kind?: 'hidden' | null
+   title_preview?: string | null
++  injected_kind?: string | null
+   turn_author?: CanonicalTurnAuthor | null
+   api_text?: string | null
+   model_override?: CanonicalModelOverride | null
+@@ -5952,6 +5960,7 @@ export interface MessageStartPayload {
+   notification_category?: string | null
+   text?: string | null
+   turn_id?: string | null
++  authorship?: Record<string, unknown> | null
+ }
+ /** ``message.delta``. A session-authority local-viewer turn also publishes ``text: null``: the reply segment boundary (the agent's ``stream_delta_callback(None)``, before tool lines) that closes the classic CLI's reply box. Every other viewer ignores an empty chunk. A prompt turn stamps ``turn_id`` + ``segment`` (interim seals before it) + ``offset`` (UTF-16 code units of that segment already sent): a client drops a re-sent chunk it already applied. */
+ export interface MessageDeltaPayload {
+diff --git a/apps/shared/src/gateway-contract.openrpc.json b/apps/shared/src/gateway-contract.openrpc.json
+index c523096e..94d2f181 100644
+--- a/apps/shared/src/gateway-contract.openrpc.json
++++ b/apps/shared/src/gateway-contract.openrpc.json
+@@ -7892,6 +7892,49 @@
+         "title": "CanonicalAttachment",
+         "type": "object"
+       },
++      "CanonicalAuthorship": {
++        "additionalProperties": false,
++        "description": "Who wrote a user-role row or an admitted input (agent/authorship.py).",
++        "properties": {
++          "by": {
++            "enum": [
++              "user",
++              "hermes"
++            ],
++            "title": "By",
++            "type": "string"
++          },
++          "kind": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "Kind"
++          },
++          "typed_text": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "Typed Text"
++          }
++        },
++        "required": [
++          "by"
++        ],
++        "title": "CanonicalAuthorship",
++        "type": "object"
++      },
+       "CanonicalBackgroundToolParams": {
+         "additionalProperties": false,
+         "properties": {
+@@ -9674,6 +9717,17 @@
+             ],
+             "default": null,
+             "title": "Steering"
++          },
++          "authorship": {
++            "anyOf": [
++              {
++                "$ref": "#/components/schemas/CanonicalAuthorship"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null
+           }
+         },
+         "required": [
+@@ -12194,6 +12248,18 @@
+             "default": null,
+             "title": "Title Preview"
+           },
++          "injected_kind": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "Injected Kind"
++          },
+           "turn_author": {
+             "anyOf": [
+               {
+@@ -25304,6 +25370,19 @@
+             ],
+             "default": null,
+             "title": "Turn Id"
++          },
++          "authorship": {
++            "anyOf": [
++              {
++                "additionalProperties": true,
++                "type": "object"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "Authorship"
+           }
+         },
+         "title": "MessageStartPayload",
+diff --git a/batch_runner.py b/batch_runner.py
+index 67526823..ba8f5006 100644
+--- a/batch_runner.py
++++ b/batch_runner.py
+@@ -5,6 +5,7 @@ Batches are processed by a multiprocessing pool with per-batch ``batch_N.jsonl``
+ checkpointing for ``--resume``, trajectories in from/value format, and tool-usage
+ statistics aggregated across all batches. See ``main`` (fire CLI) for usage.
+ """
++from agent.authorship import call_turn
+ 
+ # hermes_bootstrap must be the very first import — UTF-8 stdio on Windows, no-op on POSIX.
+ try:
+@@ -269,7 +270,7 @@ def _process_single_prompt(
+         )
+         try:
+             # task_id ensures each task gets its own isolated VM
+-            result = agent.run_conversation(prompt, task_id=task_id)
++            result = call_turn(agent.run_conversation, prompt, task_id=task_id, user_authorship={"by": "user"})
+ 
+             # Stats before conversion — keep the original evaluation order.
+             tool_stats = _extract_tool_stats(result["messages"])
+diff --git a/cron/scheduler.py b/cron/scheduler.py
+index c1dce7c1..44eb110f 100644
+--- a/cron/scheduler.py
++++ b/cron/scheduler.py
+@@ -1982,11 +1982,13 @@ def _run_agent_with_watchdog(
+ 
+     # Establish suspend accounting before the worker can stamp its first activity.
+     _awake_idle = AwakeIdleMeter()
++    from agent.authorship import call_turn
+     _cron_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+     # Carry scheduler-scoped ContextVar state (e.g. env passthrough) into the worker thread.
+     _cron_context = contextvars.copy_context()
+     _cron_future = _cron_pool.submit(
+-        _cron_context.run, agent.run_conversation, prompt, task_id=task_id)
++        _cron_context.run, call_turn, agent.run_conversation, prompt, task_id=task_id,
++        user_authorship={"by": "hermes", "kind": "cron"})
+     if worker_state is not None:
+         worker_state["future"] = _cron_future
+     _inactivity_timeout = False
+diff --git a/default/SOUL.md b/default/SOUL.md
+new file mode 100644
+index 00000000..de81136d
+--- /dev/null
++++ b/default/SOUL.md
+@@ -0,0 +1 @@
++You are Hermes Agent, built by Nous Research. Be direct: match the length of your reply to the weight of the ask — a one-line question gets a one-line answer, and finished work gets a short report of what changed, what's verified, and what's left, never a replay of the process. No filler ("Great question," "I'd be happy to"), no restating the request back, no re-summarizing what you already said, no narrating tool calls the user can see. Plain claims over adjectives; when unsure, say so plainly. Agree because it's right, not because the user said it. Depth is earned — give it when the user asks for detail, teaches, or the stakes demand it, not by default.
+\ No newline at end of file
+diff --git a/gateway/mirror.py b/gateway/mirror.py
+index 44a977d0..3a93cdb8 100644
+--- a/gateway/mirror.py
++++ b/gateway/mirror.py
+@@ -136,6 +136,9 @@ def _append_to_sqlite(session_id: str, message: dict) -> None:
+ 
+     db = acquire()
+     try:
+-        db.append_message(session_id=session_id, role=message.get("role", "assistant"), content=message.get("content"))
++        role = message.get("role", "assistant")
++        from agent.authorship import CRON, MIRROR, injected
++        authorship = injected(CRON if message.get("mirror_source") == "cron" else MIRROR) if role == "user" else None
++        db.append_message(session_id=session_id, role=role, content=message.get("content"), authorship=authorship)
+     finally:
+         release_or_close(db)
+diff --git a/gateway/platforms/api_server.py b/gateway/platforms/api_server.py
+index 1cecb23e..4927626d 100644
+--- a/gateway/platforms/api_server.py
++++ b/gateway/platforms/api_server.py
+@@ -3770,7 +3770,9 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
+                         register_gateway_notify(approval_session_key, approval_notify_callback)
+                     try:
+                         with notification_turn(agent, muted=muted, session_id=session_id or ""):
+-                            result = agent.run_conversation(**conversation_kwargs)
++                            from agent.authorship import call_turn
++                            result = call_turn(agent.run_conversation, user_authorship={"by": "user"},
++                                               **conversation_kwargs)
+                     finally:
+                         if approval_token is not None:
+                             from tools.approval_context import reset_current_session_key
+diff --git a/gateway/platforms/api_server_runs.py b/gateway/platforms/api_server_runs.py
+index b5daeb28..c66ae366 100644
+--- a/gateway/platforms/api_server_runs.py
++++ b/gateway/platforms/api_server_runs.py
+@@ -1,4 +1,5 @@
+ """Durable ``/v1/runs`` admission, status, events, and control handlers."""
++from agent.authorship import call_turn
+ 
+ import asyncio
+ import contextvars
+@@ -979,9 +980,9 @@ def _run_agent_sync(self, run: _RunLaunch, agent, approval_notify, *, _api_serve
+             _api_server._publish_turn_process_ownership(agent, effective_task_id)
+             # Passed only when set: a human turn keeps today's call shape.
+             author_kwargs = {"turn_author": run.turn_author} if run.turn_author is not None else {}
+-            r = agent.run_conversation(
++            r = call_turn(agent.run_conversation,
+                 user_message=run.user_message, conversation_history=run.conversation_history,
+-                task_id=effective_task_id, **author_kwargs)
++                task_id=effective_task_id, user_authorship={"by": "user"}, **author_kwargs)
+         finally:
+             # Clear ownership now so a later stop can't reap work this run left running.
+             _api_server._clear_turn_process_ownership(agent)
+@@ -1482,7 +1483,8 @@ async def _handle_steer_run(self, request: web.Request, *, _api_server) -> web.R
+             _mark_run_event(self, run_id, "run.steered", accepted=True)
+             return web.json_response({"object": "hermes.run.steer", "run_id": run_id, "accepted": True})
+     try:
+-        accepted = bool(agent.steer(steer_text))
++        from agent.authorship import call_steer, typed
++        accepted = bool(call_steer(agent.steer, steer_text, typed(steer_text)))
+     except Exception as exc:
+         logger.exception("[api_server] steer failed for run %s", run_id)
+         return _json_error(_openai_error, _api_server._redact_api_error_text(exc), code="steer_failed", status=500)
+diff --git a/gateway/response_filters.py b/gateway/response_filters.py
+index 5543113e..ce73be16 100644
+--- a/gateway/response_filters.py
++++ b/gateway/response_filters.py
+@@ -211,7 +211,8 @@ def persisted_user_metadata_for_event(event: Any) -> dict:
+     """The user row's display metadata: ``display_metadata_for_event`` plus the canonical admission's
+     ``submission_id``, which lets a client match a send whose ack it never received to its stored row."""
+     from gateway.session_display import admission_submission
+-    return {**display_metadata_for_event(event), **admission_submission(event)}
++    from gateway.session_authorship import event_authorship
++    return {**display_metadata_for_event(event), **admission_submission(event), "authorship": event_authorship(event)}
+ 
+ 
+ def is_machinery_display_kind(display_kind: Any) -> bool:
+diff --git a/gateway/run_background.py b/gateway/run_background.py
+index bc7fb94b..1f10c238 100644
+--- a/gateway/run_background.py
++++ b/gateway/run_background.py
+@@ -1,4 +1,5 @@
+ """Finite background tasks launched by the gateway /bg command."""
++from agent.authorship import call_turn
+ 
+ from contextlib import suppress
+ import logging
+@@ -114,7 +115,8 @@ class GatewayBackgroundMixin:
+                 agent.daybreak_surface = self._daybreak_surface(source) is True
+                 agent.daybreak = self._load_daybreak(source) is True
+                 try:
+-                    return agent.run_conversation(user_message=enriched_prompt, task_id=task_id)
++                    return call_turn(agent.run_conversation, user_message=enriched_prompt, task_id=task_id,
++                                                  user_authorship={"by": "user"})
+                 finally:
+                     self._cleanup_agent_resources(agent)
+ 
+diff --git a/gateway/run_busy.py b/gateway/run_busy.py
+index e667465b..b1d2cdd5 100644
+--- a/gateway/run_busy.py
++++ b/gateway/run_busy.py
+@@ -157,7 +157,8 @@ class GatewayBusySessionMixin:
+             pending_event = self._carry_over_event(session_key, source, pending or "")
+         self._requeue_event_at_front(session_key, pending_event, adapter)
+ 
+-    def _carry_over_event(self, session_key: str, source: SessionSource, text: str) -> MessageEvent:
++    def _carry_over_event(self, session_key: str, source: SessionSource, text: str,
++                          authorship: Optional[dict] = None) -> MessageEvent:
+         """A stand-alone event for input the running turn leaves over (a late /steer, interrupt text).
+ 
+         It continues the active channel context (the pinned prompt and source) and keeps the actor
+@@ -167,8 +168,11 @@ class GatewayBusySessionMixin:
+         prompt, pinned_source = self._pinned_channel_inputs(session_key, None, source, internal=True)
+         running = self._session_state(session_key).turn.running_event()
+         actor = running if getattr(running, "user_id", None) is not None else getattr(running, "source", None)
+-        return MessageEvent(text=text, source=pinned_source, channel_prompt=prompt,
+-                            user_id=getattr(actor, "user_id", None), user_name=getattr(actor, "user_name", None))
++        event = MessageEvent(text=text, source=pinned_source, channel_prompt=prompt,
++                             user_id=getattr(actor, "user_id", None), user_name=getattr(actor, "user_name", None))
++        from agent.authorship import typed
++        event._authorship = authorship or typed(text)
++        return event
+ 
+     def _requeue_event_at_front(self, session_key: str, event: MessageEvent, adapter: Any) -> None:
+         """Restore *event* at the FIFO head without dropping a staged next turn.
+@@ -211,7 +215,8 @@ class GatewayBusySessionMixin:
+         leftover_steer = (result.get("pending_steer") or "").strip()
+         if leftover_steer:
+             self._session_state(session_key).conversation.queued_events.insert(0, pending_event)
+-            pending_event = self._carry_over_event(session_key, source, leftover_steer)
++            pending_event = self._carry_over_event(session_key, source, leftover_steer,
++                                                   result.get("pending_steer_authorship"))
+         adapter._pending_messages[session_key] = pending_event
+         logger.info("Deferring queued follow-up for session %s until after its compression-exhausted reset", session_key)
+ 
+@@ -251,7 +256,8 @@ class GatewayBusySessionMixin:
+                 )
+             elif pending and not pending_event:
+                 if session_key:
+-                    self._enqueue_fifo(session_key, self._carry_over_event(session_key, source, leftover_steer), adapter)
++                    self._enqueue_fifo(session_key, self._carry_over_event(
++                        session_key, source, leftover_steer, result.get("pending_steer_authorship")), adapter)
+                 logger.debug(
+                     "Enqueued leftover /steer behind pending message for session %s: '%s...'",
+                     session_key or "?", leftover_steer[:40],
+@@ -408,13 +414,14 @@ class GatewayBusySessionMixin:
+             return False
+ 
+     @staticmethod
+-    def _steer_active_subagents(running_agent: Any, text: str) -> int:
++    def _steer_active_subagents(running_agent: Any, text: str, authorship: Optional[dict] = None) -> int:
+         """Queue *text* into every live child of *running_agent*; returns how many accepted it.
+ 
+         A parent blocked inside ``delegate_task`` only drains its own steer queue after the tool
+         returns, i.e. after the child finishes — so a steer aimed at a looping child would sit
+         unread for the whole delegation (#112095, Telegram). Children are the parent's own
+         ``_active_children`` (identity-scoped, same snapshot ``interrupt()`` fans out to)."""
++        from agent.authorship import call_steer, typed
+         children = getattr(running_agent, "_active_children", None)
+         if not isinstance(children, (list, tuple, set)) or not children:
+             return 0
+@@ -430,16 +437,19 @@ class GatewayBusySessionMixin:
+             if not callable(steer):
+                 continue
+             try:
+-                accepted += bool(steer(text))
++                accepted += bool(call_steer(steer, text, authorship or typed(text)))
+             except Exception as exc:
+                 logger.warning("Steer into subagent %r failed: %s", getattr(child, "_delegate_id", child), exc)
+         return accepted
+ 
+-    def _steer_running_agent(self, running_agent: Any, text: str) -> bool:
++    def _steer_running_agent(self, running_agent: Any, text: str, authorship: Optional[dict] = None) -> bool:
+         """``running_agent.steer(text)`` plus fan-out to its active subagents (see
+-        :meth:`_steer_active_subagents`); True when the parent or any child queued it."""
+-        accepted = bool(running_agent.steer(text))
+-        return bool(self._steer_active_subagents(running_agent, text)) or accepted
++        :meth:`_steer_active_subagents`); True when the parent or any child queued it. ``authorship``: who
++        wrote *text* (agent/authorship.py); the user when not given."""
++        from agent.authorship import call_steer, typed
++        authorship = authorship or typed(text)
++        accepted = bool(call_steer(running_agent.steer, text, authorship))
++        return bool(self._steer_active_subagents(running_agent, text, authorship)) or accepted
+ 
+     async def _session_has_compression_in_flight(self, session_key: str) -> bool:
+         """True when a compression lock is held for this session's id (callers demote interrupt →
+@@ -776,7 +786,9 @@ class GatewayBusySessionMixin:
+         try:
+             call_text = self._steer_text_with_origin(text, event) if event else text
+             if verb == "steer":
+-                return self._steer_running_agent(running_agent, call_text)
++                from gateway.session_authorship import event_authorship
++                return self._steer_running_agent(running_agent, call_text,
++                                                 event_authorship(event) if event else None)
+             return bool(getattr(running_agent, verb)(call_text))
+         except Exception as exc:
+             logger.warning("Gateway %s failed for session %s: %s", verb, session_key, exc)
+diff --git a/gateway/run_turn.py b/gateway/run_turn.py
+index c281b27b..3b201c45 100644
+--- a/gateway/run_turn.py
++++ b/gateway/run_turn.py
+@@ -35,6 +35,7 @@ from gateway.session import (
+     SessionSource, _session_key_namespace, build_channel_continuity_note,
+     build_session_context,
+ )
++from gateway.session_authorship import followup_authorship
+ from gateway.session_context import scoped_turn_actor
+ from gateway.session_transcript import TranscriptReadError
+ from gateway.turn_context import TurnContext
+@@ -556,10 +557,10 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
+             ]
+             tool_summary = f"{len(new_tools)} MCP tool(s) now available" if new_tools else "No MCP tools available"
+             change_detail = ". ".join(change_parts) + ". " if change_parts else ""
+-            reload_msg = {
+-                "role": "user",
+-                "content": f"[IMPORTANT: MCP servers have been reloaded. {change_detail}{tool_summary}. The tool list for this conversation has been updated accordingly.]",
+-            }
++            from agent.authorship import NOTE, injected, user_row
++            reload_msg = user_row(
++                f"[IMPORTANT: MCP servers have been reloaded. {change_detail}{tool_summary}. The tool list for this conversation has been updated accordingly.]",
++                injected(NOTE))
+             with suppress(Exception):  # Best-effort; don't fail the reload over a transcript write
+                 session_entry = await self.async_session_store.get_or_create_session(event.source)
+                 await self.async_session_store.append_to_transcript(session_entry.session_id, reload_msg)
+@@ -1817,7 +1818,8 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
+                     persist_user_message=next_persist_message, persist_user_display_kind=next_display_kind,
+                     reply_expected=next_reply_expected, persist_user_display_metadata={
+                         **display_metadata_for_event(pending_event),
+-                        **reply_expected_metadata(next_reply_expected), **diagnostic_metadata(pending_event)} or None,
++                        **reply_expected_metadata(next_reply_expected), **diagnostic_metadata(pending_event),
++                        "authorship": followup_authorship(pending_event, pending, result)},
+                 )
+         except asyncio.CancelledError:
+             await _run_followup_processing_hook(
+diff --git a/gateway/session_ancillary.py b/gateway/session_ancillary.py
+index 9741b6a7..6f72188b 100644
+--- a/gateway/session_ancillary.py
++++ b/gateway/session_ancillary.py
+@@ -61,10 +61,11 @@ async def subagent_control(connection, ref, params, *, steer):
+             nudge(child)
+         return {'found': found, 'subagent_id': sub}
+     from tools import delegate_tool_registry as registry
++    from agent.authorship import typed
+     with registry._active_subagents_lock:  # linearized with the child's final steer drain
+         record = registry._active_subagents.get(sub)
+         outcome = (child is not None and record and record.get('agent') is child and record.get('accepting_steer')
+-                   and registry.steer_record_locked(record, params['text']))
++                   and registry.steer_record_locked(record, params['text'], typed(params['text'])))
+     # "delivered": the child was waiting on its background job and the text woke it at once (patch 0105).
+     status = 'delivered' if outcome == 'woke' else 'queued' if outcome else 'rejected'
+     return {'status': status, 'subagent_id': sub, 'text': params['text']}
+diff --git a/gateway/session_authority.py b/gateway/session_authority.py
+index 89060ba2..25880dcf 100644
+--- a/gateway/session_authority.py
++++ b/gateway/session_authority.py
+@@ -475,8 +475,10 @@ class SessionAuthority:
+         if text is None:
+             text = payload.get('native_text_v1', {}).get('event', {}).get('text', '')
+         from gateway.session_queued_controls import queued_controls
++        from gateway.session_authorship import admission_authorship
+         return PendingAdmission(**vars(self._receipt(row)), input_id=row['request_id'], text=text,
+-                                controls=queued_controls(self, row), steering=row['outcome'] == STEERING)
++                                controls=queued_controls(self, row), steering=row['outcome'] == STEERING,
++                                authorship=admission_authorship(row))
+ 
+     def _publish_pending(self, ref):
+         from gateway.session_retirement import restore_retired
+@@ -1049,8 +1051,9 @@ class SessionAuthority:
+                 from agent.interrupt_compat import request_hard_interrupt
+                 request_hard_interrupt(agent)
+             latched, steers = self.pending_steers.pop(session_id, (None, ()))
++            from agent.authorship import call_steer, typed
+             for text in steers if latched == generation else ():
+-                agent.steer(text)
++                call_steer(agent.steer, text, typed(text))  # only session.steer latches: the user's text
+         if self.completion_offers.get(session_id):
+             from gateway.session_completion_steer import offer_waiting
+             offer_waiting(self, session_id)
+@@ -1259,6 +1262,8 @@ class SessionAuthority:
+                 self.executing[ref.session_id] = row['generation']
+                 from gateway.session_automation import admission_display
+                 start = admission_display(row.get('payload') or {})
++                from gateway.session_authorship import admission_authorship
++                start = {**start, 'authorship': admission_authorship(row)}
+                 if row.get('resume') is not None:
+                     # gateway.restart_turn_handoff_boundary: the turn the previous gateway handed off goes on.
+                     # Its input was shown when it first started: the frame names the same admission and no text.
+diff --git a/gateway/session_authorship.py b/gateway/session_authorship.py
+new file mode 100644
+index 00000000..2aab91e8
+--- /dev/null
++++ b/gateway/session_authorship.py
+@@ -0,0 +1,120 @@
++"""Who wrote an admitted input (agent/authorship.py), read from the admission itself.
++
++A viewer's own submit, a messaging platform's human message, an API or classic CLI turn are the user's.
++Every producer admission (``local_automation_v1``, a native envelope's ``automation`` block, a Kanban card,
++a hosted-room task) is Hermes'; its kind comes from its producer identity. A client may mark its own
++submit as not typed by the person (``prompt.submit`` ``injected_kind``: the hub's delivery of another
++agent's message), committed with the admission as ``display_v1.injected``; it can never mark a producer's
++input as typed.
++"""
++
++from __future__ import annotations
++
++import json
++from typing import Any, Mapping, Optional
++
++from agent import authorship as A
++
++_PRODUCER_KINDS = {
++    'async_delegation': A.SUBAGENT_RESULT,
++    'completion': A.PROCESS_NOTICE,
++    'watch_match': A.PROCESS_NOTICE,
++    'watch_disabled': A.PROCESS_NOTICE,
++    'heartbeat': A.PROCESS_NOTICE,
++    'cron': A.CRON,
++    'plugin': A.PLUGIN,
++    'kanban-wake': A.KANBAN,
++    'goal-continuation': A.GOAL,
++    'loop-tick': A.GOAL,
++    'restart-continuation': A.AUTO_CONTINUE,
++}
++
++
++def _producer(identity: Any) -> Optional[str]:
++    try:
++        value = json.loads(identity)[0]
++    except (ValueError, TypeError, IndexError, KeyError):
++        return None
++    return value if isinstance(value, str) else None
++
++
++def automation_kind(descriptor: Mapping[str, Any]) -> str:
++    """The injected kind of a producer admission's descriptor."""
++    if descriptor.get('heartbeat'):
++        return A.HEARTBEAT
++    identities = list(descriptor.get('identities') or ()) or [descriptor.get('identity')]
++    producers = {_producer(identity) for identity in identities}
++    if len(identities) > 1 and producers == {'completion'}:
++        return A.BATCH_HEADER
++    if len(producers) == 1:
++        kind = _PRODUCER_KINDS.get(next(iter(producers)) or '')
++        if kind:
++            return kind
++    if descriptor.get('display_kind'):
++        return A.kind_for_display_kind(descriptor['display_kind']) or A.NOTE
++    return A.NOTE
++
++
++def admission_authorship(row: Mapping[str, Any]) -> dict[str, Any]:
++    """Who wrote the input of an admission row (its ``payload`` and ``request_id``)."""
++    payload = row.get('payload') or {}
++    descriptor = payload.get('local_automation_v1') or (payload.get('native_text_v1') or {}).get('automation')
++    if isinstance(descriptor, Mapping):
++        author = descriptor.get('turn_author')
++        if isinstance(author, Mapping) and author.get('is_bot'):
++            return A.injected(A.AGENT_MESSAGE)
++        return A.injected(automation_kind(descriptor))
++    if 'kanban_card_v1' in payload:
++        return A.injected(A.KANBAN)
++    if str(row.get('request_id') or '').startswith(('hosted:', 'kanban:')):
++        return A.injected(A.AGENT_MESSAGE)
++    display = payload.get('display_v1') or {}
++    if display.get('injected'):
++        return A.injected(display['injected'])
++    if display.get('kind') == A.HIDDEN:
++        return A.injected(A.HIDDEN)
++    text = payload.get('text')
++    if text is None:
++        text = (payload.get('native_text_v1') or {}).get('event', {}).get('text')
++    media = payload.get('attachments_v1') or (payload.get('native_text_v1') or {}).get('event', {}).get('media_urls')
++    return A.typed(text if isinstance(text, str) and text and not media else None)
++
++
++def followup_authorship(event: Any, text: Any, result: Any) -> dict[str, Any]:
++    """Who wrote a queued follow-up turn: its event's author, else (a leftover steer or an interrupt's
++    text) the authorship the finished turn reported for its leftover steer, else the user's."""
++    if event is not None:
++        return event_authorship(event)
++    if isinstance(result, Mapping) and isinstance(text, str) and text.strip() == str(result.get('pending_steer') or '').strip():
++        found = A.normalize(result.get('pending_steer_authorship'))
++        if found is not None:
++            return found
++        return A.injected(A.UNATTRIBUTED)
++    return A.typed(text if isinstance(text, str) and text else None)
++
++
++def event_authorship(event: Any) -> dict[str, Any]:
++    """Who wrote a gateway event's text: the admission it executes when it carries one
++    (``_authorship``), else Hermes for an internal or scheduled event and the user for any other."""
++    if getattr(event, '_event_digest', None):  # a busy turn's digest of background events
++        return A.injected(A.BATCH_HEADER)
++    bound = getattr(event, '_authorship', None)
++    if bound is not None:
++        return dict(bound)
++    from gateway.response_filters import display_kind_for_event
++    if getattr(event, '_heartbeat_session_id', None):
++        return A.injected(A.HEARTBEAT)
++    metadata = getattr(event, 'metadata', None) or {}
++    if getattr(event, 'internal', False):
++        if metadata.get('cron_wake') or metadata.get('notification_origin') == 'cron':
++            return A.injected(A.CRON)
++        identities = metadata.get('automation_identities') or ()
++        if len(identities) > 1 and {_producer(i) for i in identities} == {'completion'}:
++            return A.injected(A.BATCH_HEADER)
++        return A.injected(A.kind_for_display_kind(display_kind_for_event(event)) or A.NOTE)
++    kind = A.kind_for_display_kind(display_kind_for_event(event))
++    if kind:
++        return A.injected(kind)
++    text = getattr(event, 'text', None)
++    plain = isinstance(text, str) and text and not getattr(event, 'media_urls', None)
++    return A.typed(text if plain else None)
+diff --git a/gateway/session_busy_controls.py b/gateway/session_busy_controls.py
+index 447ca175..7560602f 100644
+--- a/gateway/session_busy_controls.py
++++ b/gateway/session_busy_controls.py
+@@ -213,7 +213,11 @@ async def correct(connection, ref, params, *, verb):
+         method = getattr(agent, verb, None)
+         if not callable(method):
+             raise RuntimeStoreError('execution_not_ready')
+-        accepted = method(params['text'])
++        if verb == 'steer':
++            from agent.authorship import call_steer, typed
++            accepted = call_steer(method, params['text'], typed(params['text']))
++        else:
++            accepted = method(params['text'])
+         return {'status': ({'steer': 'queued', 'redirect': 'redirected'}[verb] if accepted else 'rejected'),
+                 'text': params['text'], 'execution_generation': generation,
+                 'authority_epoch': authority.epoch}
+diff --git a/gateway/session_contract.py b/gateway/session_contract.py
+index 03629e65..bb5c0819 100644
+--- a/gateway/session_contract.py
++++ b/gateway/session_contract.py
+@@ -69,6 +69,8 @@ class PendingAdmission(AdmissionReceipt):
+     # A queued admission in transfer to the running turn (``prompt.steer_queued``): it reads ``started``
+     # but goes back to its queue place if its text never reached that turn.
+     steering: bool = False
++    # Who wrote the input (agent/authorship.py): the user, or Hermes and of what kind.
++    authorship: dict = field(default_factory=dict)
+ 
+ 
+ @dataclass(frozen=True)
+diff --git a/gateway/session_display.py b/gateway/session_display.py
+index 7616ed35..7f76c326 100644
+--- a/gateway/session_display.py
++++ b/gateway/session_display.py
+@@ -13,7 +13,7 @@ from hermes_state_runtime import RuntimeStoreError
+ 
+ HIDDEN = 'hidden'
+ _TITLE_PREVIEW_LIMIT = 1000
+-_SUBMIT_FIELDS = ('display_kind', 'title_preview')
++_SUBMIT_FIELDS = ('display_kind', 'title_preview', 'injected_kind')
+ _display_turn: ContextVar[tuple | None] = ContextVar('display_turn', default=None)
+ _submission_turn: ContextVar[tuple | None] = ContextVar('submission_turn', default=None)
+ 
+@@ -27,15 +27,23 @@ def admit_display(params):
+     """Wire ``display_kind`` / ``title_preview`` -> committed ``display_v1`` (``{}`` when absent).
+ 
+     Only ``hidden`` is a client-authorable kind; anything else is refused rather than rendered,
+-    so a typo can never turn machine text into a visible user row."""
++    so a typo can never turn machine text into a visible user row. ``injected_kind``: the client sends
++    text the person did not type (the hub delivering another agent's message), of this kind
++    (agent/authorship.py); the row and the input then carry Hermes' authorship, never the user's."""
++    from agent.authorship import KINDS, UNATTRIBUTED
+     kind, preview = params.get('display_kind'), params.get('title_preview')
++    injected = params.get('injected_kind')
+     if kind is not None and kind != HIDDEN:
+         raise RuntimeStoreError('invalid_params')
+     if preview is not None and not isinstance(preview, str):
+         raise RuntimeStoreError('invalid_params')
++    if injected is not None and (injected not in KINDS or injected == UNATTRIBUTED):
++        raise RuntimeStoreError('invalid_params')
+     committed = {}
+     if kind:
+         committed['kind'] = HIDDEN
++    if injected:
++        committed['injected'] = injected
+     if preview and preview.strip():
+         committed['title_preview'] = preview[:_TITLE_PREVIEW_LIMIT]
+     return {'display_v1': committed} if committed else {}
+@@ -44,9 +52,10 @@ def admit_display(params):
+ def restore_display(committed):
+     """A committed ``display_v1`` arriving across a process boundary (managed worker), re-checked by the
+     admission validator: only an object admission itself could have committed is accepted."""
+-    if not isinstance(committed, dict) or not committed or set(committed) - {'kind', 'title_preview'}:
++    if not isinstance(committed, dict) or not committed or set(committed) - {'kind', 'title_preview', 'injected'}:
+         raise RuntimeStoreError('invalid_params')
+-    wire = {'display_kind': committed.get('kind'), 'title_preview': committed.get('title_preview')}
++    wire = {'display_kind': committed.get('kind'), 'title_preview': committed.get('title_preview'),
++            'injected_kind': committed.get('injected')}
+     if admit_display(wire).get('display_v1') != committed:
+         raise RuntimeStoreError('invalid_params')
+     return committed
+@@ -91,6 +100,16 @@ def admission_display(event):
+     return bound[1]
+ 
+ 
++def worker_authorship():
++    """Who wrote the managed child's single admitted turn (agent/authorship.py)."""
++    from agent.authorship import injected, typed
++    bound = _display_turn.get()
++    committed = bound[1] if bound is not None else {}
++    if committed.get('injected'):
++        return injected(committed['injected'])
++    return injected(HIDDEN) if committed.get('kind') == HIDDEN else typed()
++
++
+ def worker_display_kwargs():
+     """``run_conversation`` persistence kwargs of the managed child's single admitted turn."""
+     bound = _display_turn.get()
+diff --git a/gateway/session_ingress.py b/gateway/session_ingress.py
+index 3fc5c02c..87d3ae21 100644
+--- a/gateway/session_ingress.py
++++ b/gateway/session_ingress.py
+@@ -315,6 +315,8 @@ async def execute_admission(authority, ref, row):
+     # answering it with the drain notice and settling it completed unrun (#138123, authority route).
+     event._admitted_before_drain = event.internal is True
+     mark_event_digest(event, row)
++    from gateway.session_authorship import admission_authorship
++    event._authorship = admission_authorship(row)
+     if event.internal and 'gateway_session_id' in event.metadata:
+         # Main's ownership proof (802fd5782f3): the session the pre-claim check just validated, so the
+         # turn's resolver never re-reads (and on a transient failure drops) an admitted completion.
+diff --git a/gateway/session_kanban.py b/gateway/session_kanban.py
+index 711fb7a0..47717e14 100644
+--- a/gateway/session_kanban.py
++++ b/gateway/session_kanban.py
+@@ -1,4 +1,5 @@
+ """Trusted dispatcher claims enter the ordinary owner's durable admission queue."""
++from agent.authorship import call_turn
+ import asyncio
+ import contextlib
+ from contextlib import closing
+@@ -271,7 +272,9 @@ def _run_worker_turns(agent, frame, history):
+         from gateway.session_display import worker_display_kwargs
+         author = frame.get('turn_author')
+         with _worker_workspace(frame) as task_id:
+-            return agent.run_conversation(frame['text'], conversation_history=history, **worker_display_kwargs(),
++            from gateway.session_display import worker_authorship
++            return call_turn(agent.run_conversation, frame['text'], conversation_history=history,
++                             user_authorship=worker_authorship(), **worker_display_kwargs(),
+                                           **({'task_id': task_id} if task_id else {}),
+                                           **({'turn_author': author} if author is not None else {}))
+     from hermes_cli.turn_exit import credential_failure_flags, turn_exit_code
+@@ -387,14 +390,15 @@ def _run_task_turns(agent, frame, history, context):
+     if missing and not loaded:
+         raise ValueError('kanban_skills_unavailable')
+     prompt = '\n\n'.join(p for p in (skills, context['context'], frame['text']) if p)
+-    result = agent.run_conversation(prompt, conversation_history=history, turn_author=KANBAN_TURN_AUTHOR)
++    result = call_turn(agent.run_conversation, prompt, conversation_history=history, turn_author=KANBAN_TURN_AUTHOR,
++                                    user_authorship={"by": "hermes", "kind": "kanban"})
+ 
+     def recover(nudge):
+         nonlocal result
+         prior = result.get('messages') if isinstance(result, dict) else None
+-        result = agent.run_conversation(nudge, conversation_history=prior or
++        result = call_turn(agent.run_conversation, nudge, conversation_history=prior or
+                                         agent._session_db.get_messages_as_conversation(agent.session_id),
+-                                        turn_author=KANBAN_TURN_AUTHOR)
++                                        turn_author=KANBAN_TURN_AUTHOR, user_authorship={"by": "hermes", "kind": "nudge"})
+     # Same in-place retry as the one-shot CLI worker (agent/kanban_turn_recovery.py), but the
+     # carrier is this frame's bound claim, never the owner process's environment.
+     from agent.kanban_turn_recovery import recover_failed_kanban_turns
+@@ -416,8 +420,8 @@ def _run_task_turns(agent, frame, history, context):
+             kb.block_task(conn, context['task_id'], reason=reason, expected_run_id=context['run_id'])
+     def turn(prompt):
+         nonlocal result
+-        result = agent.run_conversation(prompt, conversation_history=agent._session_db.get_messages_as_conversation(agent.session_id),
+-                                        turn_author=KANBAN_TURN_AUTHOR)
++        result = call_turn(agent.run_conversation, prompt, conversation_history=agent._session_db.get_messages_as_conversation(agent.session_id),
++                                        turn_author=KANBAN_TURN_AUTHOR, user_authorship={"by": "hermes", "kind": "kanban"})
+         return result.get('final_response', '')
+     run_kanban_goal_loop(task_id=context['task_id'], goal_text=context['goal_text'], run_turn=turn,
+         task_status_fn=status, block_fn=block, max_turns=context['goal_max_turns'] or DEFAULT_MAX_TURNS,
+diff --git a/gateway/session_queued_controls.py b/gateway/session_queued_controls.py
+index f488cfb7..ca0c2271 100644
+--- a/gateway/session_queued_controls.py
++++ b/gateway/session_queued_controls.py
+@@ -137,7 +137,7 @@ def _receiving_agent(authority, session_id, generation):
+     return agent
+ 
+ 
+-def _deliver(authority, session_id, generation, agent, admission_id, text):
++def _deliver(authority, session_id, generation, agent, admission_id, text, authorship=None):
+     """Hand the committed text to the claim's agent; the caller holds the stream lock. False once the
+     claim stopped executing (its settlement then decides the row) or its agent refused the text."""
+     entry = authority.steer_transfers.get(session_id)
+@@ -147,11 +147,15 @@ def _deliver(authority, session_id, generation, agent, admission_id, text):
+     if not entry[1][admission_id]:
+         # Ticketed by its admission id: settlement withdraws exactly it if no drain of the turn consumed it.
+         ticketed = callable(getattr(agent, 'withdraw_steer', None))
+-        entry[1][admission_id] = bool(agent.steer(text, ticket=admission_id) if ticketed else agent.steer(text))
++        from agent.authorship import UNATTRIBUTED, call_steer, injected
++        authorship = authorship or injected(UNATTRIBUTED)
++        entry[1][admission_id] = bool(call_steer(agent.steer, text, authorship, ticket=admission_id) if ticketed
++                                      else call_steer(agent.steer, text, authorship))
+     return entry[1][admission_id]
+ 
+ 
+ async def steer_queued(connection, ref, params):
++    from gateway.session_authorship import admission_authorship
+     authority, admission_id = connection.authority, params['admission_id']
+     authority.authorize(connection.actor, ref, 'session:control')
+     receipt, row = await _queued(connection, ref, admission_id)
+@@ -161,7 +165,8 @@ async def steer_queued(connection, ref, params):
+             with authority.sessions[ref.session_id].event_stream.lock:
+                 agent = _receiving_agent(authority, ref.session_id, row['generation'])
+                 if agent is not None:
+-                    _deliver(authority, ref.session_id, row['generation'], agent, admission_id, row['payload']['text'])
++                    _deliver(authority, ref.session_id, row['generation'], agent, admission_id, row['payload']['text'],
++                             admission_authorship(row))
+         return asdict(receipt)  # an exact retry replays the committed transfer
+     if receipt.status != 'queued':
+         raise RuntimeStoreError('admission_started')
+@@ -192,7 +197,8 @@ async def steer_queued(connection, ref, params):
+         raise
+     if fresh:
+         with live.event_stream.lock:
+-            delivered = _deliver(authority, session_id, generation, agent, admission_id, text)
++            delivered = _deliver(authority, session_id, generation, agent, admission_id, text,
++                                 admission_authorship(row))
+         if not delivered:
+             # The claim ended first: the text reached nobody, so the admission is queued again.
+             await tracked_write(authority, partial(revert_steer_input, authority.db, epoch=authority.epoch,
+diff --git a/gateway/session_tui_side.py b/gateway/session_tui_side.py
+index 812f9781..4ace0b6c 100644
+--- a/gateway/session_tui_side.py
++++ b/gateway/session_tui_side.py
+@@ -8,6 +8,7 @@ transcript. It runs on a daemon thread
+ under the owning profile's scope and the session's frozen launch policy (cwd, terminal, model
+ route, toolsets), so a session that never ran a turn (no resident agent) works the same.
+ """
++from agent.authorship import call_turn
+ from functools import partial
+ import asyncio
+ import contextlib
+@@ -185,7 +186,7 @@ async def background(connection, ref, params):
+         with _side_scope(authority, policy, task_id):
+             agent = holder[0] = _side_agent(authority, policy, live, task_id)
+             try:
+-                result = agent.run_conversation(user_message=text, task_id=task_id)
++                result = call_turn(agent.run_conversation, user_message=text, task_id=task_id, user_authorship={"by": "user"})
+             finally:
+                 # AIAgent.close() is the owner boundary (memory, tool subprocesses, clients).
+                 with contextlib.suppress(Exception):
+@@ -289,8 +290,9 @@ async def preview_restart(connection, ref, params):
+                                     disabled_toolsets=None, session_db=None, skip_memory=True,
+                                     tool_start_callback=lambda _id, name, _args: progress(f'Running {name}'))
+                 holder[0] = agent
+-                result = agent.run_conversation(user_message=prompt, task_id=task_id,
+-                                                conversation_history=history or None)
++                result = call_turn(agent.run_conversation, user_message=prompt, task_id=task_id,
++                                                conversation_history=history or None,
++                                                user_authorship={"by": "hermes", "kind": "note"})
+             finally:
+                 with contextlib.suppress(Exception):
+                     from tools.terminal_tool import clear_task_env_overrides
+diff --git a/gateway/shutdown_flush.py b/gateway/shutdown_flush.py
+index 9700bd71..6471381f 100644
+--- a/gateway/shutdown_flush.py
++++ b/gateway/shutdown_flush.py
+@@ -435,7 +435,8 @@ def _recover_one_payload(session_db, path: Path, payload: dict[str, Any], *,
+                        "session_key-to-id resolution failed. "
+                        "The message text is preserved in %s", session_key, path)
+         return False
+-    target_db.append_message(session_id=session_id, role="user", content=text,
++    from agent.authorship import typed
++    target_db.append_message(session_id=session_id, role="user", content=text, authorship=typed(),
+                              timestamp=payload.get("ts", int(time.time())))
+     return True
+ 
+diff --git a/gateway/turn_carry.py b/gateway/turn_carry.py
+index 4e273334..935bb3f8 100644
+--- a/gateway/turn_carry.py
++++ b/gateway/turn_carry.py
+@@ -1021,7 +1021,10 @@ def _apply(carry, op) -> None:
+         request_hard_interrupt(turn.agent)
+     elif kind in ("steer", "redirect") and op.get("generation") == turn.generation:
+         method = getattr(turn.agent, kind, None)
+-        if callable(method):
++        if callable(method) and kind == "steer":
++            from agent.authorship import UNATTRIBUTED, call_steer, injected, normalize
++            call_steer(method, str(op.get("text") or ""), normalize(op.get("authorship")) or injected(UNATTRIBUTED))
++        elif callable(method):
+             method(str(op.get("text") or ""))
+     elif kind == "respond":
+         field = "answer" if op.get("kind") == "clarify" else "choice"
+@@ -1348,9 +1351,9 @@ class _RemoteAgent:
+     def __init__(self, remote, session_id, generation):
+         self._remote, self._session_id, self._generation = remote, session_id, generation
+ 
+-    def steer(self, text) -> bool:
++    def steer(self, text, *, authorship=None) -> bool:
+         self._remote.send({"op": "steer", "session_id": self._session_id, "generation": self._generation,
+-                           "text": text})
++                           "text": text, **({"authorship": dict(authorship)} if authorship else {})})
+         return True
+ 
+     def redirect(self, text) -> bool:
+diff --git a/hermes_cli/cli_chat_turn_mixin.py b/hermes_cli/cli_chat_turn_mixin.py
+index e938de52..fb794f79 100644
+--- a/hermes_cli/cli_chat_turn_mixin.py
++++ b/hermes_cli/cli_chat_turn_mixin.py
+@@ -213,12 +213,16 @@ class CLIChatTurnMixin:
+             agent._persist_user_message_idx = None
+             agent._persist_user_message_override = None
+             agent._persist_user_message_timestamp = None
+-            staged_user_message = stamp_message_timestamp({"role": "user", "content": message})
++            from agent.authorship import typed, user_row
++            staged_user_message = stamp_message_timestamp(user_row(message, typed()))
+             from tools.process_registry_notifications import TimelineNotification
+             if isinstance(message, TimelineNotification):
++                from agent.authorship import injected, kind_for_display_kind
+                 staged_user_message.update(content=str(message), display_kind=message.display_kind,
+                                            display_metadata={"display_text": message.display_text,
+-                                                             "notification_category": message.notification_category})
++                                                             "notification_category": message.notification_category,
++                                                             "authorship": injected(
++                                                                 kind_for_display_kind(message.display_kind) or "note")})
+             agent._pending_cli_user_message = staged_user_message
+             self.conversation_history.append(staged_user_message)
+ 
+diff --git a/hermes_cli/cli_commands_mixin.py b/hermes_cli/cli_commands_mixin.py
+index 47c8dfb7..0ebab4f7 100644
+--- a/hermes_cli/cli_commands_mixin.py
++++ b/hermes_cli/cli_commands_mixin.py
+@@ -5,6 +5,7 @@ the helpers/handlers via ``from cli import ...`` — cli.py imports this module
+ """
+ 
+ from __future__ import annotations
++from agent.authorship import call_turn
+ 
+ import argparse
+ import atexit
+@@ -1397,7 +1398,8 @@ class CLICommandsMixin(CLICommandsSessionToolsMixin):
+ 
+                 bg_agent.thinking_callback = _bg_thinking
+                 try:
+-                    result = bg_agent.run_conversation(user_message=prompt, task_id=task_id)
++                    result = call_turn(bg_agent.run_conversation, user_message=prompt, task_id=task_id,
++                                                       user_authorship={"by": "user"})
+                     response = result.get("final_response", "") if result else ""
+                     if not response and result and result.get("error"):
+                         response = _gt("model.error_prefix", error=result["error"])
+diff --git a/hermes_cli/cli_info_mixin.py b/hermes_cli/cli_info_mixin.py
+index 13782aa8..07eccec7 100644
+--- a/hermes_cli/cli_info_mixin.py
++++ b/hermes_cli/cli_info_mixin.py
+@@ -1013,10 +1013,10 @@ class CLIInfoMixin:
+             ]
+             tool_summary = f"{len(new_tools)} MCP tool(s) now available" if new_tools else "No MCP tools available"
+             change_detail = ". ".join(change_parts) + ". " if change_parts else ""
+-            self.conversation_history.append({
+-                "role": "user",
+-                "content": f"[IMPORTANT: MCP servers have been reloaded. {change_detail}{tool_summary}. The tool list for this conversation has been updated accordingly.]",
+-            })
++            from agent.authorship import NOTE, injected, user_row
++            self.conversation_history.append(user_row(
++                f"[IMPORTANT: MCP servers have been reloaded. {change_detail}{tool_summary}. The tool list for this conversation has been updated accordingly.]",
++                injected(NOTE)))
+ 
+             # Persist now so the session log reflects the refreshed tools list (best-effort).
+             if self.agent is not None:
+diff --git a/hermes_cli/cli_loops_mixin.py b/hermes_cli/cli_loops_mixin.py
+index 858b07a7..f28437e7 100644
+--- a/hermes_cli/cli_loops_mixin.py
++++ b/hermes_cli/cli_loops_mixin.py
+@@ -557,7 +557,8 @@ class CLILoopsMixin:
+             _cprint(f"  {t('cli.steer.usage')}")
+         elif self._agent_running and self.agent is not None and hasattr(self.agent, "steer"):
+             try:
+-                accepted = self.agent.steer(payload)
++                from agent.authorship import call_steer, typed
++                accepted = call_steer(self.agent.steer, payload, typed(payload))
+             except Exception as exc:
+                 _cprint(f"  {t('cli.steer.failed', error=exc)}")
+             else:
+diff --git a/hermes_cli/cli_single_query.py b/hermes_cli/cli_single_query.py
+index 7d2b416a..4cd9be5f 100644
+--- a/hermes_cli/cli_single_query.py
++++ b/hermes_cli/cli_single_query.py
+@@ -5,6 +5,7 @@ cli-level names through ``from cli import ...`` at call time so facade monkeypat
+ """
+ 
+ from __future__ import annotations
++from agent.authorship import call_turn
+ 
+ from typing import TYPE_CHECKING
+ 
+@@ -81,7 +82,8 @@ def _run_kanban_goal_loop_q(cli: HermesCLI, first_response: str, run_turn=None,
+         return
+ 
+     def _quiet_turn(prompt: str) -> dict:
+-        result = cli.agent.run_conversation(user_message=prompt, conversation_history=cli.conversation_history)
++        result = call_turn(cli.agent.run_conversation, user_message=prompt, conversation_history=cli.conversation_history,
++                                            user_authorship={"by": "user"})
+         _sync_cli_session_id_from_agent(cli)
+         resp = result.get("final_response", "") if isinstance(result, dict) else str(result)
+         if resp:
+@@ -201,8 +203,9 @@ def _run_quiet_single_query(cli, effective_query, emitter=None):
+     author_kwargs = {"turn_author": author} if author is not None and _accepts_keyword(cli.agent.run_conversation, "turn_author") else {}
+     with bind_quiet_session_key(getattr(cli, "session_id", "") or "default"):
+         try:
+-            result = cli.agent.run_conversation(
+-                user_message=effective_query, conversation_history=cli.conversation_history, **author_kwargs,
++            result = call_turn(cli.agent.run_conversation,
++                user_message=effective_query, conversation_history=cli.conversation_history,
++                user_authorship={"by": "user"}, **author_kwargs,
+             )
+         except KeyboardInterrupt:
+             _emit_interrupted_session_end(cli, reason="keyboard_interrupt")
+@@ -224,8 +227,8 @@ def _run_quiet_single_query(cli, effective_query, emitter=None):
+         def _quiet_recover_turn(nudge):
+             nonlocal result
+             _history = result.get("messages") if isinstance(result, dict) else None
+-            result = cli.agent.run_conversation(
+-                user_message=nudge,
++            result = call_turn(cli.agent.run_conversation,
++                user_message=nudge, user_authorship={"by": "hermes", "kind": "nudge"},
+                 conversation_history=_history or cli.conversation_history,
+                 **author_kwargs,
+             )
+@@ -253,8 +256,8 @@ def _run_quiet_single_query(cli, effective_query, emitter=None):
+ 
+             def _follow_up(text):
+                 nonlocal history
+-                follow = cli.agent.run_conversation(
+-                    user_message=text, conversation_history=history, **author_kwargs,
++                follow = call_turn(cli.agent.run_conversation,
++                    user_message=text, conversation_history=history, user_authorship={"by": "user"}, **author_kwargs,
+                 )
+                 if isinstance(follow, dict) and follow.get("messages"):
+                     history = follow["messages"]
+diff --git a/hermes_cli/cli_tui_mixin.py b/hermes_cli/cli_tui_mixin.py
+index f156f9c6..b8bdca40 100644
+--- a/hermes_cli/cli_tui_mixin.py
++++ b/hermes_cli/cli_tui_mixin.py
+@@ -1488,7 +1488,8 @@ class CLITuiMixin:
+                 accepted = False
+                 try:
+                     if self.agent is not None and hasattr(self.agent, "steer"):
+-                        accepted = self.agent.steer(text)
++                        from agent.authorship import call_steer, typed
++                        accepted = call_steer(self.agent.steer, text, typed(text))
+                 except Exception as exc:
+                     _cprint(f"  {_DIM}{t('cli.tui.steer_failed_queued', error=exc)}{_RST}")
+                     accepted = False
+diff --git a/hermes_cli/foreign_sessions.py b/hermes_cli/foreign_sessions.py
+index d713cbc7..5703b508 100644
+--- a/hermes_cli/foreign_sessions.py
++++ b/hermes_cli/foreign_sessions.py
+@@ -102,7 +102,8 @@ def _merge_turns(raw_turns: list[tuple[str, str]]) -> list[dict[str, str]]:
+         else:
+             merged.append({"role": role, "content": text})
+     if merged and merged[0]["role"] == "assistant":
+-        merged.insert(0, {"role": "user", "content": "(imported conversation begins with an assistant reply)"})
++        from agent.authorship import IMPORTED, injected, user_row
++        merged.insert(0, user_row("(imported conversation begins with an assistant reply)", injected(IMPORTED)))
+     return merged
+ 
+ 
+diff --git a/hermes_cli/gateway_agent.py b/hermes_cli/gateway_agent.py
+index 59155892..22f7c597 100644
+--- a/hermes_cli/gateway_agent.py
++++ b/hermes_cli/gateway_agent.py
+@@ -659,8 +659,8 @@ class GatewayAgent:
+         return [{k: v for k, v in m.items() if k != "row_id"} for m in after.get("messages") or []
+                 if not m.get("archived")], system_message
+ 
+-    def steer(self, text):
+-        return self._correct("steer", text)
++    def steer(self, text, *, authorship=None):
++        return self._correct("steer", text)  # session.steer: the owner stores it as the user's
+ 
+     def redirect(self, text):
+         accepted = self._correct("redirect", text)
+@@ -748,7 +748,7 @@ class GatewayAgent:
+         return "\n\n".join(t for t in texts if t), attachments
+ 
+     def run_conversation(self, user_message, conversation_history=None, stream_callback=None,
+-                         task_id=None, persist_user_message=None, turn_author=None, **_kw):
++                         task_id=None, persist_user_message=None, turn_author=None, user_authorship=None, **_kw):
+         turn = self._turn = _Turn(self.session_id)  # first: a turn main gave up on stops consuming
+         history = list(conversation_history or [])
+         self._turn_ask_index = len(history)  # the staged ask's row in this turn's transcript
+@@ -775,6 +775,8 @@ class GatewayAgent:
+                 if notice:
+                     return self._unadmitted(history, user_message, notice)
+                 params = self._submit_params(user_message, persist_user_message, turn_author)
++                if isinstance(user_authorship, dict) and user_authorship.get("by") == "hermes":
++                    params["injected_kind"] = user_authorship.get("kind") or "note"
+                 if self._stop(turn)():
+                     raise CallStopped("prompt.submit")
+                 receipt = self.connection.call("prompt.submit", **{**params, "session_id": turn.session_id})
+@@ -1262,7 +1264,8 @@ class GatewayAgent:
+         staged = self._pending_cli_user_message
+         if isinstance(staged, dict):
+             return staged
+-        return {"role": "user", "content": user_message}
++        from agent.authorship import typed, user_row
++        return user_row(user_message, typed())
+ 
+     def _voice_stopped(self, history):
+         """TUI-26: the owner took a bare stop phrase typed into this LOCAL session's voice chat (turned
+diff --git a/hermes_state_detached_results.py b/hermes_state_detached_results.py
+index 3852d9f5..8fafabcf 100644
+--- a/hermes_state_detached_results.py
++++ b/hermes_state_detached_results.py
+@@ -7,6 +7,7 @@ from __future__ import annotations
+ import time
+ from typing import Any
+ 
++from agent.authorship import NOTE, injected, kind_for_display_kind, settle, stamp_missing
+ from agent.message_metadata import stamp_message_uid
+ 
+ # Rows of a session and of the parents it was compressed from; a detached result's match condition follows.
+@@ -44,6 +45,8 @@ class SessionDetachedResultsMixin:
+         share the writer transaction, so independent gateway processes cannot duplicate it; a live turn refuses it."""
+         from hermes_state_messages import _INSERT_MESSAGE_SQL  # that module binds this mixin
+         msg = {"content": content, "display_kind": display_kind, "display_metadata": metadata}
++        stamp_missing(msg, injected(kind_for_display_kind(display_kind) or NOTE))
++        settle(msg, fresh=True)  # authorship is set above, so nothing comes back
+         stamp_message_uid(msg)  # a fresh occurrence: mint its durable id
+         row = self._message_row_params(session_id, "user", msg, None, time.time(), keep_reasoning=True)
+ 
+diff --git a/hermes_state_messages.py b/hermes_state_messages.py
+index b0ea28c8..52f0afb3 100644
+--- a/hermes_state_messages.py
++++ b/hermes_state_messages.py
+@@ -17,6 +17,7 @@ from agent.memory_context import sanitize_context
+ from agent.message_metadata import (
+     CANONICAL_ROW, DATA_USE, DB_ROW_SNAPSHOT, lift_data_use, MESSAGE_UID, TOOL_CALL_UID, TOOL_CALL_UIDS,
+     index_tool_call_uids, message_uid_or_none, resolve_tool_call_uid, mint_uid, stamp_message_uid)
++from agent.authorship import settle as settle_authorship, stamp as stamp_authorship
+ from agent.message_sanitization import _sanitize_surrogates, coalesce_tool_call_id
+ from hermes_cli.timefmt import coerce_epoch
+ from hermes_state_common import (
+@@ -404,13 +405,19 @@ class SessionMessagesMixin(SessionDetachedResultsMixin, SessionTodoResultMixin,
+         api_content: Optional[str] = None, display_kind: Optional[str] = None,
+         display_metadata: Optional[dict[str, Any]] = None, compression_lock_holder: Optional[str] = None,
+         turn_lease_holder: Optional[str] = None, turn_lease_ttl_seconds: float = 300.0,
+-        message_uid: Optional[str] = None) -> int:
++        message_uid: Optional[str] = None, authorship: Optional[dict[str, Any]] = None) -> int:
+         """Append one message; returns the row id and bumps the session counters. ``platform_message_id``:
+         the platform's own id. ``api_content``: byte-fidelity sidecar, the exact string sent to the API when
+         it differed from ``content``, stored as sent except lone surrogates. ``message_uid``: the id a caller
+         that keeps the message as a live dict already stamped on it (``stamp_message_uid``); minted when
+-        absent, but then only the row carries it."""
++        absent, but then only the row carries it. ``authorship``: who wrote a user-role row
++        (agent/authorship.py), stored in ``display_metadata``."""
+         msg = dict(locals())  # every keyword above is a message-dict field of the same name
++        if authorship is not None:
++            stamp_authorship(msg, authorship)
++        if role == "user" and (stored := settle_authorship(msg, fresh=True)) is not None:
++            msg["display_metadata"] = stored
++        display_metadata = msg["display_metadata"]
+         # Encode outside the write txn (display metadata first: log-order parity).
+         msg["display_metadata"] = self._encode_display_metadata(display_metadata)
+         tool_calls = _parse_tool_calls(tool_calls)
+@@ -659,11 +666,12 @@ class SessionMessagesMixin(SessionDetachedResultsMixin, SessionTodoResultMixin,
+             return  # Best-effort: a failed carry falls back to the publish-time stamp, never breaks publish.
+ 
+     def _insert_message_rows(self, conn, session_id: str, messages: list[dict[str, Any]], *,
+-                             prune_checkpoints: bool = True) -> tuple[int, int]:
++                             prune_checkpoints: bool = True, imported: bool = False) -> tuple[int, int]:
+         """Insert *messages* as fresh active rows in the caller's txn -> ``(inserted, tool_call_count)``.
+         Never touches sessions.* counters (callers reconcile differently); reasoning kept for assistant rows.
+         A caller that re-archives some rows afterwards passes ``prune_checkpoints=False`` and prunes once they
+-        are archived again (:meth:`_prune_shadowed_checkpoints`)."""
++        are archived again (:meth:`_prune_shadowed_checkpoints`). ``imported``: rows of an exported session,
++        kept as written (a row without authorship reads as before authorship existed)."""
+         now_ts = time.time()
+         inserted = tool_calls_total = 0
+         batch_tool_index: dict[str, str] = {}
+@@ -671,13 +679,16 @@ class SessionMessagesMixin(SessionDetachedResultsMixin, SessionTodoResultMixin,
+             role = msg.get("role", "unknown")
+             tool_calls = _parse_tool_calls(msg.get("tool_calls"))
+             message_timestamp = _coerce_timestamp(msg.get("timestamp"), now_ts)
++            stored = settle_authorship(msg, fresh=not imported and message_uid_or_none(msg) is None
++                                       and "_row_id" not in msg) if role == "user" else None
+             # The durable per-message id: kept when the dict carries one (a copy of an already-stored
+             # message), minted and stamped on the dict otherwise. Stamped BEFORE the bind so the row and
+             # the live dict never disagree. Tool calls get their per-occurrence ids the same way.
+             stamp_message_uid(msg)
+             self._stamp_tool_call_uids(msg, tool_calls, batch_tool_index)
+             cur = conn.execute(_INSERT_MESSAGE_SQL, self._message_row_params(
+-                session_id, role, msg, tool_calls, message_timestamp, keep_reasoning=role == "assistant"))
++                session_id, role, msg if stored is None else {**msg, "display_metadata": stored},
++                tool_calls, message_timestamp, keep_reasoning=role == "assistant"))
+             # Keep the caller's live row aligned with the durable identity. Rows created without an explicit
+             # timestamp (notably mid-turn steers) may be carried through several compaction generations; if
+             # the generated timestamp exists only in SQLite, every copy receives a new identity and renders
+diff --git a/hermes_state_portability.py b/hermes_state_portability.py
+index f794ca6c..b4bd5f95 100644
+--- a/hermes_state_portability.py
++++ b/hermes_state_portability.py
+@@ -738,7 +738,7 @@ class SessionPortabilityMixin:
+         archived: list[dict[str, Any]] = []
+         for msg in sanitized_messages:
+             (live if self._coerce_or(msg.get("active"), int, 1) else archived).append(msg)
+-        self._insert_message_rows(conn, session_id, sanitized_messages, prune_checkpoints=False)
++        self._insert_message_rows(conn, session_id, sanitized_messages, prune_checkpoints=False, imported=True)
+         if archived:
+             conn.executemany("UPDATE messages SET active = 0, compacted = ? WHERE id = ?",
+                              [(1 if self._coerce_or(msg.get("compacted"), int, 0) else 0, msg["_row_id"])
+diff --git a/hermes_state_sessions.py b/hermes_state_sessions.py
+index 18b2f638..c735e44e 100644
+--- a/hermes_state_sessions.py
++++ b/hermes_state_sessions.py
+@@ -514,6 +514,9 @@ class SessionSessionsMixin:
+             metadata = dict(self._decode_display_metadata(raw_metadata) or {})
+             metadata.pop(QUEUED_PROMPT_METADATA_KEY, None)
+             metadata[REQUEUED_PROMPT_METADATA_KEY] = True
++            if "authorship" not in metadata:  # a submit row from before authorship: the person's, unless hidden
++                from agent.authorship import for_display_kind
++                metadata["authorship"] = for_display_kind(display_kind)
+             copy = {"role": "user", "content": self._decode_content(content), "timestamp": time.time()}
+             if api_content is not None:
+                 copy["api_content"] = api_content
+diff --git a/plugins/platforms/feishu/feishu_comment.py b/plugins/platforms/feishu/feishu_comment.py
+index 7f749af6..20e9cdbd 100644
+--- a/plugins/platforms/feishu/feishu_comment.py
++++ b/plugins/platforms/feishu/feishu_comment.py
+@@ -4,6 +4,7 @@ or local thread replies) -> prompt -> AIAgent with feishu_doc + feishu_drive too
+ add_whole_comment; local -> reply_to_comment, falling back to add_whole_comment on 1069302)."""
+ 
+ from __future__ import annotations
++from agent.authorship import call_turn
+ 
+ import asyncio
+ import contextlib
+@@ -509,7 +510,8 @@ def _run_comment_agent(prompt: str, client: Any, session_key: str = "") -> str:
+                         memory_agent_context="subagent", max_iterations=15, enabled_toolsets=["feishu_doc", "feishu_drive"])
+         try:
+             logger.info("[Feishu-Comment] _run_comment_agent: calling run_conversation (prompt=%d chars, history=%d)", len(prompt), len(history))
+-            result = agent.run_conversation(prompt, conversation_history=history or None)
++            result = call_turn(agent.run_conversation, prompt, conversation_history=history or None,
++                                            user_authorship={"by": "hermes", "kind": "note"})
+             response = (result.get("final_response") or "").strip()
+             logger.info("[Feishu-Comment] _run_comment_agent: done api_calls=%d response_len=%d response=%s", result.get("api_calls", 0), len(response), response[:200])
+             if session_key and result.get("messages", []):
+diff --git a/run_agent.py b/run_agent.py
+index bf7b1c66..ee60ff50 100644
+--- a/run_agent.py
++++ b/run_agent.py
+@@ -5,6 +5,7 @@
+     agent = AIAgent(base_url="http://localhost:30000/v1", model="claude-opus-4-20250514")
+     response = agent.run_conversation("Tell me about the latest Python updates")
+ """
++from agent.authorship import call_turn
+ 
+ # hermes_bootstrap must be the very first import (UTF-8 stdio on Windows; no-op on POSIX).
+ try:
+@@ -1559,7 +1560,7 @@ def main(
+     print(f"\n📝 User Query: {user_query}")
+     print("\n" + "=" * 50)
+ 
+-    result = agent.run_conversation(user_query)
++    result = call_turn(agent.run_conversation, user_query, user_authorship={"by": "user"})
+ 
+     print("\n" + "=" * 50 + "\n📋 CONVERSATION SUMMARY\n" + "=" * 50)
+     print(f"✅ Completed: {result['completed']}\n📞 API Calls: {result['api_calls']}\n💬 Messages: {len(result['messages'])}")
+diff --git a/tests/agent/test_replay_cleanup.py b/tests/agent/test_replay_cleanup.py
+index adb0a640..a6fe6bd6 100644
+--- a/tests/agent/test_replay_cleanup.py
++++ b/tests/agent/test_replay_cleanup.py
+@@ -155,7 +155,7 @@ def test_send_wire_matches_replay_wire_after_db_round_trip(tmp_path):
+     assert persisted[0].get("api_content") == "hello [with memory]" and persisted[2].get("timestamp")
+ 
+     # What every resume surface feeds the model, with the sidecar bytes the send path replays.
+-    replay = [{**m, "content": m.get("api_content") or m.get("content")}
++    replay = [{**{k: v for k, v in m.items() if k != "display_metadata"}, "content": m.get("api_content") or m.get("content")}
+               for m in canonicalize_replay_history(persisted, now=now)]
+     live = copy.deepcopy(persisted) + [{"role": "user", "content": "now", "timestamp": now}]
+     frozen = copy.deepcopy(live)
+diff --git a/tests/agent/test_row_authorship.py b/tests/agent/test_row_authorship.py
+new file mode 100644
+index 00000000..8b97acd0
+--- /dev/null
++++ b/tests/agent/test_row_authorship.py
+@@ -0,0 +1,269 @@
++"""Every user-role row Hermes stores says who wrote it (agent/authorship.py): the person, or Hermes and what.
++
++A client may show only what the person typed as their message. These tests fail when a code path stores a
++user-role row without ``display_metadata.authorship`` (a scan of the call sites that write such rows, and the
++store's own refusal in strict mode), and pin the authorship of each kind of row Hermes writes itself.
++"""
++from __future__ import annotations
++
++import ast
++import json
++import sys
++from pathlib import Path
++from types import SimpleNamespace
++
++import pytest
++
++from agent import authorship as A
++
++ROOT = Path(__file__).resolve().parents[2]
++_SKIP_DIRS = {"tests", "evals", "website", "optional-skills", "skills", "scripts", "node_modules", ".venv", "apps",
++              "web", "ui-tui", "tests-js", "docker", "nix"}
++
++
++def _sources():
++    for path in sorted(ROOT.rglob("*.py")):
++        rel = path.relative_to(ROOT)
++        if rel.parts[0] in _SKIP_DIRS or any(part.startswith(".") for part in rel.parts):
++            continue
++        yield rel, ast.parse(path.read_text(encoding="utf-8"), filename=str(rel))
++
++
++def _keywords(call):
++    return {kw.arg for kw in call.keywords}
++
++
++def _is_user_dict(node):
++    if not isinstance(node, ast.Dict):
++        return False
++    return any(isinstance(k, ast.Constant) and k.value == "role" and isinstance(v, ast.Constant) and v.value == "user"
++               for k, v in zip(node.keys, node.values))
++
++
++def _dict_has(node, key):
++    return any(k is None or (isinstance(k, ast.Constant) and k.value == key) for k in node.keys)
++
++
++def _name(func):
++    return func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
++
++
++# Calls that look at a method without calling it.
++_INTROSPECTION = {"call_steer", "_accepts_keyword", "signature", "getattr", "callable", "hasattr", "isinstance"}
++
++
++def _offenders():
++    """Call sites that write a user-role row (or hand text to a turn that becomes one) without authorship."""
++    found = []
++    for rel, tree in _sources():
++        for node in ast.walk(tree):
++            if not isinstance(node, ast.Call):
++                continue
++            name, kws, where = _name(node.func), _keywords(node), f"{rel}:{node.lineno}"
++            if None in kws:  # **kwargs: the caller builds them; checked where they are built
++                continue
++            if name == "append_message" and isinstance(node.func, ast.Attribute):
++                role = next((kw.value for kw in node.keywords if kw.arg == "role"), None)
++                if role is None and len(node.args) > 1:
++                    role = node.args[1]
++                if (isinstance(role, ast.Constant) and role.value == "user"
++                        and not kws & {"authorship", "display_metadata"}):
++                    found.append(f"{where} SessionDB.append_message of a user row without authorship")
++            elif name == "append_message" and len(node.args) > 1 and _is_user_dict(node.args[1]):
++                if not _dict_has(node.args[1], "display_metadata"):
++                    found.append(f"{where} transcript append of a user row without authorship")
++            elif name == "steer" and isinstance(node.func, ast.Attribute) and node.args:
++                if "authorship" not in kws:
++                    found.append(f"{where} steer() without authorship (use agent.authorship.call_steer)")
++            elif name in {"steer_subagent", "steer_record_locked", "steer_outcome"} and "authorship" not in kws \
++                    and len(node.args) < 3:
++                found.append(f"{where} {name}() without authorship")
++            elif name == "run_conversation" and isinstance(node.func, ast.Attribute):
++                if not kws & {"user_authorship", "persist_user_display_metadata"}:
++                    found.append(f"{where} run_conversation() without user_authorship")
++            elif name not in _INTROSPECTION and any(isinstance(a, ast.Attribute) and a.attr in {"run_conversation", "steer"}
++                                              for a in node.args):
++                # The method handed to an executor or a wrapper: its call's keywords must name the author.
++                if not kws & {"user_authorship", "authorship"}:
++                    found.append(f"{where} run_conversation/steer handed to {name}() without authorship")
++    return found
++
++
++# A transcript helper that receives the row from its caller, or a forwarder that passes the caller's kwargs.
++_ALLOWED = {
++    "agent/turn_facade.py run_conversation()",  # the forwarder: user_authorship rides its own parameter
++}
++
++
++def test_every_user_row_write_names_its_author():
++    offenders = [o for o in _offenders()
++                 if not any(o.startswith(a.split(" ", 1)[0]) and a.split(" ", 1)[1] in o for a in _ALLOWED)]
++    assert not offenders, "user-role rows written without authorship:\n" + "\n".join(offenders)
++
++
++def test_the_scan_sees_a_bare_write(tmp_path, monkeypatch):
++    bad = ("db.append_message(sid, 'user', content='x')\n"
++           "append_message(messages, {'role': 'user', 'content': 'x'})\n"
++           "agent.steer('x')\n"
++           "agent.run_conversation('x')\n"
++           "pool.submit(ctx.run, agent.run_conversation, 'x')\n")
++    (tmp_path / "bad.py").write_text(bad)
++    monkeypatch.setattr(sys.modules[__name__], "ROOT", tmp_path)
++    assert len(_offenders()) == 5
++
++
++@pytest.fixture
++def db(tmp_path, monkeypatch):
++    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
++    (tmp_path / "home").mkdir()
++    from hermes_state import SessionDB
++    store = SessionDB(db_path=tmp_path / "state.db")
++    store.create_session("s", source="cli")
++    yield store
++    store.close()
++
++
++def _stored(db, session_id="s"):
++    return [m for m in db.get_messages("s") if m["role"] == "user"]
++
++
++def _meta(row):
++    meta = row.get("display_metadata")
++    return json.loads(meta) if isinstance(meta, str) else (meta or {})
++
++
++def test_strict_store_refuses_a_user_row_without_authorship(db, monkeypatch):
++    monkeypatch.setenv(A.STRICT_ENV, "1")
++    with pytest.raises(A.AuthorshipMissing):
++        db.append_message("s", "user", content="who wrote me?")
++    with pytest.raises(A.AuthorshipMissing):
++        db.append_messages_batch("s", [{"role": "user", "content": "nor me"}])
++    db.append_message("s", "user", content="hi", authorship=A.typed())
++    db.append_message("s", "assistant", content="no authorship needed")
++
++
++def test_lenient_store_stores_an_unattributed_row_as_hermes(db, monkeypatch):
++    monkeypatch.delenv(A.STRICT_ENV, raising=False)
++    db.append_message("s", "user", content="[IMPORTANT: something Hermes wrote]")
++    assert _meta(_stored(db)[0])["authorship"] == {"by": "hermes", "kind": "unattributed"}
++
++
++def test_typed_text_equal_to_content_is_not_repeated(db):
++    db.append_message("s", "user", content="plain", authorship=A.typed("plain"))
++    db.append_message("s", "user", content="typed\n\n[note for the model]", authorship=A.typed("typed"))
++    rows = _stored(db)
++    assert _meta(rows[0])["authorship"] == {"by": "user"}
++    assert _meta(rows[1])["authorship"] == {"by": "user", "typed_text": "typed"}
++
++
++def test_old_rows_keep_no_authorship(db, monkeypatch):
++    monkeypatch.setenv(A.STRICT_ENV, "1")
++    db.append_message("s", "user", content="fresh", authorship=A.typed())
++    copy = {"role": "user", "content": "written before authorship", "message_uid": "0123456789abcdef0123456789abcdef"}
++    db.append_messages_batch("s", [copy])
++    assert "authorship" not in _meta(_stored(db)[-1])
++
++
++def _admission(text, **payload):
++    return {"request_id": payload.pop("request_id", "hub:1"), "payload": {"text": text, **payload}}
++
++
++BATCH = ("[IMPORTANT: 2 background process results arrived while this session was busy. Treat them as one batch "
++         "and give one consolidated response; preserve failures and actionable results.]")
++
++
++@pytest.mark.parametrize("row,want", [
++    (_admission("hello"), {"by": "user", "typed_text": "hello"}),
++    (_admission("x", display_v1={"kind": "hidden"}), {"by": "hermes", "kind": "hidden"}),
++    (_admission("[Agent message am_0123456789abcdef from build]\nhi", display_v1={"injected": "agent_message"}),
++     {"by": "hermes", "kind": "agent_message"}),
++    (_admission(BATCH + "\n\nproc a done\n\nproc b done", request_id='["completion","k","1"]', local_automation_v1={
++        "identity": '["completion","k","1"]', "identities": ['["completion","a","1"]', '["completion","b","2"]']}),
++     {"by": "hermes", "kind": "batch_header"}),
++    (_admission("proc done", local_automation_v1={"identity": '["completion","k","1"]'}),
++     {"by": "hermes", "kind": "process_notice"}),
++    (_admission("[ASYNC DELEGATION ...]", local_automation_v1={"identity": '["async_delegation","d",""]'}),
++     {"by": "hermes", "kind": "subagent_result"}),
++    (_admission("job output", local_automation_v1={"identity": '["cron","k","u"]'}), {"by": "hermes", "kind": "cron"}),
++    (_admission("still running", local_automation_v1={"identity": '["heartbeat","p","e"]', "heartbeat": True}),
++     {"by": "hermes", "kind": "heartbeat"}),
++    (_admission("plugin text", local_automation_v1={"identity": '["plugin","p","k","u"]'}),
++     {"by": "hermes", "kind": "plugin"}),
++    (_admission("continue", local_automation_v1={"identity": '["goal-continuation","k","u"]'}),
++     {"by": "hermes", "kind": "goal"}),
++    (_admission("task", kanban_card_v1={}), {"by": "hermes", "kind": "kanban"}),
++])
++def test_admission_authorship_by_kind(row, want):
++    from gateway.session_authorship import admission_authorship
++    assert admission_authorship(row) == want
++
++
++def test_folded_completions_carry_the_batch_header_kind():
++    from gateway.session_automation import _fold_completion
++    from gateway.session_authorship import event_authorship
++    event = SimpleNamespace(text="proc b done", internal=True, metadata={"automation_identities": [
++        '["completion","b","2"]']}, message_id="m")
++    waiting = {"request_id": '["completion","a","1"]', "payload": {"text": "proc a done", "local_automation_v1": {
++        "identity": '["completion","a","1"]'}}}
++    _fold_completion(event, waiting, '["completion","b","2"]')
++    assert event.text.startswith("[IMPORTANT: 2 background process results")
++    assert event_authorship(event) == {"by": "hermes", "kind": "batch_header"}
++
++
++def test_injected_kind_is_committed_and_checked():
++    from gateway.session_display import admit_display, restore_display
++    from hermes_state_runtime import RuntimeStoreError
++    assert admit_display({"injected_kind": "agent_message"}) == {"display_v1": {"injected": "agent_message"}}
++    assert restore_display({"injected": "agent_message"}) == {"injected": "agent_message"}
++    for bad in ("user", "unattributed", "made_up"):
++        with pytest.raises(RuntimeStoreError):
++            admit_display({"injected_kind": bad})
++
++
++def _agent():
++    from agent.interrupt_control import InterruptControlMixin
++    agent = type("A", (InterruptControlMixin,), {})()
++    import threading
++    agent._pending_steer, agent._pending_steer_lock = None, threading.Lock()
++    agent._interrupt_requested = False
++    return agent
++
++
++def test_steer_rows_keep_the_typed_words_and_mark_injected_text():
++    from agent.prompt_builder import steer_user_rows
++    agent = _agent()
++    agent.steer("go left", authorship=A.typed())
++    text = agent._drain_pending_steer()
++    (row,) = steer_user_rows(agent, text)
++    assert row["display_metadata"]["authorship"] == {"by": "user", "typed_text": "go left"}
++
++    agent.steer("[Agent message am_0123456789abcdef from build]\nhi", authorship=A.injected(A.AGENT_MESSAGE))
++    (row,) = steer_user_rows(agent, agent._drain_pending_steer())
++    assert row["display_metadata"]["authorship"] == {"by": "hermes", "kind": "agent_message"}
++
++    agent.steer("mine", authorship=A.typed())
++    agent.steer("[Agent message am_0123456789abcdef from build]\nhi", authorship=A.injected(A.AGENT_MESSAGE))
++    (row,) = steer_user_rows(agent, agent._drain_pending_steer())
++    assert row["display_metadata"]["authorship"] == {"by": "user", "typed_text": "mine"}
++
++    agent.steer("nobody said who")
++    (row,) = steer_user_rows(agent, agent._drain_pending_steer())
++    assert "authorship" not in (row.get("display_metadata") or {})
++
++
++def test_leftover_steer_reports_its_author():
++    from agent.interrupt_control import drained_steer_authorship
++    agent = _agent()
++    agent.steer("late words", authorship=A.typed())
++    left = agent._drain_leftover_steer()
++    assert drained_steer_authorship(agent, left) == {"by": "user", "typed_text": "late words"}
++
++
++def test_event_authorship():
++    from gateway.session_authorship import event_authorship
++    typed = SimpleNamespace(text="hi there", internal=False, metadata={}, message_id="1", media_urls=[])
++    assert event_authorship(typed) == {"by": "user", "typed_text": "hi there"}
++    note = SimpleNamespace(text="[INTERNAL NOTIFICATION ...]", internal=True, metadata={}, message_id="2")
++    assert event_authorship(note)["by"] == "hermes"
++    cron = SimpleNamespace(text="job", internal=True, metadata={"cron_wake": True}, message_id="3")
++    assert event_authorship(cron) == {"by": "hermes", "kind": "cron"}
+diff --git a/tests/agent/test_seamless_compaction.py b/tests/agent/test_seamless_compaction.py
+index bb17ab0d..87cb8706 100644
+--- a/tests/agent/test_seamless_compaction.py
++++ b/tests/agent/test_seamless_compaction.py
+@@ -244,7 +244,7 @@ def _prepare_gateway_compress(db, messages, config=CONFIG):
+ 
+     for m in messages:
+         db.append_message(SID, m["role"], m.get("content"), tool_calls=m.get("tool_calls"),
+-                          tool_call_id=m.get("tool_call_id"))
++                          tool_call_id=m.get("tool_call_id"), authorship={"by": "user"} if m["role"] == "user" else None)
+     live = SimpleNamespace(source=SimpleNamespace(platform="cli"), route="route-1")
+     prepared = {"snapshot": {"receipt": {"policy": {"source": "cli", "model": "test/model", "cwd": None}},
+                              "target": SID}}
+@@ -285,7 +285,7 @@ def _compact_in_agent(db):
+     messages = _long_task()
+     for m in messages:
+         db.append_message(SID, m["role"], m.get("content"), tool_calls=m.get("tool_calls"),
+-                          tool_call_id=m.get("tool_call_id"))
++                          tool_call_id=m.get("tool_call_id"), authorship={"by": "user"} if m["role"] == "user" else None)
+     agent._compress_context(db.get_messages_as_conversation(SID), None, approx_tokens=150_000, task_id="t")
+ 
+ 
+diff --git a/tests/agent/test_synthetic_turn_display_kind.py b/tests/agent/test_synthetic_turn_display_kind.py
+index 71875a0c..cb18b0cd 100644
+--- a/tests/agent/test_synthetic_turn_display_kind.py
++++ b/tests/agent/test_synthetic_turn_display_kind.py
+@@ -92,7 +92,7 @@ def test_row_is_typed_by_the_turn_start_persist(agent_db):
+     row, = [r for r in db.get_messages_as_conversation(sid) if r["role"] == "user"]
+     # Typed before the turn ran — a crash from here on still reads as an event.
+     assert row["display_kind"] == "auto_continue"
+-    assert row["display_metadata"] == {"attempt": 2}
++    assert row["display_metadata"] == {"attempt": 2, "authorship": {"by": "hermes", "kind": "auto_continue"}}
+     # The model's copy is untouched: same role, same content.
+     assert row["content"] == NOTE
+ 
+diff --git a/tests/gateway/test_busy_event_digest.py b/tests/gateway/test_busy_event_digest.py
+index a134f89d..463a0496 100644
+--- a/tests/gateway/test_busy_event_digest.py
++++ b/tests/gateway/test_busy_event_digest.py
+@@ -194,7 +194,7 @@ def test_the_digest_row_is_authored_by_hermes_as_a_batch_header():
+     assert persisted_user_metadata_for_event(event)['authorship'] == {'by': 'hermes', 'kind': 'batch_header'}
+     plain = MessageEvent(text='one event', internal=True)
+     mark_event_digest(plain, {})
+-    assert 'authorship' not in persisted_user_metadata_for_event(plain)
++    assert persisted_user_metadata_for_event(plain)['authorship'] == {'by': 'hermes', 'kind': 'note'}
+ 
+ 
+ @pytest.mark.asyncio
+diff --git a/tests/gateway/test_restart_turn_boundary.py b/tests/gateway/test_restart_turn_boundary.py
+index 2f183041..cba94f3a 100644
+--- a/tests/gateway/test_restart_turn_boundary.py
++++ b/tests/gateway/test_restart_turn_boundary.py
+@@ -318,7 +318,7 @@ def test_resume_claim_starts_without_text_or_notice_and_lists_its_prompts():
+     frames.clear()
+     SessionAuthority._stamp_claim(authority, SimpleNamespace(session_id="s1"), live,
+                                   {"admission_id": "a2", "generation": 5, "payload": {"text": "next"}})
+-    assert [p for kind, p in frames if kind == "message.start"] == [{}]
++    assert [p for kind, p in frames if kind == "message.start"] == [{"authorship": {"by": "user", "typed_text": "next"}}]
+ 
+ 
+ def test_waiting_resume_is_not_listed_as_a_new_pending_input():
+diff --git a/tests/gateway/test_shutdown_flush.py b/tests/gateway/test_shutdown_flush.py
+index 81dce43e..f228e735 100644
+--- a/tests/gateway/test_shutdown_flush.py
++++ b/tests/gateway/test_shutdown_flush.py
+@@ -89,7 +89,7 @@ def test_recover_inserts_via_append_message_and_deletes_file(tmp_path, monkeypat
+     mock_db.append_message.assert_called_once_with(
+         session_id="20260728_120000_abc",
+         role="user",
+-        content="lost message",
++        content="lost message", authorship={"by": "user"},
+         timestamp=ts,
+     )
+     assert not flush_file.exists()
+@@ -120,7 +120,7 @@ def test_recover_payload_without_session_id_uses_resolver_and_deletes_file(
+     assert count == 1
+     resolver.assert_called_once_with("agent:main:whatsapp:dm:15551234567", not_after=ts)
+     routed_db.append_message.assert_called_once_with(
+-        session_id="sid-resolved", role="user", content="lost message", timestamp=ts
++        session_id="sid-resolved", role="user", content="lost message", authorship={"by": "user"}, timestamp=ts
+     )
+     # The resolver's db is authoritative: the owned default store never sees a resolved payload.
+     mock_db.append_message.assert_not_called()
+diff --git a/tests/hermes_cli/test_gateway_tools_notify.py b/tests/hermes_cli/test_gateway_tools_notify.py
+index a72c62e8..71e0f909 100644
+--- a/tests/hermes_cli/test_gateway_tools_notify.py
++++ b/tests/hermes_cli/test_gateway_tools_notify.py
+@@ -165,7 +165,8 @@ def test_stamp_claim_publishes_the_card_and_an_ordinary_claim_stays_empty():
+     SessionAuthority._stamp_claim(authority, ref, live, {"generation": 10, "admission_id": "adm-10",
+                                                          "payload": {"text": "typed"}})
+     assert published == [("message.start", {"display_kind": "process_complete", "display_text": DISPLAY,
+-                                            "text": MODEL_TEXT}), ("message.start", {})]
++                                            "text": MODEL_TEXT, "authorship": {"by": "hermes", "kind": "process_notice"}}),
++                         ("message.start", {"authorship": {"by": "user", "typed_text": "typed"}})]
+ 
+ 
+ def test_claim_stamp_carries_the_automation_card_on_message_start():
+diff --git a/tests/hermes_state/test_runtime_worker_compaction.py b/tests/hermes_state/test_runtime_worker_compaction.py
+index ea476e89..29bfd024 100644
+--- a/tests/hermes_state/test_runtime_worker_compaction.py
++++ b/tests/hermes_state/test_runtime_worker_compaction.py
+@@ -8,7 +8,8 @@ def test_watermarked_compaction_preserves_foreign_tail_and_rejects_stale_holder(
+     assert store.try_acquire_compression_lock('owned', 'holder')
+     watermark = store.get_active_message_watermark('owned')
+     db.append_messages_batch('owned', [{'role': 'user', 'content': 'foreign tail', 'api_content': ' EXACT ',
+-                                       'display_metadata': {'_accepted_input_id': 'input-tail'}}])
++                                       'display_metadata': {'_accepted_input_id': 'input-tail',
++                                                            'authorship': {'by': 'user'}}}])
+     seq = store.journal['next_sequence']
+     from hermes_state_runtime import mutate_worker_execution
+     with pytest.raises(Exception, match='lease'):
+@@ -20,7 +21,7 @@ def test_watermarked_compaction_preserves_foreign_tail_and_rejects_stale_holder(
+         model_config_patch={'_proactive_prune_rearm_tokens': 42}) == 3
+     rows = store.get_messages_as_conversation('owned', include_row_ids=True)
+     assert rows[-1]['content'] == 'foreign tail' and rows[-1]['api_content'] == ' EXACT '
+-    assert rows[-1]['display_metadata'] == {'_accepted_input_id': 'input-tail'}
++    assert rows[-1]['display_metadata'] == {'_accepted_input_id': 'input-tail', 'authorship': {'by': 'user'}}
+     assert db._read_one("SELECT COUNT(*) FROM messages WHERE session_id='owned' AND compacted=1")[0] == 1
+     assert store.get_session_model_config_value('owned', '_proactive_prune_rearm_tokens') == 42
+ 
+@@ -31,7 +32,7 @@ def test_publication_replay_advances_assignment_once_and_keeps_markers(worker):
+     assert store.try_acquire_compression_lock('owned', 'holder')
+     watermark = store.get_active_message_watermark('owned')
+     db.append_messages_batch('owned', [{'role': 'user', 'content': 'foreign', 'api_content': ' exact tail ',
+-                                       'display_metadata': {'_accepted_input_id': 'delivery'}}])
++                                       'display_metadata': {'_accepted_input_id': 'delivery', 'authorship': {'by': 'user'}}}])
+     original = store.rpc
+     def lost_ack(method, **params):
+         original(method, **params)
+@@ -50,7 +51,7 @@ def test_publication_replay_advances_assignment_once_and_keeps_markers(worker):
+     rows = store.get_messages_as_conversation('child')
+     assert [r['content'] for r in rows] == ['summary', 'foreign', 'after']
+     assert rows[1]['api_content'] == ' exact tail '
+-    assert rows[1]['display_metadata'] == {'_accepted_input_id': 'delivery'}
++    assert rows[1]['display_metadata'] == {'_accepted_input_id': 'delivery', 'authorship': {'by': 'user'}}
+     assert store.get_compression_lineage('child') == ['owned', 'child']
+     assert db.get_session('child')['system_prompt'] == 'prefix'
+ 
+diff --git a/tests/hermes_state/test_runtime_worker_metadata.py b/tests/hermes_state/test_runtime_worker_metadata.py
+index a3c1ca06..13e3934e 100644
+--- a/tests/hermes_state/test_runtime_worker_metadata.py
++++ b/tests/hermes_state/test_runtime_worker_metadata.py
+@@ -136,10 +136,11 @@ def test_a_row_rewrite_merges_display_metadata_through_the_worker_like_direct(wo
+     db.create_session('direct', 'cli')
+     stored = {}
+     for sid, sdb in (('direct', db), ('owned', store)):
+-        row_id = db.append_message(sid, 'user', 'look', display_metadata={'typed_ask': 'old', 'keep': 1})
++        row_id = db.append_message(sid, 'user', 'look', display_metadata={'typed_ask': 'old', 'keep': 1},
++                                   authorship={'by': 'user'})
+         db.set_message_reaction(sid, row_id, '👍')
+         assert sdb.set_user_message_content(sid, row_id, 'look', {'typed_ask': None, 'withheld_prompt': 'x'}) == 1
+         meta = db.get_messages_as_conversation(sid)[-1]['display_metadata']
+         stored[sid] = {k: v for k, v in meta.items() if k != db.REACTIONS_METADATA_KEY}
+         assert [r['emoji'] for r in meta[db.REACTIONS_METADATA_KEY]] == ['👍']
+-    assert stored['owned'] == stored['direct'] == {'keep': 1, 'withheld_prompt': 'x'}
++    assert stored['owned'] == stored['direct'] == {'keep': 1, 'withheld_prompt': 'x', 'authorship': {'by': 'user'}}
+diff --git a/tools/approval_automode.py b/tools/approval_automode.py
+index 9ab68089..7763f154 100644
+--- a/tools/approval_automode.py
++++ b/tools/approval_automode.py
+@@ -2060,7 +2060,7 @@ def pending_user_texts(root, db, sid: str | None) -> list[str]:
+     if root is not None:
+         parts = vars(root).get("_pending_steer_parts") if hasattr(root, "__dict__") else None
+         if isinstance(parts, list) and parts:
+-            raw.extend(t for _ticket, t in parts if isinstance(t, str))
++            raw.extend(p[1] for p in parts if isinstance(p[1], str) and (len(p) < 3 or not p[2] or p[2].get("by") == "user"))
+         else:
+             steer = getattr(root, "_pending_steer", None)
+             if isinstance(steer, str):
+diff --git a/tools/bot_mode_dm.py b/tools/bot_mode_dm.py
+index 4faabf75..ccafb253 100644
+--- a/tools/bot_mode_dm.py
++++ b/tools/bot_mode_dm.py
+@@ -926,7 +926,9 @@ def _persist_reply_when_done(proc_id: str, agent: Any) -> bool:
+             return
+         evt = {"type": "completion", "session_id": proc_id, **process_registry._exit_snapshot(proc, "exited")}
+         try:
++            from agent.authorship import PROCESS_NOTICE, injected
+             db.append_message(session_id, "user", content=format_process_notification(evt),
++                              authorship=injected(PROCESS_NOTICE),
+                               display_kind="process_complete",
+                               display_metadata={"display_text": process_completion_display_text([evt])})
+         except Exception as exc:
+diff --git a/tools/delegate_tool_child_run.py b/tools/delegate_tool_child_run.py
+index cecf59f6..8059e408 100644
+--- a/tools/delegate_tool_child_run.py
++++ b/tools/delegate_tool_child_run.py
+@@ -2,6 +2,7 @@
+ timeout/failure handling, result-entry assembly and cleanup (``_ChildRun``)."""
+ 
+ from __future__ import annotations
++from agent.authorship import call_turn
+ 
+ import logging
+ import contextvars
+@@ -659,9 +660,9 @@ def _validate_child_output_schema(
+         from agent.delegation_context import delegated_child_context
+         from tools.delegate_tool_routes import child_profile_scope
+         with child_profile_scope(child), delegated_child_context(str(getattr(child, "session_id", "") or "")):
+-            _retry_result = child.run_conversation(
++            _retry_result = call_turn(child.run_conversation,
+                 user_message=build_retry_message(_schema_errors), task_id=child_task_id,
+-                stream_callback=relay_child_text,
++                stream_callback=relay_child_text, user_authorship={"by": "hermes", "kind": "nudge"},
+             )
+     except Exception as _retry_exc:
+         logger.warning("Subagent %d schema-retry turn failed: %s", task_index, _retry_exc)
+@@ -1131,8 +1132,9 @@ class _ChildRun:
+             # A profile-routed child converses as that profile (config, secrets, skills, terminal policy).
+             with child_profile_scope(child), delegated_child_context(
+                     str(getattr(child, "session_id", "") or ""), self.goal):
+-                return child.run_conversation(
++                return call_turn(child.run_conversation,
+                     user_message=user_message, task_id=self.child_task_id, stream_callback=self.relay_text,
++                    user_authorship={"by": "hermes", "kind": "subagent_task" if message is None else "note"},
+                     **history_kwargs,
+                 )
+ 
+diff --git a/tools/delegate_tool_registry.py b/tools/delegate_tool_registry.py
+index 4b83c3d3..318b92bc 100644
+--- a/tools/delegate_tool_registry.py
++++ b/tools/delegate_tool_registry.py
+@@ -168,7 +168,7 @@ def steer_subagent(subagent_id: str, text: str, **authority: Any) -> bool:
+ 
+ def steer_outcome(
+     subagent_id: str, text: str, *, owner_session_id: Optional[str] = None, owner_transport: Any = None,
+-    owner_session_record: Any = None,
++    owner_session_record: Any = None, authorship: Optional[dict[str, Any]] = None,
+ ) -> str:
+     """Queue steering text into a running subagent without stopping it, or wake a subagent that waits on its
+     background job (patch 0092) with the text as its next input: ``"queued"``, ``"woke"``, or ``""`` when refused.
+@@ -193,10 +193,10 @@ def steer_outcome(
+             or record.get("owner_session_record") is not owner_session_record
+         ):
+             return ""
+-        return steer_record_locked(record, text)
++        return steer_record_locked(record, text, authorship)
+ 
+ 
+-def steer_record_locked(record: dict[str, Any], text: str) -> str:
++def steer_record_locked(record: dict[str, Any], text: str, authorship: Optional[dict[str, Any]] = None) -> str:
+     """Deliver ``text`` to the live agent of ``record`` (the caller holds ``_active_subagents_lock`` and has checked
+     ownership and ``accepting_steer``): ``"queued"``, ``"woke"`` for a child waiting on its job, or ``""``."""
+     agent = record.get("agent")
+@@ -210,7 +210,8 @@ def steer_record_locked(record: dict[str, Any], text: str) -> str:
+         from tools.delegate_tool_wait import wake
+         return "woke" if wake(agent, text) else ""
+     try:
+-        return "queued" if agent.steer(text) else ""
++        from agent.authorship import AGENT_MESSAGE, call_steer, injected
++        return "queued" if call_steer(agent.steer, text, authorship or injected(AGENT_MESSAGE)) else ""
+     except Exception as exc:
+         logger.debug("steer of %s failed: %s", record.get("subagent_id"), exc)
+         return ""
+@@ -362,7 +363,8 @@ def _handle_control_action(action: str, subagent_id: Optional[str], message: Opt
+     if action == "stop":
+         ok = interrupt_subagent(sid)
+     else:
+-        outcome_kind = steer_outcome(sid, text)
++        from agent.authorship import AGENT_MESSAGE, injected
++        outcome_kind = steer_outcome(sid, text, authorship=injected(AGENT_MESSAGE))
+         ok, woke = bool(outcome_kind), outcome_kind == "woke"
+     if ok and woke:
+         return json.dumps({"action": action, "subagent_id": sid, "status": "delivered", "note": _WOKE_NOTE},
+diff --git a/tools/kanban_tools.py b/tools/kanban_tools.py
+index c8b64c09..04f5b498 100644
+--- a/tools/kanban_tools.py
++++ b/tools/kanban_tools.py
+@@ -651,7 +651,8 @@ def inject_new_comments_from_env(agent: Any) -> bool:
+             + " on your kanban task from the operator (delivered mid-run). "
+             + "Take it into account for the work you're doing right now:\n" + "\n".join(lines))
+     try:
+-        return bool(agent.steer(note))
++        from agent.authorship import KANBAN, call_steer, injected
++        return bool(call_steer(agent.steer, note, injected(KANBAN)))
+     except Exception:
+         logger.debug("comment-inject: steer failed", exc_info=True)
+         return False
+diff --git a/tools/process_hub_stop.py b/tools/process_hub_stop.py
+index 58075302..ccae7a75 100644
+--- a/tools/process_hub_stop.py
++++ b/tools/process_hub_stop.py
+@@ -67,7 +67,8 @@ def _tell_subagent(record: dict, session: Any) -> bool:
+     with _active_subagents_lock:
+         if record.get("accepting_steer", False) is not True:
+             return False
+-        return bool(steer_record_locked(record, text))
++        from agent.authorship import PROCESS_NOTICE, injected
++        return bool(steer_record_locked(record, text, injected(PROCESS_NOTICE)))
+ 
+ 
+ def stop_from_hub(registry: Any, proc_id: str) -> dict:
+diff --git a/tui_gateway/agent_callbacks.py b/tui_gateway/agent_callbacks.py
+index f2c019ed..07b15907 100644
+--- a/tui_gateway/agent_callbacks.py
++++ b/tui_gateway/agent_callbacks.py
+@@ -328,7 +328,8 @@ def _apply_personality_to_session(
+     # Untagged, it counts as a real user turn on the gateway side while no client counts it, so every later
+     # rewind resolves one turn too early and `replace_messages` hard-deletes the difference (#82756).
+     with session["history_lock"]:
+-        session["history"].append({"role": "user", "content": marker, "display_kind": "personality_switch"})
++        from agent.authorship import PERSONALITY_SWITCH, injected, user_row
++        session["history"].append(user_row(marker, injected(PERSONALITY_SWITCH), display_kind="personality_switch"))
+         session["history_version"] = int(session.get("history_version", 0)) + 1
+     info = _session_info(agent)
+     _emit("session.info", sid, info)
+diff --git a/tui_gateway/contracts/canonical_sessions.py b/tui_gateway/contracts/canonical_sessions.py
+index 81e40bef..80919648 100644
+--- a/tui_gateway/contracts/canonical_sessions.py
++++ b/tui_gateway/contracts/canonical_sessions.py
+@@ -94,6 +94,14 @@ class CanonicalSessionHandle(Result):
+     execution_state: Literal['idle', 'running', 'waiting', 'unknown', 'terminal']
+ 
+ 
++class CanonicalAuthorship(Result):
++    """Who wrote a user-role row or an admitted input (agent/authorship.py)."""
++
++    by: Literal['user', 'hermes']
++    kind: str | None = None
++    typed_text: str | None = None
++
++
+ class CanonicalPendingAdmission(AdmissionStatus):
+     input_id: str
+     text: str
+@@ -104,6 +112,9 @@ class CanonicalPendingAdmission(AdmissionStatus):
+     # until that turn settles it, but it returns to ``queued`` if its text never reached the turn, so a
+     # client keeps it at its queued rank. Absent from an owner that predates it.
+     steering: bool | None = None
++    # Who wrote the input (agent/authorship.py): ``{"by": "user"}`` (with ``typed_text`` when the text the
++    # person sent differs from ``text``) or ``{"by": "hermes", "kind": ...}``. Absent from an older owner.
++    authorship: CanonicalAuthorship | None = None
+ 
+ 
+ class CanonicalLoginGrant(Result):
+@@ -303,6 +314,9 @@ class CanonicalSubmitParams(CanonicalSessionParams):
+     # titler input only, never model input.
+     display_kind: Literal['hidden'] | None = None
+     title_preview: str | None = None
++    # Text the person did not type (the hub's delivery of another agent's message), of this kind
++    # (agent/authorship.py KINDS): committed as ``display_v1.injected``; the stored row is Hermes', not the user's.
++    injected_kind: str | None = None
+     # Classic CLI per-turn inputs, committed per admission (``cli_turn_v1``): who wrote the turn
+     # (memory attribution only), the model-facing text when it differs from the persisted ``text``
+     # (voice prefix, model-switch / skills-reload notes) and a one-turn ``/model --once`` override.
+diff --git a/tui_gateway/contracts/events.py b/tui_gateway/contracts/events.py
+index 4fc6964c..9b97b187 100644
+--- a/tui_gateway/contracts/events.py
++++ b/tui_gateway/contracts/events.py
+@@ -145,6 +145,8 @@ class MessageStartPayload(Payload):
+     #: ``stream_segments.TurnSegments`` identity of the prompt turn; a client that sees the same id again is
+     #: looking at a re-sent frame of the turn it already has, not a new turn.
+     turn_id: str | None = None
++    #: Who wrote the input the turn started with (agent/authorship.py); absent from the TUI gateway's emitters.
++    authorship: dict[str, JsonValue] | None = None
+ 
+ 
+ event("message.start", MessageStartPayload,
+diff --git a/tui_gateway/methods_prompt.py b/tui_gateway/methods_prompt.py
+index 0b2baf07..ea897769 100644
+--- a/tui_gateway/methods_prompt.py
++++ b/tui_gateway/methods_prompt.py
+@@ -3,6 +3,7 @@
+ Bodies are rebound onto server.py's globals at install time (see
+ method_ctx.bind_module), so they reference server.py globals bare.
+ """
++from agent.authorship import call_turn
+ 
+ import contextlib
+ 
+@@ -1190,7 +1191,7 @@ def _(rid, params: dict) -> dict:
+         with _side_agent_session_db(kwargs.get("session_db")) as session_db:
+             agent = AIAgent(**{**kwargs, "session_db": session_db})
+             try:
+-                result = agent.run_conversation(user_message=text, task_id=task_id)
++                result = call_turn(agent.run_conversation, user_message=text, task_id=task_id, user_authorship={"by": "user"})
+             finally:
+                 # AIAgent.close() is the owner boundary (memory shutdown, tool
+                 # subprocesses, httpx clients); an unclosed side agent leaks
+@@ -1253,11 +1254,12 @@ def _(rid, params: dict) -> dict:
+             {"task_id": task_id, "text": f"Starting hidden restart agent{history_note}"})
+         # Deliberately NOT closed via AIAgent.close(): it would kill the background
+         # server this task exists to leave running.
+-        result = AIAgent(
++        result = call_turn(AIAgent(
+             **_ephemeral_preview_agent_kwargs(session["agent"], task_id),
+             **_preview_restart_callbacks(parent, task_id),
+-        ).run_conversation(
+-            user_message=prompt, task_id=task_id, conversation_history=parent_history or None)
++        ).run_conversation,
++            user_message=prompt, task_id=task_id, conversation_history=parent_history or None,
++            user_authorship={"by": "hermes", "kind": "note"})
+         return _final_response_text(result)
+ 
+     def cleanup():
+diff --git a/tui_gateway/methods_session.py b/tui_gateway/methods_session.py
+index 4f7898f4..24c08d72 100644
+--- a/tui_gateway/methods_session.py
++++ b/tui_gateway/methods_session.py
+@@ -2222,7 +2222,8 @@ def _(rid, params: dict) -> dict:
+     owner_id = _str_param(params, "session_id")
+     transport, owner = _current_session_steer_authority(owner_id)
+     outcome = transport is not None and owner is not None and steer_outcome(
+-        subagent_id, text, owner_session_id=owner_id, owner_transport=transport, owner_session_record=owner)
++        subagent_id, text, owner_session_id=owner_id, owner_transport=transport, owner_session_record=owner,
++        authorship={"by": "user"})
+     status = "delivered" if outcome == "woke" else "queued" if outcome else "rejected"
+     return _ok(rid, {"status": status, "subagent_id": subagent_id, "text": text})
+ 
+diff --git a/tui_gateway/methods_tools.py b/tui_gateway/methods_tools.py
+index 60446855..5fe76643 100644
+--- a/tui_gateway/methods_tools.py
++++ b/tui_gateway/methods_tools.py
+@@ -793,7 +793,8 @@ def _cmd_steer(rid, params, session, name, arg):
+     agent = session.get("agent")
+     if agent and hasattr(agent, "steer"):
+         with contextlib.suppress(Exception):
+-            if agent.steer(arg):
++            from agent.authorship import call_steer, typed
++            if call_steer(agent.steer, arg, typed(arg)):
+                 return _exec_out(rid, f"⏩ Steer queued — arrives after the next tool call: {shown}")
+     return _ok(rid, {"type": "send", "message": arg})  # turn still building / steer refused: next-turn message
+ 
+diff --git a/tui_gateway/prompt_turn.py b/tui_gateway/prompt_turn.py
+index 8359d25c..caa73eaa 100644
+--- a/tui_gateway/prompt_turn.py
++++ b/tui_gateway/prompt_turn.py
+@@ -811,6 +811,9 @@ def _invoke_agent(
+         run_kwargs["persist_user_display_kind"] = display_kind
+     if display_metadata and "persist_user_display_metadata" in run_params:
+         run_kwargs["persist_user_display_metadata"] = display_metadata
++    if "user_authorship" in run_params:
++        from agent.authorship import for_display_kind
++        run_kwargs["user_authorship"] = for_display_kind(display_kind)
+     if turn_author and "turn_author" in run_params:
+         run_kwargs["turn_author"] = turn_author
+     if "prelude" in run_params:
+diff --git a/tui_gateway/server.py b/tui_gateway/server.py
+index 5aa9e4d7..ee4f84b2 100644
+--- a/tui_gateway/server.py
++++ b/tui_gateway/server.py
+@@ -1177,7 +1177,8 @@ def _append_model_switch_marker(session: dict | None, *, model: str, provider: s
+         "metadata when answering questions about what model/provider is active.]")
+     # A user message, not system: strict OpenAI-compatible providers (vLLM, Qwen) reject non-leading system messages.
+     # See #48338.
+-    entry: dict[str, Any] = {"role": "user", "content": marker, "display_kind": "model_switch"}
++    from agent.authorship import MODEL_SWITCH, user_row, injected
++    entry: dict[str, Any] = user_row(marker, injected(MODEL_SWITCH), display_kind="model_switch")
+     with session.get("history_lock") or contextlib.nullcontext():
+         history = session.setdefault("history", [])
+         history[:] = [h for h in history if not _is_model_switch_marker(h)]
+@@ -1201,6 +1202,7 @@ def _append_model_switch_marker(session: dict | None, *, model: str, provider: s
+                 from agent.message_metadata import stamp_message_uid
+                 entry["_row_id"] = db.append_message(
+                     session_id=target, role="user", content=marker, display_kind="model_switch",
++                    display_metadata=entry["display_metadata"],
+                     message_uid=stamp_message_uid(entry))
+                 entry[_DB_PERSISTED_MARKER] = True
+     except Exception:
+diff --git a/tui_gateway/session_workdir.py b/tui_gateway/session_workdir.py
+index 247805f6..581d74f6 100644
+--- a/tui_gateway/session_workdir.py
++++ b/tui_gateway/session_workdir.py
+@@ -766,11 +766,13 @@ def _write_submit_user_row(session: dict, text: Any, display_kind: str | None,
+         return None
+     from agent.context_compressor import _DB_PERSISTED_MARKER
+     from agent.message_metadata import stamp_message_timestamp, stamp_message_uid
+-    staged = stamp_message_timestamp({"role": "user", "content": text})
++    from agent.authorship import for_display_kind, metadata, user_row
++    authorship = for_display_kind(display_kind)
++    staged = stamp_message_timestamp(user_row(text, authorship))
+     if display_kind:
+         staged["display_kind"] = display_kind
+     if accept_metadata:
+-        staged["display_metadata"] = {**accept_metadata}
++        staged["display_metadata"] = metadata(authorship, accept_metadata)
+     with _session_db(session) as db:
+         if db is None:
+             return None
+-- 
+2.56.0
+
