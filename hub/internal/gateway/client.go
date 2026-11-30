@@ -460,6 +460,10 @@ func (c *Client) read(ctx context.Context) {
 		if err != nil {
 			return
 		}
+		if id, method, ok := serverRequest(data); ok {
+			go c.decline(ctx, id, method)
+			continue
+		}
 		var f frame
 		if json.Unmarshal(data, &f) != nil {
 			continue
@@ -485,6 +489,49 @@ func (c *Client) read(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// declineTimeout bounds the write of a decline, so a stuck socket never
+// holds the reader's goroutines.
+const declineTimeout = 5 * time.Second
+
+// codeMethodNotFound is JSON-RPC's "method not found".
+const codeMethodNotFound = -32601
+
+// serverRequest reports whether data is a request from the gateway to this
+// client (a sudo password, a secret, a classic CLI's clarify batch), with
+// its raw id and method.
+func serverRequest(data []byte) (json.RawMessage, string, bool) {
+	var req struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+	}
+	if json.Unmarshal(data, &req) != nil || req.Method == "" || req.Method == "event" {
+		return nil, "", false
+	}
+	if id := bytes.TrimSpace(req.ID); len(id) == 0 || string(id) == "null" {
+		return nil, "", false
+	}
+	return req.ID, req.Method, true
+}
+
+// decline answers a server request the hub cannot show with an error at
+// once. The gateway then stops waiting as soon as no other viewer can
+// answer it, instead of holding the agent's tool call until it times out.
+func (c *Client) decline(ctx context.Context, id json.RawMessage, method string) {
+	msg, err := json.Marshal(struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Error   RPCError        `json:"error"`
+	}{"2.0", id, RPCError{Code: codeMethodNotFound, Message: "the hub cannot answer " + method + " requests"}})
+	if err != nil {
+		return
+	}
+	wctx, cancel := context.WithTimeout(ctx, declineTimeout)
+	defer cancel()
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	_ = c.conn.Write(wctx, websocket.MessageText, msg)
 }
 
 func (c *Client) fail(err error) {

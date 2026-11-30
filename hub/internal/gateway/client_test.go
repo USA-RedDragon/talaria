@@ -2,8 +2,10 @@ package gateway_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
@@ -105,6 +107,56 @@ func TestRestartErrorsAreRetryable(t *testing.T) {
 	} {
 		if got := gateway.Retryable(tc.err); got != tc.want {
 			t.Errorf("Retryable(%v) = %v", tc.err, got)
+		}
+	}
+}
+
+func TestServerRequestsAreDeclinedAtOnce(t *testing.T) {
+	t.Parallel()
+	g := gatewaytest.New(gwUser, "pw")
+	defer g.Close()
+	d := gateway.NewDialer(gateway.Credentials{BaseURL: g.URL(), Provider: providerBasic, Username: gwUser, Password: "pw"})
+	c, err := d.Dial(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for _, method := range []string{"sudo", "secret", "made.up"} {
+		g.ServerRequest("srq-"+method, method, map[string]any{"session_id": "s1"})
+	}
+	responses := func() []json.RawMessage {
+		var out []json.RawMessage
+		for _, call := range g.Calls() {
+			if call.Method == "" {
+				out = append(out, call.Raw)
+			}
+		}
+		return out
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for len(responses()) < 3 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	got := map[string]int{}
+	for _, raw := range responses() {
+		var f struct {
+			ID    string `json:"id"`
+			Error struct {
+				Code int `json:"code"`
+			} `json:"error"`
+			Result json.RawMessage `json:"result"`
+		}
+		if err := json.Unmarshal(raw, &f); err != nil {
+			t.Fatal(err)
+		}
+		if f.Result != nil {
+			t.Fatalf("%s got a result, want an error", f.ID)
+		}
+		got[f.ID] = f.Error.Code
+	}
+	for _, id := range []string{"srq-sudo", "srq-secret", "srq-made.up"} {
+		if got[id] != -32601 {
+			t.Fatalf("responses = %v, want %s declined with -32601", got, id)
 		}
 	}
 }
