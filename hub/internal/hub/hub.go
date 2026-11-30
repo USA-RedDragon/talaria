@@ -33,6 +33,8 @@ type Session struct {
 	// Needs is NeedsApproval or NeedsQuestion while the session waits for
 	// its user, as far as this hub replica knows; "" otherwise.
 	Needs string
+	// Waiting counts the approvals and questions the session waits on.
+	Waiting int
 }
 
 // Event kinds delivered on an attached session.
@@ -520,6 +522,13 @@ type Prompter interface {
 	// AnswerPrompt answers a pending prompt. It fails with ErrBadValue for
 	// an answer the prompt does not take.
 	AnswerPrompt(ctx context.Context, user, backendID, sessionID, promptID string, a Answer) error
+}
+
+// PromptLister is the optional part of a Service that lists the prompts a
+// session waits on, each as its approval.request or clarify.request
+// payload.
+type PromptLister interface {
+	PendingPrompts(ctx context.Context, user, backendID, sessionID string) ([]json.RawMessage, error)
 }
 
 // Notice kinds: what a person can be told about while they are away.

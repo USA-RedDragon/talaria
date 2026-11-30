@@ -209,6 +209,8 @@
         unhid = "";
       }
       if (!menuOpen || !document.querySelector("#sessions .menu")) drawList();
+      const cur = view && view.loaded && !view.parked && sessions.find(isCurrent);
+      if (cur && (cur.needs === "approval" || cur.needs === "question") && view.waitingCount() < (cur.waiting || 1)) view.fetchPrompts();
       if (me.computers) loadPlaces(sessions);
       if (me.partners && !worksLoaded) { worksLoaded = true; worksWith.load(); }
     } catch (e) {
@@ -1355,6 +1357,19 @@
     approval(p) { this.cards.offer(p); }
 
     prompts(list) { for (const p of list) if (p && !this.cards.has(p.prompt_id)) this.approval(p); }
+
+    async fetchPrompts() {
+      if (this.fetchingPrompts) return;
+      this.fetchingPrompts = true;
+      try {
+        const r = await api("GET", this.base + "/prompts");
+        if (view === this && this.loaded && this.cards) this.prompts((r && r.prompts) || []);
+      } catch (_) {
+        // The next chat list asks again.
+      } finally {
+        this.fetchingPrompts = false;
+      }
+    }
 
     settle(id, text) { this.cards.outcome(id, text); }
 

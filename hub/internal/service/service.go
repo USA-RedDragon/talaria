@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -739,6 +740,30 @@ func (s *Service) PendingPrompt(ctx context.Context, user, backendID, sessionID,
 	return promptInfo(p), nil
 }
 
+// PendingPrompts lists the prompts the session waits on, as the chat list
+// counts them.
+func (s *Service) PendingPrompts(ctx context.Context, user, backendID, sessionID string) ([]json.RawMessage, error) {
+	b, err := s.backend(ctx, user, backendID)
+	if err != nil {
+		return nil, err
+	}
+	ls, err := b.session(ctx, sessionID)
+	if err != nil {
+		return nil, refusal(err)
+	}
+	defer ls.unpin()
+	ls.mu.Lock()
+	ids := slices.Sorted(maps.Keys(ls.prompts))
+	out := make([]json.RawMessage, 0, len(ids))
+	for _, id := range ids {
+		if raw, err := json.Marshal(ls.prompts[id]); err == nil {
+			out = append(out, raw)
+		}
+	}
+	ls.mu.Unlock()
+	return out, nil
+}
+
 // maxAnswer is the longest answer the gateway takes.
 const maxAnswer = 16384
 
@@ -1349,7 +1374,7 @@ func (b *backend) list(ctx context.Context) ([]hub.Session, error) {
 	out := make([]hub.Session, 0, len(rows))
 	for _, s := range rows {
 		if s.Running {
-			s.Needs = b.needs(s.ID)
+			s.Needs, s.Waiting = b.needs(s.ID)
 		}
 		out = append(out, s)
 	}
@@ -1358,29 +1383,34 @@ func (b *backend) list(ctx context.Context) ([]hub.Session, error) {
 }
 
 // needs is what the hub's subscription to a session says it waits for:
-// an approval before a question, "" for neither or no subscription.
-func (b *backend) needs(id string) string {
+// an approval before a question, "" for neither or no subscription, and
+// how many prompts wait.
+func (b *backend) needs(id string) (string, int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	ls := b.sessions[id]
 	if ls == nil {
-		return ""
+		return "", 0
 	}
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
 	if ls.retired {
-		return ""
+		return "", 0
 	}
-	out := ""
+	out, n := "", 0
 	for _, p := range ls.prompts {
 		switch p.Kind {
 		case gateway.PromptApproval:
-			return hub.NeedsApproval
+			out = hub.NeedsApproval
+			n++
 		case gateway.PromptClarify:
-			out = hub.NeedsQuestion
+			if out == "" {
+				out = hub.NeedsQuestion
+			}
+			n++
 		}
 	}
-	return out
+	return out, n
 }
 
 func (b *backend) create(ctx context.Context, cwd, rowCWD string) (hub.Session, error) {

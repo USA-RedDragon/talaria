@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -28,6 +29,7 @@ func (s *Server) notifyRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/presence", s.api(s.handlePresence))
 	mux.Handle("POST /api/view-report", s.viewReportRoute())
 	mux.Handle("POST /api/sessions/{backend}/{session}/prompts/{prompt}/answer", s.api(s.handleAnswer))
+	mux.Handle("GET /api/sessions/{backend}/{session}/prompts", s.api(s.handleWaiting))
 	if s.notices == nil {
 		return
 	}
@@ -247,6 +249,26 @@ func (s *Server) handlePresence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type waitingJSON struct {
+	Prompts []json.RawMessage `json:"prompts"`
+}
+
+// handleWaiting lists the prompts a chat waits on, for a page whose chat
+// list counts more than its chat shows.
+func (s *Server) handleWaiting(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.svc.(hub.PromptLister)
+	if !ok {
+		writeJSON(w, http.StatusOK, waitingJSON{Prompts: []json.RawMessage{}})
+		return
+	}
+	list, err := p.PendingPrompts(r.Context(), userFrom(r), r.PathValue("backend"), r.PathValue("session"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, waitingJSON{Prompts: list})
 }
 
 // handleAnswer answers an approval with any choice it offers, or a

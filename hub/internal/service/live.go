@@ -393,6 +393,7 @@ func (ls *live) announcePrompt(p gateway.Prompt) {
 // lostPrompts settles prompts Hermes no longer lists and nobody answered.
 // ls.mu is held.
 func (ls *live) lostPrompts(ids []string) {
+	ls.b.touchList()
 	data, err := json.Marshal(struct {
 		PromptIDs []string `json:"prompt_ids"`
 	}{ids})
@@ -433,6 +434,8 @@ func (ls *live) promptNotice(p gateway.Prompt) {
 		kind = hub.NoticeQuestion
 	}
 	info := promptInfo(p)
+	// The chat list says how many prompts a chat waits on.
+	ls.b.touchList()
 	ls.b.svc.notice(hub.Notice{Kind: kind, BackendID: ls.b.cfg.ID, SessionID: ls.id, Key: "prompt:" + ls.id + ":" + p.PromptID,
 		Prompt: &info, Title: ls.title})
 }
@@ -455,6 +458,7 @@ func (ls *live) settle(cancelled bool, ids ...string) {
 		}
 	}
 	if len(gone) > 0 {
+		ls.b.touchList()
 		ls.b.svc.notice(hub.Notice{Kind: hub.NoticeSettled, BackendID: ls.b.cfg.ID, SessionID: ls.id, PromptIDs: gone,
 			Cancelled: cancelled})
 	}

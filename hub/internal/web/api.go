@@ -40,13 +40,14 @@ type sessionJSON struct {
 	PinPos       int64     `json:"pin_pos"`
 	Unread       bool      `json:"unread"`
 	Needs        string    `json:"needs"`
+	Waiting      int       `json:"waiting,omitempty"`
 	Page         bool      `json:"page"`
 }
 
 func toJSON(s hub.Session) sessionJSON {
 	return sessionJSON{ID: s.ID, BackendID: s.BackendID, Title: s.Title, Live: s.Live,
 		Running: s.Running, Archived: s.Archived, MessageCount: s.MessageCount, UpdatedAt: s.UpdatedAt, Source: s.Source,
-		Activity: s.Activity, Needs: s.Needs}
+		Activity: s.Activity, Needs: s.Needs, Waiting: s.Waiting}
 }
 
 func (s *Server) handleBackends(w http.ResponseWriter, r *http.Request) {

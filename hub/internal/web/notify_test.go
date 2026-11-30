@@ -192,11 +192,20 @@ func TestAnswerQuestion(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	// The page asks for the prompts the chat list counts when its chat
+	// shows fewer.
+	if resp, body := get(t, alice, e.url+"/api/sessions/pc/s1/prompts"); resp.StatusCode != http.StatusOK ||
+		!strings.Contains(body, `"prompt_id":"cl-1"`) || !strings.Contains(body, `"kind":"clarify"`) {
+		t.Fatalf("prompts = %d %s", resp.StatusCode, body)
+	}
 	e.is.mu.Lock()
 	e.is.user, e.is.groups = userBob, []string{groupFamily}
 	e.is.mu.Unlock()
 	bob := client(t)
 	bm := login(t, e, bob)
+	if resp, _ := get(t, bob, e.url+"/api/sessions/pc/s1/prompts"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("bob prompts = %d", resp.StatusCode)
+	}
 	if resp, _ := post(t, bob, e.url+"/api/sessions/pc/s1/prompts/cl-1/answer", bm.CSRF, "", map[string]any{kPicks: []string{"red"}}); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("bob answer = %d", resp.StatusCode)
 	}

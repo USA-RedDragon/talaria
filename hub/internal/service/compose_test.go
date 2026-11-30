@@ -93,11 +93,16 @@ func TestSessionsActivityTimeAndNeeds(t *testing.T) {
 	}
 	ss, _ = e.svc.Sessions(ctx, userAlice)
 	needs := map[string]string{}
+	waiting := map[string]int{}
 	for _, s := range ss {
 		needs[s.ID] = s.Needs
+		waiting[s.ID] = s.Waiting
 	}
 	if needs["s-ask"] != hub.NeedsApproval || needs["s-q"] != hub.NeedsQuestion || needs[sLive] != "" {
 		t.Fatalf("needs = %v", needs)
+	}
+	if waiting["s-ask"] != 1 || waiting["s-q"] != 1 || waiting[sLive] != 0 {
+		t.Fatalf("waiting = %v", waiting)
 	}
 	if !slices.ContainsFunc(e.gw.Calls(), func(c gatewaytest.Call) bool {
 		return c.Method == gateway.MethodSessionList && c.Params["picker"] == true
