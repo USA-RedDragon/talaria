@@ -436,7 +436,7 @@ func newClient(ctx context.Context, conn *websocket.Conn, onEvent func(Event)) (
 			return nil, fmt.Errorf("wait for gateway.ready: %w: %w", ErrNotReady, err)
 		}
 		var f frame
-		if json.Unmarshal(data, &f) != nil || f.Method != "event" {
+		if json.Unmarshal(data, &f) != nil || f.Method != methodEvent {
 			continue
 		}
 		_ = json.Unmarshal(f.Params, &ready)
@@ -482,7 +482,7 @@ func (c *Client) read(ctx context.Context) {
 			} else {
 				ch <- answer{result: f.Result}
 			}
-		case f.Method == "event":
+		case f.Method == methodEvent:
 			var ev Event
 			if json.Unmarshal(f.Params, &ev) == nil && c.onEvent != nil {
 				c.onEvent(ev)
@@ -495,6 +495,9 @@ func (c *Client) read(ctx context.Context) {
 // holds the reader's goroutines.
 const declineTimeout = 5 * time.Second
 
+// methodEvent is the method of the gateway's event notifications.
+const methodEvent = "event"
+
 // codeMethodNotFound is JSON-RPC's "method not found".
 const codeMethodNotFound = -32601
 
@@ -506,7 +509,7 @@ func serverRequest(data []byte) (json.RawMessage, string, bool) {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
 	}
-	if json.Unmarshal(data, &req) != nil || req.Method == "" || req.Method == "event" {
+	if json.Unmarshal(data, &req) != nil || req.Method == "" || req.Method == methodEvent {
 		return nil, "", false
 	}
 	if id := bytes.TrimSpace(req.ID); len(id) == 0 || string(id) == "null" {
