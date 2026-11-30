@@ -11,10 +11,16 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 )
 
+const (
+	titleBuild = "Build"
+	okOutput   = `{"output": "ok", "exit_code": 0}`
+)
+
 // UNIFY_SHOTS=dir saves the main chat and a subagent's panel at 412 px and
 // on a desktop, light and dark, from the same fixture, so the two can be
 // compared by eye. Without it the test does not run.
 func TestUnifyShotsChrome(t *testing.T) {
+	t.Parallel()
 	shots := os.Getenv("UNIFY_SHOTS")
 	if shots == "" {
 		t.Skip("UNIFY_SHOTS is not set")
@@ -29,11 +35,11 @@ func TestUnifyShotsChrome(t *testing.T) {
 	call := func(id, name, args string) map[string]any {
 		return map[string]any{"id": id, fnKey: map[string]any{fieldName: name, ilArgs: args}}
 	}
-	e.gw.AddSession(&gatewaytest.Session{ID: "s1", Title: "Build", Live: true, StartedAt: 900,
+	e.gw.AddSession(&gatewaytest.Session{ID: "s1", Title: titleBuild, Live: true, StartedAt: 900,
 		Messages: []map[string]any{
 			{kRole: roleUser, kText: "Run the build and check the logs."},
 			{kRole: roleAssistant, kText: "", kCalls: []any{call("m1", toolTerminal, `{"command":"make build"}`)}},
-			{kRole: stepTool, kCallID: "m1", fieldName: toolTerminal, kText: `{"output": "ok", "exit_code": 0}`},
+			{kRole: stepTool, kCallID: "m1", fieldName: toolTerminal, kText: okOutput},
 			{kRole: roleAssistant, kText: "The build passed. A subagent reads the logs."},
 		},
 		Subagents: []gateway.SubagentRow{{SubagentID: "sa-new", Goal: "check-logs", Status: todoPtr(statusRunning),
