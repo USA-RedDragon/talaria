@@ -1,0 +1,4 @@
+# Upstream tests of the approval choices and the canonical session contracts this patch extends
+tests/tools/test_approval_scope_enforced.py
+tests/tui_gateway/contracts/test_generated.py
+tests/gateway/test_subagent_answer_keeps_chat_question.py
