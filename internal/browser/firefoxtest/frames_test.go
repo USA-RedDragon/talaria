@@ -205,7 +205,7 @@ func frameFlow(ctx context.Context, t *testing.T, b *broker.Broker, tabID int) (
 	}
 
 	interactFlow(ctx, t, b, tabID, page.URL, snap.Snapshot)
-	scriptFlow(ctx, t, b, tabID, page.URL, cross.URL, rec)
+	scriptFlow(ctx, t, b, tabID, page.URL, confirm.URL, rec)
 	pageWritesFlow(ctx, t, b, tabID, page.URL, rec)
 	confirmFlow(ctx, t, b, tabID, confirm.URL)
 	return page.URL, rec
@@ -236,8 +236,10 @@ func evalIn(ctx context.Context, t *testing.T, b *broker.Broker, args map[string
 
 // scriptFlow checks eval: approvals, a GET fetch, state kept on window, a
 // write refused without its approval and done with it, no requests to
-// other sites, and the limits on a tab after a script.
-func scriptFlow(ctx context.Context, t *testing.T, b *broker.Broker, tabID int, base, cross string, rec *recorder) {
+// other sites, and the limits on a tab after a script. other is a site the
+// page never used; the cross-origin frame's site answered the page before
+// its script, so the page may still reach it.
+func scriptFlow(ctx context.Context, t *testing.T, b *broker.Broker, tabID int, base, other string, rec *recorder) {
 	t.Helper()
 	call(ctx, t, b, "navigate", map[string]any{keyTab: tabID, keyURL: base + "/frames"}, nil)
 	var snap snapResult
@@ -282,7 +284,7 @@ func scriptFlow(ctx context.Context, t *testing.T, b *broker.Broker, tabID int, 
 	// Nothing the script does reaches another site: the page's fetch, the
 	// content script's own fetch and XMLHttpRequest, an image, a beacon
 	// or a navigation.
-	leak := cross + "/leak"
+	leak := other + "/leak"
 	for _, s := range []string{
 		`try { await fetch("` + leak + `", {mode: "no-cors"}); } catch (e) { return String(e); } return "sent";`,
 		`try { await globalThis.fetch("` + leak + `", {mode: "no-cors"}); } catch (e) { return String(e); } return "sent";`,
@@ -317,9 +319,8 @@ func scriptFlow(ctx context.Context, t *testing.T, b *broker.Broker, tabID int, 
 	mustFail(ctx, t, b, "click after a script", "ran a script", "click", map[string]any{keyTab: tabID, keyRef: refByName(snap.Snapshot, `"hover me"`)})
 	mustFail(ctx, t, b, "back after a script", "ran a script", "back", map[string]any{keyTab: tabID})
 
-	// A write approval covers only its own site: a POST from the page to
-	// the cross-origin frame's site (in the tab's sites after a script
-	// there) stays refused.
+	// A write approval covers only the page's own site and the hosts that
+	// answered it: a POST from the page to another site stays refused.
 	inCross := `return document.body.innerText;`
 	mustFail(ctx, t, b, "frame script in a scripted tab", "[allow:scripted ", "eval",
 		map[string]any{keyTab: tabID, keyFrame: "f2", keyScript: inCross, keyGuard: map[string]any{keyScripts: []string{crossHost}}})
@@ -340,10 +341,10 @@ func scriptFlow(ctx context.Context, t *testing.T, b *broker.Broker, tabID int, 
 	if out := evalIn(ctx, t, b, inFrame); !strings.Contains(string(out.Result), "inner "+crossHost) {
 		t.Errorf("cross-origin frame text = %s", out.Result)
 	}
-	post := `try { await fetch("` + cross + `/leak", {method: "POST", mode: "no-cors", body: "x"}); } catch (e) { return String(e); } return "sent";`
+	post := `try { await fetch("` + other + `/leak", {method: "POST", mode: "no-cors", body: "x"}); } catch (e) { return String(e); } return "sent";`
 	evalIn(ctx, t, b, map[string]any{keyTab: tabID, keyScript: post, keyWrites: true, keyGuard: write})
 	if _, leaks := rec.counts(); leaks != 0 {
-		t.Error("a write approved for the page reached the frame's site")
+		t.Error("a write approved for the page reached a site the page never used")
 	}
 
 	// Loading a page again ends the limits.

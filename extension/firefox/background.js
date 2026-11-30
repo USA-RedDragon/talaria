@@ -309,7 +309,7 @@ browser.tabs.query({}).then((tabs) => tabs.forEach((t) => knownTabs.add(t.id)), 
 function inheritTaint(tab) {
   const from = tab.openerTabId !== undefined ? taints.get(tab.openerTabId) : undefined;
   if (from && !taints.has(tab.id) && !knownTabs.has(tab.id)) {
-    taints.set(tab.id, { sites: new Map(from.sites) });
+    taints.set(tab.id, { sites: new Map(from.sites), page: new Set(from.page), allowed: new Set() });
     scripted.add(tab.id);
     everScripted.add(tab.id);
   }
@@ -317,9 +317,13 @@ function inheritTaint(tab) {
 }
 
 // taintBlocks reports whether a tab with taint t may not send request d:
-// it goes to another site than the ones the script ran on, or it is not a
-// GET or HEAD (or it opens a WebSocket) to a site where scripts may only
-// read. t.sites maps each site to whether writes are approved there.
+// it goes to a host outside the page's own (the registrable domains of the
+// sites the script ran on, and the hosts that answered the page before the
+// script ran) that the user did not allow, or it is not a GET or HEAD (or it
+// opens a WebSocket) where scripts may only read. t.sites maps each site to
+// whether writes are approved there; t.page holds the hosts that answered
+// the page; t.pageAny lets a skill's read-only script leave the page its own
+// loading with any method; t.allowed holds the sites the user allowed.
 // blockedNotes counts, per tab (-1 for requests with no tab), the requests
 // the checks below cancelled while no tool call could ask the user. The next
 // response of any op carries them as blocked_requests, so the plugin can tell
@@ -363,17 +367,26 @@ function taintBlocks(t, d) {
   } catch (e) {
     return true;
   }
+  host = host.toLowerCase();
   const site = siteOf(host);
-  // A read-only script of an installed skill leaves the page its own
-  // loading: its sites and the hosts it got answers from before the script
-  // ran, with any method. Every other host stays closed.
-  if (t.page && (t.sites.has(site) || t.page.has(host.toLowerCase()))) {
-    return false;
+  let writes;
+  if (t.sites.has(site)) {
+    writes = t.sites.get(site);
+  } else {
+    const reg = registrableDomain(host);
+    for (const [s, w] of t.sites) {
+      if (registrableDomain(s) === reg) {
+        writes = writes || w;
+      }
+    }
+    if (writes === undefined && t.page && t.page.has(host)) {
+      writes = [...t.sites.values()].some(Boolean);
+    }
   }
-  if (!t.sites.has(site)) {
-    return true;
+  if (writes === undefined) {
+    return !(t.allowed && t.allowed.has(site));
   }
-  return !t.sites.get(site) && (d.type === "websocket" || (d.method !== "GET" && d.method !== "HEAD"));
+  return !writes && !t.pageAny && (d.type === "websocket" || (d.method !== "GET" && d.method !== "HEAD"));
 }
 
 function protectedHost(host) {
@@ -2428,7 +2441,16 @@ const OPS = {
     }
     await agentTab(tab_id, true);
     if (k.has("taint")) {
-      taintLifted.add(tab_id);
+      // A taint is lifted for the hosts the user allowed, or for every host
+      // when the blocked requests named none.
+      const t = taints.get(tab_id);
+      const named = (Array.isArray(hosts) ? hosts : []).slice(0, 8).map((h) => siteOf(String(h).replace(/:\d+$/, "")))
+        .filter((h) => h && h !== "?");
+      if (t && named.length) {
+        t.allowed = new Set([...(t.allowed || []), ...named]);
+      } else {
+        taintLifted.add(tab_id);
+      }
       out.lifted.push("taint");
     }
     for (const kind of ["private", "hub"]) {
@@ -2694,11 +2716,15 @@ const OPS = {
       sites.set(siteOf(topHost), false);
     }
     sites.set(site, Boolean(allow_writes));
-    // g.page_hosts: the plugin runs a skill's script file, read only. A
-    // tab already held to a stricter limit keeps it.
-    const pageOwn = g.page_hosts === true && !allow_writes && (!old || old.page) ?
-      new Set([...(old ? old.page : pageHosts.get(tab_id) || []), topHost]) : null;
-    taints.set(tab_id, pageOwn ? { sites, page: pageOwn } : { sites });
+    // The page keeps the hosts that answered it before its first script.
+    // g.page_hosts: the plugin runs a skill's script file, read only, and
+    // the page may load from those with any method; a tab already held to
+    // a stricter limit keeps it. g.taint_hosts: the sites the user allowed
+    // for this chat or always.
+    const page = new Set([...(old ? old.page || [] : pageHosts.get(tab_id) || []), topHost]);
+    const pageAny = g.page_hosts === true && !allow_writes && (!old || Boolean(old.pageAny));
+    const allowed = new Set((Array.isArray(g.taint_hosts) ? g.taint_hosts : []).slice(0, 256).map((h) => siteOf(String(h))));
+    taints.set(tab_id, { sites, page, pageAny, allowed });
     taintLifted.delete(tab_id); // a new script is a new taint
     scripted.add(tab_id);
     everScripted.add(tab_id);
