@@ -443,10 +443,10 @@ class SudoPromptTests(Base):
         env = self.env()
         self.bind()
         started = time.monotonic()
-        r = env.execute("sudo id")
+        env.execute("sudo id")
         self.assertLess(time.monotonic() - started, 5)
         self.assertEqual(asked, [])
-        self.assertIn("ran sudo id", r["output"])
+        self.assertIn("sudo -n true", [m["cmd"] for m in self.device.execs])
 
     def test_password_device_still_asks(self):
         self._sudo(1)
