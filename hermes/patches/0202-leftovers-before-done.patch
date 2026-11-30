@@ -1,0 +1,201 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: USA-RedDragon <USA-RedDragon@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 17:38:47 -0600
+Subject: [PATCH] hermes: 0202 an agent decides on the files it created before
+ done
+
+---
+ agent/turn_stop_gates.py                |  45 +++++++++-
+ tests/agent/test_leftovers_stop_gate.py | 109 ++++++++++++++++++++++++
+ 2 files changed, 152 insertions(+), 2 deletions(-)
+ create mode 100644 tests/agent/test_leftovers_stop_gate.py
+
+diff --git a/agent/turn_stop_gates.py b/agent/turn_stop_gates.py
+index 950aaad1..82681159 100644
+--- a/agent/turn_stop_gates.py
++++ b/agent/turn_stop_gates.py
+@@ -1,9 +1,10 @@
+ """Text-response stop gates for the conversation turn loop.
+ 
+-When the model stops with a text answer, four gates may instead append the answer as an
++When the model stops with a text answer, five gates may instead append the answer as an
+ interim row plus a user-role nudge and continue the turn: late language-server verdicts on this
+ turn's edits (a durable row, see ``_late_lsp_verdicts``), verify-on-stop (#65919),
+-the ``pre_verify`` plugin hook after code edits, and the kanban worker terminal-tool guard.
++the ``pre_verify`` plugin hook after code edits, the kanban worker terminal-tool guard, and the
++notice of files the agent created that still exist (``tools/created_paths.py``).
+ Each keeps the candidate answer as a budget-exhaustion fallback
+ (``pending_verification_response``) and clears ``final_response`` so the finalizer can tell
+ this gate from error exits (#61631). Nothing here imports ``agent.conversation_loop`` at
+@@ -95,6 +96,32 @@ def _kanban_stop_nudge(agent, messages) -> Optional[str]:
+ _MAX_LSP_TURN_END_NOTES = 3
+ 
+ 
++def _leftovers_notice(agent) -> Optional[str]:
++    """What this agent (or a finished subagent below it) created that still exists and has no decision yet
++    (``tools/created_paths.py``): shown once per turn before the agent may report done. Items still
++    undecided at the next final answer are handed to the user as they are; nothing is deleted."""
++    try:
++        from tools import created_paths
++
++        items = created_paths.pending(agent)
++        if not items:
++            return None
++        items = created_paths.refresh(agent, created_paths.agent_run(agent), items)
++        if not items:
++            return None
++        turn = ("turn", getattr(agent, "_current_turn_id", None))
++        if getattr(agent, "_leftovers_notice_turn", None) == turn:
++            created_paths.decide(agent, [e["path"] for e in items], "hand_over",
++                                 "the agent finished without deciding")
++            return None
++        agent._leftovers_notice_turn = turn
++        names = created_paths.load(created_paths.chat_key(agent)).get("names") or {}
++        return created_paths.notice_text(items, created_paths.creator_id(agent), names)
++    except Exception:
++        logger.debug("leftovers check failed", exc_info=True)
++        return None
++
++
+ def _late_lsp_verdicts(agent) -> Optional[str]:
+     """Language-server verdicts on this turn's edits that no tool result carried yet (the edit was the
+     last tool call; a one-shot run has no next turn to carry them): waits briefly for checks still
+@@ -218,6 +245,20 @@ def apply_stop_gates(
+             "(kanban_complete/kanban_request_review/kanban_block) — nudging to finish"
+         )
+         return verdict
++    _leftovers = _leftovers_notice(agent)
++    if _leftovers:
++        final_msg["finish_reason"] = "leftovers_required"
++        _append_interim_answer(
++            agent, final_msg, messages, conversation_history, "leftovers interim flush failed"
++        )
++        from agent.authorship import NOTE, injected, user_row
++        append_message(messages, user_row(_leftovers, injected(NOTE)))
++        agent._session_messages = messages
++        return StopGateVerdict(
++            continue_turn=True, final_response=None,
++            pending_verification_response=final_response,
++            pending_verification_response_previewed=agent._interim_content_was_streamed(final_response or ""),
++        )
+     return StopGateVerdict(
+         continue_turn=False, final_response=final_response,
+         pending_verification_response=pending_verification_response,
+diff --git a/tests/agent/test_leftovers_stop_gate.py b/tests/agent/test_leftovers_stop_gate.py
+new file mode 100644
+index 00000000..ae9281fb
+--- /dev/null
++++ b/tests/agent/test_leftovers_stop_gate.py
+@@ -0,0 +1,109 @@
++"""Before an agent reports done it is shown what it created that still exists (agent/turn_stop_gates.py), once
++per turn, as Hermes' notice (never as the user's words). What is still undecided at the next final answer is
++handed to the user as it is; nothing is deleted."""
++
++from __future__ import annotations
++
++from types import SimpleNamespace
++
++import pytest
++
++from agent.authorship import authorship_of
++from agent.turn_stop_gates import apply_stop_gates
++from tools import created_paths as cp
++
++
++def _agent(subagent_id=None, parent=None, turn="turn-1"):
++    return SimpleNamespace(
++        session_id="S-1", _inherited_conversation_id="chat-1", _subagent_id=subagent_id,
++        _parent_subagent_id=parent, _current_task_id="t-left", _current_turn_id=turn,
++        _interim_content_was_streamed=lambda _text: False, _emit_interim_assistant_message=lambda _msg: None,
++        _flush_messages_to_session_db=lambda *_a: None)
++
++
++def _stop(agent, messages):
++    return apply_stop_gates(agent, {"role": "assistant", "content": "done"}, final_response="done",
++                            messages=messages, conversation_history=[], pending_verification_response=None,
++                            pending_verification_response_previewed=False)
++
++
++@pytest.fixture()
++def work(tmp_path, monkeypatch):
++    from tools.terminal_tool_lifecycle import cleanup_all_environments
++    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
++    monkeypatch.setenv("HERMES_VERIFY_ON_STOP", "0")
++    monkeypatch.setenv("TERMINAL_ENV", "local")
++    monkeypatch.setattr(cp, "_running_subagents", set)
++    root = tmp_path / "home" / ".cache"
++    root.mkdir(parents=True)
++    cleanup_all_environments()
++    yield root
++    cleanup_all_environments()
++
++
++def test_notice_lists_what_still_exists_then_hands_the_rest_over(work):
++    agent = _agent()
++    kept, gone = work / "wt", work / "gone"
++    kept.mkdir()
++    (kept / "f").write_text("x" * 3000)
++    cp.record(agent, [{"path": str(kept), "dir": True}, {"path": str(gone)}], "terminal", "git worktree add wt")
++    messages = [{"role": "user", "content": "build it"}]
++
++    verdict = _stop(agent, messages)
++    assert verdict.continue_turn and verdict.final_response is None
++    notice = messages[-1]
++    assert notice["role"] == "user" and notice["content"].startswith(cp.NOTICE_TITLE), notice
++    assert authorship_of(notice) == {"by": "hermes", "kind": "note"}
++    assert f"{kept}/ (" in notice["content"] and str(gone) not in notice["content"]
++    assert messages[-2]["content"] == "done"
++
++    verdict = _stop(agent, messages)
++    assert not verdict.continue_turn and verdict.final_response == "done"
++    entry = next(e for e in cp.load("chat-1")["entries"] if e["path"] == str(kept))
++    assert entry["decision"]["action"] == "hand_over"
++    assert cp.pending(agent) == []
++
++
++def test_deleted_and_decided_paths_end_the_turn(work):
++    agent = _agent()
++    scratch, product = work / "scratch", work / "product"
++    scratch.mkdir()
++    product.mkdir()
++    cp.record(agent, [{"path": str(scratch), "dir": True}, {"path": str(product), "dir": True}], "terminal")
++    messages = [{"role": "user", "content": "go"}]
++    assert _stop(agent, messages).continue_turn
++    scratch.rmdir()
++    cp.decide(agent, [str(product)], "keep", "the build the user asked for")
++    assert not _stop(agent, messages).continue_turn
++    assert next(e for e in cp.load("chat-1")["entries"] if e["path"] == str(scratch))["exists"] is False
++
++
++def test_a_subagent_sees_its_own_and_its_childrens_paths(work):
++    child, grandchild, sibling = _agent("sa-1"), _agent("sa-2", parent="sa-1"), _agent("sa-3")
++    grandchild._delegate_goal = "Profile the build"
++    for who, name in ((child, "c"), (grandchild, "g"), (sibling, "s")):
++        (work / name).mkdir()
++        cp.record(who, [{"path": str(work / name), "dir": True}], "terminal")
++    messages = [{"role": "user", "content": "task"}]
++    assert _stop(child, messages).continue_turn
++    text = messages[-1]["content"]
++    assert f"{work / 'c'}/" in text and f"{work / 'g'}/" in text and "by Profile the build" in text and "sa-2" not in text
++    assert str(work / "s") not in text
++
++
++def test_nothing_created_means_no_notice(work):
++    messages = [{"role": "user", "content": "hi"}]
++    assert not _stop(_agent(), messages).continue_turn
++    assert messages == [{"role": "user", "content": "hi"}]
++
++
++def test_a_new_turn_asks_again(work):
++    agent = _agent()
++    (work / "a").mkdir()
++    cp.record(agent, [{"path": str(work / "a"), "dir": True}], "terminal")
++    messages = []
++    assert _stop(agent, messages).continue_turn
++    cp.record(agent, [{"path": str(work / "b")}], "terminal")
++    (work / "b").write_text("b")
++    agent._current_turn_id = "turn-2"
++    assert _stop(agent, messages).continue_turn
+-- 
+2.56.0
+
