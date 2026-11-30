@@ -1354,6 +1354,8 @@
 
     approval(p) { this.cards.offer(p); }
 
+    prompts(list) { for (const p of list) if (p && !this.cards.has(p.prompt_id)) this.approval(p); }
+
     settle(id, text) { this.cards.outcome(id, text); }
 
     // adopt gives x, the pending message that the snapshot shows, what the
@@ -3338,7 +3340,8 @@
         if (e.kind === "hub.reconnect") { vreport.reconnected(); follow.moving(); return; }
         // The hub's copy of a chat it is still fetching: a page that shows
         // the chat already would swap it for an older one.
-        if (e.provisional && chat.loaded) return;
+        // Its prompts are current, though: the fresh copy may never come.
+        if (e.provisional && chat.loaded) { chat.prompts((e.data && e.data.prompts) || []); return; }
         if (e.kind === "snapshot.same") return;
         if (e.kind === "sessions.changed") { refreshListSoon(); return; }
         if (e.kind === "snapshot") fp = e.fp || "";
