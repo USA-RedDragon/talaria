@@ -615,6 +615,7 @@ window.HubActivity = (ctx) => {
       resend: (text) => { if (m.input) { m.input.value = text; m.composer.update(); submit(m); } },
       brief: (session, e) => brief(m, session, e),
       end: (session, info) => endCard(info),
+      finished: (session) => { if (window.HubLeftovers) window.HubLeftovers.check(session, c.backend, c.session, m.r.id); },
       stepped: (session, e) => {
         note(m, "");
         if (e.type === "goal" && e.text && !m.r.goal) {

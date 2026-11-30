@@ -124,6 +124,8 @@ type Plugin struct {
 	fr *fileRoutes
 	// lg is the state of the sign-in grant routes (logingrants.go).
 	lg loginGrants
+	// lo is the state of the leftovers routes (leftovers.go).
+	lo *leftoverRoutes
 	// legacy ignores move assertions, as plugins before them did; strict
 	// applies all of the device rules (Strict).
 	legacy, strict bool
@@ -158,6 +160,7 @@ func NewPlugin(gw *gatewaytest.Gateway, backendID string, key ed25519.PublicKey)
 	gw.Handle("GET "+protocol.PluginExecPath, http.HandlerFunc(p.exec), false)
 	p.mountFileRoutes(base)
 	p.mountLoginGrants(base)
+	p.mountLeftovers(base)
 	return p
 }
 

@@ -494,6 +494,7 @@ func (s *Server) Handler() http.Handler {
 	s.memoryRoutes(mux)
 	s.modelRoutes(mux)
 	s.insightRoutes(mux)
+	s.leftoverRoutes(mux)
 	s.notifyRoutes(mux)
 	s.claudeCodeRoutes(mux)
 	s.claudeRoutes(mux)

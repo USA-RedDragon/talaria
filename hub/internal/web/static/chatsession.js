@@ -688,6 +688,7 @@ window.HubChatSession = (() => {
           // reader, and say the page moved the view.
           if (kept !== null) this.holdPlace();
         } else this.placeReader(kept);
+        if (!this.running && this.host.idleLoaded) this.host.idleLoaded(this);
         if (this.onLoad) this.onLoad();
         this.onLoad = null;
       }
@@ -964,6 +965,7 @@ window.HubChatSession = (() => {
         }
         this.at = 0;
         if (s.endNode) this.log.append(s.endNode);
+        if (this.leftCard) this.log.append(this.leftCard.node);
         this.foldSteps();
         this.drawSteers();
         this.host.stepped(this, e);
@@ -1103,7 +1105,13 @@ window.HubChatSession = (() => {
         const s = this.steps();
         if (s.endNode) s.endNode.remove();
         s.endNode = s.ended && s.info ? this.host.end(this, s.info) : null;
-        if (s.endNode) this.add(s.endNode);
+        if (!s.endNode) return;
+        this.add(s.endNode);
+        if (this.leftCard) this.add(this.leftCard.node);
+        if (!s.leftChecked && this.host.finished) {
+          s.leftChecked = true;
+          this.host.finished(this);
+        }
       }
 
       // listen opens the chat's event stream (transport.stream) and draws

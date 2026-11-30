@@ -21,6 +21,7 @@ window.HubIcons = (() => {
     tabs: "M3 7h18v13H3zM3 7l3-4h6l3 4",
     checkcircle: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM8 12l3 3 5-6",
     alert: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 7v6M12 16.5v.01",
+    warn: "M12 3 2 20h20zM12 10v4M12 17v.01",
     info: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 11v6M12 7.5v.01",
     terminal: "M3 5h18v14H3zM7 10l3 2-3 2M12 15h5", message: "M4 4h16v12H9l-5 4z",
     file: "M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M9 13h6M9 17h6",

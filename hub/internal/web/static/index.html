@@ -55,6 +55,7 @@
 <script src="/static/agent.js" defer></script>
 <script src="/static/settings.js" defer></script>
 <script src="/static/scheduled.js" defer></script>
+<script src="/static/leftovers.js" defer></script>
 <script src="/static/composer.js" defer></script>
 <script src="/static/msgacts.js" defer></script>
 <script src="/static/chatlist.js" defer></script>
@@ -89,6 +90,7 @@
     <nav id="sessions" class="sessions"><p class="none">Loading chats&hellip;</p></nav>
     <a id="schednav" class="memnav schednav" href="#/scheduled" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Scheduled<span id="schedcount" class="schedcount"></span></a>
     <a id="memnav" class="memnav" href="#/memory" hidden><span class="memdot" aria-hidden="true"></span>Memory<span id="memcount" class="memcount" title="Changes waiting for approval" hidden></span></a>
+    <a id="leftnav" class="memnav leftnav" href="#/leftovers" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>Leftovers<span id="leftsize" class="schedcount" title="Total size of what agents left on disk"></span></a>
     <div class="side-foot">
       <span id="who" class="who"></span>
       <a id="usagenav" class="ghost ib" href="#/usage" aria-label="Usage" title="Usage" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></a>
@@ -126,6 +128,7 @@
     <div id="memory" class="memory" hidden></div>
     <div id="usage" class="memory" hidden></div>
     <div id="scheduled" class="sched" hidden></div>
+    <div id="leftovers" class="sched" hidden></div>
     <div id="log" class="log" aria-live="polite" hidden></div>
     <div class="tbhold"><button id="tobottom" class="tobottom" type="button" title="Jump to latest" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12l7 7 7-7"/></svg><span class="lbl">Jump to latest</span></button></div>
     <div id="qpscrim" class="qpscrim" hidden></div>
