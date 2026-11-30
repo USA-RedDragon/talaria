@@ -1,0 +1,7 @@
+tests/agent/test_context_compressor.py
+tests/agent/test_lean_single_aux_call.py
+tests/agent/test_compression_aux_fallback_route.py
+tests/agent/test_compression_main_model_route.py
+tests/agent/test_compression_interrupt_protection.py
+tests/agent/test_compaction_structured.py
+tests/agent/test_compression_attempt_telemetry.py
