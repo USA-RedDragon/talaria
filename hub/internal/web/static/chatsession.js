@@ -61,6 +61,10 @@ window.HubChatSession = (() => {
   // parkNodes is the most nodes one kept chat keeps: about its newest
   // screens, which put back in the page cost a frame, not tens.
   const parkNodes = 5000;
+  // pendingCheck is how often a chat asks the hub whether the messages it
+  // shows as waiting still wait; pendingAge how old one must be to count.
+  const pendingCheck = 30000;
+  const pendingAge = 5000;
 
   // rowPlace names where the reader is by the nearest message row the
   // server numbered, which a snapshot draws again under the same number.
@@ -355,7 +359,8 @@ window.HubChatSession = (() => {
         if (i < 0 && text) {
           const typed = splitAttachments(v.text != null ? v.text : text).text;
           // A stopped steer sent again starts under a new ID, maybe before the page learns it.
-          i = this.pending.findIndex((x) => (!x.id || x.now) && sameText(x.text, typed));
+          // A start that names no submission is the page's own message when its words are.
+          i = this.pending.findIndex((x) => (!x.id || x.now || (!id && !x.steered)) && sameText(x.text, typed));
         }
         const p = i >= 0 ? this.pending.splice(i, 1)[0] : null;
         if (p) {
@@ -945,11 +950,51 @@ window.HubChatSession = (() => {
           },
           lost: () => H.streamLost(),
           back: () => H.streamBack(),
-          healthy: () => H.streamHealthy(),
+          healthy: () => { H.streamHealthy(); this.checkPending(); },
           failed: () => H.streamFailed(),
         // The quiet note waits 10 s, the grace of netgate.js, so a short drop shows nothing.
         }, { showAfter: 10000, query: () => (fp && !this.pending.length ? "fp=" + encodeURIComponent(fp) : "") });
-        return s;
+        const tick = setInterval(() => { if (this.shown()) this.checkPending(); }, pendingCheck);
+        return { moving: () => s.moving(), close: () => { clearInterval(tick); s.close(); } };
+      }
+
+      // checkPending asks the hub which inputs it still queues. A message
+      // the page shows as waiting that the hub accepted and no longer queues
+      // has started, or the turn read it, while the page did not see it: a
+      // fresh snapshot settles it as a fresh load would show it. One that a
+      // fresh snapshot shows as waiting again is no longer marked waiting.
+      async checkPending() {
+        const now = Date.now();
+        const old = this.pending.filter((p) => p.id && !p.inflight && !p.held && !p.retrying && now - (p.at || now) >= pendingAge);
+        if (!old.length || this.checking || !this.loaded || this.dead || !this.transport.inputs) return;
+        this.checking = true;
+        try {
+          const r = await this.transport.inputs();
+          const known = new Set();
+          for (const x of (r && r.pending) || []) {
+            if (x.id) known.add(x.id);
+            if (x.submission_id) known.add(x.submission_id);
+          }
+          const gone = old.filter((p) => this.pending.includes(p) && !known.has(p.id) && !(p.adm && known.has(p.adm)));
+          if (!gone.length) return;
+          this.resynced = this.resynced || new Set();
+          const again = gone.filter((p) => this.resynced.has(p.id));
+          for (const p of again) {
+            this.pending = this.pending.filter((x) => x !== p);
+            p.bubble.classList.remove("pending");
+            if (p.label) p.label.remove();
+            p.label = null;
+          }
+          const fresh = gone.filter((p) => !this.resynced.has(p.id));
+          if (!fresh.length) return;
+          for (const p of fresh) this.resynced.add(p.id);
+          this.host.vreport.note("pending:resync");
+          this.host.restream(this);
+        } catch (_) {
+          // The next check asks again.
+        } finally {
+          this.checking = false;
+        }
       }
 
       // resend sends a message that was not sent again, as a new message.
@@ -1132,6 +1177,7 @@ window.HubChatSession = (() => {
       stream: (h, o) => window.HubStream(base + "/events", h, o),
       send: (body) => api("POST", base + "/prompt", body),
       output: (q) => api("GET", base + "/tool-output?" + q),
+      inputs: () => api("GET", base + "/inputs"),
     };
   }
 

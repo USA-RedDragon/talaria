@@ -27,6 +27,9 @@ window.HubReconcile = (() => {
     return r.display_kind === "steer" ? r.text.trim() : null;
   }
 
+  // words are a message's words without the lines that name its files.
+  const words = (text) => String((window.HubAttach ? window.HubAttach.split(String(text)).text : text) || "").trim();
+
   // inSteer tells whether text is one or more whole lines of a steer row.
   const inSteer = (row, text) => row === text || row.startsWith(text + "\n") || row.endsWith("\n" + text) || row.includes("\n" + text + "\n");
 
@@ -40,20 +43,35 @@ window.HubReconcile = (() => {
   // lists it or shows it started. A message the hub refused is not carried.
   function carry(local, snap, now) {
     const started = new Set();
-    const typed = new Set();
+    // Each user row's words with when it was stored (ms, 0 when unknown).
+    const typed = [];
     const steers = [];
-    const msgs = snap.messages || [];
-    for (const m of msgs) if (m && m.submission_id) started.add(m.submission_id);
-    for (const m of msgs.slice(-60)) {
-      if (!m || m.role !== "user") continue;
-      if (typeof m.text === "string") typed.add(m.text.trim());
+    // A row Hermes no longer counts (an inactive copy) proves nothing.
+    const msgs = (snap.messages || []).filter((m) => m && m.active !== 0 && m.active !== false);
+    for (const m of msgs) if (m.submission_id) started.add(m.submission_id);
+    // Every user row counts, not only the last few: a long turn stores a
+    // queued message where it read it, maybe hundreds of rows back.
+    for (const m of msgs) {
+      if (m.role !== "user") continue;
+      const at = typeof m.timestamp === "number" ? m.timestamp * 1000 : 0;
+      if (typeof m.text === "string") typed.push([m.text.trim(), at]);
+      // The words as the chat shows them: without what Hermes adds around them.
+      const o = window.HubOrigin;
+      let v = null;
+      try { v = o ? o.classify(m) : null; } catch (_) { /* a page without the notice cards */ }
+      if (v && typeof v.text === "string") typed.push([words(v.text), at]);
       const s = steerText(m);
-      if (s !== null) steers.push(s);
+      if (s !== null) steers.push([s, at]);
     }
-    // stored tells whether the transcript has a message the hub accepted.
-    const stored = (text) => {
+    // stored tells whether the transcript has a message the hub accepted
+    // at sent: a row with its words stored after it was sent (a minute of
+    // slack for clocks), so the same words sent earlier do not count.
+    const stored = (text, sent) => {
       const t = String(text || "").trim();
-      return typed.has(t) || (t !== "" && steers.some((s) => inSteer(s, t)));
+      if (t === "") return false;
+      const w = words(t);
+      const late = (at) => !at || !sent || at >= sent - 60000;
+      return typed.some(([x, at]) => (x === t || x === w) && late(at)) || steers.some(([s, at]) => inSteer(s, t) && late(at));
     };
     const pending = snap.pending || [];
     const at = now === undefined ? Date.now() : now;
@@ -62,7 +80,7 @@ window.HubReconcile = (() => {
       const lately = !!p.id && !!p.at && at - p.at < keepFor;
       if (!p.inflight && !lately) continue;
       const i = pending.findIndex((x) => idOf(x) === p.id || x.id === p.id);
-      if (started.has(p.id) || (!p.inflight && stored(p.text))) out.push({ p, act: "done" });
+      if (started.has(p.id) || (!p.inflight && stored(p.text, p.at))) out.push({ p, act: "done" });
       else if (i >= 0) out.push({ p, act: "adopt", at: i });
       else out.push({ p, act: "again" });
     }

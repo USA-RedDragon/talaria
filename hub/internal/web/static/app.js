@@ -899,6 +899,13 @@
     streamLost: () => banner("Connection lost. Reconnecting.", false, "stream", true),
     streamBack: () => clearBanner("stream"),
     streamHealthy: () => { vreport.reconnected(); updates.check(); },
+    // restream opens the chat's stream again from a fresh snapshot.
+    restream: (c) => {
+      if (view !== c) return;
+      closeStream();
+      c.fp = "";
+      stream = c.listen();
+    },
     streamFailed: async () => {
       try { await api("GET", "/api/me"); } catch (_) { return; }
       banner("Could not open this chat. Reconnecting.", true, "stream");
