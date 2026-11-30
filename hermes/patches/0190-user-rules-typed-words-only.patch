@@ -1,0 +1,662 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: USA-RedDragon <USA-RedDragon@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 23:00:00 +0000
+Subject: [PATCH] hermes: 0190 only typed words become user rules; angry rules kept; extractor finishes
+
+---
+ agent/conversation_compression_scaffolding.py |  36 ++++
+ agent/decision_ledger.py                      |  98 +++++++++--
+ agent/pinned_rules.py                         |  14 +-
+ agent/rule_extractor.py                       | 126 ++++++++++----
+ agent/skill_commands.py                       |  14 ++
+ agent/turn_facade.py                          |   4 +-
+ agent/turn_finalizer.py                       |   9 +-
+ tests/agent/test_rule_extraction_relift.py    | 158 ++++++++++++++++++
+ .../context-compression-and-caching.md        |   2 +-
+ 9 files changed, 407 insertions(+), 54 deletions(-)
+ create mode 100644 tests/agent/test_rule_extraction_relift.py
+
+diff --git a/agent/conversation_compression_scaffolding.py b/agent/conversation_compression_scaffolding.py
+index e5e0be53..23025321 100644
+--- a/agent/conversation_compression_scaffolding.py
++++ b/agent/conversation_compression_scaffolding.py
+@@ -104,6 +104,42 @@ def user_authored_text(message: Any) -> Optional[str]:
+     return user_authored_text_of(_message_text(message))
+ 
+ 
++def _authorship(message: dict) -> Optional[dict]:
++    meta = message.get("display_metadata")
++    if isinstance(meta, str):
++        try:
++            import json
++
++            meta = json.loads(meta)
++        except ValueError:
++            meta = None
++    value = meta.get("authorship") if isinstance(meta, dict) else None
++    return value if isinstance(value, dict) and value.get("by") else None
++
++
++def typed_user_words(message: Any) -> Optional[str]:
++    """What the person typed in *message*, for rules and facts kept in their name: ``None`` for a row Hermes
++    wrote (by its authorship, or ``user_authored_text``), the typed text the row's authorship records, and for
++    a skill turn only the instruction typed with it (never the skill's body)."""
++    if not isinstance(message, dict) or message.get("role") != "user":
++        return None
++    author = _authorship(message)
++    if author is not None:
++        if author.get("by") != "user":
++            return None
++        typed = author.get("typed_text")
++        if isinstance(typed, str):
++            return typed.strip() or None
++    words = user_authored_text(message)
++    if words is None:
++        return None
++    from agent.skill_commands import skills_loaded_by_scaffold, typed_words_of_skill_turn
++
++    if skills_loaded_by_scaffold(words):
++        return typed_words_of_skill_turn(words)
++    return words
++
++
+ def is_page_answer(text: str) -> bool:
+     """Whether *text* (as ``user_authored_text`` returns it) is an answer sent from a hub page."""
+     return isinstance(text, str) and text.startswith(PAGE_ANSWER_PREFIX)
+diff --git a/agent/decision_ledger.py b/agent/decision_ledger.py
+index 968ae14e..94d0ab52 100644
+--- a/agent/decision_ledger.py
++++ b/agent/decision_ledger.py
+@@ -84,6 +84,9 @@ _KEEP_RES = (
+         r"|(?:is|are) (?:not )?allowed|no more \w+|only ever|stop \w+ing|do not \w+|don'?t \w+|the rule is"
+         r"|there (?:needs|has) to be|needs? (?:\w+ )?to back|every (?:\d+|few|other) ?-? ?(?:min\w*|hours?|days?|turns?)"
+         r"|(?:runs|builds|tests|jobs|commits) (?:are|must be|should be|stay)\b"
++        r"|should(?:n'?t| not| never| always| only) \w+|(?<!\bthis )(?<!\bthat )(?<!\bit )(?:is|are)(?: not|n'?t) "
++        r"(?:appropriate|acceptable|allowed|wanted|ok|okay)\b|you(?:'re| are) (?:tasked|supposed|expected) (?:with|to)"
++        r"|(?-i:\bNO [A-Z][A-Z]{2,}\b)"
+         r"|so (?:that )?i can (?:watch|see|follow|check|review)\b|\bruns? (?:headed|headless)\b)", re.IGNORECASE)),
+     ("fact", re.compile(
+         r"\b(?:the (?:way|trick|key|fix|answer|button|command|shortcut) (?:to|for) [^.!?\n]{2,80}\b(?:is|was)\b"
+@@ -105,36 +108,100 @@ _OUTBURST_RE = re.compile(
+     r"\b(?:unacceptable|unnatural|ridiculous|useless|terrible|awful|garbage|stupid|insane|absurd|gross|wtf|"
+     r"pathetic|not a fix|hate this|sick of|tired of)\b", re.IGNORECASE)
+ _NOT_A_RULE_RE = re.compile(
+-    r"\bnever mind\b|\bstop (?:doing|saying|telling me|sending|showing|making) (?:this|that|it|these|those)\b",
++    r"\bnever mind\b|\bstop (?:doing|saying|telling me|sending|showing|making) (?:this|that|it|these|those)\b"
++    r"|\b(?:i )?(?:don'?t|do not) (?:care|know|get it|understand|think|see why|even)\b",
+     re.IGNORECASE)
+ _CONCRETE_RE = re.compile(r"`|[/~]\w|--\w|\w\.\w{1,5}\b|\d")
++_QUESTION_RE = re.compile(r"^\W*(?:why|what|how|who|where|when|wtf)\b|\?\W*$", re.IGNORECASE)
++
++
++def _shouting(text: str) -> bool:
++    letters = [c for c in text if c.isalpha()]
++    return len(letters) >= 8 and sum(c.isupper() for c in letters) / len(letters) > 0.7
++
++
++def is_reaction(sentence: str) -> bool:
++    """One sentence that carries nothing to act on: a question, or a complaint, insult or shout with no rule or
++    fact in it."""
++    body = (sentence or "").strip()
++    if not re.search(r"[^\W\d_]", body):
++        return True
++    if _QUESTION_RE.search(body):
++        return True
++    if keep_reason(body):
++        return False
++    return bool(_OUTBURST_RE.search(body)) or _shouting(body) or bool(_NOT_A_RULE_RE.fullmatch(body.strip(" .!")))
+ 
+ 
+ def is_outburst(text: str) -> bool:
+-    """A reaction, insult or complaint with nothing to act on once the conversation is gone."""
++    """A reaction, insult or complaint with nothing to act on once the conversation is gone: every sentence of
++    it is a reaction. Anger around an instruction does not make it one."""
+     body = (text or "").strip()
+-    if _CONCRETE_RE.search(body):
++    if _CONCRETE_RE.search(body) or keep_reason(body):
+         return False
+-    if _OUTBURST_RE.search(body):
+-        return True
+-    letters = [c for c in body if c.isalpha()]
+-    return len(letters) >= 8 and sum(c.isupper() for c in letters) / len(letters) > 0.7 and not re.search(
+-        r"\b(?:always|never|must|from now on|going forward)\b", body, re.IGNORECASE)
++    return all(is_reaction(s) for s in _SENTENCE_RE.findall(body)) and bool(
++        _OUTBURST_RE.search(body) or _shouting(body) or _QUESTION_RE.search(body))
+ 
+ 
+ def keep_reason(text: str) -> str:
+-    """Why a user message is kept as a fact or rule: ``correction``, ``rule``, ``fact``, ``approval`` or ``""``."""
++    """Why a user message is kept as a fact or rule: ``correction``, ``rule``, ``fact``, ``approval`` or ``""``.
++    A rule said in anger is still a rule."""
+     body = (text or "").strip()
+     if not body or body.endswith("?") and len(body) < 120:
+         return ""
+     for label, rx in _KEEP_RES:
+         if rx.search(_NOT_A_RULE_RE.sub(" ", body) if label == "rule" else body):
+-            if label == "rule" and is_outburst(body):
+-                continue
+             return label
+     return ""
+ 
+ 
++_SKILL_TEXTS: dict[tuple[str, float], str] = {}
++
++
++def _skill_texts() -> list[str]:
++    """The bodies of the installed skills, whitespace-normalized (re-read when a file changes)."""
++    from agent.skill_commands import get_skill_commands
++
++    out = []
++    for info in (get_skill_commands() or {}).values():
++        path = info.get("skill_md_path") if isinstance(info, dict) else None
++        if not path:
++            continue
++        try:
++            key = (str(path), Path(path).stat().st_mtime)
++            if key not in _SKILL_TEXTS:
++                _SKILL_TEXTS[key] = " ".join(Path(path).read_text(encoding="utf-8").split())
++        except OSError:
++            continue
++        out.append(_SKILL_TEXTS[key])
++    return out
++
++
++def is_skill_text(text: str, bodies: Optional[list[str]] = None) -> bool:
++    """Whether *text* is copied from an installed skill (a user entry that a skill turn put in the ledger)."""
++    parts = [" ".join(p.split()).strip("… ") for p in (text or "").split(" … ")]
++    parts = [p for p in parts if p]
++    if not parts or sum(map(len, parts)) < 24:
++        return False
++    if bodies is None:
++        try:
++            bodies = _skill_texts()
++        except Exception:
++            return False
++    return any(all(p in body for p in parts) for body in bodies)
++
++
++def drop_skill_text(ledger: "Ledger") -> "Ledger":
++    """*ledger* without the user entries that hold a skill's text, not words the user wrote."""
++    try:
++        bodies = _skill_texts()
++    except Exception:
++        return ledger
++    if bodies:
++        ledger.entries = [e for e in ledger.entries if not (e.section == "user" and is_skill_text(e.text, bodies))]
++    return ledger
++
++
+ def _keep_text(words: str) -> str:
+     """The user's words for a kept entry: the whole message when it fits, else its matching sentences verbatim."""
+     if len(words.strip()) <= USER_TEXT_MAX:
+@@ -329,7 +396,7 @@ def capture(
+ ) -> Ledger:
+     """Add the entries of ``messages[start:end]`` to *ledger* (in place, returned). Rows outside the range are
+     read only for context: the question a captured answer refers to, and whether a question was answered."""
+-    from agent.conversation_compression_scaffolding import is_page_answer, user_authored_text
++    from agent.conversation_compression_scaffolding import is_page_answer, typed_user_words, user_authored_text
+ 
+     calls: dict[str, tuple[str, str]] = {}
+     for m in messages:
+@@ -377,6 +444,11 @@ def capture(
+             if inside and _ASYNC_DONE_RE.match(notice):
+                 _settle_dispatch(ledger, notice)
+             continue
++        if not is_page_answer(words):
++            words = typed_user_words(m)
++            if words is None:
++                last_question, after_handoff = "", False
++                continue
+         if inside:
+             # Only an assistant question gives context ("Which one?", a page); a statement does not.
+             q = _question_tail(last_question) if "?" in last_question[-600:] else ""
+@@ -706,7 +778,7 @@ def attach(
+     """*summary* with the updated ledger block at its end. Off (unchanged) when *max_chars* <= 0."""
+     if max_chars <= 0:
+         return summary
+-    ledger = from_messages(messages[:end])
++    ledger = drop_skill_text(from_messages(messages[:end]))
+     capture(ledger, messages, start, end)
+     if session_id:
+         from agent.rule_extractor import merge
+diff --git a/agent/pinned_rules.py b/agent/pinned_rules.py
+index 493597e6..899112c8 100644
+--- a/agent/pinned_rules.py
++++ b/agent/pinned_rules.py
+@@ -34,9 +34,17 @@ WITHDRAWN = ("closed", "revoked")
+ 
+ 
+ def pinned_entries(ledger: dl.Ledger) -> list[dl.Entry]:
+-    """The user's rules, facts, corrections and approvals in *ledger* that still hold, oldest first."""
+-    return [e for e in ledger.entries
+-            if e.section == "user" and e.fields.get("keep") and e.status not in WITHDRAWN]
++    """The user's rules, facts, corrections and approvals in *ledger* that still hold, oldest first. Text a
++    skill turn carried is never the user's rule."""
++    entries = [e for e in ledger.entries
++               if e.section == "user" and e.fields.get("keep") and e.status not in WITHDRAWN]
++    if not entries:
++        return entries
++    try:
++        bodies = dl._skill_texts()
++    except Exception:
++        bodies = []
++    return [e for e in entries if not dl.is_skill_text(e.text, bodies)] if bodies else entries
+ 
+ 
+ def _line(e: dl.Entry) -> str:
+diff --git a/agent/rule_extractor.py b/agent/rule_extractor.py
+index 5335a19e..4bd05ebb 100644
+--- a/agent/rule_extractor.py
++++ b/agent/rule_extractor.py
+@@ -8,8 +8,10 @@ withdrawals it finds, each with an exact quote. An item is kept only when its qu
+ a message the user wrote: words from a peer agent, a subagent or a tool never reach the model as the user's,
+ and a paraphrase or an invented quote is dropped. A complaint with no rule in it is dropped too.
+ 
+-The run never competes with the user: it starts after a turn is delivered and is cancelled when the next
+-turn of the session starts (a result that lands after that is discarded). Kept items go to a sidecar file
++The run never competes with the user: it starts after a turn is delivered, on a route of its own, at most
++two at a time. A new turn does not cancel it, since in a busy chat it would then never finish: it runs to the
++end and is stored, and what it changes in the live session (a withdrawn rule leaving the prompt) waits for the
++end of that turn. Messages of turns that end while it runs are extracted right after it. Kept items go to a sidecar file
+ next to the ledger archive; each compaction merges them into the ledger, which carries them across
+ handoffs and pins them in the system prompt (``pinned_rules``). A withdrawal closes the pinned entry it
+ names and takes it out of the live system prompt at once.
+@@ -161,11 +163,11 @@ def merge(ledger: dl.Ledger, session_id: str) -> dl.Ledger:
+ 
+ # ------------------------------------------------------------------ the run
+ def _user_messages(messages: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
+-    from agent.conversation_compression_scaffolding import user_authored_text
++    from agent.conversation_compression_scaffolding import typed_user_words
+ 
+     out = []
+     for m in messages:
+-        words = user_authored_text(m)
++        words = typed_user_words(m)
+         if words and words.strip():
+             out.append((words.strip(), m))
+     return out
+@@ -178,7 +180,10 @@ def quote_ok(quote: str, sources: list[str]) -> bool:
+ 
+ 
+ def _complaint(quote: str) -> bool:
+-    return (bool(_COMPLAINT_RE.search(quote)) and not dl.keep_reason(quote)) or dl.is_outburst(quote)
++    """A quote with no instruction or fact in it: every sentence is a reaction or a complaint. A rule said in
++    anger keeps its rule."""
++    sentences = dl._SENTENCE_RE.findall(quote) or [quote]
++    return all(dl.is_reaction(s) or (_COMPLAINT_RE.search(s) and not dl.keep_reason(s)) for s in sentences)
+ 
+ 
+ def check(raw: Any, sources: list[str], pinned_ids: set[str]) -> list[dict[str, Any]]:
+@@ -279,46 +284,109 @@ def _trim(session_id: str) -> None:
+ 
+ 
+ # ------------------------------------------------------------------ scheduling
++class _Run:
++    def __init__(self) -> None:
++        self.stop = threading.Event()
++        self.idle = threading.Event()
++        self.pending: Optional[tuple[Any, list[dict[str, Any]], Optional[Callable]]] = None
++        self.in_turn = False
++        self.deferred: list[tuple[Callable, list[dict[str, Any]]]] = []
++
++
++_SLOTS = threading.BoundedSemaphore(2)
++
++
+ def cancel(session_id: str) -> None:
+-    """A turn of *session_id* starts: stop its running extraction (its result is discarded)."""
++    """Stop *session_id*'s extraction for good (the session ends): a result that lands later is discarded."""
++    with _RUNS_LOCK:
++        run = _RUNS.pop(session_id or "", None)
++    if run is not None:
++        run.pending = None
++        run.stop.set()
++
++
++def yield_to_turn(session_id: str) -> None:
++    """A turn of *session_id* starts. A running extraction keeps going (it is stored when it lands), but what
++    it changes in the live session waits for the end of the turn, so the user's turn goes first."""
++    with _RUNS_LOCK:
++        run = _RUNS.get(session_id or "")
++        if run is not None:
++            run.in_turn = True
++
++
++def wait_idle(session_id: str, timeout: float) -> bool:
++    """Wait until *session_id* has no extraction running or waiting."""
+     with _RUNS_LOCK:
+-        event = _RUNS.pop(session_id or "", None)
+-    if event is not None:
+-        event.set()
++        run = _RUNS.get(session_id or "")
++    return True if run is None else run.idle.wait(timeout)
+ 
+ 
+ def schedule(agent: Any, messages: list[dict[str, Any]],
+              on_done: Optional[Callable[[Any, list[dict[str, Any]], list[dict[str, Any]]], None]] = None) -> bool:
+-    """Start an extraction for *agent*'s session in the background after its turn. Returns whether one started."""
++    """After a turn, extract from *agent*'s session in the background. A run already going is never cancelled:
++    the new messages are extracted when it finishes, and its effects held back during the turn apply now.
++    Returns whether a run is going or queued."""
+     session_id = getattr(agent, "session_id", "") or ""
+     if (not session_id or getattr(agent, "skip_background_review", False) or getattr(agent, "_delegate_depth", 0)
+             or not route_names()):
+         return False
+-    from agent.conversation_compression_scaffolding import user_authored_text
++    from agent.conversation_compression_scaffolding import typed_user_words
+ 
+-    if not any(user_authored_text(m) for m in messages[-40:]):
+-        return False
+-    event = threading.Event()
+-    with _RUNS_LOCK:
+-        old = _RUNS.get(session_id)
+-        if old is not None:
+-            old.set()
+-        _RUNS[session_id] = event
+     snapshot = list(messages)
+-
+-    def run() -> None:
++    with _RUNS_LOCK:
++        run = _RUNS.get(session_id)
++        deferred = []
++        if run is not None:
++            run.in_turn = False
++            deferred, run.deferred = run.deferred, []
++    for done, _ in deferred:
+         try:
+-            found = extract(session_id, snapshot, cancelled=event)
+-            if found and not event.is_set():
+-                (on_done or _after)(agent, snapshot, found)
++            done(agent, snapshot)
+         except Exception:
+-            logger.debug("Rule extraction failed", exc_info=True)
++            logger.debug("Deferred rule extraction effect failed", exc_info=True)
++    if not any(typed_user_words(m) for m in snapshot[-40:]):
++        return run is not None and not run.idle.is_set()
++    with _RUNS_LOCK:
++        run = _RUNS.get(session_id)
++        if run is not None and not run.idle.is_set():
++            run.pending = (agent, snapshot, on_done)
++            return True
++        run = _Run()
++        run.pending = (agent, snapshot, on_done)
++        _RUNS[session_id] = run
++
++    def finish(found: list[dict[str, Any]], owner: Any, snap: list[dict[str, Any]], callback: Optional[Callable]) -> None:
++        def effect(a: Any, msgs: list[dict[str, Any]]) -> None:
++            (callback or _after)(a, msgs, found)
++
++        with _RUNS_LOCK:
++            if run.in_turn:
++                run.deferred.append((effect, snap))
++                return
++        effect(owner, snap)
++
++    def loop() -> None:
++        try:
++            while True:
++                with _RUNS_LOCK:
++                    job, run.pending = run.pending, None
++                    if job is None or run.stop.is_set():
++                        if _RUNS.get(session_id) is run and not run.deferred:
++                            _RUNS.pop(session_id, None)
++                        run.idle.set()
++                        return
++                owner, snap, callback = job
++                try:
++                    with _SLOTS:
++                        found = extract(session_id, snap, cancelled=run.stop)
++                    if found and not run.stop.is_set():
++                        finish(found, owner, snap, callback)
++                except Exception:
++                    logger.debug("Rule extraction failed", exc_info=True)
+         finally:
+-            with _RUNS_LOCK:
+-                if _RUNS.get(session_id) is event:
+-                    _RUNS.pop(session_id, None)
++            run.idle.set()
+ 
+-    threading.Thread(target=run, name=f"rule-extractor-{session_id[:12]}", daemon=True).start()
++    threading.Thread(target=loop, name=f"rule-extractor-{session_id[:12]}", daemon=True).start()
+     return True
+ 
+ 
+diff --git a/agent/skill_commands.py b/agent/skill_commands.py
+index 55b771cf..0d2de202 100644
+--- a/agent/skill_commands.py
++++ b/agent/skill_commands.py
+@@ -203,6 +203,20 @@ def skills_loaded_by_scaffold(content: Any) -> list[str]:
+     return [match.group(1)] if header.endswith(_SINGLE_SKILL_MARKER) and match and match.group(1) else []
+ 
+ 
++def typed_words_of_skill_turn(content: Any) -> Optional[str]:
++    """The words the user typed with a skill turn (slash, bundle, stacked or gateway auto-load), without any
++    skill body; ``None`` for a bare invocation."""
++    if not isinstance(content, str):
++        return None
++    if content.startswith(_AUTO_LOAD_PREFIX):
++        typed = _describe_auto_loaded_skill_turn(content)
++        return None if typed is None or re.fullmatch(r"/\S*", typed) else typed
++    typed = extract_user_instruction_from_skill_message(content)
++    if not isinstance(typed, str):
++        return None
++    return typed.strip() or None
++
++
+ def skill_invocation_body(content: Any) -> Optional[str]:
+     """The skill payload a single ``/skill`` turn carries inline, without the activation note, the user's
+     instruction or a runtime note; ``None`` for any other text, bundles and gateway auto-loads included."""
+diff --git a/agent/turn_facade.py b/agent/turn_facade.py
+index 844e3133..da9a72d3 100644
+--- a/agent/turn_facade.py
++++ b/agent/turn_facade.py
+@@ -39,9 +39,9 @@ class TurnFacadeMixin:
+         from agent.background_review import cancel_background_review_for_live_turn
+ 
+         cancel_background_review_for_live_turn(self)
+-        from agent.rule_extractor import cancel as cancel_rule_extraction
++        from agent.rule_extractor import yield_to_turn
+ 
+-        cancel_rule_extraction(getattr(self, "session_id", "") or "")
++        yield_to_turn(getattr(self, "session_id", "") or "")
+ 
+         from agent import relay_runtime
+         from agent.aux_accounting import reset_accounting_context, set_accounting_context
+diff --git a/agent/turn_finalizer.py b/agent/turn_finalizer.py
+index bd133546..7cb9f3da 100644
+--- a/agent/turn_finalizer.py
++++ b/agent/turn_finalizer.py
+@@ -595,13 +595,10 @@ def _mirror_turn_to_memory(
+     ``pre_llm_call`` hook vetoed never leaves the host, so neither runs for that turn."""
+     if vetoed:
+         return
+-    # compression.rule_extractor_routes: the user's rules in this turn's prose, found after delivery and
+-    # cancelled when the next turn starts.
+-    if final_response and not interrupted:
+-        with suppress(Exception):
+-            from agent.rule_extractor import schedule
++    with suppress(Exception):
++        from agent.rule_extractor import schedule
+ 
+-            schedule(agent, list(messages))
++        schedule(agent, list(messages))
+     agent._sync_external_memory_for_turn(
+         original_user_message=original_user_message, final_response=final_response,
+         interrupted=interrupted, messages=messages,
+diff --git a/tests/agent/test_rule_extraction_relift.py b/tests/agent/test_rule_extraction_relift.py
+new file mode 100644
+index 00000000..b0fc06e7
+--- /dev/null
++++ b/tests/agent/test_rule_extraction_relift.py
+@@ -0,0 +1,158 @@
++"""Rules the extractor and the ledger lost or invented in a long, busy chat (sanitized).
++
++A loaded skill's body was pinned as the user's own rule; rules said in anger were dropped with the anger;
++and the background extraction was cancelled by every new turn, so in a busy chat it never finished.
++"""
++
++import json
++import threading
++from types import SimpleNamespace
++from unittest.mock import MagicMock, patch
++
++import pytest
++
++from agent import decision_ledger as dl
++from agent import pinned_rules as pr
++from agent import rule_extractor as rx
++
++CFG = {
++    "compression": {"rule_extractor_routes": ["haiku"]},
++    "delegation": {"backends": {"model_map": {"options": [
++        {"name": "haiku", "description": "fast", "provider": "anthropic", "model": "claude-haiku"}]}}},
++}
++SKILL_BODY = ("# Debugging\n\n**Core principle:** ALWAYS find root cause before attempting fixes. "
++              "Symptom fixes are failure.\n\nNever skip the measurement step.")
++SKILL_TURN = ('[IMPORTANT: The user has invoked the "systematic-debugging" skill, indicating they want you to '
++              "follow its instructions. The full skill content is loaded below.]\n\n" + SKILL_BODY +
++              "\n\nThe user has provided the following instruction alongside the skill invocation: "
++              "find out why the frame time regressed")
++AUTO_LOAD_TURN = ('[IMPORTANT: The "systematic-debugging" skill is auto-loaded. Follow its instructions for this '
++                  "session.]\n\n" + SKILL_BODY + "\n\n[Skill directory: /skills/systematic-debugging]\n"
++                  "Resolve any relative paths in this skill (e.g. `scripts/foo.js`, `templates/config.yaml`) "
++                  "against that directory, then run them with the terminal tool using the absolute path.\n\n"
++                  "hello")
++ANGRY_RULES = [
++    "This is useless. Fixes should not be settings",
++    "ok, stop delegating. Time to do the work yourself",
++    "I'm tired of this. Delegating work to me is not appropriate. YOU ARE TASKED WITH ENSURING CONVERGENCE",
++    "NO DELAY, NO BULLSHIT, JUST PATCHES AND FRAME NUMBERS. NO MEASUREMENTS",
++]
++
++
++@pytest.fixture(autouse=True)
++def _archive(tmp_path, monkeypatch):
++    monkeypatch.setattr(dl, "archive_dir", lambda: tmp_path)
++    rx._RUNS.clear()
++    yield
++    rx._RUNS.clear()
++
++
++def _msgs(*user_rows):
++    out = [{"role": "system", "content": "sys"}]
++    for row in user_rows:
++        out += [row if isinstance(row, dict) else {"role": "user", "content": row}, {"role": "assistant", "content": "ok"}]
++    return out
++
++
++def _texts(ledger):
++    return [e.text for e in ledger.entries if e.section == "user"]
++
++
++@pytest.mark.parametrize("turn", [SKILL_TURN, AUTO_LOAD_TURN])
++def test_a_loaded_skills_text_never_becomes_a_user_rule(turn):
++    ledger = dl.current(_msgs(turn))
++    assert not any("root cause" in t or "measurement" in t for t in _texts(ledger))
++    assert not pr.pinned_entries(ledger)
++    shown = [w for w, _ in rx._user_messages(_msgs(turn))]
++    assert not any("root cause" in w for w in shown)
++
++
++def test_the_instruction_typed_with_a_skill_still_reaches_the_extractor():
++    shown = [w for w, _ in rx._user_messages(_msgs(SKILL_TURN))]
++    assert shown == ["find out why the frame time regressed"]
++
++
++def test_rows_hermes_wrote_never_count_and_typed_text_wins():
++    hermes_row = {"role": "user", "content": "Never push to main.",
++                  "display_metadata": {"authorship": {"by": "hermes", "kind": "skill"}}}
++    typed = {"role": "user", "content": "Fixes should not be settings\n\n[note: 3 files attached]",
++             "display_metadata": {"authorship": {"by": "user", "typed_text": "Fixes should not be settings"}}}
++    ledger = dl.current(_msgs(hermes_row, typed))
++    assert _texts(ledger) == ["Fixes should not be settings"]
++    assert [w for w, _ in rx._user_messages(_msgs(hermes_row, typed))] == ["Fixes should not be settings"]
++
++
++def test_a_carried_entry_holding_skill_text_is_never_pinned(tmp_path):
++    skill = tmp_path / "SKILL.md"
++    skill.write_text("---\nname: systematic-debugging\n---\n" + SKILL_BODY, encoding="utf-8")
++    ledger = dl.Ledger()
++    ledger.add(dl.Entry("Lbf57e6", "USER", "**Core principle:** ALWAYS find root cause before attempting fixes.",
++                        "", {"keep": "rule", "at": "2026-11-28"}))
++    ledger.add(dl.Entry("L000002", "USER", "Fixes should not be settings", "", {"keep": "rule"}))
++    with patch("agent.skill_commands.get_skill_commands",
++               return_value={"/systematic-debugging": {"skill_md_path": str(skill)}}):
++        assert [e.id for e in pr.pinned_entries(ledger)] == ["L000002"]
++
++
++@pytest.mark.parametrize("said", ANGRY_RULES)
++def test_an_angry_rule_is_still_a_rule(said):
++    assert dl.keep_reason(said) == "rule"
++    ask = MagicMock(return_value=json.dumps({"items": [{"kind": "rule", "quote": said, "scope": "chat"}]}))
++    assert [r["quote"] for r in rx.extract("s1", _msgs(said), ask=ask, cfg=CFG)] == [said]
++
++
++def test_a_rule_wrapped_in_an_insult_keeps_its_rule():
++    said = "You're god damn useless... I want concrete verifiable answers not more fucking vibe guesses"
++    assert rx.check(json.dumps({"items": [{"kind": "rule", "quote": said}]}), [said], set())
++
++
++@pytest.mark.parametrize("said", ["you're burning so much trust by the hour", "I don't care, this is garbage",
++                                  "UNACCEPTABLE. that's a hack and not a fix", "THIS IS RIDICULOUS"])
++def test_a_message_with_no_instruction_is_still_dropped(said):
++    assert dl.keep_reason(said) != "rule"
++    assert not rx.check(json.dumps({"items": [{"kind": "rule", "quote": said}]}), [said], set())
++
++
++def test_a_new_turn_does_not_cancel_a_running_extraction():
++    started, release, done = threading.Event(), threading.Event(), threading.Event()
++    stored = []
++
++    def slow(route, prompt):
++        started.set()
++        release.wait(5)
++        return json.dumps({"items": [{"kind": "rule", "quote": "Fixes should not be settings"}]})
++
++    agent = SimpleNamespace(session_id="busy", skip_background_review=False, _delegate_depth=0)
++    with patch.object(rx, "_ask", side_effect=slow), patch.object(rx, "_config", return_value=CFG):
++        assert rx.schedule(agent, _msgs("Fixes should not be settings"), on_done=lambda *a: done.set())
++        assert started.wait(5)
++        rx.yield_to_turn("busy")
++        assert rx.schedule(agent, _msgs("Fixes should not be settings", "and the next one"))
++        release.set()
++        assert done.wait(5)
++        rx.wait_idle("busy", 5)
++        stored = rx.items("busy")
++    assert [r["quote"] for r in stored] == ["Fixes should not be settings"]
++
++
++def test_messages_from_turns_during_a_run_are_extracted_after_it():
++    calls = []
++    gate = threading.Event()
++
++    def ask(route, prompt):
++        calls.append(prompt)
++        if len(calls) == 1:
++            gate.wait(5)
++        return json.dumps({"items": []})
++
++    agent = SimpleNamespace(session_id="busy2", skip_background_review=False, _delegate_depth=0)
++    with patch.object(rx, "_ask", side_effect=ask), patch.object(rx, "_config", return_value=CFG):
++        rx.schedule(agent, _msgs("first message"))
++        for _ in range(50):
++            if calls:
++                break
++            threading.Event().wait(0.05)
++        rx.schedule(agent, _msgs("first message", "second message"))
++        gate.set()
++        rx.wait_idle("busy2", 5)
++    assert len(calls) == 2 and "second message" in calls[1] and "first message" not in calls[1]
+diff --git a/website/docs/developer-guide/context-compression-and-caching.md b/website/docs/developer-guide/context-compression-and-caching.md
+index 6946dfc0..dad080b5 100644
+--- a/website/docs/developer-guide/context-compression-and-caching.md
++++ b/website/docs/developer-guide/context-compression-and-caching.md
+@@ -329,7 +329,7 @@ auxiliary:
+ | `decision_ledger_chars` | `0` | ≥0 chars | Opt-in. When > 0, each compaction scans the rows it removes, by rule and without a model call, for the user's own words (typed messages with the assistant question each answered, hub page answers with the page title, mid-turn steers, `clarify` answers), questions left for the user, `delegate_task` dispatches with their ids (settled by the matching `[ASYNC DELEGATION ...]` result), and tags, releases and workflow runs from `terminal` commands. The ledger rides at the end of the handoff as a `## Decision Ledger` block, verbatim, and the summarizer never sees or rewrites it. Only the 0068 classifier's user-authored rows become `USER` entries: a peer agent, subagent or tool that claims an approval never does. The `ledger` tool (offered only while the key is set) lists, adds, closes and searches entries; its entries are labeled `AGENT`. Messages that answer no question are kept only when they state a rule, fact, correction or approval (a regex classifier, `keep` on the entry; bare acknowledgements stay out, repeats merge). Past the cap entries move to `$HERMES_HOME/decision-ledger/<session>.md` in this order: settled entries, agent notes and other user words, plain answers, open questions and dispatches, the user's facts, corrections and approvals, and the user's rules last. A foreground `delegate_task` is settled by its own result, a fan-out when every unit reported. Before `clarify` asks, it searches the ledger and its archive; on a first ask whose question the user's recorded words likely answer it returns them instead (`clarify.ledger_precheck`, default on). Section "All User Messages" never drops a message before squeezing every older one to 300 and then 80 chars with a `session_search` pointer, within a cap of about 4% of the context window (8,000 to 48,000 chars). `0` = off |
+ | `restore_budget_chars` | `0` | ≥0 chars | Opt-in. When > 0, each handoff carries a `## Restored Files` section: up to five files the compacted rows read or wrote, newest first, each as its newest `read_file` result or `write_file` content (at most 20,000 chars each), within this budget scaled to at most a tenth of the window (`0.4 × context_length` chars). A file patched after it was last seen, or still in a kept row, is left out; a restored file is carried to the next handoff until a newer read or write replaces it. The summarizer never sees the section. The same budget lets every skill the session loaded ride the handoff as an active-skill section (each up to `keep_last_skill_chars`, newest first), instead of only the newest. `0` = off |
+ | `pin_user_rules_chars` | `0` | ≥0 chars | Opt-in, with `decision_ledger_chars`. The ledger's user entries that state a rule, fact, correction or approval (`keep`) are copied verbatim into a `<standing-rules>` block ("Standing rules from the user") of the system prompt, each with its ledger id, the day it was said and its message id, placed last before the runtime-environment section. It is rebuilt at each compaction boundary, where the prompt is rebuilt anyway (a gateway hygiene agent that keeps the seeded prompt gets the block spliced in), and at once when the agent closes a pinned entry with the `ledger` tool because the user withdrew it, so a withdrawn rule is never pinned again. A fresh agent builds it from its transcript. Past the cap the oldest facts leave first, rules last (about 2K tokens at 8,000). `0` = off |
+-| `rule_extractor_routes` | `[]` | route names | Opt-in. Names of `delegation.backends.model_map.options` (the subagent routes), tried in order until one answers. After each delivered turn the user's messages not seen before (the 0068 classifier's user-authored rows only, at most 12) go to that model in a background thread, with the pinned entries' ids; it returns `rule`, `fact`, `approval`, `decision` and `revocation` items, each with an exact quote. An item is kept only when its quote is an exact substring of one of those messages (a paraphrase, an invented quote or a peer agent's words never pass), and a complaint with no rule in it is dropped. A `revocation` must name a pinned entry. Kept items go to `$HERMES_HOME/decision-ledger/<session>.extracted.jsonl`; each compaction merges them into the ledger (deduplicated with the rule-based entries) and `pin_user_rules_chars` pins them; a revocation closes its entry and rebuilds the live system prompt at once. A run is cancelled when the next turn of the session starts and its result is then discarded; subagents and cron runs never extract. With `pin_user_rules_chars`, a pinned rule that recurs (every N minutes, each time, whenever) also gets a short note on the latest user turn (under 300 tokens) while it holds. `[]` = off |
++| `rule_extractor_routes` | `[]` | route names | Opt-in. Names of `delegation.backends.model_map.options` (the subagent routes), tried in order until one answers. After each delivered turn the user's messages not seen before (the 0068 classifier's user-authored rows only, the typed instruction of a skill turn, at most 12) go to that model in a background thread, with the pinned entries' ids; it returns `rule`, `fact`, `approval`, `decision` and `revocation` items, each with an exact quote. An item is kept only when its quote is an exact substring of one of those messages (a paraphrase, an invented quote or a peer agent's words never pass), and a complaint with no rule in it is dropped. A `revocation` must name a pinned entry. Kept items go to `$HERMES_HOME/decision-ledger/<session>.extracted.jsonl`; each compaction merges them into the ledger (deduplicated with the rule-based entries) and `pin_user_rules_chars` pins them; a revocation closes its entry and rebuilds the live system prompt at once. A new turn never cancels a run (in a busy chat it would never finish): the run is stored when it lands, a revocation's prompt rebuild waits for the end of the running turn, and messages of turns that end meanwhile are extracted right after it; at most two runs go at once. Only the words the user typed count: rows whose authorship is Hermes, and the body of a loaded skill, never become the user's rule, and a ledger entry holding an installed skill's text is never pinned. A complaint with no instruction is dropped, but a rule said in anger is kept. Subagents and cron runs never extract. With `pin_user_rules_chars`, a pinned rule that recurs (every N minutes, each time, whenever) also gets a short note on the latest user turn (under 300 tokens) while it holds. `[]` = off |
+ | `protect_first_n` | `3` | (hardcoded) | System prompt + first exchange always preserved |
+ | `idle_compact_after_seconds` | `0` | ≥0 seconds | Opt-in: compact up front when a session resumes after this many seconds idle (0 = disabled). Skips when context ≤ threshold × target_ratio; honors cooldown/anti-thrash/lock guards |
+ | `codex_gpt55_autoraise` | `true` | bool | Raise the trigger to 85% for gpt-5.4/5.5/5.6 and gpt-6 Astra on the ChatGPT Codex OAuth route (see below). Set `false` to keep the global `threshold` |
