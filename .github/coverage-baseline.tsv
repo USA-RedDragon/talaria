@@ -1,4 +1,4 @@
-assertion/assertion.go	106	88
+assertion/assertion.go	106	89
 cmd/acp.go	29	1
 cmd/acphost.go	57	23
 cmd/autoupdate.go	75	58
@@ -26,7 +26,7 @@ extension/firefox/embed.go	63	54
 internal/acpbridge/acpbridge.go	489	427
 internal/acpbridge/inline.go	38	35
 internal/acpbridge/place.go	160	146
-internal/acphost/acphost.go	291	231
+internal/acphost/acphost.go	291	232
 internal/acphost/proc_unix.go	3	1
 internal/acphost/rewrite.go	260	237
 internal/acphost/sweep.go	30	28
@@ -48,7 +48,7 @@ internal/browser/grants/keys.go	19	17
 internal/browser/grants/logins.go	62	51
 internal/browser/grants/store.go	218	196
 internal/browser/headless/group_unix.go	6	5
-internal/browser/headless/headless.go	72	51
+internal/browser/headless/headless.go	72	57
 internal/browser/host/host.go	47	30
 internal/browser/launch/detach_unix.go	1	0
 internal/browser/launch/launch.go	132	98
@@ -73,7 +73,7 @@ internal/device/mcp.go	69	60
 internal/device/signal_unix.go	1	1
 internal/diskfree/diskfree_linux.go	7	5
 internal/executor/executor.go	141	127
-internal/executor/holder_unix.go	87	62
+internal/executor/holder_unix.go	87	70
 internal/executor/punch_linux.go	8	7
 internal/executor/scope.go	82	75
 internal/executor/spool_unix.go	284	238
