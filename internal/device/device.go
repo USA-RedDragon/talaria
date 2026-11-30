@@ -21,6 +21,7 @@ import (
 	"github.com/USA-RedDragon/talaria/extension/firefox"
 	"github.com/USA-RedDragon/talaria/internal/allowlist"
 	"github.com/USA-RedDragon/talaria/internal/browser/broker"
+	"github.com/USA-RedDragon/talaria/internal/created"
 	"github.com/USA-RedDragon/talaria/internal/executor"
 	"github.com/USA-RedDragon/talaria/internal/hubapi"
 	"github.com/USA-RedDragon/talaria/internal/winshell"
@@ -112,6 +113,9 @@ type Options struct {
 	// left in it (docs/protocol.md section 4.7). Without it the commands
 	// end with the daemon.
 	Spool *executor.Spool
+	// Created, when set, records what each command creates and the device
+	// offers protocol.CapabilityCreated.
+	Created *created.Tracker
 	// TempDir is sent as hello.tmp_dir.
 	TempDir string
 	// Home is sent as hello.home. Defaults to $HOME.
@@ -286,6 +290,9 @@ func (c *Client) Hello() protocol.Hello {
 	}
 	if !c.opts.NoFileRead {
 		h.Capabilities = append(h.Capabilities, protocol.CapabilityFileRead)
+	}
+	if c.opts.Created != nil && c.opts.WinShell == nil {
+		h.Capabilities = append(h.Capabilities, protocol.CapabilityCreated)
 	}
 	if ws := c.opts.WinShell; ws != nil {
 		h.Shell, h.TempDir, h.Home = ws.Kind, ws.ToWire(h.TempDir), ws.ToWire(h.Home)
@@ -1171,7 +1178,9 @@ func (c *Client) wait(ctx context.Context, cmd *command, p *executor.Process) {
 		if err != nil {
 			return
 		}
-		c.finished(cmd, exitMessage(cmd.id, res))
+		exit := exitMessage(cmd.id, res)
+		exit.Created, exit.CreatedMore = c.createdBy(cmd.id)
+		c.finished(cmd, exit)
 		if res.OOM {
 			slog.Warn("Command killed: out of memory", "id", cmd.id, "memory_max", res.MemoryMax)
 		}
@@ -1286,6 +1295,9 @@ func (c *Client) detach(id string) {
 }
 
 func (c *Client) finished(cmd *command, exit protocol.Exit) {
+	if exit.Created == nil {
+		c.opts.Created.End(cmd.id)
+	}
 	if cmd.finish(exit) {
 		c.remove(cmd)
 	}
@@ -1330,6 +1342,9 @@ func (c *Client) exec(ctx context.Context, s *session, req protocol.Exec) {
 	if ws := c.opts.WinShell; ws != nil {
 		ereq.Argv, ereq.Env = ws.Argv, append(append([]string(nil), c.opts.Env...), ws.Env()...)
 	}
+	if c.opts.WinShell == nil {
+		c.opts.Created.Begin(req.ID, req.Track)
+	}
 	var p *executor.Process
 	if sp := c.opts.Spool; sp != nil {
 		p, err = sp.Start(req.ID, c.opts.Shell, ereq, cmd.onOutput) //nolint:contextcheck // a command outlives the request
@@ -1345,6 +1360,19 @@ func (c *Client) exec(ctx context.Context, s *session, req protocol.Exec) {
 	cmd.proc = p
 	cmd.mu.Unlock()
 	c.wait(ctx, cmd, p)
+}
+
+// createdBy is what command id created, for its exit message.
+func (c *Client) createdBy(id string) ([]protocol.CreatedPath, int) {
+	paths, more := c.opts.Created.End(id)
+	if len(paths) == 0 {
+		return nil, more
+	}
+	out := make([]protocol.CreatedPath, 0, len(paths))
+	for _, p := range paths {
+		out = append(out, protocol.CreatedPath{Path: p.Path, Dir: p.Dir, Size: p.Size, Shared: p.Shared})
+	}
+	return out, more
 }
 
 // checkCwd turns the working directory of an exec request into a local

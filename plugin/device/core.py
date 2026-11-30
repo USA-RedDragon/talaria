@@ -59,6 +59,7 @@ TYPE_DETACH = "detach"
 # Chunked binary file reads (section 4.11): file_stat and file_read, answered by file_result and,
 # for a read, binary frames that start with the 32 ASCII bytes of the request id.
 CAPABILITY_FILE_READ = "file_read"
+CAPABILITY_CREATED = "created"
 TYPE_FILE_STAT = "file_stat"
 TYPE_FILE_READ = "file_read"
 TYPE_FILE_RESULT = "file_result"
@@ -71,7 +72,8 @@ FILE_REFUSED = "refused"
 FILE_CHANGED = "changed"
 FILE_FAILED = "failed"
 FILE_CANCELLED = "cancelled"
-CAPABILITIES = frozenset({CAPABILITY_BROWSER, CAPABILITY_MCP, CAPABILITY_DETACH, CAPABILITY_FILE_READ})
+CAPABILITIES = frozenset({CAPABILITY_BROWSER, CAPABILITY_MCP, CAPABILITY_DETACH, CAPABILITY_FILE_READ,
+                          CAPABILITY_CREATED})
 
 BROWSER_NOT_CONNECTED = "not_connected"
 BROWSER_REFUSED = "refused"
@@ -510,6 +512,7 @@ class DeviceProcess:
         self.refused = False
         self.error = ""
         self.cwd = ""
+        self.created: list[dict] = []
         self._lock = threading.Lock()
         threading.Thread(target=self._pump, name=f"device-pump-{request_id[:8]}", daemon=True).start()
 
@@ -596,6 +599,32 @@ def format_bytes(n: int) -> str:
         if n >= size:
             return f"{n / size:.1f}".removesuffix(".0") + " " + unit
     return f"{n} bytes"
+
+
+MAX_CREATED_PATHS = 500
+
+
+def created_paths(raw: Any, more: Any = 0) -> list[dict]:
+    """The well-formed entries of an exit message's ``created`` list (absolute paths only), and, when the
+    device left some out, a last entry ``{"more": n}``."""
+    out: list[dict] = []
+    for item in raw if isinstance(raw, list) else ():
+        if len(out) >= MAX_CREATED_PATHS:
+            break
+        if not isinstance(item, dict):
+            continue
+        path = item.get("path")
+        if not isinstance(path, str) or not posixpath.isabs(path) or "\x00" in path:
+            continue
+        size = item.get("size")
+        entry = {"path": posixpath.normpath(path), "dir": item.get("dir") is True,
+                 "size": size if isinstance(size, int) and not isinstance(size, bool) and size >= 0 else 0}
+        if item.get("shared") is True:
+            entry["shared"] = True
+        out.append(entry)
+    if isinstance(more, int) and not isinstance(more, bool) and more > 0:
+        out.append({"more": more})
+    return out
 
 
 def oom_note(memory_max: Any) -> str:
@@ -1116,6 +1145,7 @@ class Hub:
         proc.error = error
         if proc.refused and proc.cwd:
             self._forget_sandbox_dir(conn, proc.cwd)
+        proc.created = created_paths(msg.get("created"), msg.get("created_more"))
         note = f"[{error}]" if error else ""
         if msg.get("reason") == EXIT_REASON_OOM:
             note = oom_note(msg.get("memory_max"))
@@ -1308,7 +1338,7 @@ class Hub:
 
     # execution
     def start(self, device_id: str, *, cmd: str, cwd: str, login: bool, timeout: float,
-              stdin: Optional[str], note: str = "") -> DeviceProcess:
+              stdin: Optional[str], note: str = "", track: Optional[list[str]] = None) -> DeviceProcess:
         """Send ``cmd`` to the device. ``note`` is output that comes before the command's own."""
         conn = self.device(device_id)
         if conn is None:
@@ -1327,6 +1357,8 @@ class Hub:
         msg = {"type": TYPE_EXEC, "id": rid, "cmd": cmd, "cwd": cwd, "login": bool(login), "timeout": timeout}
         if stdin is not None:
             msg["stdin"] = stdin
+        if track and CAPABILITY_CREATED in conn.capabilities:
+            msg["track"] = [d for d in track if posixpath.isabs(d or "")]
         try:
             conn.send(msg)
         except Exception as exc:
@@ -2935,6 +2967,8 @@ class DeviceShell(BaseEnvironment):
             result = self._refusal_result(result, proc, effective)
         elif note and isinstance(result, dict):
             result = {**result, "output": note + str(result.get("output") or "")}
+        if proc is not None and getattr(proc, "created", None) and isinstance(result, dict):
+            result = {**result, "created_paths": list(proc.created)}
         self.cwd = self._safe_cwd()
         hub().set_device_cwd(self._binding, self.cwd, self._owner)
         self.last_used = time.monotonic()
@@ -2983,7 +3017,7 @@ class DeviceShell(BaseEnvironment):
         state = _EXEC_STATE.get()
         cwd = state["cwd"] if state else self._safe_cwd()
         proc = hub().start(self._binding.device_id, cmd=cmd_string, cwd=cwd, login=login,
-                           timeout=float(timeout), stdin=stdin_data, note=note)
+                           timeout=float(timeout), stdin=stdin_data, note=note, track=[self._binding.dir])
         if state is not None:
             state["proc"] = proc
         return proc

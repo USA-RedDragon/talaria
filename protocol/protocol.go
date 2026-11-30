@@ -83,6 +83,9 @@ const (
 	CapabilityDetach = "detach"
 	// CapabilityFileRead: the device serves TypeFileStat and TypeFileRead.
 	CapabilityFileRead = "file_read"
+	// CapabilityCreated: the device reports what each command created
+	// (Exit.Created).
+	CapabilityCreated = "created"
 )
 
 // Limits of file reads.
@@ -309,6 +312,9 @@ type Exec struct {
 	Login   bool    `json:"login"`
 	Timeout float64 `json:"timeout"`
 	Stdin   *string `json:"stdin,omitempty"`
+	// Track lists more folders, such as the chat's bound folder, in which
+	// a device with CapabilityCreated records what the command creates.
+	Track []string `json:"track,omitempty"`
 }
 
 // Kill asks the device to stop the command started by the Exec with ID.
@@ -346,6 +352,20 @@ type Exit struct {
 	Signal    string `json:"signal,omitempty"`
 	Reason    string `json:"reason,omitempty"`
 	MemoryMax int64  `json:"memory_max,omitempty"`
+	// Created (CapabilityCreated) lists the top-most new paths the command
+	// created under the watched folders that still exist; CreatedMore
+	// counts those left out past the device's limit.
+	Created     []CreatedPath `json:"created,omitempty"`
+	CreatedMore int           `json:"created_more,omitempty"`
+}
+
+// CreatedPath is one path a command created. Shared is set when another
+// command ran at the same time, so it may have made the path instead.
+type CreatedPath struct {
+	Path   string `json:"path"`
+	Dir    bool   `json:"dir,omitempty"`
+	Size   int64  `json:"size"`
+	Shared bool   `json:"shared,omitempty"`
 }
 
 // ExitReasonOOM is the exit reason of a command that the kernel's OOM

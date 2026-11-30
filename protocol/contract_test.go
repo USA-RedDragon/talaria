@@ -73,6 +73,7 @@ func protocolConstants() []shared {
 		{"CapabilityMCP", protocol.CapabilityMCP, []string{"CAPABILITY_MCP"}},
 		{"TypeDetach", protocol.TypeDetach, []string{"TYPE_DETACH"}},
 		{"CapabilityDetach", protocol.CapabilityDetach, []string{"CAPABILITY_DETACH"}},
+		{"CapabilityCreated", protocol.CapabilityCreated, []string{"CAPABILITY_CREATED"}},
 		{"MCPOpList", protocol.MCPOpList, []string{"MCP_OP_LIST"}},
 		{"MCPOpTools", protocol.MCPOpTools, []string{"MCP_OP_TOOLS"}},
 		{"MCPOpCall", protocol.MCPOpCall, []string{"MCP_OP_CALL"}},

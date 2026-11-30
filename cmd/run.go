@@ -20,6 +20,7 @@ import (
 	"github.com/USA-RedDragon/talaria/internal/browser/launch"
 	"github.com/USA-RedDragon/talaria/internal/claudeusage"
 	"github.com/USA-RedDragon/talaria/internal/config"
+	"github.com/USA-RedDragon/talaria/internal/created"
 	"github.com/USA-RedDragon/talaria/internal/daemonstate"
 	"github.com/USA-RedDragon/talaria/internal/device"
 	"github.com/USA-RedDragon/talaria/internal/executor"
@@ -214,6 +215,10 @@ func runDaemon(ctx context.Context, cfg *config.Config, version, userAgent strin
 	}
 	if err := setWindowsShell(ctx, cfg, &opts); err != nil {
 		return err
+	}
+	if home, err := os.UserHomeDir(); err == nil && runtime.GOOS == "linux" {
+		opts.Created = created.New(created.Options{Home: home})
+		defer opts.Created.Close()
 	}
 	opts.Scope = commandScope(ctx, cfg, opts.Env)
 	spool, releaseSpool := commandSpool(stateDir, opts.Scope)
