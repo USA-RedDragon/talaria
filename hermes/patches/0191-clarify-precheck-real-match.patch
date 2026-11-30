@@ -1,0 +1,260 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: USA-RedDragon <USA-RedDragon@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 23:00:00 +0000
+Subject: [PATCH] hermes: 0191 clarify pre-check answers only an identical question; others are hints
+
+---
+ agent/decision_ledger.py                      | 64 ++++++++++++++-----
+ tests/agent/test_ledger_user_facts.py         | 11 +---
+ tests/tools/test_clarify_precheck_match.py    | 60 +++++++++++++++++
+ tools/clarify_tool.py                         | 32 ++++++----
+ .../context-compression-and-caching.md        |  2 +-
+ 5 files changed, 129 insertions(+), 40 deletions(-)
+ create mode 100644 tests/tools/test_clarify_precheck_match.py
+
+diff --git a/agent/decision_ledger.py b/agent/decision_ledger.py
+index 94d0ab52..0853ad30 100644
+--- a/agent/decision_ledger.py
++++ b/agent/decision_ledger.py
+@@ -750,26 +750,58 @@ def _terms(text: str) -> set[str]:
+     return out
+ 
+ 
+-def prior_user_words(messages: list[dict[str, Any]], texts: Iterable[str], limit: int = 5) -> list[str]:
+-    """Ledger lines (the live ledger and its archive file) holding the user's own words that share enough
+-    terms with *texts* (a clarify question and its choices) to likely answer it already, best first."""
+-    query = set().union(*(_terms(t) for t in texts)) if texts else set()
+-    if not query:
+-        return []
++def _question_key(text: str) -> str:
++    return _norm(strip_recommended_mark(text))
++
++
++def strip_recommended_mark(text: str) -> str:
++    return re.sub(r"\s*\(Recommended\)\s*$", "", text or "")
++
++
++def _user_entries(messages: list[dict[str, Any]]) -> list[Entry]:
++    """The user entries of the live ledger and of its archive file."""
+     ledger = current(list(messages or []))
+-    lines = [e.render() for e in ledger.entries if e.section == "user"]
++    entries = [e for e in ledger.entries if e.section == "user"]
+     if ledger.archive_path:
+         try:
+-            lines += [ln for ln in Path(ledger.archive_path).read_text(encoding="utf-8").splitlines()
+-                      if (m := _LINE_RE.match(ln)) is not None and m.group("kind") in USER_KINDS]
++            archived = parse(LEDGER_HEADING + "\n" + Path(ledger.archive_path).read_text(encoding="utf-8"))
+         except OSError:
+-            pass
+-    scored = []
+-    for n, line in enumerate(dict.fromkeys(lines)):
+-        shared = len(query & _terms(line.split(": ", 1)[-1]))
+-        if shared >= 2 or (shared == 1 and len(query) <= 2):
+-            scored.append((-shared, n, line))
+-    return [line for _, _, line in sorted(scored)[:limit]]
++            archived = None
++        if archived is not None:
++            entries += [e for e in archived.entries if e.section == "user"]
++    return list({e.render(): e for e in entries}.values())
++
++
++def prior_answers(messages: list[dict[str, Any]], question: str, limit: int = 5) -> tuple[list[str], list[str]]:
++    """Ledger lines (live and archived) of the user's own words for a clarify *question*: ``(exact, related)``.
++    ``exact`` answered this same question before (the same words, by its key). ``related`` share the question's
++    topic: at least two of its terms and half of them, matched against the question an entry answered (or its
++    text when it answered none). The choices offered never count: they hold generic words ("work around it")."""
++    key, query = _question_key(question), _terms(strip_recommended_mark(question))
++    if not key:
++        return [], []
++    exact, scored = [], []
++    for n, e in enumerate(_user_entries(messages)):
++        asked = e.fields.get("answering", "")
++        if asked and _question_key(asked) == key:
++            exact.append(e.render())
++            continue
++        if not query:
++            continue
++        shared = len(query & _terms(asked or e.text))
++        if shared >= max(2, -(-len(query) // 2)):
++            scored.append((-shared, n, e.render()))
++    return exact[:limit], [line for _, _, line in sorted(scored)[:limit]]
++
++
++def prior_user_words(messages: list[dict[str, Any]], texts: Iterable[str], limit: int = 5) -> list[str]:
++    """Ledger lines holding the user's own words on the questions in *texts*: exact answers first, then
++    related ones (``prior_answers``)."""
++    out: list[str] = []
++    for text in texts or []:
++        exact, related = prior_answers(messages, text, limit)
++        out += [line for line in exact + related if line not in out]
++    return out[:limit]
+ 
+ 
+ def attach(
+diff --git a/tests/agent/test_ledger_user_facts.py b/tests/agent/test_ledger_user_facts.py
+index 9db82ddd..7049568b 100644
+--- a/tests/agent/test_ledger_user_facts.py
++++ b/tests/agent/test_ledger_user_facts.py
+@@ -141,19 +141,12 @@ def _ask(questions, msgs, answer="later"):
+         return json.loads(clarify_tool(questions, callback=callback, messages=msgs)), callback
+ 
+ 
+-def test_clarify_returns_the_users_earlier_words_instead_of_asking():
++def test_clarify_shows_the_users_earlier_words_as_a_hint_and_still_asks():
+     msgs = _with_ledger("Hold + to skip the cutscene.")
+     questions = [{"question": "How do you skip the intro cutscene?"}]
+     first, callback = _ask(questions, msgs)
+-    assert first["outcome"] == PRECHECK_OUTCOME and not callback.called
++    assert callback.called and first["outcome"] == "submitted"
+     assert any("Hold + to skip the cutscene." in line for line in first["prior_user_words"])
+-    msgs += [{"role": "assistant", "content": "", "tool_calls": [
+-        {"id": "c1", "type": "function", "function": {"name": "clarify", "arguments": json.dumps({"questions": questions})}}]},
+-        {"role": "tool", "tool_call_id": "c1", "content": json.dumps(first)}]
+-    second, callback = _ask(questions, msgs)
+-    assert callback.called and second["outcome"] == "submitted"
+-    assert second["prior_user_words"] == first["prior_user_words"]
+-    assert not [e for e in dl.current(msgs).entries if e.kind == "CLARIFY"]
+ 
+ 
+ def test_clarify_asks_when_nothing_matches_or_precheck_is_off():
+diff --git a/tests/tools/test_clarify_precheck_match.py b/tests/tools/test_clarify_precheck_match.py
+new file mode 100644
+index 00000000..6a808aa8
+--- /dev/null
++++ b/tests/tools/test_clarify_precheck_match.py
+@@ -0,0 +1,60 @@
++"""The clarify pre-check matched unrelated old answers (sanitized from a long chat): a question about killing
++a stuck profiler and one about disk space both got "No, work around it (shrink the mode's memory first)", and
++the question was not asked. Only an exact earlier question holds a new ask; a related answer is a hint."""
++
++import json
++from unittest.mock import MagicMock, patch
++
++from agent import decision_ledger as dl
++from agent.context_compressor import ContextCompressor
++from tools.clarify_tool import PRECHECK_OUTCOME, clarify_tool
++
++OLD_QUESTION = "The emulator runs out of memory in the new mode. Fix the allocator or work around it?"
++OLD_ANSWER = "No, work around it (shrink the mode's memory first)"
++
++
++def _transcript(*entries):
++    ledger = dl.Ledger()
++    for e in entries:
++        ledger.add(e)
++    return [{"role": "system", "content": "sys"},
++            {"role": "user", "content": ContextCompressor._with_summary_prefix("s") + "\n\n" + dl.render(ledger)},
++            {"role": "user", "content": "keep going"}]
++
++
++def _ask(questions, msgs):
++    callback = MagicMock(return_value={"answers": {"q0": "yes"}, "outcome": "submitted"})
++    with patch("tools.clarify_tool._precheck_enabled", return_value=True):
++        return json.loads(clarify_tool(questions, callback=callback, messages=msgs)), callback
++
++
++def _clarify_entry(question, answer):
++    return dl.Entry(dl.entry_id("clarify", question), "CLARIFY", answer, "", {"answering": question})
++
++
++def test_an_unrelated_old_answer_never_stops_the_question():
++    msgs = _transcript(_clarify_entry(OLD_QUESTION, OLD_ANSWER),
++                       dl.Entry("L0000a2", "USER", "Read the GPL notice in the NDS build before shipping.", "",
++                                {"keep": "rule"}))
++    for q in ({"question": "Can I kill my stuck perf report process (pid 4242)?",
++               "choices": ["Yes, kill it", "No, work around it"]},
++              {"question": "The disk is at 39 GB free. Clean the build cache or work around it?",
++               "choices": ["Clean the cache", "Work around it"]},
++              {"question": "The game file is encrypted. Decrypt it with the user's keys?"}):
++        result, callback = _ask([q], msgs)
++        assert callback.called and result["outcome"] == "submitted"
++        assert "prior_user_words" not in result
++
++
++def test_a_related_answer_is_a_hint_and_the_user_is_still_asked():
++    msgs = _transcript(dl.Entry("L0000a3", "USER", "Hold + to skip the cutscene.", "", {"keep": "fact"}))
++    result, callback = _ask([{"question": "How do you skip the intro cutscene?"}], msgs)
++    assert callback.called and result["outcome"] == "submitted"
++    assert any("Hold + to skip the cutscene." in line for line in result["prior_user_words"])
++
++
++def test_the_same_question_answered_before_returns_the_answer():
++    msgs = _transcript(_clarify_entry(OLD_QUESTION, OLD_ANSWER))
++    result, callback = _ask([{"question": OLD_QUESTION + " "}], msgs)
++    assert not callback.called and result["outcome"] == PRECHECK_OUTCOME
++    assert any(OLD_ANSWER in line for line in result["prior_user_words"])
+diff --git a/tools/clarify_tool.py b/tools/clarify_tool.py
+index 120f5f27..b8e2381e 100644
+--- a/tools/clarify_tool.py
++++ b/tools/clarify_tool.py
+@@ -168,29 +168,33 @@ def _prechecked_before(messages: list, questions: list[str]) -> bool:
+ 
+ 
+ def _precheck(normalized: list[dict], messages: Optional[list]) -> tuple[list[str], bool]:
+-    """Ledger lines of the user's own words that likely answer these questions already, and whether this
+-    is the first ask (the call then returns them instead of asking)."""
++    """Ledger lines of the user's own words on these questions, and whether to return them instead of asking:
++    only on the first ask, and only when every question was answered before in the same words. A related
++    answer is a hint that rides the user's answer; it never stands in for it."""
+     if messages is None or not _precheck_enabled():
+         return [], False
+-    from agent.decision_ledger import prior_user_words
++    from agent.decision_ledger import prior_answers
+ 
+-    texts = []
+-    for q in normalized:
+-        texts.append(" ".join([q["question"], *(q["choices_offered"] or [])]))
++    found: list[str] = []
++    all_exact = True
+     try:
+-        found = prior_user_words(messages, texts)
++        for q in normalized:
++            exact, related = prior_answers(messages, q["question"])
++            all_exact = all_exact and bool(exact)
++            found += [line for line in exact + related if line not in found]
+     except Exception:
+         return [], False
+-    return found, bool(found) and not _prechecked_before(messages, _question_texts(normalized))
++    return found, bool(found) and all_exact and not _prechecked_before(messages, _question_texts(normalized))
+ 
+ 
+ def clarify_tool(questions, callback: Optional[Callable] = None, messages: Optional[list] = None) -> str:
+     """Ask 1-5 questions in one call. ``callback(questions) -> {"answers", "outcome", "notice"?}``
+     is platform injected (cli.py / gateway / tui_gateway) and receives the normalized list.
+ 
+-    With the transcript in *messages*, the decision ledger (and its archive) is searched first: a first ask
+-    whose question the user's own recorded words likely answer returns those words instead of asking
+-    (outcome ``prior_answer_found``); the same questions asked again go to the user, with the words attached."""
++    With the transcript in *messages*, the decision ledger (and its archive) is searched first: a first ask of
++    questions the user already answered in the same words returns those answers instead of asking (outcome
++    ``prior_answer_found``); asked again, they go to the user. Words on the same topic only ride the user's
++    answer as ``prior_user_words``, a hint."""
+     normalized, error = _normalize_questions(questions)
+     if error:
+         return tool_error(error)
+@@ -200,9 +204,9 @@ def clarify_tool(questions, callback: Optional[Callable] = None, messages: Optio
+     if hold:
+         return json.dumps({
+             "outcome": PRECHECK_OUTCOME, "questions": _question_texts(normalized), "prior_user_words": prior,
+-            "notice": ("Not asked: the decision ledger holds the user's own words that likely answer this "
+-                       "already. If they do, act on them and do not ask. If they do not, or they are stale, "
+-                       "call clarify again with the same questions and it goes to the user."),
++            "notice": ("Not asked: the user already answered these same questions (the decision ledger holds "
++                       "their words). Act on them. If they are stale, call clarify again with the same questions "
++                       "and it goes to the user."),
+         }, ensure_ascii=False)
+     from agent.redact import redact_approval_display
+     from tools.human_input_hooks import human_input_request
+diff --git a/website/docs/developer-guide/context-compression-and-caching.md b/website/docs/developer-guide/context-compression-and-caching.md
+index dad080b5..b7d9e471 100644
+--- a/website/docs/developer-guide/context-compression-and-caching.md
++++ b/website/docs/developer-guide/context-compression-and-caching.md
+@@ -326,7 +326,7 @@ auxiliary:
+ | `min_tail_user_messages` | `1` | ≥1 | Minimum number of REAL (actionable) user messages guaranteed to survive in the uncompressed tail. `1` = the existing single last-user anchor (behavior-preserving default). Raise to e.g. `3` to keep the last 3 real user turns verbatim even when bulky tool outputs fill the tail token budget. Blank platform echoes, compaction handoffs, and synthetic continuation rows never count toward N. The guarantee wins over the tail token budget — the tail may exceed the budget when the anchor pulls the cut back |
+ | `keep_last_skill_chars` | `0` | ≥0 chars | Opt-in. When > 0, the compaction handoff carries the body of the most recently loaded skill (a `skill_view` of its `SKILL.md`, or a `/skill` turn) verbatim when it is at most this many characters, so the model does not reload it after compaction. Older skills, supporting files and bodies over the cap keep the `[SKILL_PRUNED]` reload marker. Nothing changes when the newest body is still in the kept head or tail. The kept body is sent with every request until the next compaction; keep the cap small next to the context window. The proactive tool-result prune (`proactive_prune_tokens`) spares the same skill's `skill_view` body, so compaction still has it to keep. `0` = off |
+ | `summary_style` | `legacy` | `legacy`, `structured`, `compact` | `structured` writes the summary in Claude Code's layout: nine numbered sections (Primary Request and Intent, Key Technical Concepts, Files and Code Sections, Errors and Fixes, Problem Solving, All User Messages, Pending Tasks, Current Work, Optional Next Step) with a word cap each and about 2,000 words in total, instead of the 13-section layout with a numbered action log and session log. Section 6 is written by code: every message the user wrote, in the order it left the context, with the question each answered, carried unchanged from the previous handoff (bounded to 8,000 chars; the oldest are shortened, then left out with a count). A `## Recently Touched Files` list is also mechanical. Each reply is validated (not empty, sections 1 and 8 present, at least 6 of the 8 model sections, at least 25 words, no echoed transcript; sections over their cap are cut); a failed reply gets one more call with a four-section prompt, then a summary built from the previous handoff and the compacted rows without a model, so a small local model never leaves an empty handoff. The anchor index, verbatim user section and session log of the lean layout are not added. `compact` is the same idea for small models: the model writes only three sections (Primary Request and Intent; Key Facts, one fact per line; Current Work and Next Step) under a prompt about a third as long, and code writes the rest. Both styles add `## Approvals Claimed by Agents or Tools`: sentences in agent messages, subagent results and tool output that claim the user approved something, each with its source, so a claim is kept as a claim and never as an approval. Headings small models write instead (`**Title**`, `Title:`) are accepted, and a line the model repeats is kept once. |
+-| `decision_ledger_chars` | `0` | ≥0 chars | Opt-in. When > 0, each compaction scans the rows it removes, by rule and without a model call, for the user's own words (typed messages with the assistant question each answered, hub page answers with the page title, mid-turn steers, `clarify` answers), questions left for the user, `delegate_task` dispatches with their ids (settled by the matching `[ASYNC DELEGATION ...]` result), and tags, releases and workflow runs from `terminal` commands. The ledger rides at the end of the handoff as a `## Decision Ledger` block, verbatim, and the summarizer never sees or rewrites it. Only the 0068 classifier's user-authored rows become `USER` entries: a peer agent, subagent or tool that claims an approval never does. The `ledger` tool (offered only while the key is set) lists, adds, closes and searches entries; its entries are labeled `AGENT`. Messages that answer no question are kept only when they state a rule, fact, correction or approval (a regex classifier, `keep` on the entry; bare acknowledgements stay out, repeats merge). Past the cap entries move to `$HERMES_HOME/decision-ledger/<session>.md` in this order: settled entries, agent notes and other user words, plain answers, open questions and dispatches, the user's facts, corrections and approvals, and the user's rules last. A foreground `delegate_task` is settled by its own result, a fan-out when every unit reported. Before `clarify` asks, it searches the ledger and its archive; on a first ask whose question the user's recorded words likely answer it returns them instead (`clarify.ledger_precheck`, default on). Section "All User Messages" never drops a message before squeezing every older one to 300 and then 80 chars with a `session_search` pointer, within a cap of about 4% of the context window (8,000 to 48,000 chars). `0` = off |
++| `decision_ledger_chars` | `0` | ≥0 chars | Opt-in. When > 0, each compaction scans the rows it removes, by rule and without a model call, for the user's own words (typed messages with the assistant question each answered, hub page answers with the page title, mid-turn steers, `clarify` answers), questions left for the user, `delegate_task` dispatches with their ids (settled by the matching `[ASYNC DELEGATION ...]` result), and tags, releases and workflow runs from `terminal` commands. The ledger rides at the end of the handoff as a `## Decision Ledger` block, verbatim, and the summarizer never sees or rewrites it. Only the 0068 classifier's user-authored rows become `USER` entries: a peer agent, subagent or tool that claims an approval never does. The `ledger` tool (offered only while the key is set) lists, adds, closes and searches entries; its entries are labeled `AGENT`. Messages that answer no question are kept only when they state a rule, fact, correction or approval (a regex classifier, `keep` on the entry; bare acknowledgements stay out, repeats merge). Past the cap entries move to `$HERMES_HOME/decision-ledger/<session>.md` in this order: settled entries, agent notes and other user words, plain answers, open questions and dispatches, the user's facts, corrections and approvals, and the user's rules last. A foreground `delegate_task` is settled by its own result, a fan-out when every unit reported. Before `clarify` asks, it searches the ledger and its archive; only a first ask of questions the user already answered in the same words returns those answers instead of asking (`clarify.ledger_precheck`, default on); the user's words on the same topic (two of the question's terms and half of them, matched against the question each answered; the offered choices never count) only ride the user's answer as `prior_user_words`, a hint. Section "All User Messages" never drops a message before squeezing every older one to 300 and then 80 chars with a `session_search` pointer, within a cap of about 4% of the context window (8,000 to 48,000 chars). `0` = off |
+ | `restore_budget_chars` | `0` | ≥0 chars | Opt-in. When > 0, each handoff carries a `## Restored Files` section: up to five files the compacted rows read or wrote, newest first, each as its newest `read_file` result or `write_file` content (at most 20,000 chars each), within this budget scaled to at most a tenth of the window (`0.4 × context_length` chars). A file patched after it was last seen, or still in a kept row, is left out; a restored file is carried to the next handoff until a newer read or write replaces it. The summarizer never sees the section. The same budget lets every skill the session loaded ride the handoff as an active-skill section (each up to `keep_last_skill_chars`, newest first), instead of only the newest. `0` = off |
+ | `pin_user_rules_chars` | `0` | ≥0 chars | Opt-in, with `decision_ledger_chars`. The ledger's user entries that state a rule, fact, correction or approval (`keep`) are copied verbatim into a `<standing-rules>` block ("Standing rules from the user") of the system prompt, each with its ledger id, the day it was said and its message id, placed last before the runtime-environment section. It is rebuilt at each compaction boundary, where the prompt is rebuilt anyway (a gateway hygiene agent that keeps the seeded prompt gets the block spliced in), and at once when the agent closes a pinned entry with the `ledger` tool because the user withdrew it, so a withdrawn rule is never pinned again. A fresh agent builds it from its transcript. Past the cap the oldest facts leave first, rules last (about 2K tokens at 8,000). `0` = off |
+ | `rule_extractor_routes` | `[]` | route names | Opt-in. Names of `delegation.backends.model_map.options` (the subagent routes), tried in order until one answers. After each delivered turn the user's messages not seen before (the 0068 classifier's user-authored rows only, the typed instruction of a skill turn, at most 12) go to that model in a background thread, with the pinned entries' ids; it returns `rule`, `fact`, `approval`, `decision` and `revocation` items, each with an exact quote. An item is kept only when its quote is an exact substring of one of those messages (a paraphrase, an invented quote or a peer agent's words never pass), and a complaint with no rule in it is dropped. A `revocation` must name a pinned entry. Kept items go to `$HERMES_HOME/decision-ledger/<session>.extracted.jsonl`; each compaction merges them into the ledger (deduplicated with the rule-based entries) and `pin_user_rules_chars` pins them; a revocation closes its entry and rebuilds the live system prompt at once. A new turn never cancels a run (in a busy chat it would never finish): the run is stored when it lands, a revocation's prompt rebuild waits for the end of the running turn, and messages of turns that end meanwhile are extracted right after it; at most two runs go at once. Only the words the user typed count: rows whose authorship is Hermes, and the body of a loaded skill, never become the user's rule, and a ledger entry holding an installed skill's text is never pinned. A complaint with no instruction is dropped, but a rule said in anger is kept. Subagents and cron runs never extract. With `pin_user_rules_chars`, a pinned rule that recurs (every N minutes, each time, whenever) also gets a short note on the latest user turn (under 300 tokens) while it holds. `[]` = off |
