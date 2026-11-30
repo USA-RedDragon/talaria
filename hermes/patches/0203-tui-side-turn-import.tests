@@ -1,0 +1,5 @@
+# Upstream tests of the TUI side and background turns this patch fixes
+tests/test_agent_close_lifecycle.py
+tests/tui_gateway/test_ephemeral_profile_override.py
+tests/tui_gateway/test_secret_capture_session.py
+tests/tui_gateway/test_launch_db_home_override_race.py
