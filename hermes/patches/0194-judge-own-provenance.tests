@@ -1,0 +1,13 @@
+tests/tools/test_approval_own_provenance.py
+tests/tools/test_approval_judge_unavailable.py
+tests/tools/test_smart_approval_own_jobs.py
+tests/tools/test_terminal_tool.py
+tests/tools/test_approval_provenance.py
+tests/tools/test_smart_approval_policy.py
+tests/tools/test_subagent_approval_routing.py
+tests/tools/test_smart_provenance_review_budget.py
+tests/tools/test_smart_provenance_judge_account.py
+tests/tools/test_smart_provenance_judge_retry.py
+tests/tools/test_smart_provenance_chat_grants.py
+tests/tools/test_smart_provenance.py
+tests/tools/test_file_tools_confined_backend.py
