@@ -2856,6 +2856,9 @@ def runs_powershell(device_id: str) -> bool:
 class DeviceShell(BaseEnvironment):
     """Runs commands for one binding on its device, with Hermes's snapshot and cwd tracking."""
 
+    # sudo with NOPASSWD on the device runs at once instead of asking the chat for a password.
+    _passwordless_sudo_probe_supported = True
+
     def __init__(self, binding: Binding, conn: DeviceConn, timeout: int, pod_cwd: str = "",
                  session_id: str = ""):
         self._binding = binding

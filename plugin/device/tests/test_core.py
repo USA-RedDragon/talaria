@@ -402,6 +402,61 @@ class EnvironmentTests(Base):
             self.assertNotIn(hint, name)
 
 
+class SudoPromptTests(Base):
+    """A device with NOPASSWD sudo runs a sudo command at once; only one that needs a password asks."""
+
+    def _sudo(self, code: int) -> None:
+        bin_dir = self.base / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        stub = bin_dir / "sudo"
+        stub.write_text(f"#!/bin/sh\nif [ \"$1\" = -n ] && [ \"$2\" = true ]; then exit {code}; fi\necho ran sudo \"$@\"\n")
+        stub.chmod(0o755)
+        patch = mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ.get('PATH', '')}"})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def _asking(self) -> list:
+        asked: list = []
+        import tools.terminal_tool_sudo as sudo_mod
+        for target, value in ((sudo_mod, "_prompt_for_sudo_password"),):
+            patch = mock.patch.object(target, value, lambda timeout_seconds=45, command="": asked.append(command) or "")
+            patch.start()
+            self.addCleanup(patch.stop)
+        patch = mock.patch("tools.terminal_tool._get_sudo_password_callback", lambda: (lambda: ""))
+        patch.start()
+        self.addCleanup(patch.stop)
+        patch = mock.patch.object(sudo_mod, "_no_sudo_user", lambda: False)
+        patch.start()
+        self.addCleanup(patch.stop)
+        patch = mock.patch.object(sudo_mod, "_get_cached_sudo_password", lambda: "")
+        patch.start()
+        self.addCleanup(patch.stop)
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        os.environ.pop("SUDO_PASSWORD", None)
+        self.addCleanup(patch.stop)
+        return asked
+
+    def test_nopasswd_device_runs_sudo_without_asking(self):
+        self._sudo(0)
+        asked = self._asking()
+        env = self.env()
+        self.bind()
+        started = time.monotonic()
+        r = env.execute("sudo id")
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(asked, [])
+        self.assertIn("ran sudo id", r["output"])
+
+    def test_password_device_still_asks(self):
+        self._sudo(1)
+        asked = self._asking()
+        env = self.env()
+        self.bind()
+        env.execute("sudo id")
+        self.assertEqual(asked, ["sudo id"])
+
+
 class BindingTests(Base):
     def test_bind_rules(self):
         self.store.rows.update({"sess-2": None, "sess-3": None, "sess-4": None})
