@@ -3442,13 +3442,38 @@ class PersonOnlyCards(BrowserBase):
             self.assertEqual(self.lifts(), [])
             with mock.patch.object(browser, "approved", lambda k: k == "browser:lift-taint:tab"):
                 out = self.blocked(47, host="cdn.example.com", kinds=("taint",))
-            self.assertIn("lifted (allowed in this chat)", " ".join(out["blocked_requests_note"]))
-            self.assertEqual([x["kinds"] for x in self.lifts()], [["taint"]])
-            with mock.patch.object(browser, "approved", lambda k: k == "browser:lift-taint:tab"):
+            self.assertIn("not lifted", " ".join(out["blocked_requests_note"]), "the old rule for every host lifts nothing")
+            with mock.patch.object(browser, "approved", lambda k: k == "browser:lift-taint:cdn.example.com"):
+                out = self.blocked(47, host="cdn.example.com:8443", kinds=("taint",))
+            self.assertIn("lifted (allowed in this chat) for cdn.example.com", " ".join(out["blocked_requests_note"]))
+            self.assertEqual(self.lifts(), [{"tab_id": 47, "kinds": ["taint"], "hosts": ["cdn.example.com"]}])
+            with mock.patch.object(browser, "approved", lambda k: k == "browser:lift-taint:cdn.example.com"):
                 out = self.blocked(48, host="10.0.0.5", kinds=("private",))
             self.assertIn("not lifted", " ".join(out["blocked_requests_note"]), "a taint rule lifts nothing else")
             self.assertEqual(len(self.lifts()), 1)
         self.assertEqual(self.asked, [], "no card is shown with no user present")
+
+    def test_taint_block_asks_for_that_host(self):
+        asked = []
+
+        def ask(tool, reason, rule_key="", **k):
+            asked.append(rule_key)
+            return {"approved": rule_key.endswith("api.example.org")}
+        with mock.patch("tools.approval.request_tool_approval", ask):
+            out = self.blocked(47, host="api.example.org", kinds=("taint",))
+            self.assertEqual(asked, ["browser:lift-taint:api.example.org"])
+            self.assertIn("lifted after the user allowed it for api.example.org", " ".join(out["blocked_requests_note"]))
+            out = self.blocked(47, host="evil.example.net", kinds=("taint",))
+            self.assertIn("not lifted: the user did not allow it", " ".join(out["blocked_requests_note"]))
+        self.assertEqual(self.lifts(), [{"tab_id": 47, "kinds": ["taint"], "hosts": ["api.example.org"]}])
+
+    def test_eval_carries_the_hosts_the_user_allowed(self):
+        with mock.patch.object(browser, "approved", lambda k: k == "browser:lift-taint:api.example.org"), \
+                mock.patch("tools.approval.request_tool_approval", lambda *a, **k: {"approved": False}):
+            self.blocked(47, host="api.example.org", kinds=("taint",))
+            self.blocked(47, host="evil.example.net", kinds=("taint",))
+            self.run_tool("browser_eval", tab_id=7, script="return 1")
+        self.assertEqual(self.last("eval")["args"]["guard"]["taint_hosts"], ["api.example.org"])
 
     def test_private_lift_rule_is_per_host_not_per_tab(self):
         self.choice = "session"

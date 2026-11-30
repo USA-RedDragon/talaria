@@ -836,8 +836,12 @@ def _blocked_requests(conn: Any, notes: Any) -> None:
         count = n.get("count") if isinstance(n.get("count"), int) else 0
         where = f"tab {tab}" if tab >= 0 else "an agent script (requests with no tab)"
         line = f"Talaria blocked {count} requests from {where} to {', '.join(hosts) or 'unknown hosts'} ({', '.join(kinds)})"
-        lift = [k for k in kinds if k != "dns"]
+        lift = [k for k in kinds if k not in ("dns", "taint")]
         result = "not lifted"
+        if "taint" in kinds:
+            result = _lift_taint(conn, tab, hosts) if _IN_HANDLER.get() else result
+            if lift:
+                line += f"; taint {result}"
         if lift and _IN_HANDLER.get():
             person = [k for k in lift if k in ("private", "hub")]
             rules = [_rule("lift-" + k, site_of(h)) for k in person for h in hosts if site_of(h)]
@@ -879,6 +883,86 @@ def _blocked_requests(conn: Any, notes: Any) -> None:
         notes_now = _BLOCKED_NOTES.get()
         if notes_now is not None and len(notes_now) < 10:
             notes_now.append(f"{line}; {result}.")
+
+
+def _bare_host(host: str) -> str:
+    """A blocked request's host without its port: the unit of a ``browser:lift-taint`` rule."""
+    h = (host or "").strip().lower()
+    if h.startswith("["):
+        return h.split("]", 1)[0] + "]"
+    return site_of(h.rsplit(":", 1)[0] if h.count(":") == 1 else h)
+
+
+# Hosts whose taint blocks this process noted, so a later script can carry the user's answer for them.
+_TAINT_SEEN: dict[str, None] = {}
+_TAINT_RULE = "browser:lift-taint:"
+
+
+def _lift_taint(conn: Any, tab: int, hosts: list[str]) -> str:
+    """Requests of a tab that ran a script went to hosts outside the page's own site. Ask for each host
+    (Allow once, in this chat, or always for that host, rule ``browser:lift-taint:<host>``) and lift the
+    taint for the hosts the user allowed. Blocked requests that name no host ask on a card without Always."""
+    named = list(dict.fromkeys(h for h in (_bare_host(x) for x in hosts) if h and h != "?"))[:8]
+    for h in named:
+        _TAINT_SEEN[h] = None
+        while len(_TAINT_SEEN) > 256:
+            _TAINT_SEEN.pop(next(iter(_TAINT_SEEN)))
+    where = f"tab {tab}" if tab >= 0 else "an agent script"
+    allowed: list[str] = []
+    asked = False
+    refused: list[str] = []
+    if not named:
+        rule = _rule("lift-taint", "unnamed-host")
+        ok = person_cleared([rule])
+        if not ok and not no_user():
+            asked = True
+            ok = _confirm(f"A script in {where} sent requests the extension blocked, to hosts it could not name; allow "
+                          "them for this tab?", rules=[rule], always_exempt="the blocked requests name no host")
+        if not ok:
+            return "not lifted: no user is present to allow it" if no_user() else "not lifted: the user did not allow it"
+    for h in named:
+        rule = _rule("lift-taint", h)
+        ok = approved(rule) or bypass()
+        if not ok and not no_user():
+            asked = True
+            try:
+                from tools.approval import request_tool_approval
+                ans = request_tool_approval(
+                    "browser_lift", f"A script in {where} made the page send requests to {h}, outside the page's own "
+                    f"site, and the extension blocked them. Allow requests to {h} from tabs that ran a script?",
+                    rule_key=rule)
+                ok = isinstance(ans, dict) and bool(ans.get("approved"))
+            except Exception:
+                _core().logger.warning("device-browser: could not ask to lift a limit", exc_info=True)
+        (allowed if ok else refused).append(h)
+    if named and not allowed:
+        return "not lifted: no user is present to allow it" if no_user() and not asked else \
+            "not lifted: the user did not allow it"
+    try:
+        _core().hub().browser_call(conn.device_id, "lift_limits", {"tab_id": tab, "kinds": ["taint"], "hosts": allowed}, 30)
+    except _core().BrowserError as exc:
+        return f"could not be lifted: {exc}"
+    out = ("lifted after the user allowed it" if asked else "lifted (allowed in this chat)") + \
+        (f" for {', '.join(allowed)}" if allowed else "")
+    if refused:
+        out += f", not for {', '.join(refused)}"
+    return out + "; the page or the script may need to run again"
+
+
+def taint_hosts() -> list[str]:
+    """The hosts the user allowed for tabs that ran a script, in this chat or always: the extension lets the
+    tab's requests reach them during and after the next script."""
+    keys: set[str] = set()
+    try:
+        from tools import approval
+        from tools.approval_context import get_current_session_key
+        keys |= set(approval._session_approved.get(get_current_session_key(), set()) or set())
+        keys |= set(approval._permanent_set())
+    except Exception:
+        pass
+    prefix = "plugin_rule:" + _TAINT_RULE
+    hosts = {k[len(prefix):] for k in keys if isinstance(k, str) and k.startswith(prefix)} | set(_TAINT_SEEN)
+    return sorted(h for h in hosts if h not in ("tab", "unnamed-host") and approved(_TAINT_RULE + h))[:256]
 
 
 def _hook_timeout() -> float:
@@ -3099,6 +3183,9 @@ def _eval(args: dict, conn: Any, sid: str) -> Any:
     if args.get("script_ref") and not req["allow_writes"]:
         # A skill's own read-only script: the page keeps loading from its own hosts (section 7.2).
         req["guard"]["page_hosts"] = True
+    lifted = taint_hosts()
+    if lifted:
+        req["guard"]["taint_hosts"] = lifted
     frame = str(args.get("frame") or "").strip()
     if frame:
         if not re.fullmatch(r"f\d{1,6}", frame):
