@@ -59,6 +59,13 @@ func contract() map[string][]string {
 			"last_sequence: int = 0", "replay_epoch: str | None = None", "snapshot_required: bool",
 			"subscription_id: str", "execution_generation: int", "prompts: list[CanonicalPendingPrompt]",
 			"pending: list[CanonicalPendingAdmission]", "class CanonicalPendingAdmission(AdmissionStatus):\n    input_id: str\n    text: str",
+			"    injected_kind: str | None = None", "    authorship: CanonicalAuthorship | None = None",
+			"class CanonicalAuthorship(Result):\n    \"\"\"Who wrote a user-role row or an admitted input (agent/authorship.py).\"\"\"\n\n" +
+				"    by: Literal['user', 'hermes']\n    kind: str | None = None\n    typed_text: str | None = None",
+		},
+		"agent/authorship.py": {
+			`AUTHORSHIP = "authorship"`, `BY_USER = "user"`, `BY_HERMES = "hermes"`, `TYPED_TEXT = "typed_text"`,
+			`BATCH_HEADER = "batch_header"`, `AGENT_MESSAGE = "agent_message"`,
 		},
 		"gateway/session_controls.py": {
 			`if set(params) != {"session_id", "execution_generation", "prompt_id", "choice"}:`,

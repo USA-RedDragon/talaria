@@ -163,6 +163,9 @@ type startPayload struct {
 	DisplayKind  string `json:"display_kind"`
 	DisplayText  string `json:"display_text"`
 	StartedAt    int64  `json:"started_at"`
+	// Authorship is who wrote the input (origin.Authorship), nil from an
+	// older Hermes.
+	Authorship *origin.Authorship `json:"authorship"`
 }
 
 // turnStart handles message.start: a cron result or an agent message it
@@ -184,7 +187,8 @@ func (r *renderer) turnStart(ctx context.Context, ev hub.Event) {
 	case p.Note != "":
 		return
 	}
-	row := origin.Row{Text: p.Text, DisplayKind: p.DisplayKind, DisplayText: p.DisplayText, SubmissionID: p.SubmissionID}
+	row := origin.Row{Text: p.Text, DisplayKind: p.DisplayKind, DisplayText: p.DisplayText, SubmissionID: p.SubmissionID,
+		Authorship: p.Authorship}
 	if v := origin.Classify(row); v.Show == origin.ShowCard && v.Notice.Kind == notice.KindAgent {
 		r.agentMessage(ctx, v.Notice)
 		r.afterCards(ctx, v)

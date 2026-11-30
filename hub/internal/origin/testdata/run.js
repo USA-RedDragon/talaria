@@ -33,4 +33,10 @@ for (const c of all) {
 // The shapes rows come in.
 assert.strictEqual(classify({ role: "user", content: [{ type: "text", text: "hi" }], display_metadata: "{\"submission_id\":\"web-1\"}" }).why, "submission");
 assert.strictEqual(classify({ text: "x", display_metadata: { submission_id: "hermes-hub-agent-am_1" } }).show, "card");
+// Authorship rides display_metadata (a string or an object) on a stored row, and the top level of a
+// message.start payload or a pending input; it decides before any text is read.
+const batch = all.find((c) => c.name === "authorship: the batch header alone").row.text;
+assert.strictEqual(classify({ text: batch, submission_id: "hub:1", authorship: { by: "hermes", kind: "batch_header" } }).show, "card");
+assert.strictEqual(classify({ role: "user", content: batch, display_metadata: JSON.stringify({ authorship: { by: "hermes", kind: "batch_header" } }) }).notice.title, "Background process results");
+assert.strictEqual(classify({ text: "go\n\n[Runtime note: x]", display_metadata: { authorship: { by: "user", typed_text: "go" } } }).text, "go");
 console.log("ok", all.length);

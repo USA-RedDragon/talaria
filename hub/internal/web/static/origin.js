@@ -62,7 +62,73 @@ window.HubOrigin = (() => {
       typed_ask: str(m.typed_ask) || str(md.typed_ask),
       display_text: str(m.display_text) || str(md.display_text),
       skill_text: str(m.skill_text),
+      authorship: authorshipOf(m.authorship) || authorshipOf(md.authorship),
     };
+  }
+
+  // Who wrote a row (origin.go Authorship): { by, kind, typed } or null for a row Hermes stored none for.
+  function authorshipOf(a) {
+    if (!a || typeof a !== "object" || (a.by !== "user" && a.by !== "hermes")) return null;
+    return { by: a.by, kind: str(a.kind), typed: typeof a.typed_text === "string" ? a.typed_text : null };
+  }
+
+  const authorTitles = {
+    batch_header: "Background process results",
+    process_notice: "Background process",
+    heartbeat: "Background process",
+    subagent_result: "Subagent result",
+    subagent_task: "Task from the parent agent",
+    cron: "Scheduled job result",
+    compaction: "Earlier conversation summarized",
+    model_switch: "Model changed",
+    personality_switch: "Personality changed",
+    auto_continue: "Picked up after an interrupted turn",
+    failed_turn: "Turn failed",
+    imported: "Imported conversation",
+    goal: "Goal continues",
+    kanban: "Kanban task",
+  };
+
+  function authorNotice(kind, r) {
+    const text = unwrapSteer(r.text);
+    const n = parse(text);
+    if (n && (n.kind !== "notice" || !authorTitles[kind])) return n;
+    const f = window.HubNotice.folded(text);
+    if (f) return f.notice;
+    const body = r.display_text.trim() ? r.display_text : text;
+    return card(authorTitles[kind] || firstLine(body) || "Note from the agent", body);
+  }
+
+  // byAuthor is the view of a row that carries its authorship (origin.go byAuthor), or null.
+  function byAuthor(r) {
+    const a = r.authorship;
+    if (!a) return null;
+    const kind = r.display_kind.trim();
+    if (a.by === "user") {
+      if (kind === "hidden") return { show: "hidden", why: "authorship" };
+      const v = typed(r, "authorship");
+      if (a.typed !== null) {
+        v.text = a.typed;
+        if (!a.typed.trim() && v.notice) return { show: "card", notice: v.notice, after: v.after, why: "authorship" };
+      }
+      return v;
+    }
+    if (kind === "hidden" || a.kind === "hidden") return { show: "hidden", why: "authorship" };
+    if (a.kind === "agent_message") {
+      const j = joined(r.text, "authorship");
+      if (j && j.show === "card") return j;
+      const inner = unwrapSteer(r.text);
+      const n = parse(inner);
+      return { show: "card", notice: n && n.kind === "agent" ? n : card("Message from another agent", inner, "agent"), why: "authorship" };
+    }
+    if (kind && !typedKinds.has(kind)) return { show: "card", notice: kindNotice(kind, r), why: "authorship" };
+    // A batch of notices (folded background results) is a card for its lead and the notices' own cards after it.
+    const j = joined(unwrapSteer(r.text), "authorship");
+    if (j) {
+      if (j.show === "card") return j;
+      return { show: "card", notice: authorNotice(a.kind, Object.assign({}, r, { text: j.text, display_text: "" })), after: j.after, why: "authorship" };
+    }
+    return { show: "card", notice: authorNotice(a.kind, r), why: "authorship" };
   }
 
   function producer(id) {
@@ -218,6 +284,8 @@ window.HubOrigin = (() => {
 
   function classify1(m) {
     const r = row(m);
+    const a = byAuthor(r);
+    if (a) return a;
     const kind = r.display_kind.trim();
     if (kind === "hidden") return { show: "hidden", why: "kind" };
     if (typedKinds.has(kind)) {

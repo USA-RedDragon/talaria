@@ -1380,7 +1380,10 @@ func (g *Gateway) hPromptSubmit(c *conn, p map[string]any) (any, string, func())
 	if s == nil || s.subs[c] == "" {
 		return nil, errDenied, nil
 	}
-	if !onlyKeys(p, kSessionID, kText, kSubmission, "attachments") || str(p, kSubmission) == "" {
+	if !onlyKeys(p, kSessionID, kText, kSubmission, "attachments", "injected_kind") || str(p, kSubmission) == "" {
+		return nil, errInvalidParams, nil
+	}
+	if k, ok := p["injected_kind"]; ok && k != "agent_message" {
 		return nil, errInvalidParams, nil
 	}
 	var atts []gateway.Attachment
@@ -1413,7 +1416,13 @@ func (g *Gateway) hPromptSubmit(c *conn, p map[string]any) (any, string, func())
 	s.Generation++
 	s.Running = true
 	s.Attachments = append(s.Attachments, atts)
-	s.Messages = append(s.Messages, map[string]any{kRole: roleUser, kText: str(p, kText), kSubmission: str(p, kSubmission)})
+	row := map[string]any{kRole: roleUser, kText: str(p, kText), kSubmission: str(p, kSubmission)}
+	if kind := str(p, "injected_kind"); kind != "" {
+		row["display_metadata"] = map[string]any{"authorship": map[string]any{"by": "hermes", "kind": kind}}
+	} else {
+		row["display_metadata"] = map[string]any{"authorship": map[string]any{"by": "user"}}
+	}
+	s.Messages = append(s.Messages, row)
 	admission := randHex()
 	started := receipt(s.ID, admission, 1, statusStart, s.Generation)
 	g.submissions[key] = submission{text: str(p, kText), receipt: started}

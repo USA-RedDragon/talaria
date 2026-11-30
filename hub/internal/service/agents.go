@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
@@ -69,7 +70,15 @@ func (s *Service) submitAgent(ctx context.Context, b *backend, sessionID, id, te
 	}
 	defer ls.unpin()
 	var receipt gateway.Receipt
-	if err := b.call(ctx, ls, gateway.MethodPromptSubmit, gateway.SubmitParams{SessionID: ls.id, Text: text, SubmissionID: id}, &receipt); err != nil {
+	params := gateway.SubmitParams{SessionID: ls.id, Text: text, SubmissionID: id, InjectedKind: "agent_message"}
+	err = b.call(ctx, ls, gateway.MethodPromptSubmit, params, &receipt)
+	var r *gateway.RPCError
+	if errors.As(err, &r) && r.Message == gateway.ReasonInvalidParams && strings.Contains(string(r.Data), "injected_kind") {
+		// A Hermes from before row authorship: its submission ID still marks the message.
+		params.InjectedKind = ""
+		err = b.call(ctx, ls, gateway.MethodPromptSubmit, params, &receipt)
+	}
+	if err != nil {
 		return gateway.Receipt{}, err
 	}
 	return receipt, nil

@@ -80,7 +80,7 @@ func TestTypedNeverLost(t *testing.T) {
 	t.Parallel()
 	for _, c := range loadCases(t) {
 		r := c.Row
-		r.DisplayKind, r.TypedAsk = "", ""
+		r.DisplayKind, r.TypedAsk, r.Authorship = "", "", nil
 		r.SubmissionID = "web-typed"
 		got := origin.Classify(r)
 		want := r.Text
@@ -109,6 +109,24 @@ func TestFromJSON(t *testing.T) {
 	r = origin.FromJSON(json.RawMessage(`{"text":"x","submission_id":"tg:1","display_metadata":{"display_text":"d"}}`))
 	if r.Text != "x" || r.SubmissionID != "tg:1" || r.DisplayText != "d" {
 		t.Fatalf("got %+v", r)
+	}
+	if r.Authorship != nil {
+		t.Fatalf("a row without authorship got %+v", r.Authorship)
+	}
+	r = origin.FromJSON(json.RawMessage(`{"role":"user","content":"go\n\n[Runtime note: x]",` +
+		`"display_metadata":"{\"authorship\":{\"by\":\"user\",\"typed_text\":\"go\"}}"}`))
+	if r.Authorship == nil || r.Authorship.By != origin.ByUser || !r.Authorship.HasTyped || r.Authorship.TypedText != "go" {
+		t.Fatalf("got %+v", r.Authorship)
+	}
+	if v := origin.Classify(r); v.Show != origin.ShowUser || v.Text != "go" {
+		t.Fatalf("got %+v", v)
+	}
+	// message.start and a pending input carry authorship at the top level.
+	r = origin.FromJSON(json.RawMessage(`{"text":"[IMPORTANT: 2 background process results arrived while this session was busy. ` +
+		`Treat them as one batch and give one consolidated response; preserve failures and actionable results.]",` +
+		`"submission_id":"hub:1","authorship":{"by":"hermes","kind":"batch_header"}}`))
+	if v := origin.Classify(r); v.Show != origin.ShowCard || v.Notice.Title != "Background process results" {
+		t.Fatalf("got %+v", v)
 	}
 }
 

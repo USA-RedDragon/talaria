@@ -87,6 +87,22 @@ type transcriptRow struct {
 	ToolCalls    json.RawMessage `json:"tool_calls"`
 	DisplayKind  string          `json:"display_kind"`
 	SubmissionID string          `json:"submission_id"`
+	Meta         json.RawMessage `json:"display_metadata"`
+}
+
+// writtenByHermes reports whether a row's display_metadata says Hermes,
+// not the user, wrote it (Talaria Hermes agent/authorship.py).
+func writtenByHermes(meta json.RawMessage) bool {
+	var s string
+	if json.Unmarshal(meta, &s) == nil {
+		meta = json.RawMessage(s)
+	}
+	var m struct {
+		Authorship struct {
+			By string `json:"by"`
+		} `json:"authorship"`
+	}
+	return json.Unmarshal(meta, &m) == nil && m.Authorship.By == "hermes"
 }
 
 // OpenTurnPrompt finds the user message of the turn a transcript ends in:
@@ -109,7 +125,7 @@ func OpenTurnPrompt(rows []json.RawMessage) (OpenPrompt, bool) {
 			}
 			return OpenPrompt{}, false
 		case "user":
-			if r.DisplayKind == "hidden" || noteKind(r.DisplayKind) {
+			if r.DisplayKind == "hidden" || noteKind(r.DisplayKind) || writtenByHermes(r.Meta) {
 				return OpenPrompt{}, false
 			}
 			p := OpenPrompt{SubmissionID: r.SubmissionID}

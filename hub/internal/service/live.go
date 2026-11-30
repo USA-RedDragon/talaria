@@ -275,6 +275,9 @@ func (ls *live) startPayload(ev gateway.Event, withPrompt bool) json.RawMessage 
 	if note == "" {
 		p[hub.StartAdmissionID] = ev.AdmissionID
 	}
+	if _, has := p["authorship"]; !has && len(in.Authorship) > 0 {
+		p["authorship"] = in.Authorship
+	}
 	out, err := json.Marshal(p)
 	if err != nil {
 		return ev.Payload

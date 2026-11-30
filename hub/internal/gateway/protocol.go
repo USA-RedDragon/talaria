@@ -300,6 +300,9 @@ type PendingAdmission struct {
 	ExecutionGeneration *int64 `json:"execution_generation"`
 	Text                string `json:"text"`
 	InputID             string `json:"input_id,omitempty"`
+	// Authorship is who wrote the input (Talaria Hermes agent/authorship.py),
+	// absent from an older Hermes.
+	Authorship json.RawMessage `json:"authorship,omitempty"`
 }
 
 // Producer is the producer that queued an input when Hermes queued it
@@ -501,6 +504,10 @@ type SubmitParams struct {
 	Text         string       `json:"text"`
 	SubmissionID string       `json:"submission_id"`
 	Attachments  []Attachment `json:"attachments,omitempty"`
+	// InjectedKind marks text the person did not type (another agent's
+	// message the hub delivers): Hermes stores it as its own row of this
+	// kind, never as the user's (Talaria Hermes agent/authorship.py).
+	InjectedKind string `json:"injected_kind,omitempty"`
 }
 
 // Attachment is one image a prompt.submit carries: a path that

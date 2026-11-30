@@ -413,6 +413,27 @@ type Pending struct {
 	// SubmissionID is the ID the sender gave the input, "" when it has
 	// none. A page that sent it knows it by this ID.
 	SubmissionID string `json:"submission_id,omitempty"`
+	// Authorship is who wrote the input, as Hermes says; nil from an older
+	// Hermes.
+	Authorship *Authorship `json:"authorship,omitempty"`
+}
+
+// Authorship is who wrote a user message or an input, as Talaria's Hermes
+// stores it (agent/authorship.py): By "user" or "hermes", Kind what Hermes
+// wrote, TypedText the user's own words when the text holds more.
+type Authorship struct {
+	By        string  `json:"by"`
+	Kind      string  `json:"kind,omitempty"`
+	TypedText *string `json:"typed_text,omitempty"`
+}
+
+// ParseAuthorship reads an authorship object, nil when raw is none.
+func ParseAuthorship(raw json.RawMessage) *Authorship {
+	var a Authorship
+	if len(raw) == 0 || json.Unmarshal(raw, &a) != nil || (a.By != "user" && a.By != "hermes") {
+		return nil
+	}
+	return &a
 }
 
 // KindClarifyRequest is a question the agent asks the user. Its Data has

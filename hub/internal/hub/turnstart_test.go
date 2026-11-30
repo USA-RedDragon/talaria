@@ -22,6 +22,11 @@ func TestOpenTurnPrompt(t *testing.T) {
 		"image parts":    {`[{"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"x"}}]}]`, hub.OpenPrompt{Text: "look", Images: 1}, true},
 		"compaction":     {`[{"role":"user","content":"[CONTEXT SUMMARY]: notes"}]`, hub.OpenPrompt{}, false},
 		"empty":          {`[]`, hub.OpenPrompt{}, false},
+		"hermes wrote it": {`[{"role":"user","text":"[IMPORTANT: 2 background process results arrived while this session was busy.]",` +
+			`"display_metadata":{"authorship":{"by":"hermes","kind":"batch_header"}}}]`, hub.OpenPrompt{}, false},
+		"hermes wrote it, metadata as text": {`[{"role":"user","text":"x","display_metadata":"{\"authorship\":{\"by\":\"hermes\",\"kind\":\"note\"}}"}]`,
+			hub.OpenPrompt{}, false},
+		"the user wrote it": {`[{"role":"user","text":"c","display_metadata":{"authorship":{"by":"user"}}}]`, hub.OpenPrompt{Text: "c"}, true},
 	} {
 		var rows []json.RawMessage
 		if err := json.Unmarshal([]byte(tc.rows), &rows); err != nil {

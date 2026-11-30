@@ -1711,11 +1711,11 @@ func (b *backend) subscribed(ctx context.Context, c *gateway.Client, ls *live, s
 	for _, p := range snap.Pending {
 		switch {
 		case steering(p, turn):
-			pending = append(pending, hub.Pending{ID: p.AdmissionID, Status: hub.PendingSteering, Text: p.Text, SubmissionID: sub(p)})
+			pending = append(pending, hub.Pending{ID: p.AdmissionID, Status: hub.PendingSteering, Text: p.Text, SubmissionID: sub(p), Authorship: hub.ParseAuthorship(p.Authorship)})
 		case p.Status == gateway.AdmissionQueued:
-			pending = append(pending, hub.Pending{ID: p.AdmissionID, Status: hub.PendingQueued, Text: p.Text, SubmissionID: sub(p)})
+			pending = append(pending, hub.Pending{ID: p.AdmissionID, Status: hub.PendingQueued, Text: p.Text, SubmissionID: sub(p), Authorship: hub.ParseAuthorship(p.Authorship)})
 		case p.Status == gateway.AdmissionUnknown:
-			pending = append(pending, hub.Pending{ID: p.AdmissionID, Status: hub.PendingLost, Text: p.Text, SubmissionID: sub(p)})
+			pending = append(pending, hub.Pending{ID: p.AdmissionID, Status: hub.PendingLost, Text: p.Text, SubmissionID: sub(p), Authorship: hub.ParseAuthorship(p.Authorship)})
 		}
 	}
 	ls.mu.Lock()

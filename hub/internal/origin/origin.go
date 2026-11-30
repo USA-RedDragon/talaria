@@ -25,6 +25,14 @@
 //     them, imported, or copied without them) is read by its text: the
 //     notices in package notice and the exact formats in fallback.go.
 //
+// Above all of these, Hermes now stores who wrote every user row
+// (display_metadata.authorship, agent/authorship.py in Talaria's Hermes):
+// by "user" shows the bubble, with typed_text as its text when Hermes kept
+// the typed words apart; by "hermes" is a card of its kind (hidden for
+// "hidden"). A row with authorship is never read by its text to decide who
+// wrote it; only rows written before Hermes stored it fall through to the
+// rules above.
+//
 // View.Text is what the user typed: the notes Hermes put before it (a model
 // switch note, a skills reload note) are a card in View.Notice, and the notes
 // Hermes and its plugins appended to it for the model are cut, on every
@@ -76,7 +84,45 @@ type Row struct {
 	// SkillText is the skill text Hermes keeps beside the typed command of
 	// a skill_invocation row, whose Text is only the command.
 	SkillText string `json:"skill_text,omitempty"`
+	// Authorship is display_metadata.authorship (or a message.start's or a
+	// pending input's authorship): who wrote the row. Nil for a row written
+	// before Hermes stored it.
+	Authorship *Authorship `json:"authorship,omitempty"`
 }
+
+// Authorship is who wrote a user row: By "user" or "hermes"; Kind names
+// what Hermes wrote; TypedText is the user's own words when the row's text
+// holds more than them.
+type Authorship struct {
+	By        string `json:"by"`
+	Kind      string `json:"kind,omitempty"`
+	TypedText string `json:"typed_text,omitempty"`
+	// HasTyped is true when TypedText was set, even to "".
+	HasTyped bool `json:"-"`
+}
+
+// UnmarshalJSON keeps whether typed_text was present.
+func (a *Authorship) UnmarshalJSON(b []byte) error {
+	var m struct {
+		By        string  `json:"by"`
+		Kind      string  `json:"kind"`
+		TypedText *string `json:"typed_text"`
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return err
+	}
+	*a = Authorship{By: m.By, Kind: m.Kind}
+	if m.TypedText != nil {
+		a.TypedText, a.HasTyped = *m.TypedText, true
+	}
+	return nil
+}
+
+// Who wrote a row.
+const (
+	ByUser   = "user"
+	ByHermes = "hermes"
+)
 
 // View is how a row shows.
 type View struct {
@@ -114,6 +160,7 @@ const (
 	whySubmission = "submission"
 	whyText       = "text"
 	whyTyped      = "typed"
+	whyAuthor     = "authorship"
 )
 
 // kindTitle names the card of a display kind Hermes writes for a row it
@@ -146,7 +193,121 @@ func Classify(r Row) View {
 	return skillFolded(v)
 }
 
+// authorTitle names the card of what Hermes wrote, by its authorship kind,
+// when the text is no notice package notice reads.
+func authorTitle(kind string) string {
+	switch kind {
+	case "batch_header":
+		return "Background process results"
+	case "process_notice", "heartbeat":
+		return "Background process"
+	case "subagent_result":
+		return "Subagent result"
+	case "subagent_task":
+		return "Task from the parent agent"
+	case "cron":
+		return "Scheduled job result"
+	case "compaction":
+		return "Earlier conversation summarized"
+	case "model_switch":
+		return titleModel
+	case "personality_switch":
+		return "Personality changed"
+	case "auto_continue":
+		return titleResumed
+	case "failed_turn":
+		return "Turn failed"
+	case "imported":
+		return "Imported conversation"
+	case "goal":
+		return "Goal continues"
+	case "kanban":
+		return "Kanban task"
+	}
+	return ""
+}
+
+// byAuthor is the view of a row that carries its authorship.
+func byAuthor(r Row) (View, bool) {
+	a := r.Authorship
+	if a == nil {
+		return View{}, false
+	}
+	kind := strings.TrimSpace(r.DisplayKind)
+	switch a.By {
+	case ByUser:
+		if kind == "hidden" {
+			return View{Show: ShowHidden, Why: whyAuthor}, true
+		}
+		v := typed(r, whyAuthor)
+		if a.HasTyped {
+			v.Text = a.TypedText
+			if strings.TrimSpace(a.TypedText) == "" && v.Notice != nil {
+				return View{Show: ShowCard, Notice: v.Notice, After: v.After, Why: whyAuthor}, true
+			}
+		}
+		return v, true
+	case ByHermes:
+		if kind == "hidden" || a.Kind == "hidden" {
+			return View{Show: ShowHidden, Why: whyAuthor}, true
+		}
+		if a.Kind == "agent_message" {
+			if v, ok := joined(r.Text, whyAuthor); ok && v.Show == ShowCard {
+				return v, true
+			}
+			if inner, ok := UnwrapSteer(r.Text); ok {
+				return View{Show: ShowCard, Notice: agentNotice(inner), Why: whyAuthor}, true
+			}
+			return View{Show: ShowCard, Notice: agentNotice(r.Text), Why: whyAuthor}, true
+		}
+		if kind != "" && !typedKind(kind) {
+			return View{Show: ShowCard, Notice: kindNotice(kind, r), Why: whyAuthor}, true
+		}
+		text, _ := UnwrapSteer(r.Text)
+		// A batch of notices (folded background results) is a card for its
+		// lead and the notices' own cards after it.
+		if j, ok := joined(text, whyAuthor); ok {
+			if j.Show == ShowCard {
+				return j, true
+			}
+			lead := r
+			lead.Text, lead.DisplayText = j.Text, ""
+			return View{Show: ShowCard, Notice: authorNotice(a.Kind, lead), After: j.After, Why: whyAuthor}, true
+		}
+		return View{Show: ShowCard, Notice: authorNotice(a.Kind, r), Why: whyAuthor}, true
+	}
+	return View{}, false
+}
+
+// authorNotice is the card of text Hermes wrote: the notice package's card
+// when it reads one more specific than a plain notice, else a plain notice
+// titled by the kind.
+func authorNotice(kind string, r Row) *notice.Notice {
+	text, _ := UnwrapSteer(r.Text)
+	if n := parse(text); n != nil && (n.Kind != notice.KindNotice || authorTitle(kind) == "") {
+		return n
+	}
+	if n, _, ok := foldedSummary(text); ok {
+		return n
+	}
+	body := r.DisplayText
+	if strings.TrimSpace(body) == "" {
+		body = text
+	}
+	title := authorTitle(kind)
+	if title == "" {
+		title = firstLine(body)
+	}
+	if title == "" {
+		title = "Note from the agent"
+	}
+	return &notice.Notice{Kind: notice.KindNotice, Title: title, Result: strings.TrimSpace(body)}
+}
+
 func classify(r Row) View {
+	if v, ok := byAuthor(r); ok {
+		return v
+	}
 	kind := strings.TrimSpace(r.DisplayKind)
 	switch {
 	case kind == "hidden":
@@ -373,11 +534,12 @@ func FromJSON(raw json.RawMessage) Row {
 		SubmissionID string          `json:"submission_id"`
 		SkillText    string          `json:"skill_text"`
 		Meta         json.RawMessage `json:"display_metadata"`
+		Authorship   *Authorship     `json:"authorship"`
 	}
 	if json.Unmarshal(raw, &m) != nil {
 		return Row{}
 	}
-	r := Row{DisplayKind: m.DisplayKind, SubmissionID: m.SubmissionID, SkillText: m.SkillText}
+	r := Row{DisplayKind: m.DisplayKind, SubmissionID: m.SubmissionID, SkillText: m.SkillText, Authorship: m.Authorship}
 	if m.Text != nil {
 		r.Text = *m.Text
 	} else {
@@ -388,6 +550,9 @@ func FromJSON(raw json.RawMessage) Row {
 		r.SubmissionID = meta.SubmissionID
 	}
 	r.TypedAsk, r.DisplayText = meta.TypedAsk, meta.DisplayText
+	if meta.Authorship != nil {
+		r.Authorship = meta.Authorship
+	}
 	return r
 }
 
@@ -396,6 +561,8 @@ type Metadata struct {
 	SubmissionID string `json:"submission_id"`
 	TypedAsk     string `json:"typed_ask"`
 	DisplayText  string `json:"display_text"`
+	// Authorship is who wrote the row, nil when Hermes stored none.
+	Authorship *Authorship `json:"authorship"`
 }
 
 // Meta reads display_metadata, an object or a JSON string of one.
@@ -411,6 +578,14 @@ func Meta(raw json.RawMessage) Metadata {
 	var m map[string]any
 	if json.Unmarshal(raw, &m) != nil {
 		return out
+	}
+	if a, ok := m["authorship"]; ok {
+		if b, err := json.Marshal(a); err == nil {
+			var au Authorship
+			if json.Unmarshal(b, &au) == nil && (au.By == ByUser || au.By == ByHermes) {
+				out.Authorship = &au
+			}
+		}
 	}
 	out.SubmissionID, _ = m["submission_id"].(string)
 	out.TypedAsk, _ = m["typed_ask"].(string)
