@@ -24,6 +24,7 @@ SOURCES = sorted(
 ALWAYS_EXEMPT = {
     ("plugin/device/browser.py", "_confirm"): "passes its caller's exemption on",
     ("plugin/device/browser.py", "_blocked_requests"): "blocked requests that name no host",
+    ("plugin/device/browser.py", "_lift_taint"): "blocked requests that name no host",
 }
 
 EMPTY = (None, "", (), [])
@@ -218,7 +219,7 @@ class RuntimePrompts(BrowserBase):
         self.assertNotIn("always_exempt", self.asked[-1])
         browser._blocked_requests(self.device.conn, [{"tab_id": 7, "hosts": ["cdn.example.net"], "kinds": ["taint"],
                                                       "count": 1}])
-        self.assertEqual(self.approvals[-1]["rule_key"], "browser:lift-taint:tab")
+        self.assertEqual(self.approvals[-1]["rule_key"], "browser:lift-taint:cdn.example.net")
 
     def test_unreadable_address_asks_for_that_address_only(self):
         self.fake.fail["inspect"] = (core.BROWSER_FAILED, "tab is gone")
