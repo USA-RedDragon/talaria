@@ -612,7 +612,7 @@ window.HubChatView = (() => {
         const cut = m.output_size ? { row: Number.isInteger(m.row_id) ? m.row_id : 0, call: m.tool_call_id || "", size: m.output_size, lines: m.output_lines || 0 } : null;
         const oc = toolOutcome(m.display_metadata);
         this.toolDone(card, { result: m.content != null ? m.content : text, cut, is_error: oc.is_error === true,
-          seen_images: seenOf(m.display_metadata),
+          seen_images: seenOf(m.display_metadata), size: m.result_size,
           duration_s: typeof oc.duration_ms === "number" ? oc.duration_ms / 1000 : undefined });
         return;
       }

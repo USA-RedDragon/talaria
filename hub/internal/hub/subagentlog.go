@@ -13,51 +13,28 @@ const (
 	// StepContext is the context the subagent was given with its goal. It
 	// follows the goal and is never cut.
 	StepContext = "context"
-	// StepUser is a later user row of the subagent's transcript, such as a
-	// summary of earlier steps.
-	StepUser = "user"
-	// StepMessage is text the subagent wrote.
-	StepMessage = "message"
-	// StepThinking is the subagent's reasoning.
-	StepThinking = "thinking"
-	// StepToolStart is a tool call the subagent made.
-	StepToolStart = "tool_start"
-	// StepToolEnd is the result of a tool call.
-	StepToolEnd = "tool_end"
+	// StepRow is one row of the subagent's transcript, shaped as the rows
+	// of a chat: the page draws it with the chat's own code (ChatView.row).
+	StepRow = "row"
 	// StepSteer is a message the user sent the subagent through the hub.
 	StepSteer = "steer"
 	// StepCompaction says Hermes summarized earlier steps to make room.
 	StepCompaction = "compaction"
 )
 
-// MaxStepResult bounds the result an event keeps, in characters.
+// MaxStepResult bounds the text a row keeps, in characters.
 const MaxStepResult = 8192
 
 // SubagentEvent is one step of a subagent, as the hub keeps it. Seq orders
 // the events of one subagent and is what a reader polls after; TS is when
 // the step happened.
 type SubagentEvent struct {
-	Seq    int64     `json:"seq"`
-	TS     time.Time `json:"ts,omitzero"`
-	Type   string    `json:"type"`
-	CallID string    `json:"call_id,omitempty"`
-	Name   string    `json:"name,omitempty"`
-	// Args are the call's arguments, each string cut to MaxStepResult.
-	Args json.RawMessage `json:"args,omitempty"`
-	// Result is the start of the call's result, ResultSize its full
-	// length in characters.
-	Result     string `json:"result,omitempty"`
-	ResultSize int    `json:"result_size,omitempty"`
-	// DurationMS is how long the call ran, when Hermes recorded it.
-	DurationMS *int64 `json:"duration_ms,omitempty"`
-	Error      bool   `json:"error,omitempty"`
-	// Seen are the kept copies of the images the call gave the model, so
-	// the step's card shows them whatever became of the file.
-	Seen []SeenImage `json:"seen,omitempty"`
-	Text string      `json:"text,omitempty"`
-	// DisplayKind is the display_kind Hermes gave a user row (a failed
-	// turn, a steer): the page shows the row as the chat shows the same row.
-	DisplayKind string `json:"display_kind,omitempty"`
+	Seq  int64     `json:"seq"`
+	TS   time.Time `json:"ts,omitzero"`
+	Type string    `json:"type"`
+	Text string    `json:"text,omitempty"`
+	// Row is the transcript row of a StepRow, as a chat row.
+	Row json.RawMessage `json:"row,omitempty"`
 }
 
 // SubagentEvents is a page of a subagent's steps.

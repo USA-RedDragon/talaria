@@ -53,31 +53,16 @@ func (s *Store) insertEvents(ctx context.Context, tx *sql.Tx, k hub.SubagentKey,
 		e := &evs[i]
 		e.Seq = next
 		next++
-		var dur sql.NullInt64
-		if e.DurationMS != nil {
-			dur = sql.NullInt64{Int64: *e.DurationMS, Valid: true}
-		}
-		failed := 0
-		if e.Error {
-			failed = 1
-		}
-		args := ""
-		if len(e.Args) > 0 {
-			args = string(e.Args)
-		}
-		seen := ""
-		if len(e.Seen) > 0 {
-			if b, err := json.Marshal(e.Seen); err == nil {
-				seen = string(b)
-			}
-		}
 		var atMS int64
 		if !e.TS.IsZero() {
 			atMS = e.TS.UnixMilli()
 		}
-		if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO subagent_events ("user", backend_id, session_id, subagent_id, seq, at_ms, kind,
-			call_id, name, args, result, result_size, duration_ms, failed, text, display_kind, seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-			append(keyArgs(k), e.Seq, atMS, e.Type, e.CallID, e.Name, args, e.Result, e.ResultSize, dur, failed, e.Text, e.DisplayKind, seen)...); err != nil {
+		text := e.Text
+		if e.Type == hub.StepRow {
+			text = string(e.Row)
+		}
+		if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO subagent_events ("user", backend_id, session_id, subagent_id, seq, at_ms, kind, text)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`), append(keyArgs(k), e.Seq, atMS, e.Type, text)...); err != nil {
 			return 0, fmt.Errorf("subagent event: %w", err)
 		}
 	}
@@ -119,7 +104,7 @@ func (s *Store) AppendSubagentEvents(ctx context.Context, k hub.SubagentKey, fro
 
 // SubagentEvents lists up to limit events of the key after seq after.
 func (s *Store) SubagentEvents(ctx context.Context, k hub.SubagentKey, after int64, limit int) ([]hub.SubagentEvent, error) {
-	rows, err := s.db.QueryContext(ctx, s.q(`SELECT seq, at_ms, kind, call_id, name, args, result, result_size, duration_ms, failed, text, display_kind, seen
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT seq, at_ms, kind, text
 		FROM subagent_events WHERE `+subagentKeyWhere+` AND seq > ? ORDER BY seq LIMIT ?`), append(keyArgs(k), after, limit)...)
 	if err != nil {
 		return nil, err
@@ -129,26 +114,15 @@ func (s *Store) SubagentEvents(ctx context.Context, k hub.SubagentKey, after int
 	for rows.Next() {
 		var e hub.SubagentEvent
 		var at int64
-		var args, seen string
-		var dur sql.NullInt64
-		var failed int
-		if err := rows.Scan(&e.Seq, &at, &e.Type, &e.CallID, &e.Name, &args, &e.Result, &e.ResultSize, &dur, &failed, &e.Text, &e.DisplayKind, &seen); err != nil {
+		if err := rows.Scan(&e.Seq, &at, &e.Type, &e.Text); err != nil {
 			return nil, err
 		}
 		if at > 0 {
 			e.TS = time.UnixMilli(at).UTC()
 		}
-		if args != "" {
-			e.Args = json.RawMessage(args)
+		if e.Type == hub.StepRow {
+			e.Row, e.Text = json.RawMessage(e.Text), ""
 		}
-		if dur.Valid {
-			d := dur.Int64
-			e.DurationMS = &d
-		}
-		if seen != "" {
-			_ = json.Unmarshal([]byte(seen), &e.Seen)
-		}
-		e.Error = failed != 0
 		out = append(out, e)
 	}
 	return out, rows.Err()

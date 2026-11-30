@@ -13,17 +13,11 @@ import (
 
 type stepsReply struct {
 	Events []struct {
-		Seq        int64           `json:"seq"`
-		TS         string          `json:"ts"`
-		Type       string          `json:"type"`
-		CallID     string          `json:"call_id"`
-		Name       string          `json:"name"`
-		Args       json.RawMessage `json:"args"`
-		Result     string          `json:"result"`
-		ResultSize int             `json:"result_size"`
-		DurationMS *int64          `json:"duration_ms"`
-		Error      bool            `json:"error"`
-		Text       string          `json:"text"`
+		Seq  int64           `json:"seq"`
+		TS   string          `json:"ts"`
+		Type string          `json:"type"`
+		Row  json.RawMessage `json:"row"`
+		Text string          `json:"text"`
 	} `json:"events"`
 	Epoch   int64 `json:"epoch"`
 	Live    bool  `json:"live"`
@@ -32,7 +26,7 @@ type stepsReply struct {
 }
 
 const (
-	kindsPlain   = "goal,thinking,tool_start,tool_end,message"
+	kindsPlain   = "goal,row,row,row"
 	eventsA      = activityBase + "/subagents/sa-0-a/events"
 	goalRead     = "Read the store"
 	kArgs        = "args"
@@ -88,13 +82,29 @@ func TestSubagentEventsAPI(t *testing.T) {
 	if got := kinds(r); got != kindsPlain || !r.Live || !r.Running || !r.Details {
 		t.Fatalf("events = %s %+v", got, r)
 	}
-	end := r.Events[3]
-	if end.CallID != "c1" || end.Name != toolTerminal || end.DurationMS == nil || *end.DurationMS != 2500 || !end.Error ||
-		end.Result != `{"output": "", "exit_code": 2}` || end.ResultSize != 30 || !strings.HasPrefix(end.TS, "1970-01-01T00:16:43.5") {
-		t.Fatalf("tool end = %+v", end)
+	var asked, done struct {
+		ToolCalls []struct {
+			ID       string `json:"id"`
+			Function struct {
+				Name      string `json:"name"`
+				Arguments string `json:"arguments"`
+			} `json:"function"`
+		} `json:"tool_calls"`
+		Reasoning       string          `json:"reasoning"`
+		ToolCallID      string          `json:"tool_call_id"`
+		Name            string          `json:"name"`
+		Content         string          `json:"content"`
+		ResultSize      int             `json:"result_size"`
+		Timestamp       float64         `json:"timestamp"`
+		DisplayMetadata json.RawMessage `json:"display_metadata"`
 	}
-	if string(r.Events[2].Args) != `{"command":"ls store"}` {
-		t.Fatalf("args = %s", r.Events[2].Args)
+	if json.Unmarshal(r.Events[1].Row, &asked) != nil || asked.Reasoning != "I need the schema first." || len(asked.ToolCalls) != 1 ||
+		asked.ToolCalls[0].ID != "c1" || asked.ToolCalls[0].Function.Name != toolTerminal || asked.ToolCalls[0].Function.Arguments != `{"command":"ls store"}` {
+		t.Fatalf("call row = %s", r.Events[1].Row)
+	}
+	if json.Unmarshal(r.Events[2].Row, &done) != nil || done.ToolCallID != "c1" || done.Name != toolTerminal || done.Content != `{"output": "", "exit_code": 2}` ||
+		done.ResultSize != 30 || !strings.Contains(string(done.DisplayMetadata), `"duration_ms":2500`) || !strings.HasPrefix(r.Events[2].TS, "1970-01-01T00:16:43.5") {
+		t.Fatalf("result row = %s", r.Events[2].Row)
 	}
 	for i, ev := range r.Events {
 		if ev.Seq != int64(i+1) {
@@ -102,11 +112,11 @@ func TestSubagentEventsAPI(t *testing.T) {
 		}
 	}
 	// Nothing new: an empty page. Then one more step.
-	if again := steps(t, c, e.url+eventsA+"?after=5"); len(again.Events) != 0 {
+	if again := steps(t, c, e.url+eventsA+"?after=4"); len(again.Events) != 0 {
 		t.Fatalf("caught up = %+v", again)
 	}
 	e.gw.AddChildRows("s1", "sa-0-a", map[string]any{kRole: roleAssistant, keyText: "Done.", kTimestamp: 1010.0})
-	if more := steps(t, c, e.url+eventsA+"?after=5"); kinds(more) != "message" || more.Events[0].Seq != 6 {
+	if more := steps(t, c, e.url+eventsA+"?after=4"); kinds(more) != "row" || more.Events[0].Seq != 5 {
 		t.Fatalf("after 5 = %+v", more)
 	}
 	if resp, _ := get(t, c, e.url+eventsA+"?after=x"); resp.StatusCode != http.StatusBadRequest {
@@ -128,7 +138,7 @@ func TestSubagentEventsCarryTheWholeGoalAndContext(t *testing.T) {
 	c := client(t)
 	login(t, e, c)
 	r := steps(t, c, e.url+eventsA)
-	if got := kinds(r); got != "goal,context,thinking,tool_start,tool_end,message" {
+	if got := kinds(r); got != "goal,context,row,row,row" {
 		t.Fatalf("events = %s", got)
 	}
 	if r.Events[0].Text != goal || r.Events[1].Text != ctx {
@@ -171,7 +181,7 @@ func TestSubagentEventsKeptAfterTheEnd(t *testing.T) {
 	if resp, body := post(t, c, e.url+activityBase+steerA, m.CSRF, "", map[string]string{kText: "Skip the docker build"}); resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("steer = %d %s", resp.StatusCode, body)
 	}
-	r := steps(t, c, e.url+eventsA+"?after=5")
+	r := steps(t, c, e.url+eventsA+"?after=4")
 	if len(r.Events) != 1 || r.Events[0].Type != stepSteer || r.Events[0].Text != "Skip the docker build" || r.Events[0].TS == "" {
 		t.Fatalf("steer event = %+v", r)
 	}
@@ -180,7 +190,7 @@ func TestSubagentEventsKeptAfterTheEnd(t *testing.T) {
 	e.gw.EndSubagent("s1", "sa-0-a", "completed", "done")
 	e.gw.Stop()
 	r = steps(t, c, e.url+eventsA)
-	if got := kinds(r); got != "goal,thinking,tool_start,tool_end,message,steer" || r.Live {
+	if got := kinds(r); got != "goal,row,row,row,steer" || r.Live {
 		t.Fatalf("stored events = %s live=%v", got, r.Live)
 	}
 }
@@ -217,7 +227,7 @@ func TestSubagentEventsReset(t *testing.T) {
 	e.gw.RewriteChild("s1", "sa-0-a", map[string]any{kRole: roleUser, keyText: goalRead, kTimestamp: 1000.0},
 		map[string]any{kRole: roleUser, keyText: "Summary of earlier steps", kTimestamp: 1005.0})
 	r := steps(t, c, e.url+eventsA)
-	if r.Epoch == first.Epoch || kinds(r) != "steer,goal,user" {
+	if r.Epoch == first.Epoch || kinds(r) != "steer,goal,row" {
 		t.Fatalf("after rewrite = %s epoch %d (was %d)", kinds(r), r.Epoch, first.Epoch)
 	}
 }
@@ -231,7 +241,7 @@ func TestSubagentEventsWithoutToolDetails(t *testing.T) {
 	c := client(t)
 	login(t, e, c)
 	r := steps(t, c, e.url+eventsA)
-	if got := kinds(r); got != "goal,tool_end,message" || r.Details || r.Events[1].Result != "" {
+	if got := kinds(r); got != "goal,row,row" || r.Details || strings.Contains(string(r.Events[1].Row), `"content"`) {
 		t.Fatalf("events = %s %+v", got, r)
 	}
 }

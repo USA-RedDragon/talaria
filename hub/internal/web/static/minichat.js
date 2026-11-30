@@ -8,13 +8,13 @@
 // its end. The messages the user sent the subagent through the page show as
 // the chat's pending bubbles, with whether it read them.
 //
-// Steps come from GET .../subagents/{id}/events (typed events with seq);
-// each is drawn as the chat draws the same row or event: a stored user row
-// or a reply or thinking as a stored row (ChatView.row), a call and its
-// result as the live tool events. The pure parts (order, steerState, end,
-// near) are run by a node test. create(ctx) builds a view; ctx: el, chat
-// ({ env, base, backend, session, cards }: the view of the chat the
-// subagent belongs to), full (no height cap).
+// Steps come from GET .../subagents/{id}/events (typed events with seq): the
+// task and context, and each transcript row as a chat row (type "row"),
+// which the page draws with ChatView.row, the code that draws the chat's
+// own history. The pure parts (order, steerState, end, near) are run by a
+// node test. create(ctx) builds a view; ctx: el, chat ({ env, base,
+// backend, session, cards }: the view of the chat the subagent belongs
+// to), full (no height cap).
 window.HubMiniChat = (() => {
   const nearPx = 48;
   const endLen = 600;
@@ -53,7 +53,7 @@ window.HubMiniChat = (() => {
   // when the subagent ended first.
   function steerState(steer, events, ended) {
     const at = ms(steer.ts);
-    if (events.some((e) => e.type === "tool_end" && (ms(e.ts) ? ms(e.ts) >= at : e.seq > steer.seq))) return "read";
+    if (events.some((e) => e.type === "row" && e.row && e.row.role === "tool" && (ms(e.ts) ? ms(e.ts) >= at : e.seq > steer.seq))) return "read";
     return ended ? "missed" : "waits";
   }
 
@@ -111,7 +111,7 @@ window.HubMiniChat = (() => {
     v.backend = chat.backend;
     v.session = chat.session;
     v.reset();
-    const st = { events: [], steers: [], rows: [], ended: false, info: {}, endNode: null, started: null };
+    const st = { events: [], steers: [], rows: [], open: new Map(), wrapped: new Set(), ended: false, info: {}, endNode: null, started: null };
     const view = { node: box, log, events: () => st.events.slice(), memory: () => v.known || null, pinned: () => scroll.pinned(), chat: v };
     const stamp = (at) => T.stamp(el("span", "ts"), ms(at));
 
@@ -170,7 +170,7 @@ window.HubMiniChat = (() => {
     // user draws a stored user row as the chat draws it. A steer row whose
     // lines the page already shows as its own bubbles keeps only the rest.
     function user(e) {
-      let text = e.text || "";
+      let text = e.row.text || "";
       const lines = steerLines(text);
       if (lines) {
         let body = "\n" + lines.join("\n") + "\n";
@@ -186,15 +186,58 @@ window.HubMiniChat = (() => {
         if (left !== lines.filter(Boolean).join("\n")) text = left;
       }
       const before = log.lastElementChild;
-      v.row({ role: "user", text, display_kind: lines && text !== e.text ? "steer" : e.display_kind, timestamp: ms(e.ts) / 1000 });
+      v.row(Object.assign({}, e.row, { text, display_kind: lines && text !== e.row.text ? "steer" : e.row.display_kind }));
       const nodes = [];
       for (let n = before ? before.nextElementSibling : log.firstElementChild; n; n = n.nextElementSibling) nodes.push(n);
       if (lines) st.rows.push({ text: lines.filter(Boolean).join("\n"), nodes, used: false });
     }
 
-    const callID = (e) => e.call_id || "s" + e.seq;
+    // row draws a transcript row with the chat's own row drawing. A call
+    // with no result yet shows as a running card, as a live call does in the
+    // chat; the calls a tool_call wraps are drawn as the chat draws them
+    // live, one result row for each.
+    function row(e) {
+      const r = e.row;
+      if (r.role === "user") { user(e); return; }
+      if (r.role === "tool") {
+        if (r.tool_call_id) st.open.delete(r.tool_call_id);
+        if (st.wrapped.has(r.tool_call_id)) {
+          const oc = window.HubChatView.toolOutcome(r.display_metadata);
+          v.at = ms(e.ts);
+          v.draw("tool.complete", { tool_id: r.tool_call_id, name: r.name, args: null, result: r.content, is_error: oc.is_error === true, one: true,
+            duration_s: typeof oc.duration_ms === "number" ? oc.duration_ms / 1000 : undefined, size: r.result_size,
+            seen_images: window.HubChatView.seenOf(r.display_metadata) });
+          return;
+        }
+        v.row(Object.assign({ row_id: e.seq }, r));
+        return;
+      }
+      v.row(r);
+      for (const c of r.tool_calls || []) {
+        const fn = c.function || {};
+        let args = fn.arguments;
+        try { args = JSON.parse(args); } catch (_) { args = {}; }
+        if (window.HubToolCard.wrapped(fn.name, args)) {
+          st.wrapped.add(c.id);
+          v.at = ms(e.ts);
+          v.draw("tool.start", { tool_id: c.id, name: fn.name, args });
+          v.at = 0;
+        } else {
+          st.open.set(c.id, { name: fn.name, args, at: ms(e.ts) });
+        }
+      }
+    }
 
-    function one(e) {
+    function startOpen() {
+      for (const [id, c] of st.open) {
+        if (v.tools.has(id)) continue;
+        v.at = c.at;
+        v.draw("tool.start", { tool_id: id, name: c.name, args: c.args });
+      }
+      v.at = 0;
+    }
+
+        function one(e) {
       const at = ms(e.ts);
       switch (e.type) {
         case "goal": {
@@ -214,21 +257,8 @@ window.HubMiniChat = (() => {
           else v.add(c);
           break;
         }
-        case "user": user(e); break;
+        case "row": row(e); break;
         case "compaction": v.compacted(); break;
-        case "thinking": v.row({ role: "assistant", reasoning: e.text || "", timestamp: at / 1000 }); break;
-        case "message": v.row({ role: "assistant", text: e.text || "", timestamp: at / 1000 }); break;
-        case "tool_start":
-          v.at = at;
-          v.draw("tool.start", { tool_id: callID(e), name: e.name, args: e.args || null });
-          break;
-        case "tool_end":
-          v.at = at;
-          // Hermes keeps one result row for each call a tool_call carries.
-          v.draw("tool.complete", { tool_id: callID(e), name: e.name, args: e.args || null, result: e.result, is_error: !!e.error, one: true,
-            duration_s: typeof e.duration_ms === "number" ? e.duration_ms / 1000 : undefined, size: typeof e.result_size === "number" ? e.result_size : undefined,
-            seen_images: e.seen });
-          break;
         case "steer": steer(e); break;
       }
       v.at = 0;
@@ -268,6 +298,7 @@ window.HubMiniChat = (() => {
         st.events.push(e);
         one(e);
       }
+      startOpen();
       if (st.endNode) log.append(st.endNode);
       fold();
       drawSteers();
@@ -278,7 +309,7 @@ window.HubMiniChat = (() => {
       v.reset();
       v.known = null;
       v.answers = null;
-      Object.assign(st, { events: [], steers: [], rows: [], endNode: null, started: null });
+      Object.assign(st, { events: [], steers: [], rows: [], open: new Map(), wrapped: new Set(), endNode: null, started: null });
       drawEnd();
     };
 

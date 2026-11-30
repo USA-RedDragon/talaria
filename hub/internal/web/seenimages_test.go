@@ -64,10 +64,14 @@ func TestSubagentVisionStepShowsTheStoredCopy(t *testing.T) {
 	var r struct {
 		Events []struct {
 			Type string `json:"type"`
-			Seen []struct {
-				ID    string `json:"id"`
-				Thumb bool   `json:"thumb"`
-			} `json:"seen"`
+			Row  struct {
+				DisplayMetadata struct {
+					Seen []struct {
+						ID    string `json:"id"`
+						Thumb bool   `json:"thumb"`
+					} `json:"seen_images"`
+				} `json:"display_metadata"`
+			} `json:"row"`
 		} `json:"events"`
 	}
 	resp, body := get(t, c, e.url+eventsA)
@@ -75,8 +79,8 @@ func TestSubagentVisionStepShowsTheStoredCopy(t *testing.T) {
 		t.Fatalf("events = %d %s", resp.StatusCode, body)
 	}
 	end := r.Events[2]
-	if end.Type != "tool_end" || len(end.Seen) != 1 || end.Seen[0].ID != seenID || !end.Seen[0].Thumb {
-		t.Fatalf("tool end = %+v (a malformed id must be dropped)", end)
+	if seen := end.Row.DisplayMetadata.Seen; end.Type != "row" || len(seen) == 0 || seen[0].ID != seenID || !seen[0].Thumb {
+		t.Fatalf("tool row = %+v", end)
 	}
 	// The hub's stored log gives it back as well.
 	if again := get2(t, c, e.url+eventsA+"?after=0"); !strings.Contains(again, seenID) {

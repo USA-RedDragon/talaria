@@ -378,6 +378,33 @@ var migrations = []migration{
 		sqlite:   []string{`ALTER TABLE subagent_events ADD COLUMN seen TEXT NOT NULL DEFAULT ''`},
 		postgres: []string{`ALTER TABLE subagent_events ADD COLUMN seen TEXT NOT NULL DEFAULT ''`},
 	},
+	{
+		version: 29,
+		sqlite: []string{
+			`DELETE FROM subagent_events WHERE kind <> 'steer'`,
+			`UPDATE subagent_logs SET read_cursor = '', epoch = epoch + 1`,
+			`ALTER TABLE subagent_events DROP COLUMN call_id`,
+			`ALTER TABLE subagent_events DROP COLUMN name`,
+			`ALTER TABLE subagent_events DROP COLUMN args`,
+			`ALTER TABLE subagent_events DROP COLUMN result`,
+			`ALTER TABLE subagent_events DROP COLUMN result_size`,
+			`ALTER TABLE subagent_events DROP COLUMN duration_ms`,
+			`ALTER TABLE subagent_events DROP COLUMN failed`,
+			`ALTER TABLE subagent_events DROP COLUMN display_kind`,
+			`ALTER TABLE subagent_events DROP COLUMN seen`},
+		postgres: []string{
+			`DELETE FROM subagent_events WHERE kind <> 'steer'`,
+			`UPDATE subagent_logs SET read_cursor = '', epoch = epoch + 1`,
+			`ALTER TABLE subagent_events DROP COLUMN call_id`,
+			`ALTER TABLE subagent_events DROP COLUMN name`,
+			`ALTER TABLE subagent_events DROP COLUMN args`,
+			`ALTER TABLE subagent_events DROP COLUMN result`,
+			`ALTER TABLE subagent_events DROP COLUMN result_size`,
+			`ALTER TABLE subagent_events DROP COLUMN duration_ms`,
+			`ALTER TABLE subagent_events DROP COLUMN failed`,
+			`ALTER TABLE subagent_events DROP COLUMN display_kind`,
+			`ALTER TABLE subagent_events DROP COLUMN seen`},
+	},
 }
 
 // migrateLockKey is the PostgreSQL advisory lock that keeps two replicas

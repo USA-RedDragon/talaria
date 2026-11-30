@@ -10,7 +10,7 @@ import (
 )
 
 // A transcript row Hermes gave no time keeps no time: the hub does not
-// stamp it with the moment of the read, and a duration of 0 is not kept.
+// stamp it with the moment of the read, and its row has no timestamp.
 func TestRowConverterLeavesUnknownTimesUnset(t *testing.T) {
 	t.Parallel()
 	c := newRowConverter()
@@ -36,18 +36,15 @@ func TestRowConverterLeavesUnknownTimesUnset(t *testing.T) {
 			t.Fatalf("%s has a time %v, want none", e.Type, e.TS)
 		}
 	}
-	if evs[2].DurationMS != nil {
-		t.Fatalf("duration = %d, want unset for 0", *evs[2].DurationMS)
-	}
 	b, err := json.Marshal(evs[2])
-	if err != nil || strings.Contains(string(b), `"ts"`) || strings.Contains(string(b), `"duration_ms"`) {
+	if err != nil || strings.Contains(string(b), `"ts"`) || strings.Contains(string(evs[2].Row), `"timestamp"`) {
 		t.Fatalf("json = %s %v", b, err)
 	}
 	// A time Hermes gave and a real duration stay.
 	ts := 1_800_000_000.5
 	got := c.row(gateway.TranscriptRow{Role: "tool", ToolCallID: "c1", Timestamp: &ts, Result: &res,
 		DisplayMetadata: json.RawMessage(`{"tool_outcome":{"duration_ms":1200,"is_error":false}}`)})
-	if len(got) != 1 || got[0].TS.UnixMilli() != 1_800_000_000_500 || got[0].DurationMS == nil || *got[0].DurationMS != 1200 {
+	if len(got) != 1 || got[0].TS.UnixMilli() != 1_800_000_000_500 || !strings.Contains(string(got[0].Row), `"timestamp":1800000000.5`) || !strings.Contains(string(got[0].Row), `"duration_ms":1200`) {
 		t.Fatalf("got = %+v", got)
 	}
 }

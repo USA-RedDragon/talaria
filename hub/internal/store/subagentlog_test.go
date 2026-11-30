@@ -22,13 +22,12 @@ func TestSubagentLog(t *testing.T) {
 		if c, epoch, err := s.SubagentCursor(ctx, k); err != nil || c != "" || epoch != 0 {
 			t.Fatalf("new cursor = %q %d %v", c, epoch, err)
 		}
-		d := int64(2500)
+		row := json.RawMessage(`{"role":"user","text":"The provider failed.","display_kind":"failed_turn"}`)
 		evs := []hub.SubagentEvent{
 			{TS: now, Type: hub.StepGoal, Text: "Read the store"},
-			{TS: now.Add(time.Second), Type: hub.StepToolStart, CallID: "c1", Name: "terminal", Args: json.RawMessage(`{"command":"ls"}`)},
-			{TS: now.Add(3 * time.Second), Type: hub.StepToolEnd, CallID: "c1", Name: "terminal", Result: "out", ResultSize: 9000,
-				DurationMS: &d, Error: true},
-			{TS: now.Add(3 * time.Second), Type: hub.StepUser, Text: "The provider failed.", DisplayKind: "failed_turn"},
+			{TS: now.Add(time.Second), Type: hub.StepRow, Row: json.RawMessage(`{"role":"assistant","text":"ls"}`)},
+			{TS: now.Add(3 * time.Second), Type: hub.StepRow, Row: json.RawMessage(`{"role":"tool","tool_call_id":"c1","content":"out"}`)},
+			{TS: now.Add(3 * time.Second), Type: hub.StepRow, Row: row},
 		}
 		if ok, err := s.AppendSubagentEvents(ctx, k, "", "0:3", false, evs); !ok || err != nil {
 			t.Fatalf("append = %v %v", ok, err)
@@ -45,13 +44,8 @@ func TestSubagentLog(t *testing.T) {
 		if err != nil || len(got) != 5 {
 			t.Fatalf("events = %+v %v", got, err)
 		}
-		// A user row keeps how Hermes shows it.
-		if got[3].DisplayKind != "failed_turn" || got[0].DisplayKind != "" {
-			t.Fatalf("display kinds = %q %q", got[3].DisplayKind, got[0].DisplayKind)
-		}
-		end := got[2]
-		if end.Seq != 3 || end.DurationMS == nil || *end.DurationMS != 2500 || !end.Error || end.ResultSize != 9000 ||
-			!end.TS.Equal(now.Add(3*time.Second)) || string(got[1].Args) != `{"command":"ls"}` || got[0].DurationMS != nil {
+		// A row comes back whole, and its time with it.
+		if string(got[3].Row) != string(row) || got[3].Text != "" || got[0].Row != nil || !got[2].TS.Equal(now.Add(3*time.Second)) {
 			t.Fatalf("events = %+v", got)
 		}
 		if got, _ := s.SubagentEvents(ctx, k, 2, 1); len(got) != 1 || got[0].Seq != 3 {
@@ -92,7 +86,7 @@ func TestSubagentLogKeepsUnknownTimeUnset(t *testing.T) {
 	backends(t, func(t *testing.T, s *store.Store) {
 		ctx := context.Background()
 		k := hub.SubagentKey{User: userAlice, BackendID: "b1", SessionID: "s1", SubagentID: "sa-0-z"}
-		evs := []hub.SubagentEvent{{Type: hub.StepGoal, Text: "go"}, {TS: time.UnixMilli(1_800_000_000_000), Type: hub.StepMessage, Text: "hi"}}
+		evs := []hub.SubagentEvent{{Type: hub.StepGoal, Text: "go"}, {TS: time.UnixMilli(1_800_000_000_000), Type: hub.StepRow, Row: json.RawMessage(`{"role":"assistant","text":"hi"}`)}}
 		if ok, err := s.AppendSubagentEvents(ctx, k, "", "0:2", false, evs); !ok || err != nil {
 			t.Fatalf("append = %v %v", ok, err)
 		}

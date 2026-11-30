@@ -21,7 +21,24 @@ const create = (o) => M.create(Object.assign({ el, chat: { env, base: "/api/sess
 const T0 = Date.UTC(2026, 10, 12, 22, 0, 0);
 const iso = (s) => new Date(T0 + s * 1000).toISOString();
 let seq = 0;
-const ev = (o) => Object.assign({ seq: ++seq }, o, { ts: iso(o.at) });
+// rowOf is the chat row a transcript step is stored as.
+const rowOf = (o) => {
+  const t = o.at === undefined ? 0 : T0 / 1000 + o.at;
+  switch (o.type) {
+    case "message": return { role: "assistant", text: o.text || "", timestamp: t };
+    case "thinking": return { role: "assistant", reasoning: o.text || "", timestamp: t };
+    case "tool_start": return { role: "assistant", timestamp: t, tool_calls: [{ id: o.call_id, function: { name: o.name, arguments: JSON.stringify(o.args || {}) } }] };
+    case "tool_end": return { role: "tool", tool_call_id: o.call_id, name: o.name, content: o.result, result_size: o.result_size, timestamp: t,
+      display_metadata: o.duration_ms ? { tool_outcome: { duration_ms: o.duration_ms } } : undefined };
+    case "user": return { role: "user", text: o.text, display_kind: o.display_kind, timestamp: t };
+    default: return null;
+  }
+};
+const ev = (o) => {
+  const row = rowOf(o);
+  const e = Object.assign({ seq: ++seq }, row ? { type: "row", row, kind: o.type } : o, { ts: iso(o.at) });
+  return e;
+};
 
 // Pure parts.
 {
@@ -231,7 +248,11 @@ assert.deepStrictEqual(kids(), ["mc-end"]);
 // and such steps keep their order.
 {
   const w = create();
-  const none = (o) => Object.assign(ev(Object.assign({ at: 0 }, o)), { ts: o.ts });
+  const none = (o) => {
+    const e = Object.assign(ev(Object.assign({ at: 0 }, o)), { ts: o.ts });
+    if (e.row) delete e.row.timestamp;
+    return e;
+  };
   w.add([none({ type: "tool_start", call_id: "z1", name: "terminal", args: { command: "ls" }, ts: "0001-01-01T00:00:00Z" }),
     none({ type: "tool_end", call_id: "z1", name: "terminal", result: '{"output": "", "exit_code": 0}', duration_ms: 0, ts: "0001-01-01T00:00:00Z" }),
     none({ type: "tool_start", call_id: "z2", name: "terminal", args: { command: "pwd" } }),

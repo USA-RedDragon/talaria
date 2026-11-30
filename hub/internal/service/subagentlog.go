@@ -148,15 +148,28 @@ const subImagesMax = 1024
 // loaded is not loaded for it.
 func (s *Service) noteSubagentImages(ctx context.Context, user, backendID, sessionID string, evs []hub.SubagentEvent) {
 	var paths []string
-	for _, e := range evs {
-		if e.Type != hub.StepToolStart && e.Type != hub.StepToolEnd || len(e.Args) == 0 || !isVisionTool(e.Name) {
-			continue
+	add := func(name string, args json.RawMessage) {
+		if len(args) == 0 || !isVisionTool(name) {
+			return
 		}
 		var a struct {
 			ImageURL string `json:"image_url"`
 		}
-		if json.Unmarshal(e.Args, &a) == nil && hub.MediaPath(a.ImageURL) && hub.ImagePath(a.ImageURL) {
+		if json.Unmarshal(args, &a) == nil && hub.MediaPath(a.ImageURL) && hub.ImagePath(a.ImageURL) {
 			paths = append(paths, a.ImageURL)
+		}
+	}
+	for _, e := range evs {
+		if e.Type != hub.StepRow {
+			continue
+		}
+		var r chatRow
+		if json.Unmarshal(e.Row, &r) != nil {
+			continue
+		}
+		add(r.Name, r.Args)
+		for _, c := range r.ToolCalls {
+			add(c.Function.Name, json.RawMessage(c.Function.Arguments))
 		}
 	}
 	if len(paths) == 0 {
@@ -260,11 +273,11 @@ const (
 	roleTool      = "tool"
 )
 
-// rowConverter turns transcript rows into steps. It remembers the calls it
-// saw so a result names its call.
+// rowConverter turns the child's transcript rows into steps. The first user
+// row is the goal; every other row becomes a chat row (chatRow) that the
+// page draws with the chat's own code.
 type rowConverter struct {
-	calls map[string]string
-	goal  bool
+	goal bool
 	// goalText and context are the whole goal and context Hermes names for
 	// the child: the goal replaces the text of the first user row (which
 	// the transcript may carry cut or with notes added), and the context
@@ -272,7 +285,32 @@ type rowConverter struct {
 	goalText, context string
 }
 
-func newRowConverter() *rowConverter { return &rowConverter{calls: map[string]string{}} }
+func newRowConverter() *rowConverter { return &rowConverter{} }
+
+// chatRow is a stored row as the chat's rows have it (the shape
+// ChatView.row reads).
+type chatRow struct {
+	Role            string          `json:"role"`
+	Text            string          `json:"text,omitempty"`
+	Timestamp       float64         `json:"timestamp,omitempty"`
+	DisplayKind     string          `json:"display_kind,omitempty"`
+	Reasoning       string          `json:"reasoning,omitempty"`
+	ToolCalls       []chatCall      `json:"tool_calls,omitempty"`
+	ToolCallID      string          `json:"tool_call_id,omitempty"`
+	Name            string          `json:"name,omitempty"`
+	Args            json.RawMessage `json:"args,omitempty"`
+	Content         *string         `json:"content,omitempty"`
+	ResultSize      int             `json:"result_size,omitempty"`
+	DisplayMetadata json.RawMessage `json:"display_metadata,omitempty"`
+}
+
+type chatCall struct {
+	ID       string `json:"id"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
 
 func (c *rowConverter) rows(raw []json.RawMessage) []hub.SubagentEvent {
 	var out []hub.SubagentEvent
@@ -290,67 +328,64 @@ func (c *rowConverter) row(row gateway.TranscriptRow) []hub.SubagentEvent {
 	// A row Hermes gave no time stays without one: stamping it with the time
 	// of this read would show a column of steps all at the moment of the read.
 	var at time.Time
+	var secs float64
 	if row.Timestamp != nil && *row.Timestamp > 0 {
-		at = time.UnixMilli(int64(*row.Timestamp * 1000)).UTC()
+		secs = *row.Timestamp
+		at = time.UnixMilli(int64(secs * 1000)).UTC()
 	}
 	if row.RowKind == "compaction" {
 		return []hub.SubagentEvent{{TS: at, Type: hub.StepCompaction, Text: capText(row.Text)}}
 	}
-	switch row.Role {
-	case roleUser:
-		kind := hub.StepUser
-		if !c.goal {
-			kind, c.goal = hub.StepGoal, true
-			text := capText(row.Text)
-			if strings.TrimSpace(c.goalText) != "" {
-				text = c.goalText
-			}
-			out := []hub.SubagentEvent{{TS: at, Type: kind, Text: text}}
-			if strings.TrimSpace(c.context) != "" {
-				out = append(out, hub.SubagentEvent{TS: at, Type: hub.StepContext, Text: c.context})
-			}
-			return out
+	if row.Role == roleUser && !c.goal {
+		c.goal = true
+		text := capText(row.Text)
+		if strings.TrimSpace(c.goalText) != "" {
+			text = c.goalText
 		}
-		return []hub.SubagentEvent{{TS: at, Type: kind, Text: capText(row.Text), DisplayKind: row.DisplayKind}}
-	case roleAssistant:
-		var out []hub.SubagentEvent
-		if t := rawText(row.Reasoning); t != "" {
-			out = append(out, hub.SubagentEvent{TS: at, Type: hub.StepThinking, Text: capText(t)})
-		} else if t := rawText(row.ReasoningContent); t != "" {
-			out = append(out, hub.SubagentEvent{TS: at, Type: hub.StepThinking, Text: capText(t)})
-		}
-		if strings.TrimSpace(row.Text) != "" {
-			out = append(out, hub.SubagentEvent{TS: at, Type: hub.StepMessage, Text: capText(row.Text)})
-		}
-		for _, tc := range row.ToolCalls {
-			c.calls[tc.ID] = tc.Name
-			out = append(out, hub.SubagentEvent{TS: at, Type: hub.StepToolStart, CallID: tc.ID, Name: tc.Name, Args: compactArgs(tc.Args)})
+		out := []hub.SubagentEvent{{TS: at, Type: hub.StepGoal, Text: text}}
+		if strings.TrimSpace(c.context) != "" {
+			out = append(out, hub.SubagentEvent{TS: at, Type: hub.StepContext, Text: c.context})
 		}
 		return out
-	case roleTool:
-		name := row.Name
-		if name == "" {
-			name = c.calls[row.ToolCallID]
-		}
-		e := hub.SubagentEvent{TS: at, Type: hub.StepToolEnd, CallID: row.ToolCallID, Name: name, Args: compactArgs(row.Args)}
-		if row.Result != nil {
-			e.Result, e.ResultSize = capText(*row.Result), row.ResultSize
-			e.Error = resultFailed(*row.Result)
-		}
-		e.Seen = hub.SeenImagesOf(row.DisplayMetadata)
-		var md struct {
-			ToolOutcome *gateway.ToolOutcome `json:"tool_outcome"`
-		}
-		if len(row.DisplayMetadata) > 0 && json.Unmarshal(row.DisplayMetadata, &md) == nil && md.ToolOutcome != nil {
-			// A duration of 0 is no measure: leave it unset so none is shown.
-			if d := md.ToolOutcome.DurationMS; d > 0 {
-				e.DurationMS = &d
-			}
-			e.Error = md.ToolOutcome.IsError
-		}
-		return []hub.SubagentEvent{e}
 	}
-	return nil
+	r := chatRow{Role: row.Role, Timestamp: secs}
+	switch row.Role {
+	case roleUser:
+		r.Text, r.DisplayKind = capText(row.Text), row.DisplayKind
+	case roleAssistant:
+		r.Text = capText(row.Text)
+		if t := rawText(row.Reasoning); t != "" {
+			r.Reasoning = capText(t)
+		} else if t := rawText(row.ReasoningContent); t != "" {
+			r.Reasoning = capText(t)
+		}
+		for _, tc := range row.ToolCalls {
+			call := chatCall{ID: tc.ID}
+			call.Function.Name = tc.Name
+			call.Function.Arguments = string(compactArgs(tc.Args))
+			if call.Function.Arguments == "" {
+				call.Function.Arguments = "{}"
+			}
+			r.ToolCalls = append(r.ToolCalls, call)
+		}
+		if r.Text == "" && r.Reasoning == "" && len(r.ToolCalls) == 0 {
+			return nil
+		}
+	case roleTool:
+		r.ToolCallID, r.Name, r.Args = row.ToolCallID, row.Name, compactArgs(row.Args)
+		if row.Result != nil {
+			res := capText(*row.Result)
+			r.Content, r.ResultSize = &res, row.ResultSize
+		}
+		r.DisplayMetadata = row.DisplayMetadata
+	default:
+		return nil
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		return nil
+	}
+	return []hub.SubagentEvent{{TS: at, Type: hub.StepRow, Row: b}}
 }
 
 // rawText is a JSON string's text, or "".
@@ -359,7 +394,7 @@ func rawText(raw json.RawMessage) string {
 	if len(raw) == 0 || json.Unmarshal(raw, &s) != nil {
 		return ""
 	}
-	return strings.TrimSpace(s)
+	return s
 }
 
 // capText cuts s to hub.MaxStepResult characters.
@@ -382,22 +417,6 @@ func compactArgs(raw json.RawMessage) json.RawMessage {
 		return nil
 	}
 	return b
-}
-
-// resultFailed reads a failure from a whole JSON result: an error text, or
-// a command's nonzero exit code. A cut result reads as no failure.
-func resultFailed(s string) bool {
-	var r struct {
-		Error    any  `json:"error"`
-		ExitCode *int `json:"exit_code"`
-	}
-	if json.Unmarshal([]byte(s), &r) != nil {
-		return false
-	}
-	if e, ok := r.Error.(string); ok && e != "" {
-		return true
-	}
-	return r.ExitCode != nil && *r.ExitCode != 0
 }
 
 // recordSteer keeps a message the user sent a subagent in its log.
