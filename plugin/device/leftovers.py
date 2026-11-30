@@ -1,5 +1,5 @@
 """Files and folders the agents of each chat created that still exist (docs/protocol.md section 9.4), for the
-hub's Leftovers list and the end-of-task card. The record is Hermes's (Talaria Hermes patch 0197,
+hub's Leftovers list and the end-of-task card. The record is Hermes's (Talaria Hermes patch 0201,
 ``tools/created_paths.py``); the user deletes or keeps entries here. Only a path on a chat's record can be deleted,
 and only on the machine that chat runs on. Nothing is deleted without the user's request."""
 from __future__ import annotations

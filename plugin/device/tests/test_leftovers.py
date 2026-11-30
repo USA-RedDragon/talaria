@@ -1,5 +1,5 @@
 """The Leftovers routes (docs/protocol.md section 9.4): what a chat's agents created and still exists, deleted or
-kept by the user. Run inside the Hermes runtime with scripts/test-plugin.sh; needs Talaria Hermes patch 0197."""
+kept by the user. Run inside the Hermes runtime with scripts/test-plugin.sh; needs Talaria Hermes patch 0201."""
 from __future__ import annotations
 
 import importlib.util
@@ -33,7 +33,7 @@ def _agent(subagent_id=None, goal=""):
                                  _parent_subagent_id=None, _delegate_goal=goal)
 
 
-@unittest.skipIf(cp is None, "Hermes without patch 0197")
+@unittest.skipIf(cp is None, "Hermes without patch 0201")
 class LeftoversTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR"))
