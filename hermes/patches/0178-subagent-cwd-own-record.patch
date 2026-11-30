@@ -1,0 +1,326 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: USA-RedDragon <USA-RedDragon@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 19:26:16 -0600
+Subject: [PATCH] hermes: 0178 a subagent's terminal cwd stays its own
+
+---
+ tests/tools/test_subagent_cwd_isolated.py | 127 ++++++++++++++++++++++
+ tools/delegate_tool_child_run.py          |   6 +-
+ tools/delegate_tool_handoff.py            |   4 +-
+ tools/terminal_tool.py                    |  33 +++++-
+ tools/terminal_tool_background.py         |   3 +-
+ tools/terminal_tool_result.py             |   4 +-
+ 6 files changed, 163 insertions(+), 14 deletions(-)
+ create mode 100644 tests/tools/test_subagent_cwd_isolated.py
+
+diff --git a/tests/tools/test_subagent_cwd_isolated.py b/tests/tools/test_subagent_cwd_isolated.py
+new file mode 100644
+index 00000000..20e53cfb
+--- /dev/null
++++ b/tests/tools/test_subagent_cwd_isolated.py
+@@ -0,0 +1,127 @@
++"""A subagent's terminal cd never moves its parent chat's working directory.
++
++A delegate child runs in a copy of its parent's context, so the gateway session key
++the terminal tool reads is the parent's. The cwd record is keyed by that session key:
++the child's cd was written into the parent's record, and the parent's next command
++started in a folder the child had since removed.
++"""
++import json
++import os
++
++import pytest
++
++import tools.terminal_tool as tt
++from agent.delegation_context import delegated_child_context
++from tools.approval_context import reset_current_session_key, set_current_session_key
++from tools.terminal_tool import terminal_tool
++from tools.terminal_tool_lifecycle import cleanup_vm
++
++pytestmark = pytest.mark.platforms("linux")
++
++GATEWAY_KEY = "agent:main:chat-1"
++
++
++@pytest.fixture(autouse=True)
++def _local(monkeypatch, tmp_path):
++    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
++    monkeypatch.setenv("TERMINAL_ENV", "local")
++    monkeypatch.setattr(tt, "_session_cwd", {})
++    token = set_current_session_key(GATEWAY_KEY)
++    yield
++    reset_current_session_key(token)
++    for task in ("parent-task", "child-task"):
++        cleanup_vm(task)
++
++
++def _run(command, task_id, **kw):
++    return json.loads(terminal_tool(command, task_id=task_id, timeout=30, **kw))
++
++
++def _child(command, task_id="child-task"):
++    with delegated_child_context("child-session", "work in a scratch folder"):
++        return _run(command, task_id)
++
++
++def test_child_cd_does_not_move_the_parent(tmp_path):
++    mine, scratch = tmp_path / "mine", tmp_path / "scratch"
++    mine.mkdir()
++    scratch.mkdir()
++    _run(f"cd {mine}", "parent-task")
++    assert tt.get_session_cwd(GATEWAY_KEY) == str(mine)
++
++    _child(f"cd {scratch} && pwd")
++
++    assert tt.get_session_cwd(GATEWAY_KEY) == str(mine)
++    out = _run("pwd", "parent-task")["output"].strip()
++    assert os.path.realpath(out) == os.path.realpath(str(mine))
++
++
++def test_parent_next_command_survives_the_child_removing_its_folder(tmp_path):
++    mine, scratch = tmp_path / "mine", tmp_path / "scratch"
++    mine.mkdir()
++    scratch.mkdir()
++    _run(f"cd {mine}", "parent-task")
++
++    _child(f"cd {scratch}")
++    _child(f"cd {tmp_path} && rm -rf {scratch}")
++
++    r = _run("pwd", "parent-task")
++    assert r["exit_code"] == 0
++    assert os.path.realpath(r["output"].strip()) == os.path.realpath(str(mine))
++
++
++def test_child_keeps_its_own_cwd_between_commands(tmp_path):
++    scratch = tmp_path / "scratch"
++    scratch.mkdir()
++    _child(f"cd {scratch}")
++    out = _child("pwd")["output"].strip()
++    assert os.path.realpath(out) == os.path.realpath(str(scratch))
++    assert tt.get_session_cwd("child-task") == str(scratch)
++
++
++def test_child_starts_where_the_parent_was(tmp_path):
++    mine = tmp_path / "mine"
++    mine.mkdir()
++    _run(f"cd {mine}", "parent-task")
++    tt.record_session_cwd("child-task", tt.get_session_cwd(GATEWAY_KEY))
++    out = _child("pwd")["output"].strip()
++    assert os.path.realpath(out) == os.path.realpath(str(mine))
++
++
++def test_parent_cd_does_not_move_the_child(tmp_path):
++    a, b = tmp_path / "a", tmp_path / "b"
++    a.mkdir()
++    b.mkdir()
++    _child(f"cd {a}")
++    _run(f"cd {b}", "parent-task")
++    out = _child("pwd")["output"].strip()
++    assert os.path.realpath(out) == os.path.realpath(str(a))
++
++
++def test_a_background_child_command_starts_in_the_childs_folder(tmp_path):
++    scratch = tmp_path / "scratch"
++    scratch.mkdir()
++    _child(f"cd {scratch}")
++    with delegated_child_context("child-session", "x"):
++        r = json.loads(terminal_tool("pwd", task_id="child-task", background=True, timeout=30))
++    assert r["exit_code"] == 0
++    assert tt.get_session_cwd(GATEWAY_KEY) is None
++
++
++def test_a_child_is_seeded_from_the_chats_record_not_the_default(tmp_path):
++    mine = tmp_path / "mine"
++    mine.mkdir()
++    _run(f"cd {mine}", "parent-task")
++    assert tt.get_session_cwd("parent-task") is None
++    assert tt.get_task_session_cwd("parent-task") == str(mine)
++
++
++def test_a_child_reads_its_own_record(tmp_path):
++    mine, scratch = tmp_path / "mine", tmp_path / "scratch"
++    mine.mkdir()
++    scratch.mkdir()
++    _run(f"cd {mine}", "parent-task")
++    _child(f"cd {scratch}")
++    with delegated_child_context("child-session", "x"):
++        assert tt.get_task_session_cwd("child-task") == str(scratch)
++    assert tt.get_task_session_cwd("parent-task") == str(mine)
+diff --git a/tools/delegate_tool_child_run.py b/tools/delegate_tool_child_run.py
+index 001a229a..d13e5378 100644
+--- a/tools/delegate_tool_child_run.py
++++ b/tools/delegate_tool_child_run.py
+@@ -534,7 +534,7 @@ def _create_isolated_worktree(parent_agent: Any, parent_task_id: Any, subagent_i
+             return None
+         _parent_cwd = None
+         with _quiet(None):
+-            from tools.terminal_tool import get_session_cwd as _gsc
++            from tools.terminal_tool import get_task_session_cwd as _gsc
+             _parent_cwd = _gsc(parent_task_id)
+         return subagent_worktree.create_subagent_worktree(
+             _parent_cwd or _resolve_workspace_hint(parent_agent), subagent_id=subagent_id,
+@@ -916,8 +916,8 @@ class _ChildRun:
+         resume = getattr(self.child, "_delegate_resume", None)
+         resume = resume if isinstance(resume, dict) else None
+         with _quiet("Child cwd seed failed: %s"):
+-            from tools.terminal_tool import get_session_cwd, record_session_cwd, register_container_alias
+-            parent_cwd = (resume or {}).get("cwd") or get_session_cwd(self.parent_task_id)
++            from tools.terminal_tool import get_task_session_cwd, record_session_cwd, register_container_alias
++            parent_cwd = (resume or {}).get("cwd") or get_task_session_cwd(self.parent_task_id)
+             with child_profile_scope(self.child):
+                 record_session_cwd(self.child_task_id, parent_cwd)
+             register_container_alias(self.child_task_id, self.parent_task_id)
+diff --git a/tools/delegate_tool_handoff.py b/tools/delegate_tool_handoff.py
+index 86bc2524..f99f54dd 100644
+--- a/tools/delegate_tool_handoff.py
++++ b/tools/delegate_tool_handoff.py
+@@ -204,8 +204,8 @@ def _parent_snapshot(parent: Any) -> dict[str, Any]:
+     if snap["enabled_toolsets"] is None and getattr(parent, "valid_tool_names", None):
+         snap["valid_tool_names"] = sorted(parent.valid_tool_names)
+     try:
+-        from tools.terminal_tool import get_session_cwd
+-        snap["cwd"] = get_session_cwd(getattr(parent, "_current_task_id", None))
++        from tools.terminal_tool import get_task_session_cwd
++        snap["cwd"] = get_task_session_cwd(getattr(parent, "_current_task_id", None))
+     except Exception:
+         snap["cwd"] = None
+     return snap
+diff --git a/tools/terminal_tool.py b/tools/terminal_tool.py
+index 521b7373..ed8df54c 100644
+--- a/tools/terminal_tool.py
++++ b/tools/terminal_tool.py
+@@ -283,6 +283,26 @@ def get_session_cwd(session_key: Optional[str]) -> Optional[str]:
+         return _session_cwd.get(_qualify_task_key(str(session_key or "default")))
+ 
+ 
++def session_cwd_key(session_key: Optional[str], task_id: Optional[str]) -> Optional[str]:
++    """Key of the cwd record a terminal call reads and writes. A delegate child runs in a copy of its
++    parent's context, so its gateway session key is the parent's: it keys its own record by its task id,
++    which :func:`record_session_cwd` seeds from the parent's at spawn."""
++    from agent.delegation_context import is_delegated_child_context
++
++    if task_id and is_delegated_child_context():
++        return task_id
++    return session_key
++
++
++def get_task_session_cwd(task_id: Optional[str]) -> Optional[str]:
++    """The cwd record the terminal tool keeps for the agent running *task_id*, read in that agent's own
++    context (the gateway session key for a chat, the task id for a delegate child)."""
++    from tools.approval import get_current_session_key
++
++    key = session_cwd_key(get_current_session_key(default="") or (task_id or ""), task_id)
++    return get_session_cwd(key) or get_session_cwd(task_id)
++
++
+ def clear_session_cwd(session_key: str) -> None:
+     """Drop a session's cwd record (session teardown)."""
+     with _session_cwd_lock:
+@@ -1353,7 +1373,7 @@ def _run_foreground(
+     command: str, env: Any, plan: _ExecPlan, *,
+     task_id: Optional[str], session_id: Optional[str], session_key: str,
+     workdir: Optional[str], approval_note: Optional[str], clear_interrupt: bool,
+-    metered: bool = True,
++    metered: bool = True, cwd_key: Optional[str] = None,
+ ) -> str:
+     """Execute in the foreground with retry on transient errors, then finalize. ``metered``
+     is False for Hermes' own control-plane commands (``_host_local``)."""
+@@ -1373,7 +1393,7 @@ def _run_foreground(
+     for retry_count in range(max_retries + 1):
+         try:
+             command_cwd = _resolve_command_cwd(
+-                workdir=workdir, default_cwd=plan.cwd, session_key=session_key, env_type=env_type,
++                workdir=workdir, default_cwd=plan.cwd, session_key=cwd_key or session_key, env_type=env_type,
+                 mounted_host=getattr(env, "host_cwd", None) or plan.host_cwd,
+                 env=env,
+             )
+@@ -1422,7 +1442,7 @@ def _run_foreground(
+     return finalize_foreground_result(
+         command=command, result=result, env=env, env_type=env_type, effective_task_id=eff,
+         task_id=task_id, session_id=session_id, session_key=session_key, workdir=workdir,
+-        command_cwd=command_cwd, approval_note=approval_note, ran_seconds=ran_seconds,
++        command_cwd=command_cwd, approval_note=approval_note, ran_seconds=ran_seconds, cwd_key=cwd_key,
+     )
+ 
+ 
+@@ -1547,6 +1567,7 @@ def terminal_tool(
+             from tools.approval import get_current_session_key
+ 
+             session_key = get_current_session_key(default="") or (task_id or "")
++            cwd_key = session_cwd_key(session_key, task_id)
+ 
+             # The supervised-gateway identity probe ends in a kernel process query
+             # (psutil create_time) that has wedged for the better part of an hour on
+@@ -1566,7 +1587,7 @@ def terminal_tool(
+             try:
+                 bounded_guard = run_bounded_sync(
+                     lambda: _pre_exec_block(
+-                        command, env=env, env_type=env_type, cwd=cwd, workdir=workdir, session_key=session_key,
++                        command, env=env, env_type=env_type, cwd=cwd, workdir=workdir, session_key=cwd_key,
+                     ),
+                     guard_timeout,
+                     label="terminal.pre-exec-guard",
+@@ -1591,7 +1612,7 @@ def terminal_tool(
+             if background:
+                 result = spawn_background_process(
+                     command=command, env=env, env_type=env_type, effective_task_id=effective_task_id,
+-                    task_id=task_id, session_key=session_key, workdir=workdir, cwd=cwd,
++                    task_id=task_id, session_key=session_key, cwd_key=cwd_key, workdir=workdir, cwd=cwd,
+                     mounted_host=getattr(env, "host_cwd", None) or plan.host_cwd,
+                     effective_pty=pty and not pty_disabled, notify_on_complete=notify_on_complete,
+                     watch_patterns=watch_patterns, approval_note=verdict.note,
+@@ -1606,7 +1627,7 @@ def terminal_tool(
+                 return _metered(None if _host_local else plan, result)
+             return _metered(None if _host_local else plan, _run_foreground(
+                 command, env, plan,
+-                task_id=task_id, session_id=session_id, session_key=session_key,
++                task_id=task_id, session_id=session_id, session_key=session_key, cwd_key=cwd_key,
+                 workdir=workdir, approval_note=verdict.note, clear_interrupt=verdict.approved_run,
+                 metered=not _host_local,
+             ))
+diff --git a/tools/terminal_tool_background.py b/tools/terminal_tool_background.py
+index d8127360..035fe3d8 100644
+--- a/tools/terminal_tool_background.py
++++ b/tools/terminal_tool_background.py
+@@ -156,6 +156,7 @@ def spawn_background_process(
+     persist_on_release: bool = False,
+     mounted_host: Optional[str] = None,
+     auto_backgrounded: bool = False,
++    cwd_key: Optional[str] = None,
+ ) -> str:
+     """Spawn *command* as a tracked background process and return the JSON result.
+ 
+@@ -171,7 +172,7 @@ def spawn_background_process(
+     )
+ 
+     effective_cwd = _resolve_command_cwd(
+-        workdir=workdir, default_cwd=cwd, session_key=session_key, env_type=env_type,
++        workdir=workdir, default_cwd=cwd, session_key=cwd_key or session_key, env_type=env_type,
+         mounted_host=mounted_host if mounted_host is not None else getattr(env, "host_cwd", None),
+         env=env,
+     )
+diff --git a/tools/terminal_tool_result.py b/tools/terminal_tool_result.py
+index 3c35d1cb..eba7e9fa 100644
+--- a/tools/terminal_tool_result.py
++++ b/tools/terminal_tool_result.py
+@@ -208,7 +208,7 @@ def finalize_foreground_result(
+     *, command: str, result: dict, env: Any, env_type: str, effective_task_id: str,
+     task_id: Optional[str], session_id: Optional[str], session_key: str,
+     workdir: Optional[str], command_cwd: Optional[str], approval_note: Optional[str],
+-    ran_seconds: Optional[float] = None,
++    ran_seconds: Optional[float] = None, cwd_key: Optional[str] = None,
+ ) -> str:
+     """Turn a raw ``env.execute`` result into the tool's JSON result string. ``ran_seconds`` is
+     the command's wall time; the result carries it as ``ran_for``."""
+@@ -224,7 +224,7 @@ def finalize_foreground_result(
+     if (result or {}).get("cwd_observed"):
+         observed_cwd = (result or {}).get("cwd") or getattr(env, "cwd", None)
+     if not workdir and observed_cwd:
+-        record_session_cwd(session_key, observed_cwd)
++        record_session_cwd(cwd_key or session_key, observed_cwd)
+ 
+     output = result.get("output", "")
+     returncode = result.get("returncode", 0)
+-- 
+2.56.0
+

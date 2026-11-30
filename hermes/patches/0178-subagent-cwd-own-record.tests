@@ -1,0 +1,11 @@
+# Upstream tests of the session cwd records, the terminal tool's cwd handling and the delegate seed this patch changes
+tests/tools/test_session_cwd_store.py
+tests/tools/test_interrupted_command_cwd.py
+tests/tools/test_terminal_task_cwd.py
+tests/tools/test_terminal_plugin_cwd_and_streams.py
+tests/tools/test_ssh_session_cwd.py
+tests/tools/test_docker_session_isolation.py
+tests/tools/test_delegation_profile_route.py
+tests/tools/test_delegate_resume_action.py
+tests/tools/test_delegation_restart_handoff.py
+tests/tools/test_terminal_auto_background.py
