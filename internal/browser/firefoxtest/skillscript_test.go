@@ -89,3 +89,76 @@ func TestFirefoxSkillScriptPageLoads(t *testing.T) { //nolint:paralleltest // on
 		t.Errorf("the skill script reached a host the page never used (%d requests)", n)
 	}
 }
+
+const (
+	// siteFormHost and siteAPIHost are two hosts of one site, like
+	// reportfraud.ftc.gov and its backend www2.reportfraud.ftc.gov.
+	siteFormHost = "form.sitetaint.localhost"
+	siteAPIHost  = "www2.sitetaint.localhost"
+)
+
+// reportPage is a form like the FTC's: its Continue button posts the
+// report by XHR to the site's backend on a sibling host.
+func reportPage(api string) string {
+	return `<title>report</title><button id="continueBtn">Continue</button><p id="status"></p>
+<script>
+document.getElementById("continueBtn").addEventListener("click", () => {
+  const status = document.getElementById("status");
+  const x = new XMLHttpRequest();
+  x.open("POST", "` + api + `/submit");
+  x.onerror = () => { status.textContent = "error"; };
+  x.onload = () => { status.textContent = "confirmation: " + x.responseText; };
+  x.send("category=shopping");
+});
+</script>`
+}
+
+// TestFirefoxWriteScriptSiblingHost is the FTC report of 2026-11-30: an
+// inline script with allow_writes, approved for the form's site, clicks
+// Continue, and the page posts the report to its backend on a sibling host
+// of the same site. The post must arrive. A host of another site stays
+// closed, its block asks the user for that host, and the user's answer for
+// that host lets a later script reach it.
+func TestFirefoxWriteScriptSiblingHost(t *testing.T) { //nolint:paralleltest // one Firefox at a time
+	if os.Getenv("HERMES_BROWSER_E2E") != "1" {
+		t.Skip("set HERMES_BROWSER_E2E=1 to drive a throwaway headless Firefox")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	defer cancel()
+	b, _ := startFirefox(ctx, t)
+
+	h := &hits{n: map[string]int{}}
+	api := serveOn(ctx, t, loopback, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.add("api " + r.Method + " " + r.URL.Path)
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		_, _ = io.WriteString(w, "RECEIVED")
+	}))
+	leak := serveOn(ctx, t, otherLoginHost, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.add("leak " + r.URL.Path)
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+	}))
+	apiURL := "http://" + siteAPIHost + ":" + api.URL[strings.LastIndex(api.URL, ":")+1:]
+	srv := serveOn(ctx, t, loopback, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/report" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, reportPage(apiURL))
+	}))
+	formURL := "http://" + siteFormHost + ":" + srv.URL[strings.LastIndex(srv.URL, ":")+1:]
+	t.Setenv("HERMES_BROWSER_E2E_LEAK_URL", leak.URL)
+	t.Setenv("HERMES_BROWSER_E2E_SITE_URL", formURL)
+
+	pluginLayer(ctx, t, b, formURL, formURL, nil, "test_write_script_reaches_sibling_host")
+
+	if h.get("api POST /submit") == 0 {
+		t.Error("the form's POST to its backend on a sibling host never arrived")
+	}
+	if n := h.get("leak /leak"); n != 0 {
+		t.Errorf("a write script reached a host of another site (%d requests)", n)
+	}
+	if h.get("leak /allowed") == 0 {
+		t.Error("the host the user allowed stayed blocked for the next script")
+	}
+}

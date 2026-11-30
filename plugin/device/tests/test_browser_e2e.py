@@ -25,6 +25,7 @@ FORM = os.environ.get("HERMES_BROWSER_E2E_FORM_URL", "")
 ROOT = os.environ.get("HERMES_BROWSER_E2E_ROOT", "")
 PAGES = os.environ.get("HERMES_BROWSER_E2E_PAGES_URL", "")
 LEAK = os.environ.get("HERMES_BROWSER_E2E_LEAK_URL", "")
+SITE = os.environ.get("HERMES_BROWSER_E2E_SITE_URL", "")
 
 
 @unittest.skipUnless(SOCK, "run by internal/browser/firefoxtest with HERMES_BROWSER_E2E=1")
@@ -216,6 +217,55 @@ class PluginEndToEnd(unittest.TestCase):
         notes = " ".join(out.get("blocked_requests_note") or [])
         self.assertNotIn("127.0.0.1", notes, "the page's own host was blocked")
         self.assertNotIn("127.0.0.2", notes, "the page's static host was blocked")
+
+    @unittest.skipUnless(SITE, "run by TestFirefoxWriteScriptSiblingHost, which serves the form and its backend")
+    def test_write_script_reaches_sibling_host(self):
+        """The FTC report of 2026-11-30 with a user present: an inline script with allow_writes clicks
+        Continue and the page posts to its backend on a sibling host of the same site. A host of
+        another site stays blocked and asks the user for that host; once allowed in this chat, the
+        next script reaches it (TestFirefoxWriteScriptSiblingHost counts the requests)."""
+        for _ in range(100):
+            if self.conn.browser.get("connected"):
+                break
+            threading.Event().wait(0.1)
+        self.assertTrue(self.conn.browser.get("connected"))
+        self.hub.bind("e2e", "d_e2e", ROOT)
+        site = browser.site_of(SITE)
+        leak_host = browser.site_of(LEAK)
+        granted = {f"browser:visit:{site}", f"browser:script:{site}", f"browser:script-write:{site}"}
+        asked: list[str] = []
+
+        def ask(tool_name, reason, *, rule_key="", **_kw):
+            asked.append(rule_key)
+            return {"approved": False}
+
+        script = ("document.getElementById('continueBtn').click();\n"
+                  "let status = '';\n"
+                  "for (const t0 = Date.now(); Date.now() - t0 < 8000 && !status; ) {\n"
+                  "  await new Promise((r) => setTimeout(r, 200));\n"
+                  "  status = document.getElementById('status').textContent;\n"
+                  "}\n"
+                  "let reached = true;\n"
+                  "try { await fetch(%s, {mode: 'no-cors'}); } catch (e) { reached = false; }\n"
+                  "return { status, reached };\n")
+        with mock.patch.object(browser, "no_user", lambda: False), \
+                mock.patch.object(browser, "approved", lambda k: k in granted), \
+                mock.patch("tools.approval.request_tool_approval", ask):
+            tab = self.tool("browser_navigate", "", url=SITE + "/report")["tab_id"]
+            out = self.tool("browser_eval", "", tab_id=tab, allow_writes=True,
+                            script=script % json.dumps(LEAK + "/leak"))
+            self.assertEqual(out.get("result"), {"status": "confirmation: RECEIVED", "reached": False}, out)
+            notes = " ".join(out.get("blocked_requests_note") or [])
+            self.assertNotIn("sitetaint", notes, "a host of the page's own site was blocked")
+            self.assertIn(leak_host, notes)
+            self.assertEqual(asked, [f"browser:lift-taint:{leak_host}"], "the block must ask for that host")
+            granted.add(f"browser:lift-taint:{leak_host}")
+            out = self.tool("browser_eval", "", tab_id=tab, allow_writes=True,
+                            script=script.replace("document.getElementById('continueBtn').click();\n", "")
+                            % json.dumps(LEAK + "/allowed"))
+            self.tool("browser_tabs", action="close", tab_id=tab)
+        self.assertTrue((out.get("result") or {}).get("reached"), out)
+        self.assertEqual(len(asked), 1, "a host the user allowed in this chat must not ask again")
 
     def batch_flow(self, tab: int):
         """One browser_batch fills a two-field form, picks an option and presses Enter: one call,

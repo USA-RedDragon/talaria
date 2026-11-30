@@ -39,7 +39,7 @@ user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
 user_pref("browser.aboutwelcome.enabled", false);
 user_pref("signon.autofillForms", true);
 user_pref("signon.rememberSignons", true);
-user_pref("network.dns.localDomains", "` + grantHost + `");
+user_pref("network.dns.localDomains", "` + grantHost + `,` + siteFormHost + `,` + siteAPIHost + `");
 user_pref("extensions.webextensions.uuids", "{\"browser@hermes-device\":\"` + extUUID + `\"}");
 `
 
@@ -206,7 +206,8 @@ func startFirefoxGrants(ctx context.Context, t *testing.T) (*broker.Broker, *bid
 
 	sock := filepath.Join(root, "state", broker.SocketName)
 	b, err := broker.Listen(broker.Options{Path: sock, ExtensionID: host.ExtensionID,
-		AllowHosts:   []string{loopback, crossHost, confirmHost, loginHost, otherLoginHost, twoLoginHost, grantHost, postHost},
+		AllowHosts: []string{loopback, crossHost, confirmHost, loginHost, otherLoginHost, twoLoginHost, grantHost, postHost,
+			siteFormHost, siteAPIHost},
 		ConfirmHosts: []string{confirmHost}, DaemonVersion: e2eDaemonVersion,
 		AutologinHosts: []string{loginHost, twoLoginHost}, AutologinMethods: map[string]string{loginHost: pickerMethod}, HubURL: e2eHubURL})
 	if err != nil {
