@@ -1,0 +1,126 @@
+"""The Leftovers routes (docs/protocol.md section 9.4): what a chat's agents created and still exists, deleted or
+kept by the user. Run inside the Hermes runtime with scripts/test-plugin.sh; needs Talaria Hermes patch 0197."""
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fastapi import FastAPI
+from starlette.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_core import core  # noqa: E402
+
+_HERE = Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("hermes_device_plugin_api_left", _HERE / "dashboard" / "plugin_api.py")
+plugin_api = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(plugin_api)
+
+try:
+    from tools import created_paths as cp
+except ImportError:
+    cp = None
+
+
+def _agent(subagent_id=None, goal=""):
+    return types.SimpleNamespace(session_id="chat-1", _inherited_conversation_id="chat-1", _subagent_id=subagent_id,
+                                 _parent_subagent_id=None, _delegate_goal=goal)
+
+
+@unittest.skipIf(cp is None, "Hermes without patch 0197")
+class LeftoversTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR"))
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.work = root / "home" / ".cache"
+        self.work.mkdir(parents=True)
+        env = mock.patch.dict(os.environ, {"HERMES_HOME": str(root / "hermes")})
+        env.start()
+        self.addCleanup(env.stop)
+        self.leftovers = core._load_sibling("hermes_device_leftovers", "leftovers.py")
+        self.leftovers._REFRESHED.clear()
+        on_pod = mock.patch.object(core, "upload_resolution",
+                                   side_effect=core.BindError(409, "runs_on_pod", "runs on the server"))
+        on_pod.start()
+        self.addCleanup(on_pod.stop)
+        nodb = mock.patch.object(self.leftovers, "_db", lambda: None)
+        nodb.start()
+        self.addCleanup(nodb.stop)
+        app = FastAPI()
+        app.include_router(plugin_api.router, prefix="/api/plugins/device")
+        self.client = TestClient(app)
+
+    def make(self, name, size, who=None, goal=""):
+        p = self.work / name
+        p.mkdir()
+        (p / "f").write_bytes(b"x" * size)
+        cp.record(_agent(who, goal), [{"path": str(p), "dir": True, "size": size}], "terminal", f"mkdir {p}")
+        return str(p)
+
+    def test_list_is_biggest_first_with_task_names(self):
+        small = self.make("small", 10)
+        big = self.make("big", 50000, "sa-0-abc", "Build file tracking for the hub")
+        gone = self.make("gone", 5)
+        (Path(gone) / "f").unlink()
+        Path(gone).rmdir()
+        got = self.client.get("/api/plugins/device/leftovers").json()
+        self.assertEqual([it["path"] for it in got["items"]], [big, small])
+        self.assertEqual(got["items"][0]["by_name"], "Build file tracking for the hub")
+        self.assertEqual(got["items"][1]["by_name"], "")
+        self.assertEqual(got["items"][0]["machine"], "the Hermes server")
+        self.assertEqual(got["total_size"], sum(it["size"] for it in got["items"]))
+        self.assertEqual(self.client.get("/api/plugins/device/leftovers?session=chat-1").json()["items"][0]["chat"],
+                         "chat-1")
+
+    def test_delete_only_a_recorded_path(self):
+        made = self.make("scratch", 10)
+        r = self.client.post("/api/plugins/device/leftovers/delete", json={"chat": "chat-1", "path": str(self.work)})
+        self.assertEqual((r.status_code, r.json()["error"]), (404, "unknown_path"))
+        self.assertTrue(self.work.is_dir())
+        r = self.client.post("/api/plugins/device/leftovers/delete", json={"chat": "chat-1", "path": made})
+        self.assertEqual((r.status_code, r.json()), (200, {"deleted": True}))
+        self.assertFalse(Path(made).exists())
+        self.assertEqual(self.client.get("/api/plugins/device/leftovers").json()["items"], [])
+        r = self.client.post("/api/plugins/device/leftovers/delete", json={"chat": "chat-1", "path": made})
+        self.assertEqual(r.status_code, 404)
+
+    def test_keep_marks_the_user_choice(self):
+        made = self.make("kept", 10)
+        r = self.client.post("/api/plugins/device/leftovers/keep", json={"chat": "chat-1", "paths": [made, "/nope"]})
+        self.assertEqual(r.json(), {"kept": [made]})
+        item = self.client.get("/api/plugins/device/leftovers").json()["items"][0]
+        self.assertEqual(item["user"], "keep")
+        self.assertEqual(self.client.post("/api/plugins/device/leftovers/keep", json={"chat": "chat-1"}).status_code,
+                         400)
+
+    def test_device_delete_refuses_the_chats_folder_and_offline(self):
+        made = self.make("on-device", 10)
+        res = types.SimpleNamespace(binding=types.SimpleNamespace(device_id="d_1", dir=made + "/sub"))
+        calls = []
+        with mock.patch.object(core, "upload_resolution", return_value=res), \
+                mock.patch.object(core.hub(), "device", return_value=None):
+            r = self.client.post("/api/plugins/device/leftovers/delete", json={"chat": "chat-1", "path": made})
+            self.assertEqual((r.status_code, r.json()["error"]), (409, "device_offline"))
+        conn = types.SimpleNamespace(name="pc", within_roots=lambda p: True)
+        with mock.patch.object(core, "upload_resolution", return_value=res), \
+                mock.patch.object(core.hub(), "device", return_value=conn), \
+                mock.patch.object(core, "device_write_denial", return_value=None), \
+                mock.patch.object(core, "run_script", side_effect=lambda *a, **k: calls.append(a) or (0, "", "")):
+            r = self.client.post("/api/plugins/device/leftovers/delete", json={"chat": "chat-1", "path": made})
+            self.assertEqual((r.status_code, r.json()["error"]), (422, "delete_refused"))
+            res.binding.dir = "/elsewhere"
+            r = self.client.post("/api/plugins/device/leftovers/delete", json={"chat": "chat-1", "path": made})
+            self.assertEqual(r.status_code, 200)
+        self.assertEqual([c[0] for c in calls], ["d_1"])
+        self.assertEqual(calls[0][2], [made])
+
+
+if __name__ == "__main__":
+    unittest.main()

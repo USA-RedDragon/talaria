@@ -527,6 +527,40 @@ async def _insights_call(fn, *args):
     return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
 
+def _leftovers():
+    return _core()._load_sibling("hermes_device_leftovers", "leftovers.py")
+
+
+async def _leftovers_call(fn, *args):
+    mod = _leftovers()
+    try:
+        out = await asyncio.to_thread(fn, *args)
+    except mod.Refused as exc:
+        return _error(exc.status, exc.code, exc.message)
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/leftovers")
+async def leftovers(session: str = ""):
+    return await _leftovers_call(_leftovers().list_items, session)
+
+
+@router.post("/leftovers/delete")
+async def leftovers_delete(request: Request):
+    body = await _json_body(request)
+    if body is None:
+        return _error(400, "bad_request", "body must be a JSON object")
+    return await _leftovers_call(_leftovers().delete, body.get("chat"), body.get("path"))
+
+
+@router.post("/leftovers/keep")
+async def leftovers_keep(request: Request):
+    body = await _json_body(request)
+    if body is None:
+        return _error(400, "bad_request", "body must be a JSON object")
+    return await _leftovers_call(_leftovers().keep, body.get("chat"), body.get("paths"))
+
+
 @router.get("/search")
 async def search(q: str = "", limit: int = 20):
     return await _insights_call(_insights().search, q, limit)

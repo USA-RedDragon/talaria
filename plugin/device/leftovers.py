@@ -1,0 +1,264 @@
+"""Files and folders the agents of each chat created that still exist (docs/protocol.md section 9.4), for the
+hub's Leftovers list and the end-of-task card. The record is Hermes's (Talaria Hermes patch 0197,
+``tools/created_paths.py``); the user deletes or keeps entries here. Only a path on a chat's record can be deleted,
+and only on the machine that chat runs on. Nothing is deleted without the user's request."""
+from __future__ import annotations
+
+import logging
+import os
+import posixpath
+import subprocess
+import sys
+import threading
+import time
+from typing import Any, Optional
+
+logger = logging.getLogger("hermes_device.leftovers")
+
+MAX_ITEMS = 2000
+STAT_TIMEOUT_S = 30
+DELETE_TIMEOUT_S = 300
+REFRESH_EVERY_S = 60
+VOLUME_PREFIX = "docker-volume:"
+_REFRESHED: dict[str, float] = {}
+_REFRESH_LOCK = threading.Lock()
+
+_DELETE_SCRIPT = r'''p=$1
+case "$p" in /*) ;; *) exit 3 ;; esac
+if [ -L "$p" ] || [ -e "$p" ]; then rm -rf -- "$p" || exit 4; fi
+if [ -L "$p" ] || [ -e "$p" ]; then exit 4; fi
+exit 0
+'''
+_VOLUME_SCRIPT = r'''docker volume rm -- "$1" >/dev/null 2>&1 || ! docker volume inspect -- "$1" >/dev/null 2>&1'''
+_STAT_SCRIPT = r'''for p in "$@"; do
+if [ -d "$p" ] && [ ! -L "$p" ]; then s=$(timeout 20 du -sk -- "$p" 2>/dev/null | cut -f1); printf 'd\t%s\t%s\n' "${s:-0}" "$p"
+elif [ -e "$p" ] || [ -L "$p" ]; then s=$(wc -c < "$p" 2>/dev/null | tr -d ' '); printf 'f\t%s\t%s\n' "${s:-0}" "$p"; fi
+done
+'''
+
+
+class Refused(Exception):
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
+def _core():
+    return sys.modules["hermes_device_core"]
+
+
+def _store():
+    try:
+        from tools import created_paths
+        return created_paths
+    except Exception:
+        return None
+
+
+def _db():
+    try:
+        from hermes_cli.goals import _get_session_db
+        return _get_session_db()
+    except Exception:
+        return None
+
+
+def _chat_facts(db, chat: str) -> tuple[str, str]:
+    """The chat's live session id (the tip of its compression chain) and its title."""
+    if db is None:
+        return chat, ""
+    tip = chat
+    try:
+        tip = db.get_compression_tip(chat) or chat
+    except Exception:
+        pass
+    title = ""
+    for sid in (tip, chat):
+        try:
+            row = db.get_session(sid) or {}
+        except Exception:
+            row = {}
+        if isinstance(row.get("title"), str) and row["title"]:
+            title = row["title"]
+            break
+    return tip, title[:200]
+
+
+class _Machine:
+    """Where a chat's files are: a connected device, or this server."""
+
+    def __init__(self, chat: str):
+        core = _core()
+        self.conn = None
+        self.name = "the Hermes server"
+        self.device_id = ""
+        self.dir = ""
+        try:
+            res = core.upload_resolution(chat)
+        except core.BindError as exc:
+            if exc.code != "runs_on_pod":
+                raise Refused(exc.status, exc.code, exc.message)
+            return
+        self.device_id, self.dir = res.binding.device_id, res.binding.dir
+        self.conn = core.hub().device(self.device_id)
+        if self.conn is None:
+            raise Refused(409, "device_offline", f"device {self.device_id} is not connected")
+        self.name = self.conn.name
+
+    def run(self, script: str, args: list[str], timeout: float) -> tuple[int, str]:
+        if self.conn is None:
+            proc = subprocess.run(["/bin/sh", "-c", script, "sh", *args], capture_output=True, text=True,
+                                  timeout=timeout, check=False)
+            return proc.returncode, proc.stdout
+        code, out, _err = _core().run_script(self.device_id, script, args, cwd=self.dir or "/", timeout=timeout,
+                                             output_in_error=False)
+        return code, out
+
+    def refusal(self, path: str) -> Optional[str]:
+        if self.conn is not None:
+            return _core().device_write_denial(self.conn, path)
+        home = os.path.expanduser("~")
+        if path in ("/", home) or not path.startswith("/"):
+            return f"{path} is protected"
+        return None
+
+
+def _stat(machine: _Machine, paths: list[str]) -> Optional[dict[str, dict]]:
+    files = [p for p in paths if not p.startswith(VOLUME_PREFIX)]
+    if not files:
+        return {}
+    try:
+        code, out = machine.run(_STAT_SCRIPT, files, STAT_TIMEOUT_S)
+    except Exception:
+        return None
+    if code != 0:
+        return None
+    found: dict[str, dict] = {}
+    for line in out.splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) == 3 and parts[0] in ("d", "f") and parts[2] in files:
+            try:
+                n = int(parts[1] or 0)
+            except ValueError:
+                n = 0
+            found[parts[2]] = {"dir": parts[0] == "d", "size": n * 1024 if parts[0] == "d" else n}
+    return found
+
+
+def _refresh(store, chat: str, entries: list[dict]) -> None:
+    """Re-check a chat's existing entries on its machine, at most once a minute; an offline machine keeps them."""
+    now = time.time()
+    with _REFRESH_LOCK:
+        if now - _REFRESHED.get(chat, 0) < REFRESH_EVERY_S:
+            return
+        _REFRESHED[chat] = now
+    try:
+        machine = _Machine(chat)
+    except Refused:
+        return
+    paths = [e["path"] for e in entries if not e["path"].startswith(VOLUME_PREFIX)]
+    found = _stat(machine, paths)
+    if found is None:
+        return
+    with store._LOCK:
+        data = store.load(chat)
+        for e in data["entries"]:
+            if e.get("path") in paths and e.get("exists", True):
+                hit = found.get(e["path"])
+                e["exists"], e["checked"] = hit is not None, now
+                if hit is not None:
+                    e["size"], e["dir"] = hit["size"], hit["dir"]
+        store._save(chat, data)
+
+
+def _item(e: dict, chat: str, tip: str, title: str, names: dict, machine: str) -> dict:
+    by = str(e.get("by") or "")
+    decision = e.get("decision") if isinstance(e.get("decision"), dict) else None
+    return {
+        "chat": chat, "session_id": tip, "chat_title": title, "path": e["path"], "dir": bool(e.get("dir")),
+        "size": int(e.get("size") or 0), "time": float(e.get("time") or 0), "by": by,
+        "by_name": "" if by == chat else str(names.get(by) or ""), "tool": str(e.get("tool") or ""),
+        "command": str(e.get("command") or "")[:300],
+        "decision": {"action": decision.get("action"), "reason": decision.get("reason") or ""} if decision else None,
+        "user": "keep" if e.get("user") == "keep" else None, "machine": machine,
+    }
+
+
+def _session_chat(db, session_id: str) -> str:
+    """The store key of the chat a session belongs to: the root of its compression chain."""
+    if db is None:
+        return session_id
+    try:
+        chain = db.get_compression_lineage(session_id) or [session_id]
+        return chain[0] if isinstance(chain[0], str) and chain[0] else session_id
+    except Exception:
+        return session_id
+
+
+def list_items(session_id: str = "", refresh: bool = True) -> dict:
+    store = _store()
+    if store is None:
+        return {"items": [], "total_size": 0}
+    db = _db()
+    chats = [_session_chat(db, session_id)] if session_id else store.chats()
+    items: list[dict] = []
+    for chat in chats:
+        data = store.load(chat)
+        live = [e for e in data["entries"] if isinstance(e, dict) and e.get("exists", True) and e.get("path")]
+        if not live:
+            continue
+        if refresh:
+            _refresh(store, chat, live)
+            data = store.load(chat)
+            live = [e for e in data["entries"] if isinstance(e, dict) and e.get("exists", True) and e.get("path")]
+        tip, title = _chat_facts(db, chat)
+        machine = ""
+        try:
+            machine = _Machine(chat).name
+        except Refused:
+            machine = ""
+        names = data.get("names") or {}
+        items += [_item(e, chat, tip, title, names, machine) for e in live]
+    items.sort(key=lambda it: (-it["size"], it["path"]))
+    items = items[:MAX_ITEMS]
+    return {"items": items, "total_size": sum(it["size"] for it in items)}
+
+
+def _entry(store, chat: str, path: str) -> dict:
+    if not isinstance(chat, str) or not chat or not isinstance(path, str) or not path:
+        raise Refused(400, "bad_request", "chat and path are required")
+    for e in store.load(chat)["entries"]:
+        if e.get("path") == path and e.get("exists", True):
+            return e
+    raise Refused(404, "unknown_path", f"{path} is not a path this chat's agents created")
+
+
+def delete(chat: str, path: str) -> dict:
+    store = _store()
+    if store is None:
+        raise Refused(404, "unknown_path", "this Hermes keeps no record of created paths")
+    _entry(store, chat, path)
+    machine = _Machine(chat)
+    if path.startswith(VOLUME_PREFIX):
+        name = path[len(VOLUME_PREFIX):]
+        code, _ = machine.run(_VOLUME_SCRIPT, [name], DELETE_TIMEOUT_S)
+        if code != 0:
+            raise Refused(422, "delete_refused", f"docker could not remove the volume {name}")
+    else:
+        clean = posixpath.normpath(path)
+        why = machine.refusal(clean)
+        if why or clean != path or machine.dir and (clean == machine.dir or machine.dir.startswith(clean + "/")):
+            raise Refused(422, "delete_refused", why or f"{path} holds the chat's own folder")
+        code, _ = machine.run(_DELETE_SCRIPT, [clean], DELETE_TIMEOUT_S)
+        if code != 0:
+            raise Refused(422, "delete_refused", f"{machine.name} could not delete {path} (exit {code})")
+    store.user_mark(chat, [path], deleted=True)
+    return {"deleted": True}
+
+
+def keep(chat: str, paths: Any) -> dict:
+    store = _store()
+    if store is None or not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+        raise Refused(400, "bad_request", "chat and paths are required")
+    return {"kept": store.user_mark(chat, paths, kept=True)}
+
