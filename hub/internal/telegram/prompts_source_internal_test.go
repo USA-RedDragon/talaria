@@ -74,6 +74,9 @@ func TestEveryApprovalKeyboardOffersTheChatChoice(t *testing.T) {
 	cards := map[string]hub.PromptInfo{
 		"plain":      {ID: "a", Kind: hub.PromptApproval, Command: "ls", Choices: []string{hub.ChoiceOnce, hub.ChoiceSession, hub.ChoiceAlways, hub.ChoiceDeny}},
 		"no choices": {ID: "b", Kind: hub.PromptApproval, Command: "ls"},
+		"browser rule": {ID: "e", Kind: hub.PromptApproval, Command: "<browser_click> (plugin approval rule)",
+			Description: "Submit a form to github.com in the Firefox on device upstairs-pc with the user's logins. Approving for the session (or always) lets the agent submit forms there again without asking.",
+			Timeout:     1800, Choices: []string{hub.ChoiceOnce, hub.ChoiceSession, hub.ChoiceAlways, hub.ChoiceDeny}},
 		"login":      {ID: "c", Kind: hub.PromptApproval, LoginGrant: &hub.LoginGrantCard{DeviceName: "upstairs-pc", Host: "example.com"}, Choices: []string{hub.ChoiceOnce, hub.ChoiceSession, hub.ChoiceDevice, hub.ChoiceDeny}},
 		"login bare": {ID: "d", Kind: hub.PromptApproval, LoginGrant: &hub.LoginGrantCard{DeviceName: "upstairs-pc", Host: "example.com"}},
 	}
