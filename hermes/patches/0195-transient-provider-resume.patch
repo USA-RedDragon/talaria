@@ -1,0 +1,994 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: USA-RedDragon <USA-RedDragon@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 23:00:00 +0000
+Subject: [PATCH] hermes: 0195 transient provider errors retry 10 min, then the turn resumes
+
+---
+ agent/agent_init.py                           |   4 +
+ agent/error_classifier.py                     |   4 +-
+ agent/transient_resume.py                     |  67 +++++++
+ agent/turn_recovery_autorecover.py            |  39 +++-
+ agent/turn_retry_state.py                     |   3 +
+ gateway/run_turn.py                           |   5 +
+ gateway/transient_turn_resume.py              | 111 +++++++++++
+ hermes_cli/config_defaults.py                 |   8 +
+ tests/agent/test_transient_provider_retry.py  | 166 ++++++++++++++++
+ tests/gateway/test_transient_turn_resume.py   | 182 ++++++++++++++++++
+ tests/tools/test_delegate.py                  |   5 +-
+ tests/tools/test_delegate_transient_resume.py | 100 ++++++++++
+ tools/delegate_tool.py                        |   8 +-
+ tools/delegate_tool_child_run.py              |  40 ++++
+ website/docs/user-guide/configuration.md      |   7 +
+ .../docs/user-guide/features/delegation.md    |   2 +
+ 16 files changed, 744 insertions(+), 7 deletions(-)
+ create mode 100644 agent/transient_resume.py
+ create mode 100644 gateway/transient_turn_resume.py
+ create mode 100644 tests/agent/test_transient_provider_retry.py
+ create mode 100644 tests/gateway/test_transient_turn_resume.py
+ create mode 100644 tests/tools/test_delegate_transient_resume.py
+
+diff --git a/agent/agent_init.py b/agent/agent_init.py
+index 798081f9..312d9926 100644
+--- a/agent/agent_init.py
++++ b/agent/agent_init.py
+@@ -1305,6 +1305,10 @@ def _apply_agent_section(agent, _agent_cfg):
+         agent._auto_recovery_cycles = max(int(_agent_section.get("auto_recovery_cycles", 5)), 0)
+     except (TypeError, ValueError):
+         agent._auto_recovery_cycles = 5
++    try:
++        agent._transient_retry_window = max(float(_agent_section.get("transient_retry_window", 600)), 0.0)
++    except (TypeError, ValueError):
++        agent._transient_retry_window = 600.0
+ 
+ 
+ def _positive_int(raw: Any, *, reject: tuple = ()) -> Optional[int]:
+diff --git a/agent/error_classifier.py b/agent/error_classifier.py
+index 9b87325d..52a1564f 100644
+--- a/agent/error_classifier.py
++++ b/agent/error_classifier.py
+@@ -479,9 +479,11 @@ _TIMEOUT_MESSAGE_PATTERNS = (
+ _CONNECTION_MESSAGE_PATTERNS = (
+     "connection refused", "econnrefused", "no route to host", "network is unreachable", "network unreachable",
+     "name or service not known", "temporary failure in name resolution", "nodename nor servname provided",
+-    "getaddrinfo failed", "getaddrinfo enotfound", "eai_again",
++    "getaddrinfo failed", "getaddrinfo enotfound", "eai_again", "gaierror",
+     "fetch failed", "failed to fetch",
+     "upstream connect error",
++    # An account-pool relay that could not reach its upstream ("relay failure gaierror ... Connection dropped").
++    "relay failure", "connection dropped",
+ )
+ 
+ # SSL names keep provider-wrapped SSL errors (chain lost) as transport, not
+diff --git a/agent/transient_resume.py b/agent/transient_resume.py
+new file mode 100644
+index 00000000..082e6209
+--- /dev/null
++++ b/agent/transient_resume.py
+@@ -0,0 +1,67 @@
++"""Automatic resume of a turn that still ended on a transient provider error.
++
++The agent's own retry ladder already waited ``agent.transient_retry_window`` seconds for the provider. A
++turn that still ends on a transient transport verdict (relay or DNS failure, dropped connection, timeout,
++5xx, overloaded) is not the user's to restart by hand: the gateway queues a resume of the chat's turn and
++a subagent's lane continues its own conversation, each at most ``agent.transient_resume_attempts`` times
++(default 3), the first after ``agent.transient_resume_delay`` seconds (default 60), doubling each time.
++Every other failure (auth, billing, a bad request, context overflow, a provider's own user line) keeps
++ending the turn as before.
++"""
++from __future__ import annotations
++
++from typing import Any, Optional
++
++RESUME_TEXT = (
++    "[The model provider was unreachable for several minutes (a transient network or provider outage), so "
++    "your previous turn stopped before it finished. The provider may be back now. Continue the task from "
++    "where it stopped; do not redo finished steps. If a later message from the user changed the task, "
++    "follow that instead.]"
++)
++DISPLAY_TEXT = "The model provider was unreachable; continuing the last turn automatically."
++
++DEFAULT_ATTEMPTS = 3
++DEFAULT_DELAY_S = 60.0
++_MAX_DELAY_S = 900.0
++
++
++def _transient_reason_values() -> frozenset:
++    from agent.error_classifier import TRANSIENT_REASONS
++    return frozenset(reason.value for reason in TRANSIENT_REASONS)
++
++
++def is_transient_failure(result: Any) -> bool:
++    """A failed (not interrupted, not stopped) turn whose classified reason is a transient transport one."""
++    if not isinstance(result, dict) or result.get("failed") is not True:
++        return False
++    if result.get("interrupted") is True or result.get("failure_retryable") is False:
++        return False
++    return str(result.get("failure_reason") or "") in _transient_reason_values()
++
++
++def settings(config: Optional[dict]) -> tuple[int, float]:
++    """``(attempts, first delay seconds)`` from a loaded config's ``agent`` section."""
++    agent = (config or {}).get("agent") if isinstance(config, dict) else None
++    agent = agent if isinstance(agent, dict) else {}
++    try:
++        attempts = max(int(agent.get("transient_resume_attempts", DEFAULT_ATTEMPTS)), 0)
++    except (TypeError, ValueError):
++        attempts = DEFAULT_ATTEMPTS
++    try:
++        delay = max(float(agent.get("transient_resume_delay", DEFAULT_DELAY_S)), 0.0)
++    except (TypeError, ValueError):
++        delay = DEFAULT_DELAY_S
++    return attempts, delay
++
++
++def delay_for(attempt: int, first_delay: float) -> float:
++    """Wait before resume ``attempt`` (1-based): the first delay, doubling, capped at 15 minutes."""
++    return min(first_delay * (2 ** max(attempt - 1, 0)), _MAX_DELAY_S)
++
++
++def load_settings() -> tuple[int, float]:
++    try:
++        from hermes_cli.config import load_config_readonly
++        return settings(load_config_readonly())
++    except Exception:
++        return DEFAULT_ATTEMPTS, DEFAULT_DELAY_S
+diff --git a/agent/turn_recovery_autorecover.py b/agent/turn_recovery_autorecover.py
+index 440f136f..b36493ac 100644
+--- a/agent/turn_recovery_autorecover.py
++++ b/agent/turn_recovery_autorecover.py
+@@ -5,7 +5,9 @@ nothing left to move to (fallback stays first). While the provider is only *temp
+ (5xx, overloaded/529, connect/read timeouts) and no answer text has reached the user yet, the
+ turn parks with a visible countdown instead of ending in "API failed after N retries", then
+ re-enters the ordinary retry loop. Cycles: ``agent.auto_recovery_cycles`` (default 5) with a
+-jittered 15/30/60/60/60 s schedule; a provider ``Retry-After`` wins up to 120 s. Non-retryable
++jittered 15/30/60/60/60 s schedule; a provider ``Retry-After`` wins up to 120 s. The ladder then keeps
++cycling until ``agent.transient_retry_window`` seconds (default 600) of waiting are spent, so a relay or
++DNS outage of a few minutes no longer ends the turn (0 keeps the cycle count as the only bound). Non-retryable
+ classes (auth, format, content policy, billing, entitlement) never enter, and an interrupt
+ cancels the wait cleanly. Overload-class errors use this same schedule — there is no separate
+ overload backoff path.
+@@ -14,6 +16,8 @@ overload backoff path.
+ from __future__ import annotations
+ 
+ import logging
++import math
++import time
+ from typing import Any, Dict, Optional
+ 
+ from agent.error_classifier import TRANSIENT_REASONS
+@@ -41,6 +45,28 @@ def auto_recovery_cycles(agent: Any) -> int:
+     return max(int(getattr(agent, "_auto_recovery_cycles", 0) or 0), 0)
+ 
+ 
++def transient_retry_window(agent: Any) -> float:
++    """Configured ``agent.transient_retry_window`` in seconds (0 = the cycle count alone bounds the ladder)."""
++    try:
++        return max(float(getattr(agent, "_transient_retry_window", 0) or 0), 0.0)
++    except (TypeError, ValueError):
++        return 0.0
++
++
++def _window_left(agent: Any, _retry: Any) -> bool:
++    """True while the outage window still has time: waited (scheduled or wall clock) below the window, and
++    fewer cycles than the window could hold at the capped wait, so a zero-length wait cannot spin."""
++    window = transient_retry_window(agent)
++    if window <= 0:
++        return False
++    used = int(getattr(_retry, "auto_recovery_cycles_used", 0) or 0)
++    if used >= auto_recovery_cycles(agent) + math.ceil(window / _LADDER_CAP_S):
++        return False
++    started = getattr(_retry, "auto_recovery_started_at", None)
++    elapsed = time.monotonic() - started if started is not None else 0.0
++    return max(float(getattr(_retry, "auto_recovery_waited_s", 0.0) or 0.0), elapsed) < window
++
++
+ def ladder_wait_seconds(cycle: int, api_error: Any) -> float:
+     """Wait before recovery ``cycle`` (1-based): jittered 15/30/60/60/60 s, or the provider's
+     ``Retry-After`` when present (honoured past the 60 s cap, up to 120 s)."""
+@@ -63,7 +89,9 @@ def ladder_eligible(agent: Any, classified: Any) -> bool:
+ 
+ def ladder_notice(agent: Any, *, wait_s: float, cycle: int, total: int) -> str:
+     hint = _STOP_HINTS.get(str(getattr(agent, "platform", "") or "").lower(), _DEFAULT_STOP_HINT)
+-    text = f"⏳ Provider temporarily unavailable — retrying automatically in {wait_s:.0f}s (cycle {cycle}/{total})"
++    window = transient_retry_window(agent)
++    where = f"cycle {cycle}/{total}" if cycle <= total or window <= 0 else f"cycle {cycle}, for up to {window / 60:g} min"
++    text = f"⏳ Provider temporarily unavailable — retrying automatically in {wait_s:.0f}s ({where})"
+     return f"{text}; {hint}" if hint else text
+ 
+ 
+@@ -81,14 +109,17 @@ def auto_recover_after_exhaustion(
+         return None
+     total = auto_recovery_cycles(agent)
+     used = int(getattr(_retry, "auto_recovery_cycles_used", 0) or 0)
+-    if used >= total:
++    if used >= total and not _window_left(agent, _retry):
+         agent._emit_diagnostic_status(
+-            f"⏳ Automatic recovery gave up after {total} cycles — the provider is still unavailable."
++            f"⏳ Automatic recovery gave up after {used} cycles — the provider is still unavailable."
+         )
+         return None
+     cycle = used + 1
+     _retry.auto_recovery_cycles_used = cycle
++    if getattr(_retry, "auto_recovery_started_at", None) is None:
++        _retry.auto_recovery_started_at = time.monotonic()
+     wait_s = ladder_wait_seconds(cycle, api_error)
++    _retry.auto_recovery_waited_s = float(getattr(_retry, "auto_recovery_waited_s", 0.0) or 0.0) + wait_s
+     notice = ladder_notice(agent, wait_s=wait_s, cycle=cycle, total=total)
+     # Durable line on every surface (CLI print, TUI status.update, gateway bubble, api_server SSE)
+     # plus the live wait line (spinner / thinking.delta / activity heartbeat).
+diff --git a/agent/turn_retry_state.py b/agent/turn_retry_state.py
+index b2f96489..35937afe 100644
+--- a/agent/turn_retry_state.py
++++ b/agent/turn_retry_state.py
+@@ -50,6 +50,9 @@ class TurnRetryState:
+     auth_failover_attempted: bool = False
+     # Post-exhaustion auto-recovery cycles spent on this API call (agent.auto_recovery_cycles caps it).
+     auto_recovery_cycles_used: int = 0
++    # Outage window (agent.transient_retry_window): when the first cycle began and the waits scheduled since.
++    auto_recovery_started_at: float | None = None
++    auto_recovery_waited_s: float = 0.0
+ 
+     # Restart signals (read by the outer loop after the attempt)
+     restart_with_compressed_messages: bool = False
+diff --git a/gateway/run_turn.py b/gateway/run_turn.py
+index 51defcab..c281b27b 100644
+--- a/gateway/run_turn.py
++++ b/gateway/run_turn.py
+@@ -309,6 +309,11 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
+             )
+             if agent_failed_early and not is_context_overflow_failure and automatic_notices_allowed(source):
+                 response = self._hmwa_add_failed_turn_notice(response, self._hmwa_failed_turn_notice(agent_result))
++            from gateway.transient_turn_resume import note_turn_end
++            _resume_in = note_turn_end(self, event, source, session_key, agent_result)
++            if _resume_in is not None and automatic_notices_allowed(source):
++                response = self._hmwa_add_failed_turn_notice(
++                    response, f"Hermes will resume this turn automatically in about {max(round(_resume_in), 1)}s.")
+             response, session_entry = await self._hmwa_compression_exhaustion_reset(
+                 agent_result, response, session_entry, session_key, source,
+             )
+diff --git a/gateway/transient_turn_resume.py b/gateway/transient_turn_resume.py
+new file mode 100644
+index 00000000..7202c504
+--- /dev/null
++++ b/gateway/transient_turn_resume.py
+@@ -0,0 +1,111 @@
++"""Resume a chat turn that ended on a transient provider error (``agent.transient_resume``).
++
++When a gateway turn ends failed with a transient transport verdict after the agent's own retry window, a
++resume is scheduled for that chat: after ``agent.transient_resume_delay`` seconds (doubling per attempt) a
++producer wake carrying ``RESUME_TEXT`` is committed to the session's FIFO the way a restart continuation is
++(``gateway.turn_handoff``), or, on a classic route, admitted as an internal event. At most
++``agent.transient_resume_attempts`` resumes follow one another; a human message or a turn that does not end
++on a transient failure starts over, and any turn end cancels a resume still waiting. API-server sessions
++are never resumed: their client owns the next turn.
++"""
++from __future__ import annotations
++
++import asyncio
++import logging
++from typing import Any, Optional
++
++from agent.transient_resume import DISPLAY_TEXT, RESUME_TEXT, delay_for, is_transient_failure, settings
++
++logger = logging.getLogger(__name__)
++
++PRODUCER = "transient-resume"
++_sleep = asyncio.sleep
++
++
++def _settings(runner) -> tuple[int, float]:
++    pinned = getattr(runner, "_transient_resume_settings", None)
++    if isinstance(pinned, tuple):
++        return pinned
++    try:
++        from gateway.run import _load_gateway_config
++        return settings(_load_gateway_config())
++    except Exception:
++        return settings(None)
++
++
++def _tasks(runner) -> dict:
++    tasks = getattr(runner, "_transient_resume_tasks", None)
++    if not isinstance(tasks, dict):
++        tasks = runner._transient_resume_tasks = {}
++    return tasks
++
++
++def _counts(runner) -> dict:
++    counts = getattr(runner, "_transient_resume_counts", None)
++    if not isinstance(counts, dict):
++        counts = runner._transient_resume_counts = {}
++    return counts
++
++
++def _is_resume(event) -> bool:
++    return getattr(event, "text", None) == RESUME_TEXT
++
++
++def note_turn_end(runner, event, source, session_key, agent_result) -> Optional[float]:
++    """Record a finished turn of ``session_key``; schedule a resume when it ended on a transient provider
++    error and the budget allows. Returns the wait before the resume, or None when none was scheduled."""
++    tasks, counts = _tasks(runner), _counts(runner)
++    pending = tasks.pop(session_key, None)
++    if pending is not None and pending is not asyncio.current_task() and not pending.done():
++        pending.cancel()
++    if not getattr(event, "internal", False) and not _is_resume(event):
++        counts.pop(session_key, None)
++    if not is_transient_failure(agent_result):
++        counts.pop(session_key, None)
++        return None
++    from gateway.config import Platform
++    if getattr(source, "platform", None) == Platform.API_SERVER:
++        return None
++    attempts, first_delay = _settings(runner)
++    attempt = counts.get(session_key, 0) + 1
++    if attempt > attempts:
++        counts.pop(session_key, None)
++        if attempts:
++            logger.warning("Turn of %s ended on a transient provider error again; %d automatic resume(s) spent, "
++                           "leaving it for the user", session_key, attempts)
++        return None
++    counts[session_key] = attempt
++    wait = delay_for(attempt, first_delay)
++    logger.warning("Turn of %s ended on a transient provider error (%s); resuming it automatically in %.0fs "
++                   "(%d/%d)", session_key, agent_result.get("failure_reason"), wait, attempt, attempts)
++    tasks[session_key] = asyncio.ensure_future(_resume_later(runner, source, session_key, wait))
++    return wait
++
++
++async def _resume_later(runner, source, session_key, wait: float) -> None:
++    await _sleep(wait)
++    tasks = _tasks(runner)
++    if tasks.get(session_key) is asyncio.current_task():
++        tasks.pop(session_key, None)
++    try:
++        result = await _admit(runner, source)
++    except Exception:
++        logger.warning("Could not queue the automatic resume of %s", session_key, exc_info=True)
++        return
++    logger.info("Automatic resume of %s after a transient provider error: %s", session_key, result)
++
++
++async def _admit(runner, source) -> str:
++    from gateway import session_automation, wake
++    adapter = runner._adapter_for_source(source)
++    if adapter is None:
++        return "no adapter"
++    metadata = {"display_kind": "internal_notification", "display_text": DISPLAY_TEXT}
++    if await session_automation.admit_route_wake(runner, adapter, source, RESUME_TEXT, PRODUCER, metadata):
++        return "queued"
++    if not wake.adapter_supports_push(adapter):
++        return "not queued"
++    from gateway.platforms.event import MessageEvent, MessageType
++    await wake.admit_internal_event(adapter, MessageEvent(
++        text=RESUME_TEXT, message_type=MessageType.TEXT, source=source, internal=True))
++    return "admitted"
+diff --git a/hermes_cli/config_defaults.py b/hermes_cli/config_defaults.py
+index 7f57847c..437c3990 100644
+--- a/hermes_cli/config_defaults.py
++++ b/hermes_cli/config_defaults.py
+@@ -125,6 +125,14 @@ DEFAULT_CONFIG = {
+         # visible "retrying automatically" countdown instead of ending the turn. Esc/interrupt stops
+         # the wait; auth/format/billing/policy errors never enter. 0 disables.
+         "auto_recovery_cycles": 5,
++        # Seconds of waiting the ladder above may spend on one transient outage (relay/DNS failure,
++        # dropped connection, 5xx, overloaded) before the turn ends; each wait stays capped near 60s.
++        # 0 = auto_recovery_cycles alone bounds it.
++        "transient_retry_window": 600,
++        # A gateway turn that still ends on a transient provider error is resumed automatically this
++        # many times, the first after transient_resume_delay seconds, doubling each time. 0 disables.
++        "transient_resume_attempts": 3,
++        "transient_resume_delay": 60,
+         # Seconds the Codex/Responses stream may keep reading after its terminal frame so the relay
+         # finalizer can run. Relays that never close the SSE socket after response.completed would
+         # otherwise wedge the turn until the idle watchdog discards the already-billed response
+diff --git a/tests/agent/test_transient_provider_retry.py b/tests/agent/test_transient_provider_retry.py
+new file mode 100644
+index 00000000..08e201db
+--- /dev/null
++++ b/tests/agent/test_transient_provider_retry.py
+@@ -0,0 +1,166 @@
++"""A transient provider outage (relay failure, DNS gaierror, dropped connection) keeps the turn alive for
++``agent.transient_retry_window`` seconds (default 600) of jittered backoff, each wait capped near 60 s,
++instead of ending after a few quick attempts and five ladder cycles. Non-transient errors keep their
++current fast end."""
++from __future__ import annotations
++
++import socket
++from unittest.mock import MagicMock, patch
++
++import pytest
++
++from agent.error_classifier import TRANSIENT_REASONS, classify_api_error
++from agent.turn_retry_state import TurnRetryState
++from tests.agent.test_turn_recovery_autorecover import _Agent, _Err, _settle
++
++
++class RelayError(RuntimeError):
++    """What an account-pool relay raises when its upstream connection cannot be made."""
++
++
++RELAY_DNS = "relay failure gaierror: [Errno -3] Temporary failure in name resolution (Connection dropped)"
++
++
++@pytest.mark.parametrize("error", [
++    socket.gaierror(-3, "Temporary failure in name resolution"),
++    RelayError("relay failure gaierror"),
++    RelayError("relay failure: Connection dropped"),
++    RuntimeError("Connection dropped"),
++    RelayError(RELAY_DNS),
++])
++def test_relay_and_dns_failures_classify_as_transient(error):
++    classified = classify_api_error(error, provider="claude-pool", model="claude-opus-5-5")
++    assert classified.reason in TRANSIENT_REASONS
++    assert classified.retryable is True
++
++
++@pytest.mark.real_retry_backoff
++def test_ladder_keeps_going_for_the_whole_window_with_capped_jittered_waits():
++    agent = _Agent(cycles=5)
++    agent._transient_retry_window = 600.0
++    retry = TurnRetryState(primary_recovery_attempted=True)
++    waits = []
++    from agent import turn_recovery_autorecover as ladder
++    real = ladder.ladder_wait_seconds
++
++    def recording(cycle, api_error):
++        waits.append(real(cycle, api_error))
++        return waits[-1]
++
++    with patch.object(ladder, "ladder_wait_seconds", recording):
++        actions = []
++        for _ in range(200):
++            verdict, _ = _settle(agent, _Err(503, "Service temporarily unavailable"), retry=retry)
++            actions.append(verdict.action)
++            if verdict.action != "continue":
++                break
++    cycles = actions.count("continue")
++    assert actions[-1] == "return"
++    assert cycles > 5
++    assert all(w <= 60 * 1.2 + 1e-6 for w in waits)
++    total = sum(waits)
++    assert 600 - 72 <= total <= 600 + 72
++    assert any("gave up" in s for s in agent.statuses)
++
++
++def test_window_zero_keeps_the_cycle_bound():
++    agent = _Agent(cycles=5)
++    agent._transient_retry_window = 0
++    spent = TurnRetryState(primary_recovery_attempted=True, auto_recovery_cycles_used=5)
++    verdict, _ = _settle(agent, _Err(503, "down"), retry=spent)
++    assert verdict.action == "return"
++
++
++def test_non_transient_error_never_waits_in_the_window():
++    agent = _Agent(cycles=5)
++    agent._transient_retry_window = 600.0
++    verdict, retry = _settle(agent, _Err(401, "Incorrect API key provided"))
++    assert verdict.result.get("nonretryable") and retry.auto_recovery_cycles_used == 0
++    assert agent.statuses == []
++
++
++@pytest.fixture()
++def loop_agent():
++    from run_agent import AIAgent
++
++    with (
++        patch("model_tools.get_tool_definitions", return_value=[]),
++        patch("model_tools.check_toolset_requirements", return_value={}),
++        patch("agent.process_bootstrap.OpenAI"),
++    ):
++        agent = AIAgent(
++            api_key="test-key-1234567890",
++            base_url="https://openrouter.ai/api/v1",
++            quiet_mode=True,
++            skip_context_files=True,
++            skip_memory=True,
++        )
++        agent.client = MagicMock()
++        agent._cached_system_prompt = "You are helpful."
++        agent._use_prompt_caching = False
++        agent.tool_delay = 0
++        agent.compression_enabled = False
++        agent.save_trajectories = False
++        agent._fallback_chain = []
++        agent._try_recover_primary_transport = lambda *a, **k: False
++        agent.statuses = []
++        agent._emit_diagnostic_status = lambda message, *a, **k: agent.statuses.append(str(message))
++        yield agent
++
++
++def _run(agent, side_effect):
++    agent.client.chat.completions.create.side_effect = side_effect
++    waited = []
++
++    def fake_wait(agent_, wait_time, *a, **k):
++        waited.append(wait_time)
++        return None
++
++    with patch("agent.turn_recovery.interruptible_backoff_sleep", fake_wait), \
++            patch("agent.turn_api_error.interruptible_backoff_sleep", fake_wait), \
++            patch("time.sleep", return_value=None):
++        return agent.run_conversation("hello"), waited
++
++
++def test_agent_defaults_to_a_ten_minute_window(loop_agent):
++    assert loop_agent._transient_retry_window == 600.0
++
++
++@pytest.mark.real_retry_backoff
++def test_relay_outage_then_recovery_completes_the_turn(loop_agent):
++    from tests.agent.test_run_agent import _mock_response
++    failures = 24
++    calls = {"n": 0}
++
++    def provider(*a, **k):
++        calls["n"] += 1
++        if calls["n"] <= failures:
++            raise RelayError(RELAY_DNS)
++        return _mock_response(content="back online", finish_reason="stop")
++
++    result, waited = _run(loop_agent, provider)
++    assert calls["n"] == failures + 1
++    assert result.get("failed") is not True
++    assert result["final_response"] == "back online"
++    assert sum(waited) < 600 + 72 + 3 * 60
++
++
++@pytest.mark.real_retry_backoff
++def test_outage_past_the_window_ends_the_turn_as_retryable_transient(loop_agent):
++    result, waited = _run(loop_agent, RelayError(RELAY_DNS))
++    assert result["failed"] is True
++    assert result["failure_retryable"] is True
++    assert result["failure_reason"] in {r.value for r in TRANSIENT_REASONS}
++    ladder = [w for w in waited if w >= 12]
++    assert len(ladder) > 5
++    assert any("gave up" in s for s in loop_agent.statuses)
++
++
++def test_non_transient_error_ends_fast(loop_agent):
++    class AuthError(Exception):
++        status_code = 401
++
++    result, waited = _run(loop_agent, AuthError("Incorrect API key provided"))
++    assert result["failed"] is True
++    assert result["failure_retryable"] is False
++    assert not any("retrying automatically" in s for s in loop_agent.statuses)
+diff --git a/tests/gateway/test_transient_turn_resume.py b/tests/gateway/test_transient_turn_resume.py
+new file mode 100644
+index 00000000..71e1c9ba
+--- /dev/null
++++ b/tests/gateway/test_transient_turn_resume.py
+@@ -0,0 +1,182 @@
++"""A gateway turn that still ends on a transient provider error after the agent's retry window is resumed
++automatically (a queued continuation in the chat's FIFO), a bounded number of times, instead of waiting for
++the user to type again. Non-transient failures and finished turns schedule nothing."""
++from __future__ import annotations
++
++import asyncio
++from types import SimpleNamespace
++
++import pytest
++
++from agent.transient_resume import RESUME_TEXT
++from gateway.config import Platform
++
++TRANSIENT = {"failed": True, "failure_reason": "timeout", "failure_retryable": True, "messages": []}
++OVERLOADED = {"failed": True, "failure_reason": "overloaded", "failure_retryable": True, "messages": []}
++AUTH = {"failed": True, "failure_reason": "auth_permanent", "failure_retryable": False, "messages": []}
++OK = {"failed": False, "final_response": "done", "messages": []}
++
++
++class _Runner:
++    def __init__(self, attempts=3, delay=60.0):
++        self.adapter = SimpleNamespace(supports_async_delivery=True)
++        self._transient_resume_settings = (attempts, delay)
++
++    def _adapter_for_source(self, source):
++        return self.adapter
++
++
++def _source(platform=Platform.TELEGRAM):
++    return SimpleNamespace(platform=platform, chat_id="c1", thread_id=None)
++
++
++def _event(text="hello", internal=False):
++    return SimpleNamespace(text=text, internal=internal)
++
++
++@pytest.fixture()
++def wakes(monkeypatch):
++    calls, sleeps = [], []
++    from gateway import session_automation, transient_turn_resume
++
++    async def fake_admit(runner, adapter, source, text, producer, metadata=None):
++        calls.append((text, producer, metadata))
++        return True
++
++    async def fake_sleep(seconds):
++        sleeps.append(seconds)
++
++    monkeypatch.setattr(session_automation, "admit_route_wake", fake_admit)
++    monkeypatch.setattr(transient_turn_resume, "_sleep", fake_sleep)
++    return SimpleNamespace(calls=calls, sleeps=sleeps)
++
++
++async def _settle(runner):
++    for task in list(getattr(runner, "_transient_resume_tasks", {}).values()):
++        await task
++
++
++def test_transient_failure_schedules_one_resume_that_runs(wakes):
++    from gateway.transient_turn_resume import note_turn_end
++
++    async def go():
++        runner = _Runner()
++        wait = note_turn_end(runner, _event(), _source(), "k1", TRANSIENT)
++        assert wait == 60.0
++        await _settle(runner)
++        return runner
++
++    asyncio.run(go())
++    assert wakes.sleeps == [60.0]
++    assert len(wakes.calls) == 1
++    text, producer, metadata = wakes.calls[0]
++    assert text == RESUME_TEXT and producer == "transient-resume"
++    assert metadata["display_kind"] == "internal_notification"
++
++
++def test_resumes_are_bounded_and_back_off(wakes):
++    from gateway.transient_turn_resume import note_turn_end
++
++    async def go():
++        runner = _Runner(attempts=3, delay=60.0)
++        waits = [note_turn_end(runner, _event(), _source(), "k1", TRANSIENT)]
++        await _settle(runner)
++        for _ in range(3):
++            waits.append(note_turn_end(runner, _event(RESUME_TEXT, internal=True), _source(), "k1", OVERLOADED))
++            await _settle(runner)
++        return waits
++
++    waits = asyncio.run(go())
++    assert waits == [60.0, 120.0, 240.0, None]
++    assert len(wakes.calls) == 3
++
++
++def test_a_human_message_or_a_success_resets_the_budget(wakes):
++    from gateway.transient_turn_resume import note_turn_end
++
++    async def go():
++        runner = _Runner(attempts=1, delay=10.0)
++        first = note_turn_end(runner, _event(), _source(), "k1", TRANSIENT)
++        await _settle(runner)
++        spent = note_turn_end(runner, _event(RESUME_TEXT, internal=True), _source(), "k1", TRANSIENT)
++        human = note_turn_end(runner, _event("Hello?"), _source(), "k1", TRANSIENT)
++        await _settle(runner)
++        note_turn_end(runner, _event(RESUME_TEXT, internal=True), _source(), "k1", OK)
++        after_ok = note_turn_end(runner, _event(RESUME_TEXT, internal=True), _source(), "k1", TRANSIENT)
++        await _settle(runner)
++        return first, spent, human, after_ok
++
++    assert asyncio.run(go()) == (10.0, None, 10.0, 10.0)
++
++
++def test_non_transient_and_successful_turns_schedule_nothing(wakes):
++    from gateway.transient_turn_resume import note_turn_end
++
++    async def go():
++        runner = _Runner()
++        out = [note_turn_end(runner, _event(), _source(), "k1", AUTH),
++               note_turn_end(runner, _event(), _source(), "k1", OK),
++               note_turn_end(runner, _event(), _source(), "k1", {**TRANSIENT, "interrupted": True}),
++               note_turn_end(runner, _event(), _source(Platform.API_SERVER), "k2", TRANSIENT),
++               note_turn_end(_Runner(attempts=0), _event(), _source(), "k3", TRANSIENT)]
++        await _settle(runner)
++        return out
++
++    assert asyncio.run(go()) == [None] * 5
++    assert wakes.calls == []
++
++
++def test_a_new_turn_end_cancels_a_pending_resume(wakes, monkeypatch):
++    from gateway import transient_turn_resume
++    from gateway.transient_turn_resume import note_turn_end
++
++    async def go():
++        runner = _Runner()
++        gate = asyncio.Event()
++
++        async def blocking_sleep(seconds):
++            await gate.wait()
++        monkeypatch.setattr(transient_turn_resume, "_sleep", blocking_sleep)
++        note_turn_end(runner, _event(), _source(), "k1", TRANSIENT)
++        pending = runner._transient_resume_tasks["k1"]
++        await asyncio.sleep(0)
++        note_turn_end(runner, _event("new question"), _source(), "k1", OK)
++        await asyncio.sleep(0)
++        return pending.cancelled()
++
++    assert asyncio.run(go()) is True
++    assert wakes.calls == []
++
++
++def test_classic_route_falls_back_to_an_internal_event(monkeypatch):
++    from gateway import session_automation, transient_turn_resume, wake
++    from gateway.transient_turn_resume import note_turn_end
++    admitted = []
++
++    async def no_route(*a, **k):
++        return False
++
++    async def fake_internal(adapter, event):
++        admitted.append(event)
++
++    async def no_sleep(seconds):
++        return None
++
++    monkeypatch.setattr(session_automation, "admit_route_wake", no_route)
++    monkeypatch.setattr(wake, "admit_internal_event", fake_internal)
++    monkeypatch.setattr(transient_turn_resume, "_sleep", no_sleep)
++
++    async def go():
++        runner = _Runner()
++        note_turn_end(runner, _event(), _source(), "k1", TRANSIENT)
++        await _settle(runner)
++
++    asyncio.run(go())
++    assert len(admitted) == 1 and admitted[0].text == RESUME_TEXT and admitted[0].internal is True
++
++
++def test_run_turn_hands_every_finished_turn_to_the_resume_scheduler():
++    import inspect
++    from gateway import run_turn
++    src = inspect.getsource(run_turn)
++    assert "note_turn_end(" in src
+diff --git a/tests/tools/test_delegate.py b/tests/tools/test_delegate.py
+index b9b95062..11b1345d 100644
+--- a/tests/tools/test_delegate.py
++++ b/tests/tools/test_delegate.py
+@@ -573,7 +573,10 @@ class TestDelegateObservability(unittest.TestCase):
+         ``failed`` flag must win over a non-empty summary."""
+         parent = _make_mock_parent(depth=0)
+ 
+-        with patch("run_agent.AIAgent") as MockAgent:
++        # Automatic resume of a transient failure is off here: this pins the entry the lane reports once
++        # its resumes are spent (tests/tools/test_delegate_transient_resume.py covers the resume).
++        with patch("run_agent.AIAgent") as MockAgent, \
++                patch("agent.transient_resume.load_settings", return_value=(0, 0.0)):
+             mock_child = MagicMock()
+             mock_child.model = "claude-sonnet-4-6"
+             mock_child.session_prompt_tokens = 0
+diff --git a/tests/tools/test_delegate_transient_resume.py b/tests/tools/test_delegate_transient_resume.py
+new file mode 100644
+index 00000000..e0de4a59
+--- /dev/null
++++ b/tests/tools/test_delegate_transient_resume.py
+@@ -0,0 +1,100 @@
++"""A subagent whose turn ends on a transient provider error (relay/DNS failure after the agent's own retry
++window) continues its own conversation instead of being reported failed, a bounded number of times."""
++from __future__ import annotations
++
++import pytest
++
++from agent.transient_resume import RESUME_TEXT
++from tests.tools.test_delegate_output_schema import _StubChild, _StubParent
++from tools import delegate_tool_child_run as _child_run
++
++_REAL_REST = getattr(_child_run, "_rest_before_transient_resume", None)
++
++TRANSIENT = {"final_response": "Hermes can't reach the model provider.", "completed": False, "failed": True,
++             "error": "relay failure gaierror", "failure_reason": "timeout", "failure_retryable": True,
++             "api_calls": 3}
++AUTH = {"final_response": "Invalid API key.", "completed": False, "failed": True, "error": "401",
++        "failure_reason": "auth_permanent", "failure_retryable": False, "api_calls": 1}
++
++
++class _Child(_StubChild):
++    def __init__(self, outcomes):
++        super().__init__([])
++        self.outcomes = list(outcomes)
++        self.histories = []
++        self._interrupt_requested = False
++
++    def run_conversation(self, user_message, task_id=None, **kwargs):
++        self.calls.append(user_message)
++        self.histories.append(kwargs.get("conversation_history"))
++        outcome = self.outcomes.pop(0)
++        if outcome == "ok":
++            return {"final_response": "lane done", "completed": True, "api_calls": 1,
++                    "messages": [{"role": "assistant", "content": "lane done"}]}
++        return {**outcome, "messages": [{"role": "user", "content": "goal"},
++                                        {"role": "assistant", "content": f"step {len(self.calls)}"}]}
++
++
++@pytest.fixture(autouse=True)
++def _no_wait(monkeypatch):
++    waits = []
++    from agent import transient_resume
++    monkeypatch.setattr(transient_resume, "load_settings", lambda: (3, 60.0))
++    from tools import delegate_tool_child_run
++    monkeypatch.setattr(delegate_tool_child_run, "_rest_before_transient_resume",
++                        lambda child, seconds: waits.append(seconds) or True, raising=False)
++    return waits
++
++
++def _run(child):
++    from tools.delegate_tool import _run_single_child
++    return _run_single_child(0, "do the lane", child, _StubParent())
++
++
++def test_transient_failure_is_resumed_with_its_context_not_reported_failed(_no_wait):
++    child = _Child([TRANSIENT, "ok"])
++    entry = _run(child)
++    assert entry["status"] == "completed"
++    assert entry["summary"] == "lane done"
++    assert child.calls == ["do the lane", RESUME_TEXT]
++    assert child.histories[1] == [{"role": "user", "content": "goal"}, {"role": "assistant", "content": "step 1"}]
++    assert _no_wait == [60.0]
++
++
++def test_resumes_are_bounded_then_the_failure_is_reported(_no_wait):
++    child = _Child([TRANSIENT] * 4)
++    entry = _run(child)
++    assert entry["status"] in ("failed", "error")
++    assert len(child.calls) == 4
++    assert _no_wait == [60.0, 120.0, 240.0]
++
++
++def test_non_transient_failure_is_reported_at_once(_no_wait):
++    child = _Child([AUTH])
++    entry = _run(child)
++    assert entry["status"] in ("failed", "error")
++    assert child.calls == ["do the lane"]
++    assert _no_wait == []
++
++
++def test_a_stop_during_the_wait_ends_the_lane(monkeypatch):
++    from tools import delegate_tool_child_run
++    monkeypatch.setattr(delegate_tool_child_run, "_rest_before_transient_resume", lambda child, seconds: False, raising=False)
++    child = _Child([TRANSIENT, "ok"])
++    entry = _run(child)
++    assert entry["status"] in ("failed", "error", "interrupted")
++    assert child.calls == ["do the lane"]
++
++
++def test_rest_returns_false_once_the_child_is_stopped():
++    child = _Child([])
++    child._interrupt_requested = True
++    assert _REAL_REST is not None and _REAL_REST(child, 30.0) is False
++
++
++def test_delegation_patience_override_keeps_the_child_fail_fast(_no_wait):
++    child = _Child([TRANSIENT, "ok"])
++    child._delegate_no_transient_resume = True
++    entry = _run(child)
++    assert entry["status"] in ("failed", "error")
++    assert child.calls == ["do the lane"]
+diff --git a/tools/delegate_tool.py b/tools/delegate_tool.py
+index 5f1a6aa4..8f757f4e 100644
+--- a/tools/delegate_tool.py
++++ b/tools/delegate_tool.py
+@@ -244,13 +244,17 @@ def _apply_child_provider_patience(child, delegation_cfg: dict) -> None:
+     watching its countdown, so an operator may want it to fail fast where the parent keeps waiting:
+     ``delegation.stream_stale_giveup`` (consecutive stale streams before the child's calls fail,
+     in place of HERMES_STREAM_STALE_GIVEUP) and ``delegation.auto_recovery_cycles`` (in place of
+-    ``agent.auto_recovery_cycles``, the overload/outage wait ladder). Unset: the child inherits."""
++    ``agent.auto_recovery_cycles``, the overload/outage wait ladder; it also turns off the child's
++    ``agent.transient_retry_window`` and the lane's automatic resume after a transient provider failure, so the
++    cycle count alone bounds its wait). Unset: the child inherits."""
+     giveup = _child_patience_value(delegation_cfg, "stream_stale_giveup")
+     if giveup is not None:
+         child._stream_stale_giveup = giveup
+     cycles = _child_patience_value(delegation_cfg, "auto_recovery_cycles")
+     if cycles is not None:
+         child._auto_recovery_cycles = cycles
++        child._transient_retry_window = 0.0
++        child._delegate_no_transient_resume = True
+ 
+ 
+ def _build_child_agent(
+@@ -493,6 +497,8 @@ def _run_single_child(
+             result, failure_entry, _child_close_deferred = run.await_child()
+         result, failure_entry, _child_close_deferred = run.continue_while_waiting(
+             result, failure_entry, _child_close_deferred)
++        result, failure_entry, _child_close_deferred = run.resume_after_transient_failure(
++            result, failure_entry, _child_close_deferred)
+         if failure_entry is not None:
+             return failure_entry
+ 
+diff --git a/tools/delegate_tool_child_run.py b/tools/delegate_tool_child_run.py
+index d13e5378..cecf59f6 100644
+--- a/tools/delegate_tool_child_run.py
++++ b/tools/delegate_tool_child_run.py
+@@ -147,6 +147,24 @@ def _release_handed_off_child(child: Any) -> None:
+         child._finalize_owned_session_row()
+ 
+ 
++def _child_stopped(child: Any) -> bool:
++    return (getattr(child, "_interrupt_requested", False) is True
++            or getattr(child, "_delegate_restart_handoff", False) is True)
++
++
++def _rest_before_transient_resume(child: Any, seconds: float) -> bool:
++    """Wait ``seconds`` before a transient-failure resume; False as soon as the child is stopped."""
++    deadline = time.monotonic() + max(seconds, 0.0)
++    while not _child_stopped(child):
++        left = deadline - time.monotonic()
++        if left <= 0:
++            return True
++        with _quiet(None):
++            child._touch_activity(f"waiting {int(left)}s for the model provider before resuming")
++        time.sleep(min(left, 1.0))
++    return False
++
++
+ def _with_children_lock(parent_agent: Any, op: str, child: Any) -> None:
+     """``parent_agent._active_children.<op>(child)`` under the parent's lock when it has one."""
+     lock = getattr(parent_agent, "_active_children_lock", None)
+@@ -989,6 +1007,28 @@ class _ChildRun:
+             stop_all(child, failure_entry)
+         return result, failure_entry, close_deferred
+ 
++    def resume_after_transient_failure(self, result, failure_entry, close_deferred):
++        """A child whose turn ended on a transient provider error (``agent.transient_resume``) continues its own
++        conversation after a growing wait, up to ``agent.transient_resume_attempts`` times, instead of being
++        reported failed. A stop during the wait ends it with the failure it had."""
++        from agent.transient_resume import RESUME_TEXT, delay_for, is_transient_failure, load_settings
++        attempts, first_delay = load_settings()
++        if getattr(self.child, "_delegate_no_transient_resume", False) is True:
++            attempts = 0
++        attempt = 0
++        while failure_entry is None and attempt < attempts and is_transient_failure(result) \
++                and not _child_stopped(self.child):
++            attempt += 1
++            wait_s = delay_for(attempt, first_delay)
++            logger.warning("Subagent %d ended on a transient provider error (%s); resuming it in %.0fs (%d/%d)",
++                           self.task_index, result.get("failure_reason"), wait_s, attempt, attempts)
++            if not _rest_before_transient_resume(self.child, wait_s):
++                break
++            result, failure_entry, close_deferred = self.await_child(
++                message=RESUME_TEXT, history=(result or {}).get("messages"))
++            result, failure_entry, close_deferred = self.continue_while_waiting(result, failure_entry, close_deferred)
++        return result, failure_entry, close_deferred
++
+     def watch_running_jobs(self) -> None:
+         """A child whose turn was cut short (an interrupted model call) while a background job of its own still runs
+         would end with nobody watching the job, and its result would be lost. Watch each such job as a
+diff --git a/website/docs/user-guide/configuration.md b/website/docs/user-guide/configuration.md
+index b717ee76..62d35fcc 100644
+--- a/website/docs/user-guide/configuration.md
++++ b/website/docs/user-guide/configuration.md
+@@ -1377,6 +1377,9 @@ agent:
+   budget_warning_ratio: null   # Optional one-time checkpoint warning, e.g. 0.75
+   api_max_retries: 3           # Retries per provider before fallback engages (default: 3)
+   auto_recovery_cycles: 5      # Wait-and-retry cycles after retries + fallback are spent on an outage (0 = off)
++  transient_retry_window: 600  # Seconds the ladder keeps retrying one transient outage (0 = cycles only)
++  transient_resume_attempts: 3 # Automatic resumes of a turn that still ended on a transient provider error (0 = off)
++  transient_resume_delay: 60   # Seconds before the first resume; doubles for each next one
+ ```
+ 
+ `agent.max_turns` is **unlimited by default** — the turn cap caused more problems than it solved (silent mid-task truncation), so out of the box Hermes runs a conversation turn to completion. To impose a cap, set a positive integer. To be explicit about "no limit", any of these case-insensitive spellings work: `"none"`, `"null"`, `"unlimited"`, `"infinite"`, `"infinity"`, `"inf"`, `0`, `-1` (they resolve to a `sys.maxsize` sentinel so the loop never exits on a turn count).
+@@ -1389,6 +1392,10 @@ A rate limit that names its reset (`Retry-After` or a `retry_after` body field)
+ 
+ `agent.auto_recovery_cycles` is the safety net *after* both the retries and the fallback chain are spent. When the failure is a transient outage (HTTP 5xx, an `overloaded`/529 response, a connect or read timeout) and no answer text has reached you yet, Hermes does not end the turn with "API failed after N retries" — it waits and tries again, up to this many cycles (default `5`), with a jittered 15/30/60/60/60 s schedule. A provider `Retry-After` header wins over the schedule (honoured up to 120 s). Every surface shows the same line while it waits — `⏳ Provider temporarily unavailable — retrying automatically in 30s (cycle 2/5); press Esc to stop` on the CLI/TUI/Desktop, a status bubble on messaging platforms (`send /stop to cancel`), a `hermes.status` SSE event on the API server, and a log line for cron jobs. Pressing Esc (or `/stop`) cancels the wait immediately. Fallback still comes first: with a fallback chain configured, exhaustion moves to the next provider as before, and the ladder only engages once the chain has nothing left. Authentication, billing, request-format, entitlement, content-policy and account-policy errors never enter the ladder. Set `0` to disable it.
+ 
++After those cycles the ladder keeps going until `agent.transient_retry_window` seconds (default `600`) of waiting are spent on the same outage, each wait still capped near 60 s, so an outage of a few minutes (a relay that cannot resolve its upstream, a dropped connection, a run of 5xx) no longer ends the turn. Set `0` to bound the ladder by `auto_recovery_cycles` alone. A relay or DNS failure (`relay failure`, `gaierror`, `Connection dropped`) counts as such an outage.
++
++If a gateway turn still ends on a transient provider error, Hermes resumes it on its own: after `agent.transient_resume_delay` seconds (default `60`, doubling each time) a continuation turn is queued in the chat, up to `agent.transient_resume_attempts` times (default `3`) in a row. A message from you, or a turn that ends any other way, starts the count over and cancels a resume still waiting. Subagents do the same inside their lane: a child whose turn ends on a transient provider error continues its own conversation instead of being reported failed. API-server sessions are not resumed, since their client owns the next turn.
++
+ ## Wall-Clock Run Budget
+ 
+ Separate from the iteration budget, you can give each conversation run an optional **wall-clock** budget. This is designed for one-shot and eval-harness invocations that run under a hard external ceiling (e.g. a 900-second per-task limit): without it, a run can time out with the work essentially done — one generation short of emitting the final answer, or stuck in a single hung provider call.
+diff --git a/website/docs/user-guide/features/delegation.md b/website/docs/user-guide/features/delegation.md
+index db965553..f098b72b 100644
+--- a/website/docs/user-guide/features/delegation.md
++++ b/website/docs/user-guide/features/delegation.md
+@@ -505,6 +505,8 @@ delegation:
+   auto_recovery_cycles: 0     # default: null = inherit agent.auto_recovery_cycles (5)
+ ```
+ 
++Setting `delegation.auto_recovery_cycles` also turns off the child's `agent.transient_retry_window` and its automatic resume after a transient provider failure, so the cycle count alone bounds its wait.
++
+ With these values a child fails after one stale window (`providers.<id>.stale_timeout_seconds`, or `providers.<id>.models.<model>.stale_timeout_seconds`, sets its length) or after its ordinary API retries on an overload, and the parent gets the provider's error.
+ 
+ ## Failure Visibility
