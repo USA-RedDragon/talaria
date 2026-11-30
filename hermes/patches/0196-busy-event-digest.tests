@@ -1,0 +1,17 @@
+tests/gateway/test_busy_event_digest.py
+tests/gateway/test_completion_fold.py
+tests/gateway/test_prompt_queued_transfer.py
+tests/gateway/test_prompt_queued_controls.py
+tests/gateway/test_mid_turn_subagent_results.py
+tests/gateway/test_unviewed_completion_notes.py
+tests/gateway/test_local_producer_admission.py
+tests/gateway/test_peer_dm_bot_chat_authority.py
+tests/gateway/test_peer_dm_bot_chat_headless.py
+tests/gateway/test_bot_chat_unadoptable_local_title.py
+tests/gateway/test_session_authority_cancel_settlement.py
+tests/gateway/test_bot_receipt_refusal.py
+tests/gateway/test_bot_receipt_pin_fifo.py
+tests/gateway/test_automation_notification_category.py
+tests/gateway/test_internal_notification_marker.py
+tests/gateway/test_display_admission.py
+tests/hermes_cli/test_config.py

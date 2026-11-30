@@ -1,0 +1,680 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: USA-RedDragon <USA-RedDragon@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 23:00:00 +0000
+Subject: [PATCH] hermes: 0196 background events during a busy turn arrive as one digest
+
+---
+ cli-config.yaml.example                       |   8 +
+ gateway/response_filters.py                   |   3 +-
+ gateway/session_authority.py                  |   3 +
+ gateway/session_bot.py                        |  15 +-
+ gateway/session_event_digest.py               | 220 +++++++++++++++++
+ gateway/session_ingress.py                    |   7 +
+ hermes_cli/config_defaults.py                 |   6 +
+ tests/gateway/test_busy_event_digest.py       | 226 ++++++++++++++++++
+ .../gateway/test_local_producer_admission.py  |   2 +-
+ .../test_peer_dm_bot_chat_authority.py        |   2 +
+ .../gateway/test_peer_dm_bot_chat_headless.py |   2 +
+ website/docs/user-guide/sessions.md           |  14 ++
+ 12 files changed, 505 insertions(+), 3 deletions(-)
+ create mode 100644 gateway/session_event_digest.py
+ create mode 100644 tests/gateway/test_busy_event_digest.py
+
+diff --git a/cli-config.yaml.example b/cli-config.yaml.example
+index 2559bded..fe292a0f 100644
+--- a/cli-config.yaml.example
++++ b/cli-config.yaml.example
+@@ -1158,6 +1158,12 @@ hosted_rooms:
+ # tool is cut short). When the turn makes no further tool call, the result
+ # runs or is noted after the turn as before.
+ #
++# Background events (process completions and watch hits, subagent results,
++# agent messages, /goal continuations) queued behind a running turn run as ONE
++# digest turn at its boundary (busy_event_digest, default true); a person's
++# message is never merged into it. An idle chat waits
++# busy_event_digest_debounce_s for the rest of a burst first.
++#
+ # A model pick made while a turn runs waits for the turn boundary, where a
+ # guarded one (cost, data policy, large context) is asked and stays stored.
+ # newest_pick_supersedes: true lets a later pick settle it: a later pick that
+@@ -1186,6 +1192,8 @@ hosted_rooms:
+ #   orphan_end_grace_s: 300
+ #   unviewed_completion_turns: 0
+ #   mid_turn_subagent_results: false
++#   busy_event_digest: true
++#   busy_event_digest_debounce_s: 2.0
+ #   newest_pick_supersedes: false
+ #   reclaim_orphaned_turn_leases: false
+ #   acp_list_sources: [acp]
+diff --git a/gateway/response_filters.py b/gateway/response_filters.py
+index ff17a9c8..5543113e 100644
+--- a/gateway/response_filters.py
++++ b/gateway/response_filters.py
+@@ -203,7 +203,8 @@ def display_metadata_for_event(event: Any) -> dict:
+     ``title_preview`` (titler-only) a canonical admission committed for this exact event."""
+     from gateway.session_display import admission_display
+     preview = admission_display(event).get("title_preview")
+-    return {**_producer_card(event), **({"title_preview": preview} if preview else {})}
++    digest = {"authorship": {"by": "hermes", "kind": "batch_header"}} if getattr(event, "_event_digest", None) else {}
++    return {**_producer_card(event), **({"title_preview": preview} if preview else {}), **digest}
+ 
+ 
+ def persisted_user_metadata_for_event(event: Any) -> dict:
+diff --git a/gateway/session_authority.py b/gateway/session_authority.py
+index 8f51af20..89060ba2 100644
+--- a/gateway/session_authority.py
++++ b/gateway/session_authority.py
+@@ -1406,6 +1406,8 @@ class SessionAuthority:
+     async def _drain(self, ref):
+         from gateway.session_managed_worker import ManagedExecutionUnknown
+         live = self.sessions[ref.session_id]
++        from gateway.session_event_digest import absorb_followers, await_burst
++        await await_burst(self, ref, live)
+         while True:
+             claimed = await self._claim_with_retry(ref, live)
+             if claimed is None:
+@@ -1436,6 +1438,7 @@ class SessionAuthority:
+                 retire_at_idle(self, ref, live)
+                 return
+             admission_id = row['admission_id']
++            row = await absorb_followers(self, ref, live, row)
+             try:
+                 response, outcome = await self._execute_claimed(ref, live, row)
+                 if outcome == 'settled_unknown':
+diff --git a/gateway/session_bot.py b/gateway/session_bot.py
+index 136e0eeb..a0609df9 100644
+--- a/gateway/session_bot.py
++++ b/gateway/session_bot.py
+@@ -411,7 +411,10 @@ def _admission_outcome(authority, admission_id, fallback=None):
+     if row is None:
+         return _expired_outcome(authority, fallback)
+     from gateway.session_results import admission_result
+-    saved = admission_result(authority.db, admission_id)
++    if row['status'] == 'terminal' and row['outcome'] == 'steered':
++        # Handed to a running claim (a busy event digest, a queued steer): that claim's reply is its reply.
++        row = _steer_carrier(authority, row) or row
++    saved = admission_result(authority.db, row['admission_id'])
+     if saved is not None and row['status'] != 'terminal':
+         # The settlement committed (from its worker thread) between these two reads. Its result and
+         # terminal outcome commit together, so re-read the row: the stale ``started`` row has no
+@@ -442,6 +445,16 @@ def _admission_outcome(authority, admission_id, fallback=None):
+     return status, reply
+ 
+ 
++def _steer_carrier(authority, row):
++    with authority.db._read_ctx() as conn:
++        found = conn.execute(
++            "SELECT admission_id FROM session_admissions WHERE target_session_id=? AND owner_epoch=? "
++            "AND generation=? AND status='terminal' AND outcome IN ('completed','interrupted','failed') "
++            "AND admission_id!=?", (row['target_session_id'], row['owner_epoch'], row['generation'],
++                                    row['admission_id'])).fetchone()
++    return get_session_admission(authority.db, admission_id=found[0]) if found else None
++
++
+ def _expired_outcome(authority, record):
+     """A receipt outlives its admission once a deleted target's tombstone passes the retry horizon
+     (``prune_retired_tombstones``). A final receipt keeps the answer it already holds; a pending one
+diff --git a/gateway/session_event_digest.py b/gateway/session_event_digest.py
+new file mode 100644
+index 00000000..f2c4d390
+--- /dev/null
++++ b/gateway/session_event_digest.py
+@@ -0,0 +1,220 @@
++"""Background events that pile up while a chat is busy run as ONE digest turn (``sessions.busy_event_digest``).
++
++Process completions and watch hits, liveness ticks, background subagent results, Bot Chat and hub
++agent messages and /goal continuations are each admitted to the session's FIFO as they arrive. When the
++drain claims such an event, the events queued directly behind it (up to the first input that is not
++one, so a person's message never moves) are handed to that claim through the queued-steer transfer
++(``steer_session_input``) and their texts ride its turn: one turn, one user row, each event under a
++compact ``source · id`` line followed by its full text. A transfer settles with the claim (``steered``
++once it completes), and a lost claim never replays it, like any steer. A drain that starts from idle on
++such an event first waits ``sessions.busy_event_digest_debounce_s`` for the rest of a burst; a
++queued person's message ends that wait at once. The digest row carries ``authorship`` ``{"by":
++"hermes", "kind": "batch_header"}`` in its display metadata.
++"""
++import asyncio
++import json
++import logging
++import time
++from copy import deepcopy
++from functools import partial
++from pathlib import Path
++
++from hermes_state_runtime import RuntimeStoreError, list_session_admissions, steer_session_input
++
++logger = logging.getLogger(__name__)
++
++AUTHORSHIP = {'by': 'hermes', 'kind': 'batch_header'}
++_DEBOUNCE_STEP_S = 0.2
++_HEADER = ('[{count} background events arrived while this chat was busy. Hermes batched them into this one '
++           'turn, in arrival order: read them all and respond once.]')
++
++
++def settings(authority):
++    """Blocking: ``(enabled, debounce seconds)`` of the profile that owns *authority*'s store."""
++    from hermes_cli.config_defaults import DEFAULT_CONFIG
++    from hermes_cli.config_effective import load_user_config_effective
++    from gateway.session_local import profile_env_scope
++    defaults = DEFAULT_CONFIG['sessions']
++    home = Path(authority.db.db_path).resolve().parent
++    with profile_env_scope(home):
++        sessions = load_user_config_effective(home / 'config.yaml').get('sessions')
++    sessions = sessions if isinstance(sessions, dict) else {}
++    enabled = sessions.get('busy_event_digest', defaults['busy_event_digest'])
++    debounce = sessions.get('busy_event_digest_debounce_s', defaults['busy_event_digest_debounce_s'])
++    if not isinstance(enabled, bool):
++        enabled = defaults['busy_event_digest']
++    if isinstance(debounce, bool) or not isinstance(debounce, (int, float)) or debounce < 0:
++        debounce = defaults['busy_event_digest_debounce_s']
++    return enabled, min(float(debounce), 30.0)
++
++
++def _descriptor(payload):
++    return payload.get('local_automation_v1') or (payload.get('native_text_v1') or {}).get('automation')
++
++
++def _injected(payload):
++    display = payload.get('display_v1')
++    return display.get('injected') if isinstance(display, dict) else None
++
++
++def digestible(row):
++    """A queued background event: a producer's text-only automation input (not a cron or /heartbeat
++    wake, which keep their own turn semantics), or a hub-injected agent message."""
++    payload = row.get('payload') or {}
++    if row.get('intent', 'queue') != 'queue' or not isinstance(payload.get('text'), str):
++        return False
++    if payload.get('media') or (payload.get('native_text_v1') or {}).get('media'):
++        return False
++    descriptor = _descriptor(payload)
++    if isinstance(descriptor, dict):
++        return (str(row.get('principal_id', '')).startswith('automation:')
++                and not descriptor.get('heartbeat') and descriptor.get('wake') is not True)
++    return bool(_injected(payload))
++
++
++def _category(row):
++    descriptor = _descriptor(row['payload']) or {}
++    return descriptor.get('notification_category', 'result')
++
++
++def _joins(head, row):
++    return digestible(row) and _category(row) == _category(head)
++
++
++def _noted(live, row):
++    """A local event that may be written as a note instead of a turn (``note_if_unviewed``): not batched."""
++    from gateway.session_completion_notes import _ALWAYS_NOTED, _producer, noted_completion
++    if not noted_completion(row):
++        return False
++    return not live.subscribers or _producer(row['payload']['local_automation_v1']['identity']) in _ALWAYS_NOTED
++
++
++def event_label(row):
++    """``(source, id)`` of one event, from its producer identity."""
++    request_id = str(row.get('request_id') or '')
++    if request_id.startswith('bot:'):
++        return 'agent_message', request_id[4:]
++    injected = _injected(row.get('payload') or {})
++    if injected:
++        return str(injected), request_id
++    try:
++        identity = json.loads(request_id)
++    except (TypeError, ValueError):
++        identity = None
++    if isinstance(identity, list) and identity:
++        return str(identity[0]), (str(identity[1]) if len(identity) > 1 else '')
++    return 'event', request_id or str(row.get('admission_id') or '')
++
++
++def digest_text(rows):
++    from gateway.run_notifications import INTERNAL_NOTIFICATION_FOOTER
++    footer = False
++    parts = [_HEADER.format(count=len(rows))]
++    for index, row in enumerate(rows, 1):
++        text = row['payload']['text'].rstrip()
++        if text.endswith(INTERNAL_NOTIFICATION_FOOTER):
++            footer = True
++            text = text.removesuffix(INTERNAL_NOTIFICATION_FOOTER).rstrip()
++        source, ident = event_label(row)
++        parts.append(f'── {index}/{len(rows)} · {source}' + (f' · {ident}' if ident else '') + f' ──\n{text}')
++    if footer:
++        parts.append(INTERNAL_NOTIFICATION_FOOTER)
++    return '\n\n'.join(parts)
++
++
++def _digest_row(head, rows):
++    row = dict(head)
++    payload = deepcopy(head['payload'])
++    payload['text'] = digest_text(rows)
++    descriptor = _descriptor(payload)
++    if isinstance(descriptor, dict):
++        # One event's card or author would mislabel the batch.
++        descriptor.pop('display_kind', None)
++        descriptor.pop('display_text', None)
++        authors = [(_descriptor(r['payload']) or {}).get('turn_author') for r in rows]
++        if any(author != authors[0] for author in authors):
++            descriptor.pop('turn_author', None)
++    row['payload'] = payload
++    row['event_digest'] = [{'admission_id': r['admission_id'], 'source': event_label(r)[0],
++                            'id': event_label(r)[1]} for r in rows]
++    return row
++
++
++async def await_burst(authority, ref, live):
++    """Before a drain's first claim: an idle chat whose FIFO head is a background event waits up to the
++    debounce window so the rest of a burst joins its digest. Returns at once for anything else."""
++    try:
++        enabled, window = await asyncio.to_thread(settings, authority)
++        if not enabled or window <= 0:
++            return
++        deadline = time.monotonic() + window
++        while True:
++            rows = await asyncio.to_thread(list_session_admissions, authority.db, session_id=ref.session_id)
++            if not rows or rows[0]['status'] != 'queued' or not digestible(rows[0]) or _noted(live, rows[0]):
++                return
++            if any(row['status'] == 'queued' and not _joins(rows[0], row) for row in rows[1:]):
++                return
++            remaining = deadline - time.monotonic()
++            if (remaining <= 0 or authority.runner._draining or authority.retiring
++                    or authority.sessions.get(ref.session_id) is not live):
++                return
++            await asyncio.sleep(min(_DEBOUNCE_STEP_S, remaining))
++    except asyncio.CancelledError:
++        raise
++    except Exception:
++        logger.warning('Event digest debounce failed for %s; claiming now', ref.session_id, exc_info=True)
++
++
++async def absorb_followers(authority, ref, live, row):
++    """The claimed *row*, or a copy that carries the background events queued directly behind it as one
++    digest. Each one taken is a committed transfer bound to the claim; on any failure the rows not yet
++    taken stay queued in their FIFO place."""
++    if row.get('resume') is not None or not digestible(row) or _noted(live, row):
++        return row
++    try:
++        enabled, _ = await asyncio.to_thread(settings, authority)
++        if not enabled:
++            return row
++        pending = await asyncio.to_thread(list_session_admissions, authority.db, session_id=ref.session_id)
++    except Exception:
++        logger.warning('Event digest read failed for %s', ref.session_id, exc_info=True)
++        return row
++    followers = []
++    for other in pending:
++        if other['status'] != 'queued' or other['seq'] <= row['seq']:
++            continue
++        if not _joins(row, other):
++            break
++        followers.append(other)
++    if not followers:
++        return row
++    from gateway.session_queued_controls import _register, _unregister
++    from gateway.session_runtime_workers import tracked_write
++    generation, session_id, taken = row['generation'], ref.session_id, []
++    for other in followers:
++        admission_id = other['admission_id']
++        with live.event_stream.lock:
++            _register(authority, session_id, generation, admission_id)
++        try:
++            _, fresh = await tracked_write(authority, partial(
++                steer_session_input, authority.db, epoch=authority.epoch, admission_id=admission_id,
++                generation=generation))
++        except RuntimeStoreError:
++            with live.event_stream.lock:
++                _unregister(authority, session_id, generation, admission_id)
++            break
++        except Exception:
++            # It may have committed: the claim's settlement decides it, as for any transfer.
++            logger.warning('Event digest transfer of %s failed', admission_id, exc_info=True)
++            break
++        if not fresh:
++            break
++        with live.event_stream.lock:
++            entry = authority.steer_transfers.get(session_id)
++            if entry is not None and entry[0] == generation:
++                entry[1][admission_id] = True
++        taken.append(other)
++    if not taken:
++        return row
++    authority._publish_pending(ref)
++    return _digest_row(row, [row, *taken])
+diff --git a/gateway/session_ingress.py b/gateway/session_ingress.py
+index e0ab020e..3fc5c02c 100644
+--- a/gateway/session_ingress.py
++++ b/gateway/session_ingress.py
+@@ -274,6 +274,12 @@ def row_turn_author(policy, row):
+     return forward_author(policy)
+ 
+ 
++def mark_event_digest(event, row):
++    """The claim carries a batch of background events (``gateway.session_event_digest``)."""
++    if row.get('event_digest'):
++        event._event_digest = list(row['event_digest'])
++
++
+ async def execute_admission(authority, ref, row):
+     busy_turn_started(row['admission_id'])
+     from gateway.session_completion_notes import note_if_unviewed
+@@ -308,6 +314,7 @@ async def execute_admission(authority, ref, row):
+     # receipted before any drain and is never re-sent, so a drain starting now runs it rather than
+     # answering it with the drain notice and settling it completed unrun (#138123, authority route).
+     event._admitted_before_drain = event.internal is True
++    mark_event_digest(event, row)
+     if event.internal and 'gateway_session_id' in event.metadata:
+         # Main's ownership proof (802fd5782f3): the session the pre-claim check just validated, so the
+         # turn's resolver never re-reads (and on a transient failure drops) an admitted completion.
+diff --git a/hermes_cli/config_defaults.py b/hermes_cli/config_defaults.py
+index 437c3990..0a56eb03 100644
+--- a/hermes_cli/config_defaults.py
++++ b/hermes_cli/config_defaults.py
+@@ -2450,6 +2450,12 @@ DEFAULT_CONFIG = {
+         # A background subagent's result that arrives while its local session's turn runs rides that turn's next
+         # tool result instead of waiting behind the turn; it goes back to the queue when no tool result takes it.
+         "mid_turn_subagent_results": False,
++        # Background events (process notices, watch hits, subagent results, agent messages, /goal continuations)
++        # queued behind a running turn run as ONE digest turn at its boundary instead of one turn each; a
++        # person's message is never merged into it. An idle chat waits the debounce window (seconds) for the
++        # rest of a burst before starting the digest. false = one turn per event.
++        "busy_event_digest": True,
++        "busy_event_digest_debounce_s": 2.0,
+         # A model pick settles the pick still stored for its session (made while a turn ran, or asked at the
+         # turn boundary): one that is asked replaces it, one that is refused or resets to the default clears
+         # it, and the confirm token of a replaced or cleared pick is refused. false = the stored pick stays.
+diff --git a/tests/gateway/test_busy_event_digest.py b/tests/gateway/test_busy_event_digest.py
+new file mode 100644
+index 00000000..a134f89d
+--- /dev/null
++++ b/tests/gateway/test_busy_event_digest.py
+@@ -0,0 +1,226 @@
++"""Background events that arrive while a chat is busy run as ONE digest turn at the next turn boundary
++(``sessions.busy_event_digest``); a person's message is never merged into it or moved behind it."""
++import asyncio
++import json
++import threading
++
++import pytest
++
++from agent.interrupt_control import InterruptControlMixin
++from gateway import session_finite
++from gateway.platforms.event import MessageEvent
++from hermes_state_runtime import admit_session_input, list_session_admissions
++from tests.gateway.test_session_authority_cancel_settlement import REF, _authority, _submit
++
++
++class _Agent(InterruptControlMixin):
++    def __init__(self):
++        self._pending_steer, self._pending_steer_lock = None, threading.Lock()
++
++    def clear_interrupt(self, *args, **kwargs):
++        return True
++
++
++class _Turns:
++    """Every claimed turn adopts an agent; the first one runs until ``release``."""
++
++    def __init__(self, monkeypatch):
++        self.ran, self.rows, self.claimed, self.release = [], [], asyncio.Event(), asyncio.Event()
++
++        async def execute(authority, ref, row):
++            self.ran.append(row['payload']['text'])
++            self.rows.append(row)
++            authority.adopt_agent(ref.session_id, row['generation'], _Agent())
++            if len(self.ran) == 1:
++                self.claimed.set()
++                await asyncio.wait_for(self.release.wait(), 30)
++            return 'done'
++        monkeypatch.setattr(session_finite, 'execute_finite_admission', execute)
++
++
++def _viewed(authority):
++    authority.sessions['s'].subscribers['viewer'] = object()
++
++
++def _config(tmp_path, enabled=True, debounce=0):
++    (tmp_path / 'config.yaml').write_text(
++        f'sessions:\n  busy_event_digest: {"true" if enabled else "false"}\n'
++        f'  busy_event_digest_debounce_s: {debounce}\n')
++
++
++def _event(authority, identity, text):
++    """A producer's background event committed to the FIFO (process notice, subagent result, Bot Chat
++    message, goal continuation), as ``admit_automation`` stores it."""
++    request_id = identity if isinstance(identity, str) else json.dumps(identity, separators=(',', ':'))
++    row = admit_session_input(authority.db, epoch=authority.epoch, principal_id='automation:route', session_id='s',
++                              request_id=request_id, payload={'text': text, 'local_automation_v1': {
++                                  'owner': 's', 'identity': request_id}})
++    authority._schedule(REF)
++    return row
++
++
++EVENTS = [
++    (['completion', 'proc_a', 1.0], '[IMPORTANT: proc_a finished]'),
++    (['watch_match', 'proc_b', 'e1'], '[IMPORTANT: proc_b matched "ready"]'),
++    ('bot:dlv1', '[Agent message am_0123456789abcdef from peer]\nplease check'),
++    (['async_delegation', 'deleg_1', 0], '[ASYNC DELEGATION COMPLETE — deleg_1]\nresult'),
++    (['goal-continuation', 'route', 'u1'], 'Continue toward the goal.'),
++]
++
++
++async def _drained(authority):
++    task = authority.sessions['s'].task
++    if task is not None:
++        await asyncio.wait_for(task, 30)
++
++
++def _ledger(db):
++    return [(row['request_id'], row['status'], row['outcome'])
++            for row in list_session_admissions(db, session_id='s', pending_only=False)]
++
++
++@pytest.mark.asyncio
++async def test_events_during_a_turn_start_one_digest_turn_at_its_boundary(tmp_path, monkeypatch):
++    db, authority = _authority(tmp_path, monkeypatch)
++    _viewed(authority)
++    _config(tmp_path)
++    turns = _Turns(monkeypatch)
++    with db:
++        await _submit(authority, 'running')
++        await asyncio.wait_for(turns.claimed.wait(), 30)
++        for identity, text in EVENTS:
++            _event(authority, identity, text)
++        for _ in range(20):
++            await asyncio.sleep(0)
++        assert turns.ran == ['running'], 'no event starts a turn while one runs'
++        turns.release.set()
++        await _drained(authority)
++    assert len(turns.ran) == 2, turns.ran
++    digest = turns.ran[1]
++    assert digest.startswith('[5 background events arrived while this chat was busy.')
++    positions = [digest.index(text) for _, text in EVENTS]
++    assert positions == sorted(positions), 'arrival order'
++    assert all(digest.count(text) == 1 for _, text in EVENTS), 'each full text once'
++    assert '1/5 · completion · proc_a' in digest and '3/5 · agent_message · dlv1' in digest
++    assert [e['source'] for e in turns.rows[1]['event_digest']] == [
++        'completion', 'watch_match', 'agent_message', 'async_delegation', 'goal-continuation']
++    outcomes = [outcome for _, _, outcome in _ledger(db)]
++    assert outcomes == ['completed', 'completed', 'steered', 'steered', 'steered', 'steered']
++
++
++@pytest.mark.asyncio
++async def test_a_message_during_the_turn_is_never_merged_into_the_digest(tmp_path, monkeypatch):
++    db, authority = _authority(tmp_path, monkeypatch)
++    _viewed(authority)
++    _config(tmp_path)
++    turns = _Turns(monkeypatch)
++    with db:
++        await _submit(authority, 'running')
++        await asyncio.wait_for(turns.claimed.wait(), 30)
++        _event(authority, EVENTS[0][0], EVENTS[0][1])
++        _event(authority, EVENTS[1][0], EVENTS[1][1])
++        await _submit(authority, 'a person typed this')
++        _event(authority, EVENTS[2][0], EVENTS[2][1])
++        _event(authority, EVENTS[3][0], EVENTS[3][1])
++        turns.release.set()
++        await _drained(authority)
++    assert len(turns.ran) == 4, turns.ran
++    assert turns.ran[2] == 'a person typed this'
++    assert EVENTS[0][1] in turns.ran[1] and EVENTS[1][1] in turns.ran[1]
++    assert EVENTS[2][1] in turns.ran[3] and EVENTS[3][1] in turns.ran[3]
++    assert not any('a person typed this' in text for text in (turns.ran[1], turns.ran[3]))
++
++
++@pytest.mark.asyncio
++async def test_with_the_switch_off_each_event_is_its_own_turn(tmp_path, monkeypatch):
++    db, authority = _authority(tmp_path, monkeypatch)
++    _viewed(authority)
++    _config(tmp_path, enabled=False)
++    turns = _Turns(monkeypatch)
++    with db:
++        await _submit(authority, 'running')
++        await asyncio.wait_for(turns.claimed.wait(), 30)
++        for identity, text in EVENTS:
++            _event(authority, identity, text)
++        turns.release.set()
++        await _drained(authority)
++    assert turns.ran == ['running', *(text for _, text in EVENTS)]
++    assert not any('event_digest' in row for row in turns.rows)
++
++
++@pytest.mark.asyncio
++async def test_an_idle_burst_within_the_debounce_window_is_one_turn(tmp_path, monkeypatch):
++    db, authority = _authority(tmp_path, monkeypatch)
++    _viewed(authority)
++    _config(tmp_path, debounce=1.0)
++    ran = []
++
++    async def execute(authority, ref, row):
++        ran.append(row['payload']['text'])
++        return 'done'
++    monkeypatch.setattr(session_finite, 'execute_finite_admission', execute)
++    with db:
++        _event(authority, EVENTS[0][0], EVENTS[0][1])
++        await asyncio.sleep(0.1)
++        _event(authority, EVENTS[1][0], EVENTS[1][1])
++        await _drained(authority)
++    assert len(ran) == 1 and EVENTS[0][1] in ran[0] and EVENTS[1][1] in ran[0], ran
++
++
++@pytest.mark.asyncio
++async def test_a_message_ends_the_debounce_wait(tmp_path, monkeypatch):
++    db, authority = _authority(tmp_path, monkeypatch)
++    _viewed(authority)
++    _config(tmp_path, debounce=20)
++    ran = []
++
++    async def execute(authority, ref, row):
++        ran.append(row['payload']['text'])
++        return 'done'
++    monkeypatch.setattr(session_finite, 'execute_finite_admission', execute)
++    with db:
++        _event(authority, EVENTS[0][0], EVENTS[0][1])
++        await asyncio.sleep(0.1)
++        await _submit(authority, 'hello')
++        await asyncio.wait_for(_drained(authority), 5)
++    assert ran == [EVENTS[0][1], 'hello']
++
++
++def test_the_digest_row_is_authored_by_hermes_as_a_batch_header():
++    from gateway.response_filters import persisted_user_metadata_for_event
++    from gateway.session_ingress import mark_event_digest
++    event = MessageEvent(text='digest', internal=True)
++    mark_event_digest(event, {'event_digest': [{'admission_id': 'a', 'source': 'completion', 'id': 'p'}]})
++    assert persisted_user_metadata_for_event(event)['authorship'] == {'by': 'hermes', 'kind': 'batch_header'}
++    plain = MessageEvent(text='one event', internal=True)
++    mark_event_digest(plain, {})
++    assert 'authorship' not in persisted_user_metadata_for_event(plain)
++
++
++@pytest.mark.asyncio
++async def test_a_batched_bot_message_reports_the_digest_turns_reply(tmp_path, monkeypatch):
++    from gateway.session_bot import _admission_outcome
++    db, authority = _authority(tmp_path, monkeypatch)
++    _viewed(authority)
++    _config(tmp_path)
++    turns = _Turns(monkeypatch)
++    with db:
++        await _submit(authority, 'running')
++        await asyncio.wait_for(turns.claimed.wait(), 30)
++        _event(authority, EVENTS[0][0], EVENTS[0][1])
++        bot = _event(authority, 'bot:dlv1', EVENTS[2][1])
++        turns.release.set()
++        await _drained(authority)
++        assert _admission_outcome(authority, bot['admission_id'])[0] == 'settled'
++
++
++def test_only_background_events_are_digestible():
++    from gateway.session_event_digest import digestible
++    automation = {'principal_id': 'automation:route', 'intent': 'queue',
++                  'payload': {'text': 'x', 'local_automation_v1': {'owner': 's'}}}
++    assert digestible(automation)
++    assert digestible({'principal_id': 'hub', 'intent': 'queue',
++                       'payload': {'text': 'x', 'display_v1': {'injected': 'agent_message'}}})
++    assert not digestible({'principal_id': 'human', 'intent': 'queue', 'payload': {'text': 'x'}})
++    assert not digestible({**automation, 'payload': {'text': 'x', 'local_automation_v1': {'wake': True}}})
++    assert not digestible({**automation, 'payload': {'text': 'x', 'local_automation_v1': {'heartbeat': 's'}}})
+diff --git a/tests/gateway/test_local_producer_admission.py b/tests/gateway/test_local_producer_admission.py
+index 572d8696..2848ef91 100644
+--- a/tests/gateway/test_local_producer_admission.py
++++ b/tests/gateway/test_local_producer_admission.py
+@@ -40,7 +40,7 @@ class _Gateway:
+             home.mkdir(parents=True, exist_ok=True, mode=0o700)
+             (home / 'config.yaml').write_text(json.dumps({'model': {
+                 'default': f'{name}-model', 'provider': 'custom', 'base_url': 'http://127.0.0.1:9/v1',
+-                'api_key': 'loopback-only'}}))
++                'api_key': 'loopback-only'}, 'sessions': {'busy_event_digest': False}}))
+         monkeypatch.setattr(Path, 'home', lambda: tmp_path)
+         monkeypatch.setenv('HERMES_HOME', str(root))
+         import hermes_state
+diff --git a/tests/gateway/test_peer_dm_bot_chat_authority.py b/tests/gateway/test_peer_dm_bot_chat_authority.py
+index 5a07ffda..f31761e6 100644
+--- a/tests/gateway/test_peer_dm_bot_chat_authority.py
++++ b/tests/gateway/test_peer_dm_bot_chat_authority.py
+@@ -31,6 +31,8 @@ async def peer(tmp_path, monkeypatch):
+     from gateway.session_local_title import title_new_session
+ 
+     monkeypatch.setenv('HERMES_HOME', str(tmp_path))
++    # The peer waits for this DM's own reply: no busy-event debounce before an idle chat claims it.
++    (tmp_path / 'config.yaml').write_text('sessions:\n  busy_event_digest_debounce_s: 0\n')
+     monkeypatch.setattr(run, '_load_gateway_config', lambda: {'platform_toolsets': {'cli': []}})
+     monkeypatch.setattr('tools.bot_mode_dm._LIVE_WAIT_SECONDS', 2.0)
+     from hermes_state import SessionDB
+diff --git a/tests/gateway/test_peer_dm_bot_chat_headless.py b/tests/gateway/test_peer_dm_bot_chat_headless.py
+index f5008d51..e3524209 100644
+--- a/tests/gateway/test_peer_dm_bot_chat_headless.py
++++ b/tests/gateway/test_peer_dm_bot_chat_headless.py
+@@ -27,6 +27,8 @@ async def headless(tmp_path, monkeypatch):
+     from gateway.session_authority import initialize_session_authority
+ 
+     monkeypatch.setenv('HERMES_HOME', str(tmp_path))
++    # Each delivery is checked as its own turn: no busy-event digest.
++    (tmp_path / 'config.yaml').write_text('sessions:\n  busy_event_digest: false\n')
+     # A following Bot Chat reads the profile config by path.
+     monkeypatch.setattr(run, '_load_gateway_config',
+                         lambda *_path: {'platform_toolsets': {'cli': []}, 'model': {'default': 'fixture'}})
+diff --git a/website/docs/user-guide/sessions.md b/website/docs/user-guide/sessions.md
+index 9ecb6004..425648cd 100644
+--- a/website/docs/user-guide/sessions.md
++++ b/website/docs/user-guide/sessions.md
+@@ -1309,6 +1309,20 @@ or is stopped first, the result goes back to its place in the queue and runs
+ or is noted after the turn as before. Only a result dispatched from the same
+ conversation is handed over; an idle session is unchanged.
+ 
++**Background events while a chat is busy.** Process completions and watch
++hits, background subagent results, agent messages and `/goal` continuations
++that queue up behind a running turn run as one digest turn when it ends,
++instead of one turn each. The digest lists every event in arrival order under a
++short `source · id` line with its full text. A message you send is never
++merged into a digest or moved behind events that arrived after it. When the
++chat is idle, the first event waits a short window for the rest of a burst:
++
++```yaml
++sessions:
++  busy_event_digest: true            # false: one turn per event
++  busy_event_digest_debounce_s: 2.0  # 0: start at once
++```
++
+ **Stale model picks.** A model pick made while a turn runs is kept until the
+ turn ends. If its target is guarded (cost, data policy or a large context), it
+ is then asked and stays stored, and a viewer that attaches later is asked
