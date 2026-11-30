@@ -152,8 +152,10 @@ func classify(r Row) View {
 	case kind == "hidden":
 		return View{Show: ShowHidden, Why: whyKind}
 	case typedKind(kind):
-		if n := steeredAgent(r.Text); n != nil && kind == "steer" {
-			return View{Show: ShowCard, Notice: n, Why: whyKind}
+		if kind == "steer" {
+			if v, ok := steeredAgentRow(r.Text); ok {
+				return v
+			}
 		}
 		return typed(r, whyKind)
 	case kind != "":
@@ -251,6 +253,22 @@ func steeredAgent(text string) *notice.Notice {
 		return n
 	}
 	return nil
+}
+
+// steeredAgentRow reads the stored row of a steer that is an agent message:
+// the message's own header with or without the steer marker (a subagent's
+// row keeps no marker). It returns the card, or false for any other text.
+func steeredAgentRow(text string) (View, bool) {
+	if n := steeredAgent(text); n != nil {
+		return View{Show: ShowCard, Notice: n, Why: whyKind}, true
+	}
+	if v, ok := joined(text, whyKind); ok && v.Show == ShowCard {
+		return v, true
+	}
+	if n := parse(text); n != nil && n.Kind == notice.KindAgent {
+		return View{Show: ShowCard, Notice: n, Why: whyKind}, true
+	}
+	return View{}, false
 }
 
 // foldedSummary reads a typed message that Hermes put a compaction handoff

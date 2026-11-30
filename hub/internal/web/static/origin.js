@@ -157,6 +157,17 @@ window.HubOrigin = (() => {
     return n && n.kind === "agent" ? n : null;
   }
 
+  // steeredAgentRow is the view of a stored steer row that is an agent message: its own header with or
+  // without the steer marker (a subagent's row keeps no marker), or null.
+  function steeredAgentRow(text) {
+    const a = steeredAgent(text);
+    if (a) return { show: "card", notice: a, why: "kind" };
+    const j = joined(text, "kind");
+    if (j && j.show === "card") return j;
+    const n = parse(text);
+    return n && n.kind === "agent" ? { show: "card", notice: n, why: "kind" } : null;
+  }
+
   // A slash command of a skill reaches the model as the skill's whole text with the words the user typed in
   // one marked line (skill.go): the bubble shows the command and those words, the text is a card after it.
   const skillSingle = /^\[IMPORTANT: The user has invoked the "([^"\n]*)" skill, indicating they want you to follow its instructions\. The full skill content is loaded below\.\]\n/;
@@ -210,8 +221,8 @@ window.HubOrigin = (() => {
     const kind = r.display_kind.trim();
     if (kind === "hidden") return { show: "hidden", why: "kind" };
     if (typedKinds.has(kind)) {
-      const a = kind === "steer" ? steeredAgent(r.text) : null;
-      return a ? { show: "card", notice: a, why: "kind" } : typed(r, "kind");
+      const a = kind === "steer" ? steeredAgentRow(r.text) : null;
+      return a || typed(r, "kind");
     }
     if (kind) return { show: "card", notice: kindNotice(kind, r), why: "kind" };
     const id = r.submission_id.trim();
