@@ -122,6 +122,14 @@ CLOSE_BACKEND_UNAVAILABLE = 4502
 EXIT_REFUSED = 126
 EXIT_REFUSAL_REPORTED = 1
 ROOTS_REFUSAL = "outside the allowed roots"
+_MISSING_DIR_REFUSALS = ("no such file or directory", "not a directory", "cannot find the path")
+
+
+def is_missing_dir_refusal(error: Optional[str]) -> bool:
+    """True when a device refused a command because its working directory is not there (the device
+    names the cause after \"working directory\"); the command did not run."""
+    text = (error or "").lower()
+    return "working directory" in text and any(m in text for m in _MISSING_DIR_REFUSALS)
 EXIT_KILLED = 130
 EXIT_LOST = 255
 EXIT_REASON_OOM = "oom"
@@ -1267,6 +1275,10 @@ class Hub:
             if parent == probe:
                 return None
             probe = parent
+
+    def in_sandbox(self, device_id: str, cwd: str) -> bool:
+        with self._lock:
+            return self._sandbox_dir_of(device_id, cwd) is not None
 
     def _forget_sandbox_dir(self, conn: DeviceConn, cwd: str) -> None:
         """The device refused a command in ``cwd`` (for example, the agent deleted its sandbox
@@ -2908,20 +2920,46 @@ class DeviceShell(BaseEnvironment):
         # file tools and probes send bash, which Git Bash runs as it is.
         if kwargs.get("bounded_capture") and runs_powershell(self._binding.device_id):
             command = powershell_command(command)
-        state = {"cwd": effective, "proc": None}
-        token = _EXEC_STATE.set(state)
-        try:
-            result = super().execute(command, effective, **kwargs)
-        finally:
-            _EXEC_STATE.reset(token)
-        proc = state["proc"]
+        result, proc = self._attempt(command, effective, kwargs)
+        note = ""
+        if proc is not None and proc.refused and is_missing_dir_refusal(proc.error):
+            missing = effective
+            for fallback in self._fallback_dirs(missing):
+                result, proc = self._attempt(command, fallback, kwargs)
+                if proc is None or not proc.refused:
+                    note = f"[talaria: the folder {missing} no longer exists, so the command ran in {fallback}]\n"
+                    effective = fallback
+                    break
         if proc is not None and proc.refused:
             self.cwd = self._binding.dir
             result = self._refusal_result(result, proc, effective)
+        elif note and isinstance(result, dict):
+            result = {**result, "output": note + str(result.get("output") or "")}
         self.cwd = self._safe_cwd()
         hub().set_device_cwd(self._binding, self.cwd, self._owner)
         self.last_used = time.monotonic()
         return result
+
+    def _attempt(self, command: str, cwd: str, kwargs: dict) -> tuple[dict, Any]:
+        state = {"cwd": cwd, "proc": None}
+        token = _EXEC_STATE.set(state)
+        try:
+            result = super().execute(command, cwd, **kwargs)
+        finally:
+            _EXEC_STATE.reset(token)
+        return result, state["proc"]
+
+    def _fallback_dirs(self, missing: str) -> list[str]:
+        """Where a command goes when the folder it was to run in is gone: the folder the chat is
+        bound to, then the device's home (never for a sandbox, which stays in its own folder)."""
+        conn = hub().device(self._binding.device_id)
+        sandbox = hub().in_sandbox(self._binding.device_id, self._binding.dir)
+        found: list[str] = []
+        for d in (self._binding.dir, "" if sandbox or conn is None else conn.home):
+            d = posixpath.normpath(d) if posixpath.isabs(d or "") else ""
+            if d and d != posixpath.normpath(missing) and d not in found:
+                found.append(d)
+        return found
 
     def _refusal_result(self, result: dict, proc: Any, cwd: str) -> dict:
         """A refused command reports exit 1, not 126: Hermes explains 126 as a file that is not
@@ -2929,6 +2967,10 @@ class DeviceShell(BaseEnvironment):
         out = dict(result) if isinstance(result, dict) else {"output": str(result or "")}
         out["returncode"] = EXIT_REFUSAL_REPORTED
         directory = self._binding.dir
+        if is_missing_dir_refusal(proc.error):
+            out["output"] = (f"[talaria: the folder {cwd} no longer exists, and neither does the folder this chat "
+                             f"is bound to, so the command did not run. Run it again with a workdir that exists.]")
+            return out
         if ROOTS_REFUSAL in (proc.error or "") and posixpath.normpath(cwd) != posixpath.normpath(directory):
             out["output"] = (f"[talaria: the folder {cwd} is outside this computer's allowed folders, so the "
                              f"command did not run. The chat is back in {directory}. Run it again, or give a "

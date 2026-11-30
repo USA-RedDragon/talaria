@@ -77,6 +77,11 @@ class FakeDevice:
 
     def _run(self, msg: dict) -> None:
         cwd = os.path.realpath(msg["cwd"])
+        if not os.path.exists(cwd):
+            self._reply({"type": "exit", "id": msg["id"], "code": 126,
+                         "error": f"device pc refused: working directory {msg['cwd']!r}: "
+                                  f"lstat {msg['cwd']}: no such file or directory"})
+            return
         if not (cwd == self.root or cwd.startswith(self.root + "/")) or not os.path.isdir(cwd):
             self._reply({"type": "exit", "id": msg["id"], "code": 126,
                          "error": f"device pc refused: working directory {cwd!r}: outside the allowed roots"})
@@ -226,6 +231,51 @@ class EnvironmentTests(Base):
         self.assertIn(f"back in {self.root}", r["output"])
         self.assertNotIn("126", r["output"])
         self.assertEqual(env.cwd, str(self.root))
+
+    def test_removed_cwd_runs_in_the_binding_dir_with_a_note(self):
+        env = self.env()
+        self.bind()
+        gone = self.root / "gone"
+        gone.mkdir()
+        env.execute(f"cd {gone}")
+        self.assertEqual(env.cwd, str(gone))
+        gone.rmdir()
+        r = env.execute("pwd")
+        self.assertEqual(r["returncode"], 0)
+        self.assertIn(f"the folder {gone} no longer exists", r["output"])
+        self.assertTrue(r["output"].strip().endswith(str(self.root)))
+        self.assertEqual(env.cwd, str(self.root))
+
+    def test_removed_explicit_cwd_runs_in_the_binding_dir(self):
+        env = self.env()
+        self.bind()
+        gone = self.root / "gone"
+        r = env.execute("echo ran", cwd=str(gone))
+        self.assertEqual(r["returncode"], 0)
+        self.assertIn("no longer exists", r["output"])
+        self.assertIn("ran", r["output"])
+        self.assertEqual(self.device.execs[-1]["cwd"], str(self.root))
+        self.assertEqual(self.device.execs[-1]["cmd"].count("echo ran"), 1)
+
+    def test_removed_cwd_falls_back_to_home_when_the_binding_dir_is_gone_too(self):
+        env = self.env()
+        sub = self.root / "sub"
+        self.bind(directory=sub)
+        self.device.conn.home = str(self.root)
+        sub.rename(self.root / "moved")
+        r = env.execute("pwd")
+        self.assertEqual(r["returncode"], 0)
+        self.assertTrue(r["output"].strip().endswith(str(self.root)))
+
+    def test_nothing_to_fall_back_to_still_refuses_clearly(self):
+        env = self.env()
+        sub = self.root / "sub"
+        self.bind(directory=sub)
+        self.device.conn.home = str(self.root / "nohome")
+        sub.rename(self.root / "moved")
+        r = env.execute("pwd")
+        self.assertEqual(r["returncode"], 1)
+        self.assertIn("no longer exists", r["output"])
 
     def test_cd_out_of_roots_recovers_with_clear_message(self):
         env = self.env()
