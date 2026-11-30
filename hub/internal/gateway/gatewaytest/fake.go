@@ -1649,6 +1649,26 @@ func (g *Gateway) StartElsewhere(sessionID, submission, text string, offline, st
 	s.subs = subs
 }
 
+// DrainQueued starts a turn for an input that waited in the queue, as
+// Hermes's queue drain does: a pending list names the input while it waits,
+// the next one no longer does (the drain took it), and only then
+// message.start names the admission.
+func (g *Gateway) DrainQueued(sessionID, submission, text string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s := g.sessions[sessionID]
+	adm := randHex()
+	s.Revision++
+	g.publishLocked(s, gateway.InfoEvent, map[string]any{kPending: []gateway.PendingAdmission{
+		{AdmissionID: adm, Status: gateway.AdmissionQueued, Text: text, InputID: submission}}, kRevision: s.Revision, kExecGen: s.Generation})
+	s.Revision++
+	g.publishLocked(s, gateway.InfoEvent, map[string]any{kPending: []gateway.PendingAdmission{}, kRevision: s.Revision, kExecGen: s.Generation})
+	s.Generation++
+	s.Running = true
+	s.turn, s.turnInput = adm, submission
+	g.publishAdmissionLocked(s, "message.start", adm, map[string]any{})
+}
+
 // hPromptCancel retires a queued input, as Hermes refuses for any other status.
 func (g *Gateway) hPromptCancel(_ *conn, p map[string]any) (any, string, func()) {
 	if fmt.Sprint(keys(p)) != "[admission_id session_id]" {

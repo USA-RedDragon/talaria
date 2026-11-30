@@ -243,6 +243,11 @@ func (ls *live) startPayload(ev gateway.Event, withPrompt bool) json.RawMessage 
 	}
 	text, ok := ls.texts[ev.AdmissionID]
 	in, known := ls.inputs[ev.AdmissionID]
+	if sub, listed := ls.subs[ev.AdmissionID]; !known && listed {
+		// Hermes's queue drain drops the input from the pending list
+		// before its turn starts: the start still names who sent it.
+		in, known = gateway.PendingAdmission{AdmissionID: ev.AdmissionID, InputID: sub}, true
+	}
 	if !ok && !known {
 		return ev.Payload
 	}

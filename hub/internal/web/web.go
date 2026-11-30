@@ -463,6 +463,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/sessions/{backend}/{session}/seen/{id}", s.api(s.handleSeenImage))
 	mux.Handle("POST /api/sessions/{backend}/{session}/media/stop", s.api(s.handleMediaStop))
 	mux.Handle("GET /api/sessions/{backend}/{session}/tool-output", s.api(s.handleToolOutput))
+	mux.Handle("GET /api/sessions/{backend}/{session}/inputs", s.api(s.handleInputs))
 	mux.Handle("GET /api/sessions/{backend}/{session}/page", s.api(s.handlePage))
 	mux.Handle("GET /api/sessions/{backend}/{session}/page-info", s.api(s.handlePageInfo))
 	mux.Handle("POST /api/sessions/{backend}/{session}/model", s.api(s.handleSetModel))

@@ -70,6 +70,25 @@ func TestHubPromptCarriesHubSubmissionID(t *testing.T) {
 	}
 }
 
+// A queued input that Hermes's queue drain starts has left the pending list
+// before its message.start comes; the start still names its submission ID,
+// so the page that sent it resolves its pending bubble.
+func TestDrainedInputStartCarriesSubmissionID(t *testing.T) {
+	t.Parallel()
+	e := setup(t, service.Options{})
+	ch, stop, err := e.svc.Attach(context.Background(), userAlice, backendPC, sLive, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	next(t, ch)
+	e.gw.DrainQueued(sLive, "hub:dddddddd-1", "we should ack that")
+	p := lastStart(t, until(t, ch, hub.KindMessageStart))
+	if p.SubmissionID != "hub:dddddddd-1" || p.Text != "we should ack that" || p.AdmissionID == "" {
+		t.Fatalf("message.start = %+v", p)
+	}
+}
+
 // A viewer that attaches after a turn started elsewhere gets the prompt on
 // the replayed message.start only when the snapshot does not show it, so
 // the web UI shows it once.
