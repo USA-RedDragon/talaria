@@ -1,0 +1,10 @@
+# Upstream tests of the server requests, sudo prompt and smart review this patch changes
+tests/gateway/test_local_viewer_sudo_prompt.py
+tests/gateway/test_sibling_server_request_response.py
+tests/gateway/test_server_request_resume_replay.py
+tests/gateway/test_local_viewer_clarify_batch.py
+tests/gateway/test_local_viewer_secret_prompt.py
+tests/tools/test_subagent_sudo_prompt.py
+tests/tools/test_smart_provenance.py
+tests/tools/test_smart_provenance_judge_retry.py
+tests/tools/test_delegate_child_session_yolo.py
