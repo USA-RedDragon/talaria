@@ -45,8 +45,8 @@ func subagentAgentMessage(t *testing.T, bin string) {
 	e.gw.AddChildRows("s1", "sa-new",
 		map[string]any{kRole: roleUser, kText: "Check the logs.", kTimestamp: started},
 		map[string]any{kRole: roleAssistant, kText: "Looking at them.", kTimestamp: started + 5},
-		map[string]any{kRole: roleUser, kText: steered, "display_kind": "steer", kTimestamp: started + 10},
-		map[string]any{kRole: roleUser, kText: peer, "display_kind": "steer", kTimestamp: started + 20},
+		map[string]any{kRole: roleUser, kText: steered, "display_kind": stepSteer, kTimestamp: started + 10},
+		map[string]any{kRole: roleUser, kText: peer, "display_kind": stepSteer, kTimestamp: started + 20},
 		map[string]any{kRole: roleAssistant, kText: "Noted, going on.", kTimestamp: started + 30},
 	)
 	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "subagentagentmsg", "run.js"), bin, e.url, t.TempDir())
