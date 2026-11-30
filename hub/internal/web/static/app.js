@@ -956,7 +956,7 @@
       this.olderBox = null;
       this.olderGen = (this.olderGen || 0) + 1;
       if (this.cards) this.cards.dispose();
-      this.cards = window.HubApprovals.create({ el, api, base: this.base, words: t, banner, add: (box) => this.add(box),
+      this.cards = window.HubApprovals.create({ el, api, base: this.base, words: t, banner, add: (box) => this.ask(box),
         proc: (id) => (this.known ? this.known.proc(id) : "") });
       this.info = {};
       this.compactions = undefined;

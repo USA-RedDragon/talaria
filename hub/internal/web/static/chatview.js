@@ -179,6 +179,7 @@ window.HubChatView = (() => {
       this.status = null;
       this.calls = new Map();
       this.agentWaiting = new Map();
+      this.asks = [];
       for (const u of this.urls || []) if (!this.keep || !this.keep.has(u)) URL.revokeObjectURL(u);
       this.urls = [];
     }
@@ -196,10 +197,36 @@ window.HubChatView = (() => {
 
     bottom() { this.scroll.pin(); }
 
+    // add draws node at the end of the log, above the cards that wait for
+    // the user: a card the turn went on under (a subagent's, or one drawn
+    // before the steps the hub replays) would end up out of sight.
     add(node) {
       if (this.sink) return this.sink.appendChild(node);
+      return this.putNode(node, this.waiting() || this.statusLine());
+    }
+
+    ask(box) {
+      if (this.sink) return this.sink.appendChild(box);
+      (this.asks = this.asks || []).push(box);
+      return this.putNode(box, this.statusLine());
+    }
+
+    waiting() {
+      return this.waitingCards()[0] || null;
+    }
+
+    waitingCount() { return this.waitingCards().length; }
+
+    waitingCards() {
+      this.asks = (this.asks || []).filter((b) => b.classList.contains("approval"));
+      return this.asks.filter((b) => b.parentNode === this.log);
+    }
+
+    statusLine() { return this.status && this.status.parentNode === this.log ? this.status : null; }
+
+    putNode(node, before) {
       const follow = this.stick();
-      if (this.status && this.status.parentNode === this.log) this.log.insertBefore(node, this.status);
+      if (before) this.log.insertBefore(node, before);
       else this.log.append(node);
       if (follow) this.scroll.pinSoon();
       else if (!this.filling && this.shown()) {
@@ -261,7 +288,7 @@ window.HubChatView = (() => {
     lastNode() {
       const box = this.sink || this.log;
       let n = box.lastElementChild;
-      while (n && (n === this.status || n.classList.contains("when") || n.classList.contains("acts"))) n = n.previousElementSibling;
+      while (n && (n === this.status || n.classList.contains("when") || n.classList.contains("acts") || n.classList.contains("approval"))) n = n.previousElementSibling;
       return n;
     }
 
