@@ -66,10 +66,10 @@ internal/claudeusage/sources.go	53	50
 internal/claudeusage/timeline.go	96	86
 internal/config/config.go	107	97
 internal/config/load.go	18	17
-internal/created/created.go	49	44
+internal/created/created.go	49	45
 internal/created/tracker_linux.go	186	155
 internal/daemonstate/daemonstate.go	17	13
-internal/device/device.go	820	731
+internal/device/device.go	820	730
 internal/device/files.go	156	118
 internal/device/files_unix.go	5	4
 internal/device/mcp.go	69	60
