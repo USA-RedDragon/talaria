@@ -144,7 +144,7 @@ func TestQueuedCompressSurvivesAnotherReplica(t *testing.T) {
 		t.Fatalf("queue = %+v %v", list, err)
 	}
 	// A second replica over the same queue and gateway.
-	svc2 := service.New(e.cfg.Backends, groups{userAlice: {"admins"}}, service.Options{Commands: q})
+	svc2 := service.New(e.cfg.Backends, groups{userAlice: {groupAdmins}}, service.Options{Commands: q})
 	t.Cleanup(svc2.Close)
 	ch, stop, err := svc2.Attach(ctx, userAlice, backendPC, sRunning, 0)
 	if err != nil {
@@ -177,7 +177,7 @@ func TestQueuedCompressRunsAfterARestart(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	e.gw.SetRunning(sRunning, false)
-	svc2 := service.New(e.cfg.Backends, groups{userAlice: {"admins"}}, service.Options{Commands: q})
+	svc2 := service.New(e.cfg.Backends, groups{userAlice: {groupAdmins}}, service.Options{Commands: q})
 	t.Cleanup(svc2.Close)
 	waitFor(t, "the compression after the restart", func() bool { return len(e.gw.Compressions()) == 1 })
 }

@@ -134,6 +134,8 @@ type Service struct {
 	// relayPending counts relay events queued but not yet published.
 	relayPending atomic.Int64
 	stop         context.CancelFunc
+	// ctx ends with Close; background work of the service runs under it.
+	ctx context.Context //nolint:containedctx // the service owns background work that outlives requests
 	// files places attached files on devices. Nil without devices.
 	files hub.SessionFiles
 	// uploads counts the prompts with attachments being staged.
@@ -226,7 +228,7 @@ func New(cfgs []config.Backend, dir Directory, opts Options) *Service {
 		opts.AwayAlarm = defaultAwayAlarm
 	}
 	ctx, stop := context.WithCancel(context.Background())
-	s := &Service{backends: map[string]*backend{}, dir: dir, grants: opts.Grants, opts: opts, log: opts.Logger, origin: uuid.NewString(), stop: stop,
+	s := &Service{backends: map[string]*backend{}, dir: dir, grants: opts.Grants, opts: opts, log: opts.Logger, origin: uuid.NewString(), stop: stop, ctx: ctx,
 		uploads: make(chan struct{}, maxUploads), cmds: opts.Commands}
 	if s.cmds == nil {
 		s.cmds = &memCommands{}

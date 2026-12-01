@@ -32,8 +32,8 @@ func queuedCompress(t *testing.T, bin string) {
 		t.Skip("node is not installed")
 	}
 	e := setup(t)
-	e.gw.AddSession(&gatewaytest.Session{ID: "q1", Title: "Busy chat", Live: true, Running: true, StartedAt: 800,
-		Messages: []map[string]any{{kRole: roleUser, kText: textHello}, {kRole: roleAssistant, kText: "hi there"}}})
+	e.gw.AddSession(&gatewaytest.Session{ID: "q1", Title: "Queued chat", Live: true, Running: true, StartedAt: 800,
+		Messages: []map[string]any{{kRole: roleUser, kText: textHello}, {kRole: roleAssistant, kText: "hello again"}}})
 	prof := t.TempDir()
 	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "queuedcmd", "run.js"), bin, e.url, prof)
 	cmd.Env = os.Environ()

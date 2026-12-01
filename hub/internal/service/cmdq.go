@@ -19,11 +19,6 @@ import (
 // from the snapshot's pending list (hub.Pending.Command) and from the
 // command.* events.
 
-// deferredCommand says whether a command waits for the turn to end.
-func deferredCommand(name string) bool {
-	return name == compressCommand || name == compactAlias
-}
-
 // memCommands is the command queue of a hub without a store: one replica's
 // memory.
 type memCommands struct {
@@ -216,7 +211,7 @@ func (ls *live) kickCommandsLocked() {
 		return
 	}
 	ls.cmdRun = true
-	go ls.b.runCommands(ls)
+	go ls.b.runCommands(ls.b.svc.ctx, ls)
 }
 
 // Between the end of a turn and the moment Hermes takes /compress, it may
@@ -228,7 +223,7 @@ const (
 
 // runCommands runs the chat's queued commands, oldest first, once the chat
 // is idle. The store's TakeCommand hands each to one replica only.
-func (b *backend) runCommands(ls *live) {
+func (b *backend) runCommands(ctx context.Context, ls *live) {
 	defer func() {
 		ls.mu.Lock()
 		ls.cmdRun = false
@@ -240,9 +235,8 @@ func (b *backend) runCommands(ls *live) {
 			ls.mu.Unlock()
 		}
 	}()
-	ctx := context.Background()
 	for {
-		if ls.busy() || b.heldCount(ls.id) > 0 {
+		if ctx.Err() != nil || ls.busy() || b.heldCount(ls.id) > 0 {
 			return
 		}
 		tctx, cancel := context.WithTimeout(ctx, cmdEventTimeout)
