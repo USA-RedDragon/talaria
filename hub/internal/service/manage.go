@@ -216,6 +216,9 @@ func (s *Service) SetModel(ctx context.Context, user, backendID, sessionID, prov
 		}
 		switch res.Status {
 		case "confirmation_required":
+			ls.mu.Lock()
+			ls.noteModelAsk(provider, model, res)
+			ls.mu.Unlock()
 			out = hub.ModelChange{Status: hub.ModelConfirm, Confirm: res.Confirm, Message: res.ConfirmMessage}
 		case "deferred":
 			out = hub.ModelChange{Status: hub.ModelDeferred}
@@ -223,6 +226,12 @@ func (s *Service) SetModel(ctx context.Context, user, backendID, sessionID, prov
 			out = hub.ModelChange{Status: hub.ModelUnchanged}
 		default:
 			out = hub.ModelChange{Status: hub.ModelChanged}
+		}
+		if res.Status != "confirmation_required" {
+			// The pick was answered, or replaced by this one.
+			ls.mu.Lock()
+			ls.clearModelAsk()
+			ls.mu.Unlock()
 		}
 		return nil
 	})
