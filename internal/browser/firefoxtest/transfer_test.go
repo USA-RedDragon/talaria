@@ -330,19 +330,25 @@ func richTypeFlow(ctx context.Context, t *testing.T, b *broker.Broker, tabID int
 	editKeysFlow(ctx, t, b, tabID, refByName(snap.Snapshot, `"Keys editor"`))
 }
 
+// Default actions of editing keys in a contenteditable.
+const (
+	caretMoved = "caret moved"
+	deleted    = "deleted"
+)
+
 // editKeysFlow presses editing keys in a contenteditable, as on Gmail's
 // body: each must edit or move the caret through the browser's editor.
 func editKeysFlow(ctx context.Context, t *testing.T, b *broker.Broker, tabID int, keys string) {
 	t.Helper()
 	steps := []struct{ key, action, out string }{
-		{"Control+End", "caret moved", ""},
+		{"Control+End", caretMoved, ""},
 		{"Shift+Home", "selected", ""},
-		{"Backspace", "deleted", `keys[first line|]`},
+		{"Backspace", deleted, `keys[first line|]`},
 		{"x", "typed", `keys[first line|x]`},
-		{"Control+Home", "caret moved", ""},
-		{"Delete", "deleted", `keys[irst line|x]`},
-		{"End", "caret moved", ""},
-		{"Control+Backspace", "deleted", `keys[irst |x]`},
+		{"Control+Home", caretMoved, ""},
+		{"Delete", deleted, `keys[irst line|x]`},
+		{"End", caretMoved, ""},
+		{"Control+Backspace", deleted, `keys[irst |x]`},
 		{"Enter", "new line", `keys[irst ||x]`},
 	}
 	for i, s := range steps {
