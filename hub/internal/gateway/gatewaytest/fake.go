@@ -247,14 +247,14 @@ type Gateway struct {
 	QueueWhileRunning bool
 	// RealRows stores a user row as Hermes does: its words as content and
 	// its submission ID in display_metadata.
-	RealRows bool
-	steerScript       []string
-	steered           []string
-	orphanBranches    bool
-	commands          []string
-	skills            map[string]func(string) string
-	compressed        []string
-	compressGate      chan struct{}
+	RealRows       bool
+	steerScript    []string
+	steered        []string
+	orphanBranches bool
+	commands       []string
+	skills         map[string]func(string) string
+	compressed     []string
+	compressGate   chan struct{}
 	// stalls hold the next call of a method on its connection (StallNext).
 	stalls map[string]chan struct{}
 	// resumeDelay is how long session.resume takes (SlowResume).

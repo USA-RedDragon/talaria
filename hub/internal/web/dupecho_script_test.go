@@ -40,9 +40,9 @@ func dupEcho(t *testing.T, bin string) {
 	e.gw.AddSession(&gatewaytest.Session{ID: "dup", Title: "Dup chat", Live: true, StartedAt: 900,
 		SteerRow: func(texts []string) map[string]any {
 			// A steer row as Hermes stores it: the typed words in its authorship.
-			return map[string]any{kRole: roleUser, "display_kind": "steer",
-				"content":          gatewaytest.SteerOpen + "\n" + strings.Join(texts, "\n") + "\n" + gatewaytest.SteerClose,
-				"display_metadata": map[string]any{"authorship": map[string]any{"by": "user", "typed_text": strings.Join(texts, "\n")}}}
+			return map[string]any{kRole: roleUser, keyDisplayKind: "steer",
+				fieldContent:   gatewaytest.SteerOpen + "\n" + strings.Join(texts, "\n") + "\n" + gatewaytest.SteerClose,
+				keyDisplayMeta: map[string]any{keyAuthorship: map[string]any{"by": "user", "typed_text": strings.Join(texts, "\n")}}}
 		},
 		Messages: []map[string]any{{kRole: roleUser, kText: "earlier"}, {kRole: roleAssistant, kText: "earlier answer"}}})
 	type ask struct {
@@ -55,7 +55,7 @@ func dupEcho(t *testing.T, bin string) {
 			switch a.parts[0] {
 			case pokeStart:
 				e.gw.StartElsewhere(a.parts[1], "tui-"+a.parts[1], "long job", false, true)
-			case "script":
+			case pokeScript:
 				e.gw.SteerScript(gatewaytest.SteerEnded)
 			case stepTool:
 				e.gw.ToolRound(a.parts[1], a.parts[2], "agent_send")
@@ -67,7 +67,7 @@ func dupEcho(t *testing.T, bin string) {
 	poke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
 		switch {
-		case len(parts) == 2 && (parts[0] == pokeStart || parts[0] == "script"):
+		case len(parts) == 2 && (parts[0] == pokeStart || parts[0] == pokeScript):
 		case len(parts) == 3 && parts[0] == stepTool:
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -87,3 +87,8 @@ func dupEcho(t *testing.T, bin string) {
 		t.Logf("%s", out)
 	}
 }
+
+const (
+	keyAuthorship = "authorship"
+	pokeScript    = "script"
+)
