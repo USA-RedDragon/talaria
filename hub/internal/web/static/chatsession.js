@@ -393,9 +393,14 @@ window.HubChatSession = (() => {
           p.bubble.classList.remove("pending");
           if (p.label) p.label.remove();
           this.when(p.bubble, this.at);
-        } else if (v.text) {
-          this.userText(v.text);
-          if (id) (this.begun = this.begun || new Set()).add(id);
+        } else if (v.text && !(id && this.subs && this.subs.has(id))) {
+          // A prompt a stored row already shows (its submission ID) is not drawn again.
+          const b = this.userText(v.text);
+          this.tagUser(b, "start", id);
+          if (id) {
+            (this.begun = this.begun || new Set()).add(id);
+            if (this.subs) this.subs.add(id);
+          }
         }
         this.afterCards(v);
       }

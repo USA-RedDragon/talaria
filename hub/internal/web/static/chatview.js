@@ -175,6 +175,7 @@ window.HubChatView = (() => {
       this.wraps = new Map();
       this.pending = [];
       this.begun = undefined;
+      this.subs = new Set();
       this.failed = [];
       this.at = 0;
       this.compactedAt = 0;
@@ -430,9 +431,18 @@ window.HubChatView = (() => {
       m.rawText = shown.text || "";
       if (atts) for (const a of atts) if (a.url) this.urls.push(a.url);
       this.add(m);
-      if (pending) this.pending.push({ bubble: m, label: null, text, id: null, at: Date.now() });
+      if (pending) {
+        this.tagUser(m, "pending");
+        this.pending.push({ bubble: m, label: null, text, id: null, at: Date.now() });
+      }
       else this.when(m, this.at);
       return m;
+    }
+
+    // tagUser records on a user bubble which path drew it (row, start, pending) and its submission ID.
+    tagUser(b, origin, sub) {
+      b.dataset.origin = origin;
+      if (sub) b.dataset.sub = sub;
     }
 
     // label replaces the line under a pending message.
@@ -601,6 +611,10 @@ window.HubChatView = (() => {
         if (this.originCard(v, text)) return;
         const b = this.userText(v.text, false, undefined, seenImages(seenOf(m.display_metadata)));
         if (b && Number.isInteger(rid)) b.dataset.row = rid;
+        // Where each user bubble came from, and its submission ID: a bubble drawn twice shows in the DOM.
+        const sub = window.HubOrigin.row(m).submission_id;
+        if (b) this.tagUser(b, "row", sub);
+        if (sub && this.subs) this.subs.add(sub);
         this.afterCards(v);
         return;
       }
