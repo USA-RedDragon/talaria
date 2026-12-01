@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import importlib.util
 import inspect
 import os
 import re
@@ -146,6 +147,13 @@ class HermesContractTests(unittest.TestCase):
         for s in snippets:
             self.assertIn(s, text, f"{rel} no longer contains {s!r}")
 
+    def assertSourceIn(self, rels: tuple[str, ...], *snippets: str):
+        """``assertSource`` on the first of ``rels`` this Hermes has: the place a name lives before and after the
+        storage interface moved it."""
+        rel = next((r for r in rels if (SRC / r).is_file()), None)
+        self.assertIsNotNone(rel, f"none of {rels} is in the Hermes source")
+        self.assertSource(rel, *snippets)
+
     def test_runtime_imports_this_source(self):
         import run_agent
         self.assertEqual(Path(run_agent.__file__).resolve().parent, SRC.resolve())
@@ -271,7 +279,8 @@ class HermesContractTests(unittest.TestCase):
                           "text, refusal = await managed_turn_text(authority, row, policy)",
                           "if policy.ignore_user_config or policy.kanban_json is not None:")
         self.assertSource("gateway/session_policy.py", "policy = adapter.policies.get(source.chat_id)")
-        self.assertSource("hermes_state_runtime.py", "target_session_id")
+        self.assertSourceIn(("hermes_state_runtime.py", "persistence/sqlite/authority/_admission_store.py"),
+                            "target_session_id")
         self.assertSource("gateway/session.py", "def peek_session_id(self, session_key: str)")
         self.assertSource("tui_gateway/prompt_turn.py",
                           'scopes.session_tokens = _set_session_context(session["session_key"], ui_session_id=sid)',
@@ -307,14 +316,19 @@ class HermesContractTests(unittest.TestCase):
         self.assertSource("tools/delegate_tool.py", "parent_session_id=parent_sid")
         from hermes_cli.goals import _get_session_db
         self.assertTrue(callable(_get_session_db))
-        from hermes_state import SessionDB
-        self.assertEqual(params(SessionDB.get_session), ["self", "session_id"])
-        self.assertSource("hermes_state_sessions.py", "parent_session_id")
+        if importlib.util.find_spec("persistence_assembly") is not None:
+            from persistence.conversation.sessions import SessionRecord, SessionRepository
+            self.assertEqual(params(SessionRepository.get), ["self", "session_id"])
+            self.assertIn("parent_session_id", SessionRecord.__dataclass_fields__)
+        else:
+            from hermes_state import SessionDB
+            self.assertEqual(params(SessionDB.get_session), ["self", "session_id"])
+            self.assertSource("hermes_state_sessions.py", "parent_session_id")
         from gateway import session_tui_side, run_background
         self.assertEqual(params(session_tui_side._spawn)[:3], ["authority", "ref", "task_id"])
         self.assertSource("gateway/session_tui_side.py",
                           "return _spawn(authority, ref, task_id, 'background.complete', body, holder=holder)",
-                          "session_id=task_id, platform=policy.platform, session_db=authority.db,")
+                          "session_id=task_id, platform=policy.platform, ")
         self.assertEqual(params(run_background.GatewayBackgroundMixin._run_background_task)[:4],
                          ["self", "prompt", "source", "task_id"])
         self.assertSource("gateway/run_background.py", "session_id=task_id,")

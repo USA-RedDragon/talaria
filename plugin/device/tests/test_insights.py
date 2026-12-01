@@ -1,5 +1,6 @@
-"""Session store views against a real Hermes SessionDB in a throwaway directory. Run inside the
-Hermes runtime with scripts/test-plugin.sh."""
+"""Session store views against a real Hermes session store in a throwaway directory: the storage interface
+(``persistence_assembly``) on a Hermes that has one, a SessionDB on one that does not. Run inside the Hermes runtime
+with scripts/test-plugin.sh."""
 from __future__ import annotations
 
 import importlib.util
@@ -24,27 +25,125 @@ def _call(cid: str, name: str, args: dict) -> dict:
     return {"id": cid, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
 
 
-class InsightsTests(unittest.TestCase):
-    def setUp(self):
-        from hermes_state import SessionDB
-        self.tmp = tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR"))
-        self.addCleanup(self.tmp.cleanup)
-        self.db = SessionDB(Path(self.tmp.name) / "state.db")
-        self.addCleanup(self.db.close)
+STORAGE_INTERFACE = importlib.util.find_spec("persistence_assembly") is not None
 
-    def chat(self, sid: str, title: str, source: str = "gui", **kw):
-        self.db.create_session(sid, source, **kw)
+
+class LegacySeed:
+    """Writes test rows through ``hermes_state.SessionDB``."""
+
+    def __init__(self, home: Path):
+        from hermes_state import SessionDB
+        self.db = SessionDB(home / "state.db")
+
+    def close(self):
+        self.db.close()
+
+    def chat(self, sid, title, source="gui", parent_session_id=None, model=None):
+        self.db.create_session(sid, source, parent_session_id=parent_session_id, model=model)
         if title:
             self.db.set_session_title(sid, title)
 
+    def append(self, sid, role, content="", **kw):
+        return self.db.append_message(sid, role, content, **kw)
+
+    def end(self, sid, reason):
+        self.db.end_session(sid, reason)
+
+    def usage(self, sid, input_tokens, output_tokens, model, provider, calls):
+        self.db.update_token_counts(sid, input_tokens=input_tokens, output_tokens=output_tokens, model=model,
+                                    billing_provider=provider, api_call_count=calls)
+
+    def rewind_to(self, sid, row_id):
+        self.db.rewind_to_message(sid, row_id)
+
+    def deactivate(self, sid, ids):
+        self.db._execute_write(lambda conn: conn.execute(
+            f"UPDATE messages SET active = 0 WHERE id IN ({','.join('?' for _ in ids)})", list(ids)))
+
+    def compaction_handoff(self, sid, text, replaced):
+        handoff = self.append(sid, "user", text)
+        self.db._execute_write(lambda conn: (
+            conn.execute(f"UPDATE messages SET active = 0 WHERE id IN ({','.join('?' for _ in replaced)})",
+                         list(replaced)),
+            conn.execute("UPDATE messages SET _compressed_summary = 1 WHERE id = ?", (handoff,))))
+        return handoff
+
+
+class StoreSeed:
+    """Writes test rows through the storage interface's write verbs."""
+
+    def __init__(self, home: Path):
+        from persistence_assembly import open_persistence, profile_scope
+        self.db = open_persistence(profile_scope(home=home), eager=True)
+
+    def close(self):
+        self.db.close()
+
+    def chat(self, sid, title, source="gui", parent_session_id=None, model=None):
+        from persistence.conversation.sessions import NewSession
+        self.db.sessions.create(NewSession(session_id=sid, source=source, parent_session_id=parent_session_id,
+                                           model=model))
+        if title:
+            self.db.sessions.set_title(sid, title)
+
+    def append(self, sid, role, content="", *, tool_calls=None, display_metadata=None, compressed_summary=False,
+               **kw):
+        from persistence.conversation.messages import NewMessage
+        return self.db.messages.append(sid, NewMessage(
+            role=role, content=content, tool_calls=tuple(tool_calls or ()), display_metadata=display_metadata,
+            compressed_summary=compressed_summary, **kw))
+
+    def end(self, sid, reason):
+        self.db.sessions.end(sid, reason)
+
+    def usage(self, sid, input_tokens, output_tokens, model, provider, calls):
+        from persistence.conversation.usage import BillingRoute, TokenCounts, UsageDelta
+        self.db.usage.queue_usage(sid, UsageDelta(
+            tokens=TokenCounts(input_tokens=input_tokens, output_tokens=output_tokens), api_call_count=calls,
+            route=BillingRoute(model=model, billing_provider=provider)))
+        self.db.usage.flush_usage()
+
+    def rewind_to(self, sid, row_id):
+        for row in self.db.messages.active_message_ids(sid):
+            if row >= row_id:
+                self.db.messages.deactivate_message(sid, row)
+
+    def deactivate(self, sid, ids):
+        for row in ids:
+            self.db.messages.deactivate_message(sid, row)
+
+    def compaction_handoff(self, sid, text, replaced):
+        self.deactivate(sid, replaced)
+        return self.append(sid, "user", text, compressed_summary=True)
+
+
+class InsightsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR"))
+        self.addCleanup(self.tmp.cleanup)
+        self.seed = (StoreSeed if STORAGE_INTERFACE else LegacySeed)(Path(self.tmp.name))
+        self.addCleanup(self.seed.close)
+        self.db = self.seed.db
+
+    def chat(self, sid: str, title: str, source: str = "gui", **kw):
+        self.seed.chat(sid, title, source, **kw)
+
+    def test_reads_follow_the_store_this_hermes_has(self):
+        store = insights._sessionstore()
+        reads = store.reads(self.db)
+        self.assertIsInstance(reads, store.StoreReads if STORAGE_INTERFACE else store.LegacyReads)
+        self.assertIs(store.reads(reads), reads)
+        with self.assertRaises(store.Unavailable):
+            store.reads(object())
+
     def test_search_groups_hits_by_chat_and_marks_matches(self):
         self.chat("s1", "Trip plans")
-        self.db.append_message("s1", "user", "Book a flight to Lisbon in May")
-        self.db.append_message("s1", "assistant", "Flights to Lisbon in May start at <b>300</b>")
+        self.seed.append("s1", "user", "Book a flight to Lisbon in May")
+        self.seed.append("s1", "assistant", "Flights to Lisbon in May start at <b>300</b>")
         self.chat("s2", "Groceries")
-        self.db.append_message("s2", "user", "milk and eggs")
+        self.seed.append("s2", "user", "milk and eggs")
         self.chat("w1", "", source="subagent")
-        self.db.append_message("w1", "assistant", "Lisbon research notes")
+        self.seed.append("w1", "assistant", "Lisbon research notes")
         out = insights.search("lisbon", db=self.db)
         self.assertEqual([c["session_id"] for c in out["results"]], ["s1"])
         chat = out["results"][0]
@@ -83,13 +182,13 @@ class InsightsTests(unittest.TestCase):
                          "NOT new user input.]\nzebra eleven\n</memory-context>",
                  display_metadata={"submission_id": "web-9"}),
         ]
-        bad = {self.db.append_message("s1", "user", **m) for m in untyped}
+        bad = {self.seed.append("s1", "user", **m) for m in untyped}
         typed = [
             dict(content="zebra typed plain"),
             dict(content="zebra typed steer", display_kind="steer"),
             dict(content="[ASYNC DELEGATION COMPLETE — x] zebra typed lookalike", display_metadata={"submission_id": "web-1"}),
         ]
-        good = {self.db.append_message("s1", "user", **m) for m in typed}
+        good = {self.seed.append("s1", "user", **m) for m in typed}
         probe = [{"id": i, "role": "user", "snippet": ">>>zebra<<<"} for i in bad | good]
         self.assertEqual(insights._untyped_hits(self.db, probe), bad)
         for hit in insights.search("zebra", limit=50, db=self.db)["results"][0]["hits"]:
@@ -97,18 +196,17 @@ class InsightsTests(unittest.TestCase):
 
     def test_search_opens_the_compression_tip(self):
         self.chat("root", "Long chat")
-        self.db.append_message("root", "user", "remember the kumquat")
-        self.db.end_session("root", "compression")
+        self.seed.append("root", "user", "remember the kumquat")
+        self.seed.end("root", "compression")
         self.chat("tip", "Long chat 2", parent_session_id="root")
-        self.db.append_message("tip", "user", "later")
+        self.seed.append("tip", "user", "later")
         out = insights.search("kumquat", db=self.db)
         self.assertEqual(out["results"][0]["session_id"], "tip")
         self.assertEqual(out["results"][0]["hits"][0]["session_id"], "root")
 
     def test_usage_counts_sessions_and_models(self):
         self.chat("s1", "One", model="qwen")
-        self.db.update_token_counts("s1", input_tokens=1000, output_tokens=200, model="qwen", billing_provider="ollama",
-                                    api_call_count=3)
+        self.seed.usage("s1", 1000, 200, "qwen", "ollama", 3)
         self.chat("s2", "Two")
         out = insights.usage(7, db=self.db)
         self.assertEqual([s["session_id"] for s in out["sessions"]], ["s1"])
@@ -123,10 +221,10 @@ class InsightsTests(unittest.TestCase):
     def test_changes_lists_written_files(self):
         self.chat("s1", "Code")
         patch = "*** Begin Patch\n*** Update File: src/a.py\n@@\n-x\n+y\n*** Add File: src/b.py\n+z\n*** End Patch"
-        self.db.append_message("s1", "assistant", "", tool_calls=[
+        self.seed.append("s1", "assistant", "", tool_calls=[
             _call("c1", "write_file", {"path": "notes.md", "content": "hi"}),
             _call("c2", "read_file", {"path": "secret.txt"})])
-        self.db.append_message("s1", "assistant", "", tool_calls=[
+        self.seed.append("s1", "assistant", "", tool_calls=[
             _call("c3", "patch", {"path": "notes.md", "old_string": "hi", "new_string": "ho"}),
             _call("c4", "patch", {"mode": "patch", "patch": patch})])
         out = insights.changes("s1", db=self.db)
@@ -140,10 +238,10 @@ class InsightsTests(unittest.TestCase):
 
     def test_rewound_lists_only_rows_a_rewind_hid(self):
         self.chat("s1", "Rewind")
-        ids = [self.db.append_message("s1", role, text) for role, text in (
+        ids = [self.seed.append("s1", role, text) for role, text in (
             ("user", "one"), ("assistant", "a1"), ("user", "two"), ("assistant", "a2"))]
         self.assertEqual(insights.rewound("s1", db=self.db)["groups"], [])
-        self.db.rewind_to_message("s1", ids[2])
+        self.seed.rewind_to("s1", ids[2])
         out = insights.rewound("s1", db=self.db)
         self.assertEqual(len(out["groups"]), 1)
         g = out["groups"][0]
@@ -151,12 +249,12 @@ class InsightsTests(unittest.TestCase):
         self.assertEqual([(r["row_id"], r["role"], r["text"], r["row_kind"]) for r in g["rows"]],
                          [(ids[2], "user", "two", "message"), (ids[3], "assistant", "a2", "message")])
         self.assertGreater(g["rows"][0]["timestamp"], 0)
-        later = self.db.append_message("s1", "user", "three")
-        self.db.append_message("s1", "assistant", "a3")
-        self.db.rewind_to_message("s1", later)
+        later = self.seed.append("s1", "user", "three")
+        self.seed.append("s1", "assistant", "a3")
+        self.seed.rewind_to("s1", later)
         out = insights.rewound("s1", db=self.db)
         self.assertEqual([[r["text"] for r in g["rows"]] for g in out["groups"]], [["two", "a2", "three", "a3"]])
-        self.db.rewind_to_message("s1", ids[0])
+        self.seed.rewind_to("s1", ids[0])
         out = insights.rewound("s1", db=self.db)
         self.assertEqual([[r["text"] for r in g["rows"]] for g in out["groups"]], [["one", "a1", "two", "a2", "three", "a3"]])
         with self.assertRaises(insights.Refused) as ctx:
@@ -165,33 +263,29 @@ class InsightsTests(unittest.TestCase):
 
     def test_rewound_leaves_out_rows_a_compaction_replaced(self):
         self.chat("s1", "Compacted")
-        old = [self.db.append_message("s1", role, text) for role, text in (("user", "one"), ("assistant", "a1"))]
-        handoff = self.db.append_message("s1", "user", "[CONTEXT COMPACTION — REFERENCE ONLY] summary")
-        self.db._execute_write(lambda conn: (
-            conn.execute("UPDATE messages SET active = 0 WHERE id IN (?, ?)", old),
-            conn.execute("UPDATE messages SET _compressed_summary = 1 WHERE id = ?", (handoff,))))
+        old = [self.seed.append("s1", role, text) for role, text in (("user", "one"), ("assistant", "a1"))]
+        self.seed.compaction_handoff("s1", "[CONTEXT COMPACTION — REFERENCE ONLY] summary", old)
         self.assertEqual(insights.rewound("s1", db=self.db)["groups"], [])
-        ids = [self.db.append_message("s1", role, text) for role, text in (("user", "two"), ("assistant", "a2"))]
-        self.db.rewind_to_message("s1", ids[0])
+        ids = [self.seed.append("s1", role, text) for role, text in (("user", "two"), ("assistant", "a2"))]
+        self.seed.rewind_to("s1", ids[0])
         out = insights.rewound("s1", db=self.db)
         self.assertEqual([[r["text"] for r in g["rows"]] for g in out["groups"]], [["two", "a2"]])
 
     def test_rewound_splits_groups_at_a_live_row(self):
         self.chat("s1", "Split")
-        ids = [self.db.append_message("s1", role, text) for role, text in (
+        ids = [self.seed.append("s1", role, text) for role, text in (
             ("user", "a"), ("assistant", "b"), ("user", "c"), ("assistant", "d"), ("user", "e"))]
-        self.db._execute_write(lambda conn: conn.execute(
-            "UPDATE messages SET active = 0 WHERE id IN (?, ?, ?)", (ids[0], ids[1], ids[4])))
+        self.seed.deactivate("s1", (ids[0], ids[1], ids[4]))
         out = insights.rewound("s1", db=self.db)
         self.assertEqual([[r["text"] for r in g["rows"]] for g in out["groups"]], [["a", "b"], ["e"]])
         self.assertEqual([(g["first_row_id"], g["last_row_id"]) for g in out["groups"]], [(ids[0], ids[1]), (ids[4], ids[4])])
 
     def test_rewound_skips_tool_rows_and_empty_groups(self):
         self.chat("s1", "Tools")
-        first = self.db.append_message("s1", "user", "run it")
-        self.db.append_message("s1", "assistant", "", tool_calls=[_call("c1", "terminal", {"command": "ls"})])
-        self.db.append_message("s1", "tool", "file.txt", tool_call_id="c1", tool_name="terminal")
-        self.db.rewind_to_message("s1", first)
+        first = self.seed.append("s1", "user", "run it")
+        self.seed.append("s1", "assistant", "", tool_calls=[_call("c1", "terminal", {"command": "ls"})])
+        self.seed.append("s1", "tool", "file.txt", tool_call_id="c1", tool_name="terminal")
+        self.seed.rewind_to("s1", first)
         out = insights.rewound("s1", db=self.db)
         self.assertEqual([[r["text"] for r in g["rows"]] for g in out["groups"]], [["run it"]])
         self.assertEqual(out["groups"][0]["last_row_id"], first + 2)

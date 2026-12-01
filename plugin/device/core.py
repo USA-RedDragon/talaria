@@ -1623,12 +1623,19 @@ def refusal_message(res: Resolution) -> str:
     return fail_closed_message(res)
 
 
+def session_reads(db=None):
+    """Reads of the Hermes session store (sessionstore.py) over ``db``, default the process's store; raises
+    ``sessionstore.Unavailable``."""
+    return _load_sibling("hermes_device_sessionstore", "sessionstore.py").reads(db)
+
+
 def db_parent_lookup(session_id: str) -> tuple[bool, Optional[str]]:
     """``(row found, parent id)`` from the Hermes session store."""
-    from hermes_cli.goals import _get_session_db
-    db = _get_session_db()
-    if db is None:
-        raise LineageError("the session store is unavailable")
+    store = _load_sibling("hermes_device_sessionstore", "sessionstore.py")
+    try:
+        db = store.reads()
+    except store.Unavailable:
+        raise LineageError("the session store is unavailable") from None
     row = db.get_session(session_id)
     if row is None:
         return False, None

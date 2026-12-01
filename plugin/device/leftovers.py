@@ -57,8 +57,7 @@ def _store():
 
 def _db():
     try:
-        from hermes_cli.goals import _get_session_db
-        return _get_session_db()
+        return _core().session_reads()
     except Exception:
         return None
 
@@ -69,7 +68,7 @@ def _chat_facts(db, chat: str) -> tuple[str, str]:
         return chat, ""
     tip = chat
     try:
-        tip = db.get_compression_tip(chat) or chat
+        tip = db.compression_tip(chat) or chat
     except Exception:
         pass
     title = ""

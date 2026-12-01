@@ -610,11 +610,10 @@ def _db_messages(session_id: str) -> Optional[list]:
     """The stored messages of the session and its ancestors, leaving out subagent sessions (whose user
     rows are the parent agent's goal). None when the session store cannot be read."""
     try:
-        from hermes_cli.goals import _get_session_db
-        db = _get_session_db()
+        db = _core().session_reads()
     except Exception:
         return None
-    if db is None or not session_id:
+    if not session_id:
         return None
     out: list = []
     sid, seen = session_id, set()
@@ -627,10 +626,7 @@ def _db_messages(session_id: str) -> Optional[list]:
             if row is None:
                 break
             if str(row.get("source") or "") != "subagent":
-                try:
-                    rows = db.get_messages(sid, limit=MAX_DB_ROWS, latest=True)
-                except TypeError:
-                    rows = db.get_messages(sid)
+                rows = db.latest_messages(sid, MAX_DB_ROWS)
                 out.extend(r for r in rows or [] if isinstance(r, dict) and r.get("role") == "user")
             sid = str(row.get("parent_session_id") or "")
     except Exception:

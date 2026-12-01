@@ -2,16 +2,19 @@
 usage per chat and per model, and the files the agent wrote in a chat (docs/protocol.md section
 9.2).
 
-Every read goes through Hermes's own SessionDB: search_messages for the search (FTS5 with its
-fallbacks), the compression helpers to find the chat a message belongs to, and plain SELECTs on a
-reader connection for the counters.
+Every read goes through Hermes's own session store (sessionstore.py): its message search (FTS5 with
+its fallbacks), its compression lineage to find the chat a message belongs to, and its transcript and
+usage reads.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
+import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any, Optional
 
 # Sources that session_search hides too: background work, not chats (tools/session_search_tool.py).
@@ -43,12 +46,28 @@ class Refused(Exception):
         self.status, self.code, self.message = status, code, message
 
 
+def _sessionstore():
+    name = "hermes_device_sessionstore"
+    module = sys.modules.get(name)
+    if module is None:
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name("sessionstore.py"))
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return module
+
+
 def _db():
-    from hermes_cli.goals import _get_session_db
-    db = _get_session_db()
-    if db is None:
-        raise Refused(503, "store_unavailable", "the Hermes session store is unavailable")
-    return db
+    store = _sessionstore()
+    try:
+        return store.reads()
+    except store.Unavailable:
+        raise Refused(503, "store_unavailable", "the Hermes session store is unavailable") from None
+
+
+def _reads(db):
+    """The session store reads over ``db`` (a store handle, a SessionDB or reads already), or the process's store."""
+    return _db() if db is None else _sessionstore().reads(db)
 
 
 def _text(value: Any, limit: int) -> str:
@@ -72,7 +91,7 @@ class _Tips:
     def __call__(self, sid: str) -> str:
         if sid not in self.memo:
             try:
-                self.memo[sid] = self.db.get_compression_tip(sid) or sid
+                self.memo[sid] = self.db.compression_tip(sid) or sid
             except Exception:
                 self.memo[sid] = sid
         return self.memo[sid]
@@ -106,11 +125,7 @@ _APPENDED_NOTES = ("\n<memory-context>", "\n[Subagents in this chat", "\n[Subage
 _MARKED = re.compile(r">>>(.*?)<<<", re.S)
 
 
-def _row_text(db, raw: Any) -> str:
-    try:
-        content = db._decode_content(raw) if hasattr(db, "_decode_content") else raw
-    except Exception:
-        content = raw
+def _row_text(content: Any) -> str:
     if isinstance(content, list):
         return "\n".join(p.get("text", "") for p in content
                          if isinstance(p, dict) and p.get("type") in ("text", "input_text") and isinstance(p.get("text"), str))
@@ -128,23 +143,17 @@ def _typed_part(text: str) -> str:
 
 def _untyped_hits(db, rows: list) -> set:
     """The ids of the user-role hits in *rows* that show text the user did not type."""
-    ids = [r["id"] for r in rows if r.get("role") == "user" and isinstance(r.get("id"), int)]
-    if not ids:
+    hits = [r for r in rows if r.get("role") == "user" and isinstance(r.get("id"), int)]
+    if not hits:
         return set()
-    with db._read_ctx() as conn:
-        found = conn.execute(
-            "SELECT id, display_kind, display_metadata, _compressed_summary, content FROM messages "
-            f"WHERE id IN ({','.join('?' for _ in ids)})", ids).fetchall()
+    found = _reads(db).message_rows(hits)
     snippets = {r["id"]: r.get("snippet") or "" for r in rows if isinstance(r.get("id"), int)}
     out = set()
-    for row_id, kind, meta_raw, summary, raw in found:
-        try:
-            meta = json.loads(meta_raw) if isinstance(meta_raw, str) else (meta_raw or {})
-        except ValueError:
-            meta = {}
-        meta = meta if isinstance(meta, dict) else {}
+    for f in found:
+        row_id, kind, summary = f["id"], f["display_kind"], f["compressed_summary"]
+        meta = f["display_metadata"] if isinstance(f["display_metadata"], dict) else {}
         sub = meta.get("submission_id") if isinstance(meta.get("submission_id"), str) else ""
-        text = _row_text(db, raw)
+        text = _row_text(f["content"])
         kind = (kind or "").strip()
         if kind and kind not in _TYPED_KINDS:
             out.add(row_id)
@@ -161,7 +170,7 @@ def _untyped_hits(db, rows: list) -> set:
             if kept is None:
                 out.add(row_id)
                 continue
-            text = _row_text(db, kept.get("content"))
+            text = _row_text(kept.get("content"))
         if not kind and not sub:
             t = text.strip()
             if t.startswith(_UNTYPED_STARTS) or _PROCESS_BATCH.match(t) or t.endswith(_INTERNAL_FOOTER):
@@ -188,10 +197,9 @@ def search(query: Any, limit: Any = 20, db=None) -> dict:
         want = max(1, min(int(limit), MAX_SEARCH_CHATS))
     except (TypeError, ValueError):
         want = 20
-    db = db or _db()
+    db = _reads(db)
     rows = db.search_messages(q, exclude_sources=list(HIDDEN_SOURCES), role_filter=["user", "assistant"],
                               limit=SEARCH_SCAN)
-    rows = [r for r in rows or [] if isinstance(r, dict)]
     untyped = _untyped_hits(db, rows)
     tip = _Tips(db)
     chats: dict[str, dict] = {}
@@ -231,36 +239,23 @@ def usage(days: Any = 30, db=None, now: Optional[float] = None) -> dict:
         n = max(1, min(int(days), MAX_USAGE_DAYS))
     except (TypeError, ValueError):
         n = 30
-    db = db or _db()
+    db = _reads(db)
     since = (now if now is not None else time.time()) - n * 86400
-    with db._read_ctx() as conn:
-        srows = conn.execute(
-            "SELECT id, title, source, model, billing_provider, started_at, "
-            "COALESCE(last_activity_at, ended_at, started_at) AS last_active, input_tokens, output_tokens, "
-            "cache_read_tokens, cache_write_tokens, reasoning_tokens, api_call_count, "
-            "COALESCE(actual_cost_usd, estimated_cost_usd) AS cost FROM sessions "
-            "WHERE COALESCE(last_activity_at, ended_at, started_at) >= ? "
-            "AND (input_tokens > 0 OR output_tokens > 0 OR api_call_count > 0) "
-            "ORDER BY last_active DESC LIMIT ?", (since, MAX_USAGE_ROWS + 1)).fetchall()
-        mrows = conn.execute(
-            "SELECT model, billing_provider, SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens), "
-            "SUM(cache_write_tokens), SUM(reasoning_tokens), SUM(api_call_count), "
-            "SUM(CASE WHEN actual_cost_usd > 0 THEN actual_cost_usd ELSE estimated_cost_usd END) "
-            "FROM session_model_usage WHERE COALESCE(last_seen, first_seen) >= ? "
-            "GROUP BY model, billing_provider ORDER BY SUM(input_tokens) + SUM(output_tokens) DESC LIMIT 200",
-            (since,)).fetchall()
+    srows, mrows = db.usage(since, MAX_USAGE_ROWS + 1)
     tip = _Tips(db)
     sessions = []
     for r in srows[:MAX_USAGE_ROWS]:
-        sid = r[0]
+        sid = r["id"]
         sessions.append({
-            "session_id": sid, "chat_id": tip(sid), "title": _text(r[1], 300), "source": _text(r[2], 40),
-            "model": _text(r[3], 200), "provider": _text(r[4], 100), "started_at": _num(r[5]),
-            "last_active": _num(r[6]), "input": _int(r[7]), "output": _int(r[8]), "cache_read": _int(r[9]),
-            "cache_write": _int(r[10]), "reasoning": _int(r[11]), "calls": _int(r[12]), "cost_usd": _num(r[13])})
-    models = [{"model": _text(r[0], 200), "provider": _text(r[1], 100), "input": _int(r[2]), "output": _int(r[3]),
-               "cache_read": _int(r[4]), "cache_write": _int(r[5]), "reasoning": _int(r[6]), "calls": _int(r[7]),
-               "cost_usd": _num(r[8])} for r in mrows]
+            "session_id": sid, "chat_id": tip(sid), "title": _text(r["title"], 300), "source": _text(r["source"], 40),
+            "model": _text(r["model"], 200), "provider": _text(r["provider"], 100), "started_at": _num(r["started_at"]),
+            "last_active": _num(r["last_active"]), "input": _int(r["input"]), "output": _int(r["output"]),
+            "cache_read": _int(r["cache_read"]), "cache_write": _int(r["cache_write"]),
+            "reasoning": _int(r["reasoning"]), "calls": _int(r["calls"]), "cost_usd": _num(r["cost"])})
+    models = [{"model": _text(r["model"], 200), "provider": _text(r["provider"], 100), "input": _int(r["input"]),
+               "output": _int(r["output"]), "cache_read": _int(r["cache_read"]), "cache_write": _int(r["cache_write"]),
+               "reasoning": _int(r["reasoning"]), "calls": _int(r["calls"]), "cost_usd": _num(r["cost"])}
+              for r in mrows]
     return {"since": since, "sessions": sessions, "models": models, "truncated": len(srows) > MAX_USAGE_ROWS}
 
 
@@ -294,39 +289,30 @@ def changes(session_id: str, db=None) -> dict:
     whether the write worked."""
     if not isinstance(session_id, str) or not session_id or len(session_id) > 200:
         raise Refused(400, "bad_session", "bad session id")
-    db = db or _db()
+    db = _reads(db)
     if db.get_session(session_id) is None:
         raise Refused(404, "unknown_session", f"session {session_id} does not exist")
     tip = _Tips(db)(session_id)
     try:
-        chain = db.get_compression_lineage(tip) or [tip]
+        chain = db.compression_lineage(tip) or [tip]
     except Exception:
         chain = [tip]
     files: dict[str, dict] = {}
-    with db._read_ctx() as conn:
-        for sid in chain:
-            rows = conn.execute(
-                "SELECT id, timestamp, tool_calls FROM messages WHERE session_id = ? AND role = 'assistant' "
-                "AND tool_calls IS NOT NULL AND (tool_calls LIKE '%write\\_file%' ESCAPE '\\' "
-                "OR tool_calls LIKE '%patch%') ORDER BY id", (sid,)).fetchall()
-            for row_id, ts, raw in rows:
-                try:
-                    calls = json.loads(raw)
-                except (TypeError, ValueError):
+    for sid in chain:
+        for row_id, ts, calls in db.written_calls(sid):
+            for call in calls if isinstance(calls, list) else []:
+                name, args = _arguments(call)
+                if name not in WRITE_TOOLS:
                     continue
-                for call in calls if isinstance(calls, list) else []:
-                    name, args = _arguments(call)
-                    if name not in WRITE_TOOLS:
+                for p in _written_paths(name, args):
+                    if len(p) > MAX_PATH or _CONTROL.search(p):
                         continue
-                    for p in _written_paths(name, args):
-                        if len(p) > MAX_PATH or _CONTROL.search(p):
-                            continue
-                        f = files.pop(p, None) or {"path": p, "tools": [], "count": 0}
-                        if name not in f["tools"]:
-                            f["tools"].append(name)
-                        f["count"] += 1
-                        f["last_at"], f["row_id"] = _num(ts), row_id
-                        files[p] = f
+                    f = files.pop(p, None) or {"path": p, "tools": [], "count": 0}
+                    if name not in f["tools"]:
+                        f["tools"].append(name)
+                    f["count"] += 1
+                    f["last_at"], f["row_id"] = _num(ts), row_id
+                    files[p] = f
     out = list(reversed(files.values()))
     return {"session_id": tip, "files": out[:MAX_CHANGED_FILES], "truncated": len(out) > MAX_CHANGED_FILES}
 
@@ -351,25 +337,18 @@ def rewound(session_id: str, db=None) -> dict:
     its new transcript: every hidden row before the newest compaction handoff row is that compaction's."""
     if not isinstance(session_id, str) or not session_id or len(session_id) > 200:
         raise Refused(400, "bad_session", "bad session id")
-    db = db or _db()
+    db = _reads(db)
     if db.get_session(session_id) is None:
         raise Refused(404, "unknown_session", f"session {session_id} does not exist")
     tip = _Tips(db)(session_id)
-    with db._read_ctx() as conn:
-        hidden = conn.execute(
-            "SELECT id, role, content, timestamp, display_kind, display_metadata FROM messages "
-            "WHERE session_id = ? AND active = 0 AND compacted = 0 "
-            "AND id > COALESCE((SELECT MAX(id) FROM messages WHERE session_id = ? AND _compressed_summary = 1), 0) "
-            "ORDER BY id", (tip, tip)).fetchall()
-        live = [r[0] for r in conn.execute(
-            "SELECT id FROM messages WHERE session_id = ? AND active = 1 AND id > ? ORDER BY id",
-            (tip, hidden[0][0])).fetchall()] if hidden else []
+    hidden, live = db.rewound_rows(tip)
     groups: list[dict] = []
     run = None
     seen = 0
     truncated = False
     at = 0
-    for row_id, role, raw, ts, kind, meta in hidden:
+    for h in hidden:
+        row_id, role, ts, kind = h["id"], h["role"], h["timestamp"], h["display_kind"]
         while at < len(live) and live[at] < row_id:
             at += 1
             run = None
@@ -379,7 +358,7 @@ def rewound(session_id: str, db=None) -> dict:
         run["last_row_id"] = row_id
         if role not in ("user", "assistant"):
             continue
-        text = _row_text(db, raw)
+        text = _row_text(h["content"])
         if not text.strip():
             continue
         if seen >= MAX_REWOUND_ROWS:
@@ -390,7 +369,7 @@ def rewound(session_id: str, db=None) -> dict:
                "timestamp": _num(ts)}
         if kind:
             row["display_kind"] = _text(kind, 40)
-        parsed = _display_meta(meta)
+        parsed = _display_meta(h["display_metadata"])
         if parsed is not None:
             row["display_metadata"] = parsed
         run["rows"].append(row)
