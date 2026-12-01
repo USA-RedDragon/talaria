@@ -1,0 +1,9 @@
+# New: traced created paths (tests/tools/test_created_paths_trace.py)
+# What it touches
+tests/tools/test_created_paths.py
+tests/tools/test_created_paths_approval.py
+tests/tools/test_created_paths_no_leak.py
+tests/tools/test_smart_approval_own_jobs.py
+tests/tools/test_leftovers_manage.py
+tests/tools/test_leftovers_more_patterns.py
+tests/agent/test_leftovers_stop_gate.py
