@@ -2392,7 +2392,8 @@ function pageAct(action, ref, text, submit, guard) {
 // Firefox, so it does the usual one itself when the page did not cancel
 // the keydown: Enter and Space activate buttons and links and Enter
 // submits a field's form (both checked against the guard first), Tab moves
-// the focus, the arrow and page keys scroll, and a character is typed.
+// the focus, the arrow and page keys scroll, and a character is typed. In
+// a contenteditable the editing keys edit or move the caret (richEdit).
 function pageKey(ref, key, guard) {
   const { pageClassify, guardCheck, elementFor, deepActive } = globalThis.__hermesHelpers;
   const info = pageClassify(ref, true);
@@ -2407,6 +2408,68 @@ function pageKey(ref, key, guard) {
   const textField = (e) => e && (e.tagName === "TEXTAREA" || e.isContentEditable ||
     (e.tagName === "INPUT" && !["button", "submit", "reset", "checkbox", "radio", "image", "file", "range", "color"].includes(e.type)));
   const t = info.target || { kind: "other" };
+  // richEdit does an editing key's usual action in a contenteditable with
+  // Firefox's own editing commands and selection, which edit through the
+  // editor and fire trusted beforeinput and input events. It returns what
+  // it did, or "" for a key it does not edit with.
+  const richEdit = (ed, k) => {
+    const sel = document.getSelection();
+    if (!sel) {
+      return "";
+    }
+    if (!sel.rangeCount || !ed.contains(sel.anchorNode)) {
+      sel.selectAllChildren(ed);
+      sel.collapseToEnd();
+    }
+    const word = k.ctrlKey || k.altKey || k.metaKey;
+    const alter = k.shiftKey ? "extend" : "move";
+    if (k.key === "Backspace" || k.key === "Delete") {
+      if (word && sel.isCollapsed) {
+        sel.modify("extend", k.key === "Backspace" ? "backward" : "forward", "word");
+      }
+      document.execCommand(k.key === "Backspace" ? "delete" : "forwardDelete", false);
+      return "deleted";
+    }
+    if (k.key === "Enter" && !word) {
+      document.execCommand(k.shiftKey ? "insertLineBreak" : "insertParagraph", false);
+      return "new line";
+    }
+    if ((k.key === "Home" || k.key === "End") && word) {
+      // The first or last text, as a click there puts the caret.
+      const walk = document.createTreeWalker(ed, NodeFilter.SHOW_TEXT);
+      let node = null;
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        node = n;
+        if (k.key === "Home") {
+          break;
+        }
+      }
+      const end = document.createRange();
+      end.selectNodeContents(node || ed);
+      end.collapse(k.key === "Home");
+      if (k.shiftKey) {
+        sel.extend(end.startContainer, end.startOffset);
+      } else {
+        sel.removeAllRanges();
+        sel.addRange(end);
+      }
+      return k.shiftKey ? "selected" : "caret moved";
+    }
+    const moves = {
+      Home: ["backward", "lineboundary"], End: ["forward", "lineboundary"],
+      ArrowLeft: ["backward", word ? "word" : "character"], ArrowRight: ["forward", word ? "word" : "character"],
+      ArrowUp: ["backward", "line"], ArrowDown: ["forward", "line"],
+    };
+    if (moves[k.key]) {
+      sel.modify(alter, moves[k.key][0], moves[k.key][1]);
+      return k.shiftKey ? "selected" : "caret moved";
+    }
+    if (k.key.toLowerCase() === "a" && (k.ctrlKey || k.metaKey) && !k.shiftKey) {
+      sel.selectAllChildren(ed);
+      return "selected all";
+    }
+    return "";
+  };
   let action = "";
   if (key.key === "Enter" && t.kind === "field" && el.tagName === "INPUT" && el.form) {
     action = "submit";
@@ -2470,7 +2533,9 @@ function pageKey(ref, key, guard) {
         el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: key.key }));
       }
       done = "typed";
-    } else if (key.key === "Backspace" && textField(el) && !el.isContentEditable) {
+    } else if (el.isContentEditable && (done = richEdit(el, key))) {
+      // Done by Firefox's own editing commands.
+    } else if (key.key === "Backspace" && textField(el)) {
       const s = el.selectionStart ?? el.value.length;
       const e = el.selectionEnd ?? s;
       el.setRangeText("", s === e ? Math.max(s - 1, 0) : s, e, "end");
