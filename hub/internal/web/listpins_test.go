@@ -7,11 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/talaria/hub/internal/config"
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
-	"github.com/USA-RedDragon/talaria/hub/internal/store"
-	"github.com/USA-RedDragon/talaria/hub/internal/web"
 )
 
 // Hermes lists only the newest chats of a backend. A pinned chat older than
@@ -58,11 +55,11 @@ func TestListHoldsPinnedAndAskedChatsOlderThanTheListedPage(t *testing.T) {
 
 // A Hermes from before patch 0216 refuses a session.list of more than 200
 // rows, so the hub cannot read the chats past its newest page. Pins must
-// survive that: they are not dropped as if the chats were deleted, however
-// long the read fails.
+// survive that: a chat missing from the list keeps its pin for ever, since
+// only Hermes saying by id that a chat is deleted drops it.
 func TestPinsOfChatsPastTheListedPageSurviveAHermesThatCapsTheList(t *testing.T) {
 	t.Parallel()
-	e := setupWith(t, func(_ *config.Config, o *web.Options, _ *store.Store) { o.MarksKeep = 100 * time.Millisecond })
+	e := setup(t)
 	e.gw.SetMaxListLimit(200)
 	now := float64(time.Now().Unix())
 	for i := range 260 {

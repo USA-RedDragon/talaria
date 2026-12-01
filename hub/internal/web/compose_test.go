@@ -10,12 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/talaria/hub/internal/config"
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
-	"github.com/USA-RedDragon/talaria/hub/internal/store"
-	"github.com/USA-RedDragon/talaria/hub/internal/web"
 )
 
 const (
@@ -547,39 +544,67 @@ func TestPromptIDRunsOnce(t *testing.T) {
 	}
 }
 
-func TestListKeepsMarksOfMissingChatsUntilTheTrashExpires(t *testing.T) {
+// marksOf reads the user's chat marks from the store.
+func marksOf(t *testing.T, e *hubEnv) map[hub.SessionRef]hub.ChatMark {
+	t.Helper()
+	got, _, err := e.store.ChatMarks(context.Background(), userAlice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// A chat's marks go only when Hermes says by id that the chat is deleted,
+// never because the list lacks it or because time passed.
+func TestListDropsMarksOfAChatHermesReportsDeleted(t *testing.T) {
 	t.Parallel()
-	e := setupWith(t, func(_ *config.Config, o *web.Options, _ *store.Store) { o.MarksKeep = 150 * time.Millisecond })
+	e := setup(t)
 	c := client(t)
 	m := login(t, e, c)
 	ghost := hub.SessionRef{BackendID: "pc", SessionID: "ghost"}
+	s1 := hub.SessionRef{BackendID: "pc", SessionID: "s1"}
 	for _, id := range []string{"s1", "ghost"} {
 		if s := apiJSON(t, c, http.MethodPost, e.url+"/api/sessions/pc/"+id+"/pin", m.CSRF, map[string]bool{keyPinned: true}, nil); s != http.StatusNoContent {
 			t.Fatalf("pin %s = %d", id, s)
 		}
 	}
-	marks := func() map[hub.SessionRef]hub.ChatMark {
-		t.Helper()
-		got, _, err := e.store.ChatMarks(context.Background(), userAlice)
-		if err != nil {
-			t.Fatal(err)
+	// Hermes answers not_found for ghost, so the first fresh list drops it.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		listed(t, e, c)
+		if _, ok := marksOf(t, e)[ghost]; !ok {
+			break
 		}
-		return got
+		if time.Now().After(deadline) {
+			t.Fatalf("the pin of a chat Hermes reports deleted stayed: %+v", marksOf(t, e))
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	// Hermes does not list ghost, as for a chat in its trash: the pin stays.
-	if got := listed(t, e, c); !got["s1"].Pinned {
-		t.Fatalf("s1 lost its pin: %+v", got["s1"])
+	if !marksOf(t, e)[s1].Pinned {
+		t.Fatalf("a listed chat lost its pin: %+v", marksOf(t, e))
 	}
-	if !marks()[ghost].Pinned {
-		t.Fatalf("the pin of a missing chat went at once: %+v", marks())
+}
+
+// Deleting a chat in the hub drops its marks and draft at once.
+func TestDeletingAChatInTheHubDropsItsMarksAndDraft(t *testing.T) {
+	t.Parallel()
+	e := setup(t)
+	c := client(t)
+	m := login(t, e, c)
+	s1 := hub.SessionRef{BackendID: "pc", SessionID: "s1"}
+	if s := apiJSON(t, c, http.MethodPost, e.url+pathS1+"/pin", m.CSRF, map[string]bool{keyPinned: true}, nil); s != http.StatusNoContent {
+		t.Fatalf("pin = %d", s)
 	}
-	// After the keep time with the chat still missing, it is purged: the pin goes.
-	time.Sleep(200 * time.Millisecond)
-	listed(t, e, c)
-	if _, ok := marks()[ghost]; ok {
-		t.Fatalf("the pin of a chat Hermes no longer has stayed: %+v", marks())
+	if err := e.store.SetDraft(context.Background(), userAlice, "pc", "s1", "half a thought"); err != nil {
+		t.Fatal(err)
 	}
-	if !marks()[hub.SessionRef{BackendID: "pc", SessionID: "s1"}].Pinned {
-		t.Fatalf("a listed chat lost its pin: %+v", marks())
+	if s := apiJSON(t, c, http.MethodPost, e.url+pathS1+"/delete", m.CSRF, nil, nil); s/100 != 2 {
+		t.Fatalf("delete = %d", s)
+	}
+	if _, ok := marksOf(t, e)[s1]; ok {
+		t.Fatalf("the marks of a deleted chat stayed: %+v", marksOf(t, e))
+	}
+	if txt, _, err := e.store.Draft(context.Background(), userAlice, "pc", "s1"); err != nil || txt != "" {
+		t.Fatalf("draft of a deleted chat = %q, %v", txt, err)
 	}
 }

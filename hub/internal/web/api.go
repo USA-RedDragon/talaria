@@ -468,7 +468,15 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
-	s.done(w, s.svc.DeleteSession(r.Context(), userFrom(r), r.PathValue("backend"), r.PathValue("session")))
+	user, backend, session := userFrom(r), r.PathValue("backend"), r.PathValue("session")
+	err := s.svc.DeleteSession(r.Context(), user, backend, session)
+	if mp, ok := s.chats.(markPruner); err == nil && ok {
+		// Jacob deleted the chat: its pin, read state and draft go with it.
+		if derr := mp.DeleteMarks(r.Context(), user, []hub.SessionRef{{BackendID: backend, SessionID: session}}); derr != nil {
+			s.log.Warn("drop records of a deleted chat", "error", derr.Error())
+		}
+	}
+	s.done(w, err)
 }
 
 type modelsJSON struct {

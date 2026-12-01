@@ -149,27 +149,6 @@ func (s *Store) AddSubagentSteer(ctx context.Context, k hub.SubagentKey, text st
 	return evs[0], tx.Commit()
 }
 
-// PruneSubagentLogs drops the logs not written since t.
-func (s *Store) PruneSubagentLogs(ctx context.Context, t time.Time) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM subagent_events WHERE EXISTS (SELECT 1 FROM subagent_logs l
-		WHERE l."user" = subagent_events."user" AND l.backend_id = subagent_events.backend_id AND l.session_id = subagent_events.session_id
-		AND l.subagent_id = subagent_events.subagent_id AND l.updated_at < ?)`), t.Unix()); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM subagent_logs WHERE updated_at < ?`), t.Unix()); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM subagent_progress WHERE updated_at < ?`), t.Unix()); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 // KeepSubagentProgress keeps the earliest nonzero start and the highest tool
 // count seen for the subagent and returns them.
 func (s *Store) KeepSubagentProgress(ctx context.Context, k hub.SubagentKey, startedAt float64, tools int) (float64, int, error) {

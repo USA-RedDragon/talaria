@@ -29,8 +29,8 @@ func TestAgentMessages(t *testing.T) {
 		add("am_1", "s1", "s2", 1, now.Add(-20*time.Minute))
 		add("am_2", "s2", "s1", 2, now.Add(-5*time.Minute))
 		add("am_3", "s1", "s3", 1, now)
-		if _, ok, _ := s.AgentMessage(ctx, "b1", "am_old"); ok {
-			t.Fatal("an old message was kept")
+		if _, ok, _ := s.AgentMessage(ctx, "b1", "am_old"); !ok {
+			t.Fatal("an old message was dropped by age")
 		}
 		if _, ok, _ := s.AgentMessage(ctx, "b2", "am_1"); ok {
 			t.Fatal("a message of another backend was found")

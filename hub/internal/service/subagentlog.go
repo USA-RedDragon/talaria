@@ -22,16 +22,13 @@ const (
 	subagentPages = 10
 	// subagentEventsMax is the most events one answer has.
 	subagentEventsMax = 500
-	// subagentLogKeep is how long the hub keeps a log no read wrote to.
-	subagentLogKeep = 90 * 24 * time.Hour
 )
 
 // subagentLocks keeps two reads of one subagent from reading its transcript
 // at once in this replica; the store's cursor check covers the others.
 type subagentLocks struct {
-	mu     sync.Mutex
-	locks  map[hub.SubagentKey]*sync.Mutex
-	pruned time.Time
+	mu    sync.Mutex
+	locks map[hub.SubagentKey]*sync.Mutex
 }
 
 func (l *subagentLocks) lock(k hub.SubagentKey) func() {
@@ -47,17 +44,6 @@ func (l *subagentLocks) lock(k hub.SubagentKey) func() {
 	l.mu.Unlock()
 	m.Lock()
 	return m.Unlock
-}
-
-// prune reports whether the hourly prune of old logs is due.
-func (l *subagentLocks) prune(now time.Time) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if now.Sub(l.pruned) < time.Hour {
-		return false
-	}
-	l.pruned = now
-	return true
 }
 
 // subagentLiveWait bounds the live read of Hermes inside SubagentEvents, so a
@@ -93,11 +79,6 @@ func (s *Service) SubagentEvents(ctx context.Context, user, backendID, sessionID
 		}
 		if liveErr != nil {
 			s.log.Debug("subagent transcript", "error", liveErr.Error())
-		}
-		if now := time.Now(); s.subagentLocks.prune(now) {
-			if err := log.PruneSubagentLogs(ctx, now.Add(-subagentLogKeep)); err != nil {
-				s.log.Debug("prune subagent logs", "error", err.Error())
-			}
 		}
 		_, epoch, err := log.SubagentCursor(ctx, k)
 		if err != nil {

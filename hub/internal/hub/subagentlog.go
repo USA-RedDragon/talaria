@@ -90,6 +90,4 @@ type SubagentLog interface {
 	// to a new Hermes process may list a later start or a lower count; the
 	// row never moves backward, also across hub restarts.
 	KeepSubagentProgress(ctx context.Context, k SubagentKey, startedAt float64, tools int) (float64, int, error)
-	// PruneSubagentLogs drops the logs not written since t.
-	PruneSubagentLogs(ctx context.Context, t time.Time) error
 }

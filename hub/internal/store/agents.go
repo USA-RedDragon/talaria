@@ -13,21 +13,14 @@ import (
 
 var _ hub.AgentStore = (*Store)(nil)
 
-// agentMessageTTL is how long the store keeps agent messages.
-const agentMessageTTL = 30 * 24 * time.Hour
-
 const agentColumns = `id, backend_id, from_session, from_root, from_subagent, from_name, to_session, to_subagent,
 	to_name, reply_to, hop, text, mode, status, in_tree, created_at`
 
-// AddAgentMessage records a message, and drops those older than 30 days.
+// AddAgentMessage records a message.
 func (s *Store) AddAgentMessage(ctx context.Context, m hub.AgentMessage) error {
 	inTree := 0
 	if m.InTree {
 		inTree = 1
-	}
-	if err := s.exec(ctx, `DELETE FROM agent_messages WHERE created_at < ?`,
-		s.now().Add(-agentMessageTTL).UnixMilli()); err != nil {
-		return err
 	}
 	return s.exec(ctx, `INSERT INTO agent_messages (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.BackendID, m.FromSession, m.FromRoot, m.FromSubagent, m.FromName, m.ToSession, m.ToSubagent,

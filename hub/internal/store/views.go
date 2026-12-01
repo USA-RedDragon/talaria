@@ -11,21 +11,13 @@ import (
 
 var _ hub.ViewCache = (*Store)(nil)
 
-// viewKeep is how long the hub keeps a copy no one saved again.
-const viewKeep = 30 * 24 * time.Hour
-
 // SaveView keeps a backend's chat list or a chat's newest rows. A copy
 // older than the one kept is dropped, so two replicas that save at once
-// keep the newer one. Saving a list also drops the copies of chats no
-// one opened for a long time.
+// keep the newer one.
 func (s *Store) SaveView(ctx context.Context, backendID, key string, data []byte, at time.Time) error {
-	err := s.exec(ctx, `INSERT INTO view_cache (backend_id, key, data, updated_at) VALUES (?, ?, ?, ?)
+	return s.exec(ctx, `INSERT INTO view_cache (backend_id, key, data, updated_at) VALUES (?, ?, ?, ?)
 		ON CONFLICT (backend_id, key) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at
 		WHERE view_cache.updated_at <= excluded.updated_at`, backendID, key, string(data), at.UnixMilli())
-	if err != nil || key != hub.ViewListKey {
-		return err
-	}
-	return s.exec(ctx, `DELETE FROM view_cache WHERE updated_at < ?`, s.now().Add(-viewKeep).UnixMilli())
 }
 
 // View returns what SaveView kept.

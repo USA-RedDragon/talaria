@@ -198,30 +198,28 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// markPruner is a chat store that can drop the marks of chats that are gone.
+// markPruner is a chat store that can drop the records of chats that are gone.
 type markPruner interface {
 	DeleteMarks(ctx context.Context, user string, refs []hub.SessionRef) error
 }
 
-// pruneEvery is how soon the marks of one user are swept again.
+// pruneEvery is how soon the hub asks again whether one marked chat that the
+// list lacks still exists.
 const pruneEvery = 5 * time.Minute
 
-// marksKeep is how long a chat may be missing from every list before its
-// marks go. Hermes keeps a deleted chat in its trash for 7 days
-// (sessions.trash_days) and hides it from the lists; a restore brings it
-// back, so its pin must still be there.
-const marksKeep = 8 * 24 * time.Hour
+// pruneAsk is the most chats one list read asks Hermes about.
+const pruneAsk = 20
 
-// pruneMarks drops user's pins and other marks of chats that the backends
-// no longer list, so a deleted chat does not stay pinned for ever. It
-// takes only a complete, fresh list as the truth: callers pass it for an
-// answer where every backend replied. A backend that listed no chat at
-// all is left alone, since an empty list is more often a fault than the
-// end of every chat. A chat's marks go only after it has been missing for
-// marksKeep, so a chat in Hermes's trash keeps its pin until it is purged.
+// pruneMarks drops user's pins, read state and draft of a chat only when the
+// chat's backend says by id that it does not have the chat (session.info
+// answers not_found for a deleted one). A chat the list lacks is not deleted:
+// Hermes lists the newest chats only, and a failed or capped read says
+// nothing. Nothing is dropped for age or absence; an error or a chat that
+// still exists keeps every record.
 func (s *Server) pruneMarks(ctx context.Context, user string, ss []hub.Session, marks map[hub.SessionRef]hub.ChatMark) {
 	mp, ok := s.chats.(markPruner)
-	if !ok || len(marks) == 0 || len(ss) == 0 {
+	checker, ok2 := s.svc.(hub.SessionChecker)
+	if !ok || !ok2 || len(marks) == 0 || len(ss) == 0 {
 		return
 	}
 	listed := map[string]bool{}
@@ -230,53 +228,42 @@ func (s *Server) pruneMarks(ctx context.Context, user string, ss []hub.Session, 
 		listed[x.BackendID] = true
 		have[hub.SessionRef{BackendID: x.BackendID, SessionID: x.ID}] = true
 	}
-	keep := s.marksKeep
-	if keep <= 0 {
-		keep = marksKeep
-	}
 	now := time.Now()
-	var gone []hub.SessionRef
+	var ask []hub.SessionRef
 	s.pruneMu.Lock()
-	if s.missing == nil {
-		s.missing = map[hub.SessionRef]time.Time{}
-	}
-	for ref := range s.missing {
-		if have[ref] {
-			delete(s.missing, ref) // listed again: restored from the trash
-		}
+	if s.checked == nil {
+		s.checked = map[hub.SessionRef]time.Time{}
 	}
 	for ref := range marks {
-		if !listed[ref.BackendID] || have[ref] {
+		if !listed[ref.BackendID] || have[ref] || len(ask) >= pruneAsk {
 			continue
 		}
-		since, ok := s.missing[ref]
-		if !ok {
-			s.missing[ref] = now
+		if at, ok := s.checked[ref]; ok && now.Sub(at) < pruneEvery {
 			continue
 		}
-		if now.Sub(since) >= keep {
+		s.checked[ref] = now
+		ask = append(ask, ref)
+	}
+	s.pruneMu.Unlock()
+	var gone []hub.SessionRef
+	for _, ref := range ask {
+		if exists, err := checker.SessionExists(ctx, user, ref.BackendID, ref.SessionID); err == nil && !exists {
 			gone = append(gone, ref)
 		}
 	}
-	if s.pruned == nil {
-		s.pruned = map[string]time.Time{}
-	}
-	if last, ok := s.pruned[user]; len(gone) == 0 || (ok && time.Since(last) < pruneEvery) {
-		s.pruneMu.Unlock()
+	if len(gone) == 0 {
 		return
 	}
-	s.pruned[user] = now
-	s.pruneMu.Unlock()
 	if err := mp.DeleteMarks(ctx, user, gone); err != nil {
-		s.log.Warn("drop marks of deleted chats", "error", err.Error())
+		s.log.Warn("drop records of deleted chats", "error", err.Error())
 		return
 	}
 	s.pruneMu.Lock()
 	for _, ref := range gone {
-		delete(s.missing, ref)
+		delete(s.checked, ref)
 	}
 	s.pruneMu.Unlock()
-	s.log.Info("Dropped the marks of chats Hermes no longer has", "user", user, "chats", len(gone))
+	s.log.Info("Dropped the records of chats Hermes reports deleted", "user", user, "chats", len(gone))
 }
 
 // marked adds the user's pins, unread state and what each chat waits for.

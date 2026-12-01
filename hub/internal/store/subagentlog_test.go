@@ -59,7 +59,7 @@ func TestSubagentLog(t *testing.T) {
 }
 
 // resetAndPrune checks that a reset drops the transcript's events, keeps the
-// steer and starts a new epoch, and that old logs are pruned.
+// steer and starts a new epoch, .
 func resetAndPrune(t *testing.T, s *store.Store, k hub.SubagentKey, now time.Time) {
 	t.Helper()
 	ctx := context.Background()
@@ -70,13 +70,6 @@ func resetAndPrune(t *testing.T, s *store.Store, k hub.SubagentKey, now time.Tim
 	got, _ := s.SubagentEvents(ctx, k, 0, 100)
 	if c, epoch, _ := s.SubagentCursor(ctx, k); len(got) != 2 || got[0].Type != hub.StepSteer || got[1].Seq != 6 || c != "1:1" || epoch != 1 {
 		t.Fatalf("after reset = %+v cursor %q epoch %d", got, c, epoch)
-	}
-	// Logs nobody wrote for long are pruned.
-	if err := s.PruneSubagentLogs(ctx, now.Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := s.SubagentEvents(ctx, k, 0, 100); len(got) != 0 {
-		t.Fatalf("after prune = %+v", got)
 	}
 }
 
