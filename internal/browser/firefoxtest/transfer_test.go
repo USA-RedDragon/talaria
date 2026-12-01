@@ -52,13 +52,23 @@ document.getElementById("pick").addEventListener("click", () => {
 
 // editorPage has an editor like Gmail's body, Draft.js or Lexical: it takes
 // text only from beforeinput (it cancels each one and applies it to its
-// model), and it puts its model back over any other change to its DOM. A
-// plain contenteditable next to it takes the browser's own editing.
+// model), and it puts its model back over any other change to its DOM. The
+// reply editor is like Gmail's body: it saves a draft only from trusted
+// input events and ignores synthetic ones. A plain contenteditable takes
+// the browser's own editing.
 const editorPage = `<title>editor</title>
 <div id="ed" contenteditable="true" role="textbox" aria-label="Message Body" style="min-height:40px;border:1px solid"></div>
 <p id="model"></p>
 <div id="plain" contenteditable="true" role="textbox" aria-label="Plain editor" style="min-height:40px;border:1px solid">x</div>
+<div id="reply" contenteditable="true" role="textbox" aria-label="Reply body" style="min-height:40px;border:1px solid"></div>
+<p id="draft">no draft</p>
 <script>
+const reply = document.getElementById("reply");
+reply.addEventListener("input", (e) => {
+  if (e.isTrusted) {
+    document.getElementById("draft").textContent = "Draft saved[" + reply.innerText.trim().replace(/\n/g, "\\n") + "]";
+  }
+});
 let model = "old text";
 const ed = document.getElementById("ed");
 function render() {
@@ -246,6 +256,15 @@ func richTypeFlow(ctx context.Context, t *testing.T, b *broker.Broker, tabID int
 	if text := pageOut(ctx, t, b, tabID, "plain typed"); !strings.Contains(text, "plain typed") ||
 		strings.Contains(strings.ReplaceAll(text, "plain typed", ""), "\nx\n") {
 		t.Errorf("the plain editor = %q", text)
+	}
+	reply := refByName(snap.Snapshot, `"Reply body"`)
+	call(ctx, t, b, "type", map[string]any{keyTab: tabID, keyRef: reply, keyText: "Thanks, see you\nJacob"}, &res)
+	t.Logf("type into the trusted-only editor: %v", res)
+	if text := pageOut(ctx, t, b, tabID, "Draft saved["); !strings.Contains(text, `Draft saved[Thanks, see you\nJacob]`) {
+		t.Errorf("the trusted-only editor saved no draft of the text (typed with untrusted events?): %q", text)
+	}
+	if res["method"] != "insertText" {
+		t.Errorf("type into the trusted-only editor used %v, not the browser's insertText", res["method"])
 	}
 }
 
