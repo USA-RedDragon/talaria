@@ -94,7 +94,8 @@ type Command struct {
 // newest page of Sessions lacks.
 type SessionFinder interface {
 	// FindSessions returns the chats among refs that the user may see and
-	// Hermes has, however old. The ones it cannot read are left out.
+	// Hermes has, however old. The ones it cannot read are left out, and the
+	// error says a backend could not be read as far back as Hermes goes.
 	FindSessions(ctx context.Context, user string, refs []SessionRef) ([]Session, error)
 }
 

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -111,7 +112,9 @@ func (b *backend) deepList(ctx context.Context) ([]hub.Session, error) {
 // reading each backend as far back as Hermes goes. The chat list uses it
 // for the chats that its newest page lacks: pinned ones and the one that is
 // open. A chat Hermes does not have, or a backend that cannot be read, is
-// left out.
+// left out. When a backend cannot be read as far back as Hermes goes, the
+// chats found on the others come back with an error saying so, so the
+// caller does not take the missing ones for deleted.
 func (s *Service) FindSessions(ctx context.Context, user string, refs []hub.SessionRef) ([]hub.Session, error) {
 	bs, err := s.Backends(ctx, user)
 	if err != nil {
@@ -124,6 +127,7 @@ func (s *Service) FindSessions(ctx context.Context, user string, refs []hub.Sess
 	var (
 		mu  sync.Mutex
 		out []hub.Session
+		bad []error
 		wg  sync.WaitGroup
 	)
 	for _, hb := range bs {
@@ -134,7 +138,10 @@ func (s *Service) FindSessions(ctx context.Context, user string, refs []hub.Sess
 		wg.Go(func() {
 			list, err := b.deepList(ctx)
 			if err != nil {
-				b.log.Debug("deep list", "error", err.Error())
+				b.log.Warn("deep list", "error", err.Error())
+				mu.Lock()
+				bad = append(bad, fmt.Errorf("backend %s: %w", hb.ID, err))
+				mu.Unlock()
 				return
 			}
 			mu.Lock()
@@ -147,5 +154,5 @@ func (s *Service) FindSessions(ctx context.Context, user string, refs []hub.Sess
 		})
 	}
 	wg.Wait()
-	return out, nil
+	return out, errors.Join(bad...)
 }

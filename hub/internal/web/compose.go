@@ -294,8 +294,12 @@ func (s *Server) marked(ctx context.Context, user string, ss []hub.Session, fres
 		}
 	}
 	if fresh {
-		ss = s.withOlder(ctx, user, ss, marks, also)
-		if marks != nil {
+		var whole bool
+		ss, whole = s.withOlder(ctx, user, ss, marks, also)
+		// Marks are dropped only on a list that holds every chat Hermes
+		// has: a failed or capped read of the older chats says nothing
+		// about whether they are gone.
+		if marks != nil && whole {
 			s.pruneMarks(ctx, user, ss, marks)
 		}
 	}
@@ -316,11 +320,12 @@ const maxAlso = 8
 
 // withOlder adds to ss, which holds only each backend's newest chats, the
 // chats that must be listed whatever their age: the user's pinned chats and
-// the ones in also. A chat Hermes does not have is left out.
-func (s *Server) withOlder(ctx context.Context, user string, ss []hub.Session, marks map[hub.SessionRef]hub.ChatMark, also []hub.SessionRef) []hub.Session {
+// the ones in also. A chat Hermes does not have is left out. whole is false
+// when the older chats could not be read, so ss may lack chats Hermes has.
+func (s *Server) withOlder(ctx context.Context, user string, ss []hub.Session, marks map[hub.SessionRef]hub.ChatMark, also []hub.SessionRef) (out []hub.Session, whole bool) {
 	f, ok := s.svc.(hub.SessionFinder)
 	if !ok {
-		return ss
+		return ss, true
 	}
 	have := make(map[hub.SessionRef]bool, len(ss))
 	for _, x := range ss {
@@ -338,19 +343,18 @@ func (s *Server) withOlder(ctx context.Context, user string, ss []hub.Session, m
 		}
 	}
 	if len(need) == 0 {
-		return ss
+		return ss, true
 	}
 	found, err := f.FindSessions(ctx, user, need)
 	if err != nil {
 		s.log.Warn("find older chats", "error", err.Error())
-		return ss
 	}
 	if len(found) == 0 {
-		return ss
+		return ss, err == nil
 	}
-	out := append(slices.Clone(ss), found...)
+	out = append(slices.Clone(ss), found...)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
-	return out
+	return out, err == nil
 }
 
 // askedChats reads the chats a page asks the list to hold: ?also=backend/session.

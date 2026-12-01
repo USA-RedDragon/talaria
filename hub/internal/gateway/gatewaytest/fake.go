@@ -185,6 +185,9 @@ type Gateway struct {
 	Username string
 	Password string
 
+	// maxList is the most rows one session.list may ask for: 20000 as on a Hermes with patch 0216, 200 before it.
+	maxList int
+
 	// noTodos makes session.todos an unknown method, as on a Hermes from before patch 0126.
 	noTodos bool
 
@@ -1238,6 +1241,9 @@ func (g *Gateway) hSessionList(_ *conn, p map[string]any) (any, string, func()) 
 	case !scoped && !onlyKeys(p, "limit", "title", "include_hidden", kScope, "picker"):
 		return nil, errInvalidParams, nil
 	}
+	if lim, ok := p["limit"].(float64); ok && lim > float64(g.maxListLimit()) {
+		return nil, errInvalidParams, nil
+	}
 	picker, _ := p["picker"].(bool)
 	scope := str(p, kScope)
 	if scope == "" {
@@ -1875,4 +1881,20 @@ func (g *Gateway) SettleClarify(sessionID, promptID, outcome string, timeoutS in
 		s.Running = false
 		g.publishLocked(s, "message.complete", map[string]any{kText: "no answer", kStatus: kComplete})
 	}
+}
+
+// SetMaxListLimit sets the most rows one session.list may ask for. A Hermes
+// from before patch 0216 refuses more than 200; the default is 20000.
+func (g *Gateway) SetMaxListLimit(n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.maxList = n
+}
+
+// maxListLimit is called with g.mu held, as the handlers are.
+func (g *Gateway) maxListLimit() int {
+	if g.maxList == 0 {
+		return 20000
+	}
+	return g.maxList
 }
