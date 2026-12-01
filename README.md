@@ -9,6 +9,8 @@ Docs: https://usa-reddragon.github.io/talaria/
 
 Talaria is built on Hermes Agent by Nous Research (MIT). Not affiliated with or endorsed by Nous Research.
 
+Talaria's agent is talaria-agent, a fork of Hermes Agent; see why: [Why Talaria builds on Hermes Agent](https://usa-reddragon.github.io/talaria/about/why-hermes.html)
+
 ## Install
 
 Talaria includes its own agent, the part that talks to models, so you need nothing else. You connect models

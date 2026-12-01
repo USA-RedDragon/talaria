@@ -32,6 +32,8 @@ This page lists the pages of the docs site in reading order, by section; the sit
   - [Upgrade and back up Talaria](deploy/upgrades.md)
   - [Fix server problems](deploy/troubleshooting.md)
   - [Fix computer problems](guides/troubleshooting.md)
+- About
+  - [Why Talaria builds on Hermes Agent](about/why-hermes.md)
 - Reference
   - [Hub settings (config.yaml)](../hub/docs/configuration.md)
   - [Login settings reference](../hub/docs/auth.md)
