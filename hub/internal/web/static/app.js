@@ -865,7 +865,6 @@
     pickEvent: (p) => {
       const ask = window.HubModelPick.ask(p);
       if (ask) {
-        $("info").open = true;
         settings.askConfirm(ask.message, ask.token, ask.provider, ask.model);
         return;
       }
@@ -1929,6 +1928,9 @@
     line.append(mt, el("span", "break"));
     line.append(...lim.parts);
     line.append(el("span", "grow"));
+    const asking = el("span", "asking", "Model switch needs your OK");
+    asking.hidden = !settings.asking;
+    line.append(asking);
     line.append(el("span", "who2", me.display || me.user || ""));
     $("qpbtn").hidden = !(view && me.agent);
     mirrorTokens();
@@ -2119,6 +2121,9 @@
     info: {},
     note(text, bad) {
       const n = $("settings-note");
+      this.asking = false;
+      const ask = $("infoline").querySelector(".asking");
+      if (ask) ask.hidden = true;
       n.replaceChildren(text || "");
       n.classList.toggle("bad", !!bad);
     },
@@ -2130,8 +2135,17 @@
       $("subagents-row").hidden = true;
       $("subagents-line").hidden = true;
       this.info = {};
-      $("info").open = false;
+      this.asking = false;
+      $("info").open = this.wantOpen();
       this.note("");
+    },
+    // wantOpen is the reader's last choice for the bar, the same in every
+    // chat; closed until they open it. Nothing else opens it.
+    wantOpen() {
+      try { return localStorage.getItem("hub.info") === "open"; } catch (_) { return false; }
+    },
+    remember(open) {
+      try { localStorage.setItem("hub.info", open ? "open" : "closed"); } catch (_) { /* per-browser only */ }
     },
     sync(info) {
       this.info = info;
@@ -2333,6 +2347,9 @@
       const no = button("", "Cancel", () => { this.note(""); this.fill(); });
       box.append(yes, " ", no);
       this.note("");
+      this.asking = true;
+      const ask = $("infoline").querySelector(".asking");
+      if (ask) ask.hidden = false;
       $("settings-note").append(box);
     },
     async pickModel(confirm, picked) {
@@ -3312,6 +3329,7 @@
     $("filesbtn").onclick = () => {
       if (view) location.hash = "#/files/" + encodeURIComponent(view.backend) + "/" + encodeURIComponent(view.session);
     };
+    $("infoline").addEventListener("click", () => settings.remember(!$("info").open));
     $("info").ontoggle = () => { if ($("info").open) settings.load(); };
     prefs.start();
     notices.start(!!me.notify);

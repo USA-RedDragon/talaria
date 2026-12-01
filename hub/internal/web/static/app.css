@@ -1912,3 +1912,4 @@ pre.diff.tool-box { tab-size: 4; }
 .lo-empty p { margin: .5rem 0 0; }
 .lo-empty .big { color: var(--fg); font-weight: 600; }
 /* end leftovers.js */
+.info summary .asking { color: var(--warn); font-weight: 600; }
