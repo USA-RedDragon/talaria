@@ -14,7 +14,7 @@ const dir = process.argv[2];
 const sandbox = { window: {}, document, Date, Math, JSON, Intl, Promise, setTimeout };
 sandbox.window.HubIcons = { icon: (name) => el("svg", "ico i-" + name), button: (name, label, cls) => el("button", cls) };
 vm.createContext(sandbox);
-for (const f of ["times.js", "toolcard.js", ...fs.readdirSync(path.join(dir, "cards")).filter((x) => x.endsWith(".js")).sort().map((x) => "cards/" + x)]) {
+for (const f of ["times.js", "toolcard.js", "questioncard.js", ...fs.readdirSync(path.join(dir, "cards")).filter((x) => x.endsWith(".js")).sort().map((x) => "cards/" + x)]) {
   vm.runInContext(fs.readFileSync(path.join(dir, f), "utf8"), sandbox);
 }
 const H = sandbox.window.HubToolCard;
@@ -182,6 +182,27 @@ function shape(n) {
   const withLink = H.mount(act, { key: "f5", name: "flat_tool", args: {}, mem: H.memory() });
   H.finish(act, withLink, { result: "{}" });
   assert.ok(!withLink.querySelector(".notice-head").classList.contains("flat"));
+}
+
+// An answered clarify call keeps its card, the question, every choice and the
+// answer, even when Hermes ended the stored result with a background result
+// that arrived while the call ran (the whole string is then no JSON).
+{
+  const answered = JSON.stringify({ responses: [{ question: "Build it?", choices_offered: ["Yes, fields and variants", "No"], multi_select: false, status: "answered", user_response: "Yes, fields and variants", answered_at: 1796106591.7, answered_via: "hub" }], outcome: "submitted", ended_at: 1796106591.786 });
+  const notice = "\n\n[A background result arrived while this turn was running. It is not output of the tool call above; act on it as you would on its own message.]\n\n[ASYNC DELEGATION BATCH COMPLETE \u2014 deleg_1]\nDone {with} \"braces\" }";
+  for (const [name, result] of [["plain", answered], ["with a background result after it", answered + notice]]) {
+    const row = el("div", "log");
+    const node = H.mount(ctx, { key: "q-" + name, name: "clarify", args: { questions: [{ question: "Build it?" }] }, mem: H.memory() });
+    row.append(node);
+    H.finish(ctx, node, { result });
+    assert.ok(node.qcard, "a question card for the result " + name);
+    const t = text(node.qcard);
+    assert.ok(t.includes("Build it?") && t.includes("Yes, fields and variants") && t.includes("Answered"), name + ": question and answer on the summary line: " + t);
+  }
+  // The generic card reads the same object, so a plain card is not empty either.
+  const bare = H.mount(ctx, { key: "q-bare", name: "other_tool", args: {}, mem: H.memory() });
+  H.finish(ctx, bare, { result: JSON.stringify({ error: "No such file" }) + notice });
+  assert.ok(bare.failed, "an error followed by a background result is still an error");
 }
 
 // A link part is an anchor to a web page, in a new tab; any other address

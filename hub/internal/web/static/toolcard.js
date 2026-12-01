@@ -482,14 +482,41 @@ window.HubToolCard = (() => {
     return { icon: "tool", text: "Using " + toolLabel(name) };
   }
 
+  // leadingJSON reads the JSON object a result starts with. Hermes can end a
+  // result with text that is not part of it (a background result that arrived
+  // while the call ran, handed over after the result's own words), which makes
+  // the whole string no JSON: the object before it is still the tool's answer.
+  function leadingJSON(r) {
+    if (typeof r !== "string") return null;
+    const s = r.trimStart();
+    if (s[0] !== "{") return null;
+    try {
+      return JSON.parse(s);
+    } catch (_) { /* a tail follows the object, or it is cut */ }
+    let depth = 0;
+    let inStr = false;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (inStr) {
+        if (ch === "\\") i++;
+        else if (ch === "\"") inStr = false;
+      } else if (ch === "\"") inStr = true;
+      else if (ch === "{") depth++;
+      else if (ch === "}" && --depth === 0) {
+        try {
+          return JSON.parse(s.slice(0, i + 1));
+        } catch (_) {
+          return null;
+        }
+      }
+    }
+    return null;
+  }
+
   function parse(r) {
     if (isObj(r)) return r;
     if (typeof r !== "string" || r[0] !== "{") return null;
-    try {
-      return JSON.parse(r);
-    } catch (_) {
-      return null;
-    }
+    return leadingJSON(r);
   }
 
   // outcome reads a finished call's result p (result, is_error, error,
@@ -1087,7 +1114,8 @@ window.HubToolCard = (() => {
   function questionCard(ctx, node, p) {
     let res = p.result !== undefined ? p.result : p.result_text;
     if (typeof res === "string") {
-      try { res = JSON.parse(res); } catch (_) { return false; }
+      res = leadingJSON(res);
+      if (!res) return false;
     }
     const Q = window.HubQuestion;
     const rec = Q && Q.fromResult(res);

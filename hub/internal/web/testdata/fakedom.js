@@ -35,6 +35,7 @@ class El {
   get lastChild() { return this.childNodes[this.childNodes.length - 1] || null; }
   get nextSibling() { const p = this.parentNode; return p ? p.childNodes[p.childNodes.indexOf(this) + 1] || null : null; }
   removeChild(n) { this._drop(n); return n; }
+  replaceChild(n, old) { const i = this.childNodes.indexOf(old); n = this._adopt(n); if (i < 0) { this.childNodes.push(n); return old; } const j = this.childNodes.indexOf(n); this.childNodes.splice(j, 1); this.childNodes.splice(this.childNodes.indexOf(old), 1, n); old.parentNode = null; return old; }
   get previousElementSibling() {
     if (!this.parentNode) return null;
     const k = this.parentNode.children;
