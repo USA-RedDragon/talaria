@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: USA-RedDragon <USA-RedDragon@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 14:00:00 -0600
+Subject: [PATCH] fix(state): log who deleted a session
+
+A deletion was not recorded anywhere, so nothing answered 'did we delete this?'. emit_session_deleted now logs the ids, the reason and the nearest callers outside the state store.
+---
+ hermes_state_common.py                        | 16 ++++++++++++++++
+ tests/hermes_state/test_session_delete_log.py | 19 +++++++++++++++++++
+ 2 files changed, 35 insertions(+)
+ create mode 100644 tests/hermes_state/test_session_delete_log.py
+
+diff --git a/hermes_state_common.py b/hermes_state_common.py
+index d2dc8b1e..2b573364 100644
+--- a/hermes_state_common.py
++++ b/hermes_state_common.py
+@@ -417,6 +417,18 @@ def _id_chunks(ids, size: int = _SQL_IN_CHUNK):
+         yield ids[start:start + size]
+ 
+ 
++def _delete_caller(depth: int = 6) -> str:
++    """The code that asked for a deletion: the nearest frames outside the state store, innermost first
++    (``gateway.session_mutations:delete_session``, ``hermes_cli.sessions_cmd:_cmd_delete``, an agent tool...)."""
++    frame, out = sys._getframe(1), []
++    while frame is not None and len(out) < depth:
++        module = frame.f_globals.get("__name__", "?")
++        if not module.startswith("hermes_state"):
++            out.append(f"{module}:{frame.f_code.co_name}")
++        frame = frame.f_back
++    return " <- ".join(out) or "unknown"
++
++
+ def emit_session_deleted(db, deleted_ids, *, reason, primary=None, sessions_dir=None):
+     """Fire ``on_session_delete`` after a committed delete or deliberate archive (#124511).
+ 
+@@ -430,6 +442,10 @@ def emit_session_deleted(db, deleted_ids, *, reason, primary=None, sessions_dir=
+     ids = sorted({sid for sid in (deleted_ids or ()) if isinstance(sid, str) and sid})
+     if not ids:
+         return
++    # The record of who deleted a chat: a deletion is for good, and "did we delete this?" needs an answer.
++    logging.getLogger("hermes_state").info(
++        "session deleted: reason=%s primary=%s count=%d ids=%s caller=%s",
++        reason, primary if primary in ids else ids[0], len(ids), ",".join(ids[:20]), _delete_caller())
+     try:
+         from hermes_cli.lifecycle import invoke_hook
+         from hermes_constants import (
+diff --git a/tests/hermes_state/test_session_delete_log.py b/tests/hermes_state/test_session_delete_log.py
+new file mode 100644
+index 00000000..bd8c26da
+--- /dev/null
++++ b/tests/hermes_state/test_session_delete_log.py
+@@ -0,0 +1,19 @@
++"""A deletion is logged with the ids, the reason and the code that asked for it."""
++import logging
++
++from hermes_state import SessionDB
++
++
++def test_delete_logs_who_asked(tmp_path, caplog):
++    db = SessionDB(tmp_path / "state.db")
++    try:
++        db.create_session("S1", source="cli")
++        db.append_message(session_id="S1", role="user", content="hello")
++        with caplog.at_level(logging.INFO, logger="hermes_state"):
++            assert db.delete_session("S1", purge=True)
++        lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("session deleted:")]
++        assert len(lines) == 1
++        assert "reason=delete" in lines[0] and "primary=S1" in lines[0] and "ids=S1" in lines[0]
++        assert "caller=" in lines[0] and "test_session_delete_log:test_delete_logs_who_asked" in lines[0]
++    finally:
++        db.close()
+-- 
+2.56.0
+
