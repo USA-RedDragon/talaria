@@ -1,0 +1,6 @@
+# New: clone proof, leftovers never waits on a card
+tests/tools/test_leftovers_more_patterns.py
+# What it touches
+tests/tools/test_created_paths.py
+tests/tools/test_leftovers_manage.py
+tests/tools/test_smart_approval_own_jobs.py
