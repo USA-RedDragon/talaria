@@ -17,6 +17,7 @@
 //
 // scroller(log, jump, o) wires a log and its jump button to HubStick.
 window.HubChatView = (() => {
+  const compactionSpan = 90 * 1000;
   // probe finds the first message in view, through the boxes that hold
   // older messages, and how far below the top of the log it starts.
   function probe(l) {
@@ -176,6 +177,7 @@ window.HubChatView = (() => {
       this.begun = undefined;
       this.failed = [];
       this.at = 0;
+      this.compactedAt = 0;
       this.status = null;
       this.calls = new Map();
       this.agentWaiting = new Map();
@@ -378,6 +380,8 @@ window.HubChatView = (() => {
         this.add(window.HubNotice.card(n, text, { el, toast, at: waiting ? 0 : this.at }));
         return false;
       }
+      if (n.kind === "compaction" && !waiting && this.at) this.compactedAt = this.at;
+      if (this.known) for (const r of window.HubNotice.delegations(text)) this.known.finish(r.id, r.seconds);
       if (!this.agentWaiting) this.agentWaiting = new Map();
       const key = n.id || "text:" + text;
       const shown = this.agentWaiting.get(key);
@@ -519,7 +523,14 @@ window.HubChatView = (() => {
       window.HubToolGroup.fold(this.env.el, parent, keep, (c) => this.ui.expanded(c), true);
     }
 
+    // compacted draws the note of a compaction, once: the status event, the
+    // usage counter and the stored handoff row each tell of the same one,
+    // and a compaction takes longer than the span they come in.
     compacted() {
+      const now = this.at || Date.now();
+      const last = this.compactedAt;
+      this.compactedAt = now;
+      if (last && Math.abs(now - last) < compactionSpan) return;
       if (typeof this.compactions === "number") this.compactions++;
       this.add(this.env.el("div", "note", "Older messages were summarized to make room."));
     }
@@ -658,6 +669,7 @@ window.HubChatView = (() => {
         case "thinking.delta": this.setStatus(p.text || ""); return true;
         case "status.update":
           if (p.kind === "compacted") { this.setStatus(""); this.compacted(); }
+          else if (p.kind === "compaction_skipped") this.setStatus("");
           else if (p.kind === "compacting") this.setStatus("Summarizing older messages to make room...");
           else if (p.text) this.setStatus(p.text);
           return true;

@@ -152,5 +152,26 @@ const bubbles = (log) => log.querySelectorAll(".msg.user").map((n) => (n.classLi
     const old = [{ role: "user", text: "yes", timestamp: sentAt / 1000 - 3600 }];
     assert.strictEqual(R.carry([{ id: "hub:x-3", text: "yes", at: sentAt }], { messages: old, pending: [] }, sentAt + 1000)[0].act, "again");
   }
+  // A compaction shows one card, however many signs of it come: the status
+  // event, the usage counter and the handoff row Hermes stored. A compaction
+  // that was skipped (the lock was taken) shows none and ends the status.
+  {
+    const notes = (log) => log.querySelectorAll(".note").filter((n) => /summarized/.test(n.rawText || n.textContent || "")).length;
+    const { c, log } = make([]);
+    c.event("status.update", { kind: "compacting", text: "Summarizing" });
+    c.event("status.update", { kind: "compaction_skipped", text: "" });
+    assert.strictEqual(notes(log), 0, "a skipped compaction draws no card");
+    assert.ok(!c.status, "and clears the status");
+    c.event("session.usage", { usage: { compressions: 3 } });
+    c.event("status.update", { kind: "compacted", text: "done" });
+    assert.strictEqual(notes(log), 1, "the event and the counter tell of one");
+    c.event("session.usage", { usage: { compressions: 4 } });
+    assert.strictEqual(notes(log), 1, "the counter after the event is the same compaction");
+    const w = make([]);
+    w.c.event("session.usage", { usage: { compressions: 3 } });
+    w.c.event("session.usage", { usage: { compressions: 4 } });
+    w.c.event("status.update", { kind: "compacted", text: "done" });
+    assert.strictEqual(notes(w.log), 1, "the counter before the event is the same compaction");
+  }
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });
