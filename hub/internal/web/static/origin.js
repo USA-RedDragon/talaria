@@ -24,12 +24,20 @@ window.HubOrigin = (() => {
   const parse = (t) => (window.HubNotice ? window.HubNotice.parse(cutNotes(t)) : null);
   const str = (v) => (typeof v === "string" ? v : "");
 
+  function unbracket(l) {
+    if (l.startsWith("[")) {
+      const i = l.indexOf("] ");
+      if (i > 1) return l.slice(1, i);
+    }
+    if (l.startsWith("[")) l = l.slice(1);
+    return l.endsWith("]") ? l.slice(0, -1) : l;
+  }
+
   function firstLine(s) {
     for (let l of String(s || "").split("\n")) {
       l = l.trim();
       if (!l) continue;
-      if (l.startsWith("[")) l = l.slice(1);
-      if (l.endsWith("]")) l = l.slice(0, -1);
+      l = unbracket(l);
       const r = Array.from(l);
       return r.length > 120 ? r.slice(0, 120).join("").trim() + "…" : l;
     }

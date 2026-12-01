@@ -506,13 +506,22 @@ func producerNotice(p, text string) *notice.Notice {
 	return &notice.Notice{Kind: notice.KindNotice, Title: title, Result: strings.TrimSpace(text)}
 }
 
+func unbracket(l string) string {
+	if strings.HasPrefix(l, "[") {
+		if i := strings.Index(l, "] "); i > 1 {
+			return l[1:i]
+		}
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(l, "["), "]")
+}
+
 func firstLine(s string) string {
 	for l := range strings.SplitSeq(s, "\n") {
 		l = strings.TrimSpace(l)
 		if l == "" {
 			continue
 		}
-		l = strings.TrimSuffix(strings.TrimPrefix(l, "["), "]")
+		l = unbracket(l)
 		r := []rune(l)
 		if len(r) > 120 {
 			return strings.TrimSpace(string(r[:120])) + "…"
