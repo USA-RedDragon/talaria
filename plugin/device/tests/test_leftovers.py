@@ -28,8 +28,8 @@ except ImportError:
     cp = None
 
 
-def _agent(subagent_id=None, goal=""):
-    return types.SimpleNamespace(session_id="chat-1", _inherited_conversation_id="chat-1", _subagent_id=subagent_id,
+def _agent(subagent_id=None, goal="", chat="chat-1"):
+    return types.SimpleNamespace(session_id=chat, _inherited_conversation_id=chat, _subagent_id=subagent_id,
                                  _parent_subagent_id=None, _delegate_goal=goal)
 
 
@@ -57,11 +57,11 @@ class LeftoversTests(unittest.TestCase):
         app.include_router(plugin_api.router, prefix="/api/plugins/device")
         self.client = TestClient(app)
 
-    def make(self, name, size, who=None, goal=""):
+    def make(self, name, size, who=None, goal="", chat="chat-1"):
         p = self.work / name
         p.mkdir()
         (p / "f").write_bytes(b"x" * size)
-        cp.record(_agent(who, goal), [{"path": str(p), "dir": True, "size": size}], "terminal", f"mkdir {p}")
+        cp.record(_agent(who, goal, chat), [{"path": str(p), "dir": True, "size": size}], "terminal", f"mkdir {p}")
         return str(p)
 
     def test_list_is_biggest_first_with_task_names(self):
@@ -78,6 +78,20 @@ class LeftoversTests(unittest.TestCase):
         self.assertEqual(got["total_size"], sum(it["size"] for it in got["items"]))
         self.assertEqual(self.client.get("/api/plugins/device/leftovers?session=chat-1").json()["items"][0]["chat"],
                          "chat-1")
+
+    def test_a_chats_page_lists_only_its_own_chats_paths(self):
+        """The hub's page for one chat never shows another chat's paths; the user's page of all chats shows both."""
+        mine = self.make("mine", 10)
+        theirs = self.make("theirs", 20, chat="chat-2")
+        one = self.client.get("/api/plugins/device/leftovers?session=chat-1").json()["items"]
+        two = self.client.get("/api/plugins/device/leftovers?session=chat-2").json()["items"]
+        self.assertEqual([(it["chat"], it["path"]) for it in one], [("chat-1", mine)])
+        self.assertEqual([(it["chat"], it["path"]) for it in two], [("chat-2", theirs)])
+        every = self.client.get("/api/plugins/device/leftovers").json()["items"]
+        self.assertEqual({it["path"] for it in every}, {mine, theirs})
+        r = self.client.post("/api/plugins/device/leftovers/delete", json={"chat": "chat-1", "path": theirs})
+        self.assertNotEqual(r.status_code, 200)
+        self.assertTrue(Path(theirs).exists())
 
     def test_files_inside_a_recorded_dir_are_rolled_up(self):
         top = self.make("upload", 10)
