@@ -114,7 +114,7 @@ func (s *Service) ReviewState(ctx context.Context, user, backendID, sessionID st
 
 // reviewStartWait is how long after sending a review the hub takes the chat
 // to run it though no turn shows yet.
-const reviewStartWait = 15 * time.Second
+const reviewStartWait = 2 * time.Minute
 
 // markReview records that the review id goes out now. ls.mu is not held.
 func (ls *live) markReview(id string) {

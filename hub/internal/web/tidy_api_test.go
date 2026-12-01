@@ -27,7 +27,7 @@ func TestLeftoversTidyAPI(t *testing.T) {
 	e, plugin := setupLeftovers(t)
 	e.gw.HoldTurns = true
 	e.gw.AddSession(&gatewaytest.Session{ID: tidyChatIdle, Title: "idle", Live: true, StartedAt: 900})
-	e.gw.AddSession(&gatewaytest.Session{ID: tidyChatRunning, Title: "running", Live: true, Running: true, StartedAt: 800})
+	e.gw.AddSession(&gatewaytest.Session{ID: tidyChatRunning, Title: "busy now", Live: true, Running: true, StartedAt: 800})
 	e.gw.AddSession(&gatewaytest.Session{ID: tidyChatError, Title: "offline", Live: true, StartedAt: 700})
 	plugin.SetLeftovers(tidyFixture(time.Now()))
 	plugin.LeftoverOffline(tidyChatError)
@@ -62,7 +62,7 @@ func TestLeftoversTidyAPI(t *testing.T) {
 			subs = append(subs, call.Params)
 		}
 	}
-	if len(subs) != 1 || subs[0]["injected_kind"] != "leftovers_review" || subs[0]["text"] != devicetest.TidyText || subs[0]["session_id"] != tidyChatIdle {
+	if len(subs) != 1 || subs[0]["injected_kind"] != tidyKind || subs[0]["text"] != devicetest.TidyText || subs[0]["session_id"] != tidyChatIdle {
 		t.Fatalf("submits = %+v", subs)
 	}
 	var st hub.ReviewState

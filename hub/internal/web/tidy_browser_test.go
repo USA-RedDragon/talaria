@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	tidyKind        = "leftovers_review"
 	tidyChatIdle    = "t-idle"
 	tidyChatBusy    = "t-busy"
 	tidyChatDone    = "t-done"
@@ -134,7 +135,7 @@ func tidyUI(t *testing.T, bin string) {
 	submits := 0
 	for _, c := range e.gw.Calls() {
 		if c.Method == gateway.MethodPromptSubmit {
-			if c.Params["injected_kind"] != "leftovers_review" || c.Params["text"] != devicetest.TidyText {
+			if c.Params["injected_kind"] != tidyKind || c.Params["text"] != devicetest.TidyText {
 				t.Fatalf("a prompt that is not the review: %+v", c.Params)
 			}
 			submits++
@@ -151,7 +152,7 @@ func tidyUI(t *testing.T, bin string) {
 				found = true
 				dm, _ := m["display_metadata"].(map[string]any)
 				a, _ := dm["authorship"].(map[string]any)
-				if a["by"] != "hermes" || a["kind"] != "leftovers_review" {
+				if a["by"] != "hermes" || a["kind"] != tidyKind {
 					t.Fatalf("%s: the review row is %+v, not Hermes' injected message", id, m)
 				}
 			}
