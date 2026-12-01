@@ -22,15 +22,36 @@
     return idx;
   }
 
+  // A scheduled run's session id is cron_<job id>_<date>_<time>. The job id
+  // survives edits of the job and does not depend on how many runs the hub
+  // reads, so a run older than the job's listed runs still finds its job.
+  const cronJobId = /^cron_([0-9a-f]{6,64})_\d{8}_\d{6}/;
+
+  // hitOf is the job (and its run, when listed) a chat belongs to.
+  function hitOf(c, idx, byJob) {
+    const hit = idx.get(keyOf(c.backend_id, c.id));
+    if (hit) return hit;
+    const m = cronJobId.exec(c.id || "");
+    const job = m && byJob.get(keyOf(c.backend_id, m[1]));
+    return job ? { job, run: { session_id: c.id, started_at: c.updated_at, result: "Finished", failed: false } } : null;
+  }
+
+  function jobIndex(jobs) {
+    const by = new Map();
+    for (const j of (jobs && jobs.jobs) || []) by.set(keyOf(j.backend_id, j.id), j);
+    return by;
+  }
+
   function group(chats, jobs, opts) {
     const skip = (opts && opts.skip) || (() => false);
     const idx = runIndex(jobs);
+    const byJob = jobIndex(jobs);
     const byChat = new Map();
     for (const c of chats) byChat.set(keyOf(c.backend_id, c.id), c);
     const out = [];
     const made = new Map();
     for (const c of chats) {
-      const hit = idx.get(keyOf(c.backend_id, c.id));
+      const hit = hitOf(c, idx, byJob);
       if (!hit || skip(c) || hit.run.failed || (c.needs && c.needs !== "none")) {
         out.push({ chat: c });
         continue;
@@ -53,6 +74,11 @@
         const c = r.session_id && byChat.get(keyOf(g.job.backend_id, r.session_id));
         if (c) g.recent.push({ run: r, chat: c });
         if (g.recent.length >= 5) break;
+      }
+      // Runs the job no longer lists (older than its newest runs) fill up.
+      for (const c of g.chats) {
+        if (g.recent.length >= 5) break;
+        if (!g.recent.some((x) => x.chat === c)) g.recent.push({ run: { session_id: c.id, started_at: c.updated_at, result: "Finished", failed: false }, chat: c });
       }
     }
     return out;
@@ -79,8 +105,9 @@
       const cron = chats.filter((c) => c.source === "cron");
       if (!cron.length) return Promise.resolve(false);
       const known = runIndex(data);
+      const byJob = jobIndex(data);
       const stale = Date.now() - at > 60000;
-      if (!cron.some((c) => !known.has(keyOf(c.backend_id, c.id))) && !stale) return Promise.resolve(false);
+      if (!cron.some((c) => !hitOf(c, known, byJob)) && !stale) return Promise.resolve(false);
       // After a miss, wait before asking again: a run chat that is not a
       // job's run (a job deleted since) would ask on every list.
       if (Date.now() - at < 15000 && data) return Promise.resolve(false);

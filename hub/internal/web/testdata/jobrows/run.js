@@ -72,4 +72,25 @@ out = group(Array.from({ length: 9 }, (_, i) => chat("m" + i)), many);
 assert.strictEqual(out.length, 1);
 assert.strictEqual(out[0].group.chats.length, 9);
 assert.strictEqual(out[0].group.recent.length, 5);
+
+// A run older than the runs the job lists (the hub reads the newest 50, a
+// job every 5 minutes outruns that) still folds into its job's row: the
+// job id is in the run's session id and survives edits of the job.
+{
+  const jid = "94638be22207";
+  const sid = (n) => "cron_" + jid + "_20261130_19" + String(n).padStart(2, "0") + "00";
+  const edited = { jobs: [{ backend_id: "pc", id: jid, name: "gamestop-ticket-keepalive (renamed)", schedule: "every 5m", runs_in: "Sandbox",
+    runs: [run(sid(50)), run(sid(49))] }] };
+  const old = [sid(10), sid(11), sid(12)].map((id) => chat(id, { source: "cron", unread: true }));
+  const list2 = [chat("a"), chat(sid(50), { source: "cron" }), chat(sid(49), { source: "cron" }), ...old, chat("b")];
+  const o2 = group(list2, edited);
+  assert.deepStrictEqual(shape(o2), ["a", "G:" + jid + ":" + [sid(50), sid(49), ...old.map((c) => c.id)].join("+") + ":3", "b"]);
+  // A cron run of a job the hub does not list (deleted) stays its own row.
+  assert.deepStrictEqual(shape(group([chat("cron_aaaaaaaaaaaa_20261130_190000", { source: "cron" })], edited)), ["cron_aaaaaaaaaaaa_20261130_190000"]);
+  // The same job id on another backend is another job.
+  assert.deepStrictEqual(shape(group([chat(sid(10), { backend_id: "home", source: "cron" })], edited)), [sid(10)]);
+  // The row's list of recent runs still fills up from the grouped chats.
+  assert.strictEqual(o2[1].group.recent.length, 5);
+}
+
 console.log("ok");
