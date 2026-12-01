@@ -21,6 +21,7 @@ import (
 	"github.com/USA-RedDragon/talaria/extension/firefox"
 	"github.com/USA-RedDragon/talaria/internal/allowlist"
 	"github.com/USA-RedDragon/talaria/internal/browser/broker"
+	"github.com/USA-RedDragon/talaria/internal/browser/transfer"
 	"github.com/USA-RedDragon/talaria/internal/created"
 	"github.com/USA-RedDragon/talaria/internal/executor"
 	"github.com/USA-RedDragon/talaria/internal/hubapi"
@@ -80,7 +81,7 @@ var BrowserOps = map[string]bool{ //nolint:gochecknoglobals // fixed table
 	"tabs_list": true, "tab_open": true, "tab_close": true, "navigate": true, "back": true,
 	"read_text": true, "snapshot": true, "inspect": true, "click": true, "type": true, "screenshot": true,
 	"press": true, "select": true, "hover": true, "scroll": true, "wait": true, "eval": true, "login": true, "check": true, "login_grants": true,
-	"lift_limits": true,
+	"lift_limits": true, "upload": true, "download": true,
 }
 
 // Options configure a Client. Zero durations take the protocol defaults.
@@ -1497,12 +1498,13 @@ func (s *session) browserCall(ctx context.Context, req protocol.Browser) {
 	s.wg.Go(func() {
 		defer s.c.endCall()
 		defer cancel()
-		res, err := s.c.opts.Browser.Call(cctx, req.Op, args)
+		res, err := s.c.browserOp(cctx, req.Op, args)
 		s.bmu.Lock()
 		delete(s.calls, req.ID)
 		s.bmu.Unlock()
 		out := protocol.BrowserResult{Type: protocol.TypeBrowserResult, ID: req.ID, OK: err == nil, Result: res}
 		var extErr *broker.Error
+		var tErr *transfer.RefusedError
 		switch {
 		case err == nil && len(res) > protocol.MaxBrowserResult:
 			out = protocol.BrowserResult{Type: protocol.TypeBrowserResult, ID: req.ID, Code: protocol.BrowserFailed,
@@ -1514,7 +1516,7 @@ func (s *session) browserCall(ctx context.Context, req protocol.Browser) {
 			out.Code, out.Error = protocol.BrowserCancelled, "browser operation cancelled"
 		case errors.Is(err, broker.ErrNotConnected), errors.Is(err, broker.ErrClosed):
 			out.Code, out.Error = protocol.BrowserNotConnected, err.Error()
-		case errors.As(err, &extErr) && extErr.Refused():
+		case errors.As(err, &extErr) && extErr.Refused(), errors.As(err, &tErr):
 			out.Code, out.Error = protocol.BrowserRefused, err.Error()
 		default:
 			out.Code, out.Error = protocol.BrowserFailed, err.Error()
