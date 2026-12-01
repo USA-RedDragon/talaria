@@ -656,10 +656,20 @@ func (s *Service) promptLocked(ctx context.Context, b *backend, user, sessionID,
 		notice string
 		err    error
 	)
+	// The page that sent the prompt may be gone by now, and its retry finds
+	// the work done: staging and the submit run to their end whatever the
+	// request does, and a retry under the same ID reuses the staging.
+	ctx = context.WithoutCancel(ctx)
 	if len(files) > 0 {
-		text, atts, notice, err = b.stageWaiting(ctx, user, sessionID, text, files, !hub.Steer(ctx))
-		if err != nil {
-			return hub.PromptResult{}, gateway.Receipt{}, err
+		digest := stagedDigest(text, files)
+		if st, ok := b.staged.get(sessionID, id, digest); ok {
+			text, atts, notice = st.text, st.atts, st.notice
+		} else {
+			text, atts, notice, err = b.stageWaiting(ctx, user, sessionID, text, files, !hub.Steer(ctx))
+			if err != nil {
+				return hub.PromptResult{}, gateway.Receipt{}, err
+			}
+			b.staged.put(sessionID, id, stagedPrompt{text: text, atts: atts, notice: notice, digest: digest})
 		}
 	}
 	receipt, err := b.submit(ctx, sessionID, id, text, atts)
@@ -1035,6 +1045,10 @@ type backend struct {
 	// awaySince is when the backend stopped answering, zero while it
 	// answers (see markAway).
 	awaySince time.Time
+
+	// staged remembers the staging of prompts with attachments by submission
+	// ID (see stagedCache).
+	staged stagedCache
 
 	// holdMu guards the held prompts. It is taken before ls.mu, never
 	// after, and events about held prompts are sent while it is held.

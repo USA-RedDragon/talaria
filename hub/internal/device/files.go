@@ -75,13 +75,13 @@ func (s *Server) PutFile(ctx context.Context, user, backendID, sessionID, name s
 func uploadError(name string, err error) error {
 	var pe *PluginError
 	if !errors.As(err, &pe) {
-		return fmt.Errorf("%w: Could not reach the agent to save %s. Try again in a moment", hub.ErrAttachment, name)
+		return hub.TransientUpload(fmt.Errorf("%w: Could not reach the agent to save %s. Try again in a moment", hub.ErrAttachment, name))
 	}
 	switch {
 	case pe.Code == codeOffline:
 		return fmt.Errorf("%w: The computer this chat runs on is offline, so %s cannot reach it", hub.ErrAttachment, name)
 	case pe.Code == codeBusy:
-		return fmt.Errorf("%w: The agent is busy with other uploads. Send %s again in a moment", hub.ErrAttachment, name)
+		return hub.TransientUpload(fmt.Errorf("%w: The agent is busy with other uploads. Send %s again in a moment", hub.ErrAttachment, name))
 	case pe.Code == codeTooLarge:
 		return fmt.Errorf("%w: The file %s is too large for the computer: %s", hub.ErrAttachment, name, pe.Message)
 	case pe.Code == StateFailClosed:

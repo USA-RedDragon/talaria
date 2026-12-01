@@ -156,3 +156,24 @@ func AttachmentReason(err error) string {
 	}
 	return msg
 }
+
+// transientUpload marks an upload that failed without an answer from the
+// device: the file may or may not be there, and the same upload tried
+// again lands where the first one did.
+type transientUpload struct{ error }
+
+func (t transientUpload) Unwrap() error { return t.error }
+
+// TransientUpload marks err as a failed upload worth trying again.
+func TransientUpload(err error) error {
+	if err == nil {
+		return nil
+	}
+	return transientUpload{err}
+}
+
+// IsTransientUpload reports whether err is one TransientUpload marked.
+func IsTransientUpload(err error) bool {
+	var t transientUpload
+	return errors.As(err, &t)
+}

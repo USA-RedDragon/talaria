@@ -170,7 +170,7 @@ func (b *backend) deviceCopy(ctx context.Context, user, sessionID, name string, 
 	if b.svc.files == nil {
 		return ""
 	}
-	p, ok, err := b.svc.files.PutFile(ctx, user, b.cfg.ID, sessionID, name, data)
+	p, ok, err := b.putFileAgain(ctx, user, sessionID, name, data)
 	if err != nil || !ok {
 		if err != nil {
 			b.log.Info("could not copy an image to the device", "session", sessionID, "error", err.Error())
@@ -180,11 +180,37 @@ func (b *backend) deviceCopy(ctx context.Context, user, sessionID, name string, 
 	return p
 }
 
+// uploadTries bounds the tries of one file's upload, and uploadRetryWait is
+// the wait before the second (the third waits twice as long).
+const (
+	uploadTries     = 3
+	uploadRetryWait = 300 * time.Millisecond
+)
+
+// putFileAgain is PutFile, tried again while the device did not answer
+// (hub.TransientUpload): the first try may have written the file, and the
+// device keeps one copy of the same bytes, so the retry lands on it.
+func (b *backend) putFileAgain(ctx context.Context, user, sessionID, name string, data []byte) (string, bool, error) {
+	wait := uploadRetryWait
+	for try := 1; ; try++ {
+		p, ok, err := b.svc.files.PutFile(ctx, user, b.cfg.ID, sessionID, name, data)
+		if err == nil || !hub.IsTransientUpload(err) || try == uploadTries || ctx.Err() != nil {
+			return p, ok, err
+		}
+		select {
+		case <-ctx.Done():
+			return p, ok, err
+		case <-time.After(wait):
+		}
+		wait *= 2
+	}
+}
+
 // placeFile puts a file where the session's tools can read it and returns
 // its path there.
 func (b *backend) placeFile(ctx context.Context, ls *live, user, sessionID, name string, data []byte) (string, error) {
-	if f := b.svc.files; f != nil {
-		p, ok, err := f.PutFile(ctx, user, b.cfg.ID, sessionID, name, data)
+	if b.svc.files != nil {
+		p, ok, err := b.putFileAgain(ctx, user, sessionID, name, data)
 		if err != nil {
 			return "", err
 		}
