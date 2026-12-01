@@ -1,0 +1,7 @@
+# Upstream and fork tests of the paths this patch changes
+tests/agent/test_turn_usage_log_line.py
+tests/agent/test_compression_attempt_telemetry.py
+tests/agent/test_compression_lock_defer.py
+tests/agent/test_compaction_full_coverage.py
+tests/agent/test_lean_single_aux_call.py
+tests/gateway/test_session_hygiene_turnhold_adoption.py
