@@ -60,7 +60,7 @@ document.getElementById("pick").addEventListener("click", () => {
 // Gmail: neither a lone trusted insert nor a key that edits nothing saves
 // one). A plain contenteditable takes the browser's own editing.
 const editorPage = `<title>editor</title>
-<div id="ed" contenteditable="true" role="textbox" aria-label="Message Body" style="min-height:40px;border:1px solid"></div>
+<div id="ed" contenteditable="true" role="textbox" aria-label="Message Body" style="min-height:40px;border:1px solid;white-space:pre-wrap"></div>
 <p id="model"></p>
 <div id="plain" contenteditable="true" role="textbox" aria-label="Plain editor" style="min-height:40px;border:1px solid">x</div>
 <div id="reply" contenteditable="true" role="textbox" aria-label="Reply body" style="min-height:40px;border:1px solid"></div>
@@ -286,6 +286,9 @@ func richTypeFlow(ctx context.Context, t *testing.T, b *broker.Broker, tabID int
 	var res map[string]any
 	call(ctx, t, b, "type", map[string]any{keyTab: tabID, keyRef: body, keyText: "Hello Gmail\nsecond line"}, &res)
 	t.Logf("type into the beforeinput editor: %v", res)
+	if res["exact"] != true {
+		t.Errorf("the beforeinput editor's text was not reported exact: %v", res)
+	}
 	if text := pageOut(ctx, t, b, tabID, "model[Hello"); !strings.Contains(text, `model[Hello Gmail\nsecond line]`) {
 		t.Errorf("the beforeinput editor's model = %q", text)
 	}
