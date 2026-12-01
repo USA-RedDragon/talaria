@@ -1,3 +1,11 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: USA-RedDragon <USA-RedDragon@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 12:00:00 +0000
+Subject: [PATCH] hermes: 0214 leftovers never waits on a card; clone proves
+ its folder
+
+The leftovers tool is no longer reviewed by the smart-approval judge: it deletes only what this chat provably made and refuses the rest at once, and a recorded path it refuses stays on the Leftovers page with the reason. git clone and gh repo clone prove the folder they create (absent before, present after, command succeeded).
+---
 diff --git a/tests/tools/test_leftovers_more_patterns.py b/tests/tools/test_leftovers_more_patterns.py
 new file mode 100644
 index 00000000..b16ac9f3
