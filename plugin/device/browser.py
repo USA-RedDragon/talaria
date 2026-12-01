@@ -3285,6 +3285,11 @@ def _act(op: str) -> Callable[[dict, Any, str], str]:
             out.update({k: res[k] for k in ("pressed", "default_action", "focused") if k in res})
         if op == "type" and isinstance(res, dict) and isinstance(res.get("method"), str):
             out["method"] = res["method"][:40]
+        if op == "type" and isinstance(res, dict) and isinstance(res.get("exact"), bool):
+            # The editor's text a moment after typing: False when the page changed it.
+            out["exact"] = res["exact"]
+            if not res["exact"] and isinstance(res.get("mismatch"), str):
+                out["mismatch"] = res["mismatch"][:600]
         if op == "type" and grant.get("secret"):
             out["secret"] = True
         if op == "type" and missing_features(conn, {"trusted_contenteditable_type"}):

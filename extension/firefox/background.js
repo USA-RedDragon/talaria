@@ -2312,17 +2312,34 @@ function pageAct(action, ref, text, submit, guard) {
   if (action === "type") {
     el.focus();
     if (el.isContentEditable) {
-      return globalThis.__hermesHelpers.typeRich(el, String(text)).then((method) => {
+      return globalThis.__hermesHelpers.typeRich(el, String(text)).then(async (method) => {
         if (method === "none") {
           throw new Error("the editor " + ref + " did not take the text (tried the browser's insertText, beforeinput and " +
             "input events, and a paste); take a snapshot to see it");
+        }
+        // A page can still change the text after the edit (Gmail did), so
+        // compare what the editor holds a moment later with the text.
+        await new Promise((res) => setTimeout(res, 500));
+        const norm = (s) => String(s || "").replace(/\s+/g, " ").trim();
+        const has = norm(el.innerText || el.textContent);
+        const want = norm(text);
+        if (has !== want) {
+          let at = 0;
+          while (at < has.length && has[at] === want[at]) {
+            at++;
+          }
+          const from = Math.max(0, at - 20);
+          return { typed: ref, submitted: false, method, exact: false,
+            mismatch: "the editor holds " + JSON.stringify(has.slice(from, from + 120)) + " where the text has " +
+              JSON.stringify(want.slice(from, from + 120)) + " (from character " + from + ", spaces and new lines " +
+              "counted as one space); fix or clear it before sending" };
         }
         if (submit) {
           const enter = { key: "Enter", code: "Enter", keyCode: 13, bubbles: true, cancelable: true };
           el.dispatchEvent(new KeyboardEvent("keydown", enter));
           el.dispatchEvent(new KeyboardEvent("keyup", enter));
         }
-        return { typed: ref, submitted: Boolean(submit), method };
+        return { typed: ref, submitted: Boolean(submit), method, exact: true };
       });
     }
     {

@@ -157,7 +157,10 @@ class FakeBrowser:
                                            "title": "Example Domain", "data_url": "data:image/png;base64," + PNG}}
         tab = self.tabs.get(args.get("tab_id"), {"tab_id": args.get("tab_id")})
         if op == "type":
-            return {"ok": True, "result": dict(tab, done=op, typed=args.get("ref"), method="insertText")}
+            if "changed by the page" in str(args.get("text")):
+                return {"ok": True, "result": dict(tab, done=op, typed=args.get("ref"), method="insertText", exact=False,
+                                                   mismatch="the editor holds \"x.\" where the text has \"x\"")}
+            return {"ok": True, "result": dict(tab, done=op, typed=args.get("ref"), method="insertText", exact=True)}
         return {"ok": True, "result": dict(tab, done=op)}
 
 
@@ -3146,8 +3149,17 @@ class BatchTool(BrowserBase):
 
     def test_type_says_how_the_editor_took_the_text(self):
         self.snapshot()
-        self.assertEqual(self.run_tool("browser_type", tab_id=7, ref="e1", text="hi")["method"], "insertText")
+        out = self.run_tool("browser_type", tab_id=7, ref="e1", text="hi")
+        self.assertEqual(out["method"], "insertText")
+        self.assertIs(out["exact"], True)
+        self.assertNotIn("mismatch", out)
         self.assertNotIn("method", self.run_tool("browser_click", tab_id=7, ref="e4"))
+
+    def test_type_reports_text_the_page_changed(self):
+        self.snapshot()
+        out = self.run_tool("browser_type", tab_id=7, ref="e1", text="x changed by the page")
+        self.assertIs(out["exact"], False)
+        self.assertIn("the editor holds", out["mismatch"])
 
     def test_actions_say_when_the_page_changed(self):
         self.snapshot()
