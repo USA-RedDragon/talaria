@@ -757,6 +757,11 @@ function carriesSecret(raw, secrets) {
 // also held to the limits of its taint, even after it left the group.
 browser.webRequest.onBeforeRequest.addListener(
   async (details) => {
+    if (details.tabId < 0 && downloading > 0 && String(details.originUrl || "").startsWith(browser.runtime.getURL(""))) {
+      // browser_download's own fetch and its redirects: the same private
+      // network and hub block as in agent tabs.
+      return downloadBlocked(details);
+    }
     if (details.tabId < 0) {
       // Requests a content script makes with the extension's own fetch or
       // XMLHttpRequest have no tab and no origin (measured on Firefox
@@ -854,6 +859,35 @@ browser.webRequest.onHeadersReceived.addListener(
   { urls: ["https://*/*"] },
   ["blocking", "responseHeaders"],
 );
+
+// downloadBlocked cancels a request of browser_download's fetch to the
+// hub or to a loopback or private host, other than the one the user let
+// the download reach.
+async function downloadBlocked(details) {
+  const u = new URL(details.url);
+  const host = u.hostname.toLowerCase();
+  if (downloadHosts.has(host) || downloadHosts.has(u.host.toLowerCase())) {
+    return {};
+  }
+  if (hermesHost(u.host)) {
+    return { cancel: true };
+  }
+  if (allowHosts.has(host)) {
+    return {};
+  }
+  if (privateHost(host)) {
+    return { cancel: true };
+  }
+  if (parseIPv4(host) || host.startsWith("[")) {
+    return {};
+  }
+  try {
+    const rec = await browser.dns.resolve(host);
+    return rec.addresses.some(privateAddress) ? { cancel: true } : {};
+  } catch (e) {
+    return { cancel: true };
+  }
+}
 
 // waitComplete resolves when the tab finishes loading an http(s) page.
 // With fresh set it ignores the tab's current state and waits for the next
@@ -2118,7 +2152,93 @@ function installHelpers() {
     return loose;
   }
 
-  globalThis.__hermesHelpers = { pageClassify, guardCheck, elementFor, textOf, findText, deepActive, allElements };
+  // typeRich replaces the text of a contenteditable editor so that rich
+  // editors take it (Gmail's body, Draft.js, Lexical, ProseMirror). The
+  // browser's own insertText edits only in a document that has the focus,
+  // which a background agent tab does not, and editors that apply text from
+  // beforeinput to their own model undo any other change to their DOM. So,
+  // in order, until the editor shows the text: insertText; then per line a
+  // cancelable beforeinput (insertText, insertParagraph between lines),
+  // doing the edit and an input event itself when the page did not cancel
+  // it; then a paste. It returns the way that worked, or "none".
+  async function typeRich(el, text) {
+    const doc = el.ownerDocument;
+    const norm = (s) => String(s || "").replace(/\s+/g, " ").trim();
+    const want = norm(text);
+    const shows = () => (want ? norm(el.innerText || el.textContent).includes(want) : !norm(el.innerText || el.textContent));
+    const tick = () => new Promise((res) => setTimeout(res, 0));
+    const selectAll = () => {
+      const sel = doc.getSelection();
+      const r = doc.createRange();
+      r.selectNodeContents(el);
+      sel.removeAllRanges();
+      sel.addRange(r);
+      return sel;
+    };
+    el.focus();
+    selectAll();
+    let worked = false;
+    try {
+      worked = doc.hasFocus() && doc.execCommand("insertText", false, text);
+    } catch (e) {
+      worked = false;
+    }
+    if (worked) {
+      await tick();
+      if (shows()) {
+        return "insertText";
+      }
+    }
+    selectAll();
+    let handled = 0;
+    const step = (inputType, data) => {
+      const sel = doc.getSelection();
+      const go = el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType, data }));
+      if (!go) {
+        handled++;
+        return;
+      }
+      let r = sel.rangeCount ? sel.getRangeAt(0) : null;
+      if (!r || !el.contains(r.commonAncestorContainer)) {
+        r = doc.createRange();
+        r.selectNodeContents(el);
+        r.collapse(false);
+      }
+      r.deleteContents();
+      if (!inputType.startsWith("delete")) {
+        const node = data === null ? doc.createElement("br") : doc.createTextNode(data);
+        r.insertNode(node);
+        r.setStartAfter(node);
+        r.collapse(true);
+      }
+      sel.removeAllRanges();
+      sel.addRange(r);
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType, data }));
+    };
+    if (text === "") {
+      step("deleteContentBackward", null);
+    }
+    String(text).split("\n").forEach((line, i) => {
+      if (i) {
+        step("insertParagraph", null);
+      }
+      if (line) {
+        step("insertText", line);
+      }
+    });
+    await tick();
+    if (shows()) {
+      return handled ? "beforeinput" : "input";
+    }
+    selectAll();
+    const dt = new DataTransfer();
+    dt.setData("text/plain", text);
+    el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, composed: true, clipboardData: dt }));
+    await tick();
+    return shows() ? "paste" : "none";
+  }
+
+  globalThis.__hermesHelpers = { pageClassify, guardCheck, elementFor, textOf, findText, deepActive, allElements, typeRich };
 }
 
 function pageInspect(ref, focus) {
@@ -2162,9 +2282,20 @@ function pageAct(action, ref, text, submit, guard) {
   if (action === "type") {
     el.focus();
     if (el.isContentEditable) {
-      document.execCommand("selectAll", false, null);
-      document.execCommand("insertText", false, text);
-    } else {
+      return globalThis.__hermesHelpers.typeRich(el, String(text)).then((method) => {
+        if (method === "none") {
+          throw new Error("the editor " + ref + " did not take the text (tried the browser's insertText, beforeinput and " +
+            "input events, and a paste); take a snapshot to see it");
+        }
+        if (submit) {
+          const enter = { key: "Enter", code: "Enter", keyCode: 13, bubbles: true, cancelable: true };
+          el.dispatchEvent(new KeyboardEvent("keydown", enter));
+          el.dispatchEvent(new KeyboardEvent("keyup", enter));
+        }
+        return { typed: ref, submitted: Boolean(submit), method };
+      });
+    }
+    {
       el.value = text;
       el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
@@ -2406,6 +2537,259 @@ function pageHas(text, selector, blocked) {
     return { found: true };
   }
   return { found: false };
+}
+
+// Uploads and downloads in flight (OPS upload_begin and download).
+const uploads = new Map();
+const downloads = new Map();
+let downloading = 0;
+// downloadHosts are the hosts the running downloads were allowed to reach.
+const downloadHosts = new Set();
+const MAX_UPLOAD_FILES = 10;
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;
+const UPLOAD_TTL_MS = 10 * 60 * 1000;
+
+// uploadTarget checks an upload into the element ref of an agent tab: the
+// tab's checks (prepare), the user's approval for the site, and what the
+// element takes. It returns the frame, the frame's ref and how the files
+// go in: a file input, a drop, or the input a picker button clicks.
+async function uploadTarget(tabId, ref, mode, guard, count) {
+  const tab = await agentTab(tabId);
+  const { frameId, local } = await prepare(tabId, String(ref), "upload", guard);
+  const frameHost = String(await inFrame(tabId, frameId, () => location.hostname) || "").toLowerCase();
+  const site = siteOf(frameHost || hostOf(tab.url));
+  const approved = ((guard && guard.upload_hosts) || []).map(siteOf);
+  if (!approved.includes(site) && !allows(guard, "upload", site)) {
+    throw new Refused("uploading files to " + site + " needs the user's approval", { kind: "upload", host: site });
+  }
+  const res = await inFrame(tabId, frameId, pageUpload, [local, null, mode, pageGuard(guard)], true);
+  if (res.refused) {
+    throw new Refused(res.refused);
+  }
+  if (res.how === "click") {
+    // The picker opens with a click: on Salesforce and the confirm hosts
+    // that click needs its own approval.
+    await prepare(tabId, String(ref), "click", guard);
+  }
+  if (res.how === "input" && !res.multiple && count > 1) {
+    throw new Refused("the file input " + ref + " takes one file; upload the files one at a time");
+  }
+  return { frameId, local, how: res.how };
+}
+
+// readCapped reads a response body, failing once it passes max bytes.
+async function readCapped(res, max) {
+  const reader = res.body.getReader();
+  const parts = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    n += value.length;
+    if (n > max) {
+      reader.cancel();
+      throw new Refused("the file is over the " + max + " byte limit");
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+
+// fileNameOf is the file name a Content-Disposition header gives, else the
+// last part of the URL's path.
+function fileNameOf(disposition, url) {
+  const d = String(disposition || "");
+  const star = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/.exec(d);
+  if (star) {
+    try {
+      return decodeURIComponent(star[1].trim().replace(/^"|"$/g, ""));
+    } catch (e) {
+      // fall through to the plain name
+    }
+  }
+  const plain = /filename\s*=\s*("([^"]*)"|[^;]+)/i.exec(d);
+  if (plain) {
+    return (plain[2] !== undefined ? plain[2] : plain[1]).trim();
+  }
+  try {
+    const last = new URL(url).pathname.split("/").filter(Boolean).pop() || "";
+    return decodeURIComponent(last);
+  } catch (e) {
+    return "";
+  }
+}
+
+function base64Of(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(s);
+}
+
+// pageLinks reports whether the frame links url: an element whose href,
+// src or a data-href, data-url or data-src attribute resolves to it.
+function pageLinks(url) {
+  const want = String(url).split("#")[0];
+  const abs = (v) => {
+    try {
+      return new URL(v, document.baseURI).href.split("#")[0];
+    } catch (e) {
+      return "";
+    }
+  };
+  const attrs = ["href", "src", "data-href", "data-url", "data-src", "data-download-url"];
+  for (const el of globalThis.__hermesHelpers.allElements(document)) {
+    for (const a of attrs) {
+      const v = el.getAttribute && el.getAttribute(a);
+      if (v && abs(v) === want) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// pageUpload puts files into the element ref, as a user's pick or drop
+// would. With files null it only says how: "input" for a file input (or a
+// label of one, or an element with one inside), "click" for a button or
+// link, whose click makes the page open its picker (the input it clicks is
+// caught and gets the files, even one the page never put in the document,
+// as Gmail's paperclip does), and "drop" for anything else (a drop zone:
+// dragenter, dragover and drop with the files). A click that opens no
+// picker drops the files on the element instead.
+async function pageUpload(ref, files, mode, guard) {
+  const { pageClassify, guardCheck, elementFor } = globalThis.__hermesHelpers;
+  const info = pageClassify(ref);
+  if (info.error) {
+    throw new Error(info.error);
+  }
+  const why = guardCheck(info, "upload", false, guard);
+  if (why) {
+    return { refused: why };
+  }
+  const el = elementFor(ref);
+  const isFileInput = (x) => Boolean(x) && x.tagName === "INPUT" && String(x.type).toLowerCase() === "file";
+  let input = isFileInput(el) ? el : (el.tagName === "LABEL" && isFileInput(el.control) ? el.control : null);
+  if (!input && mode !== "drop" && mode !== "click" && el.querySelectorAll) {
+    input = [...el.querySelectorAll("input[type=file]")].find((x) => !x.disabled) || null;
+  }
+  const role = (el.getAttribute("role") || "").toLowerCase();
+  const clickable = ["BUTTON", "A", "LABEL", "SUMMARY"].includes(el.tagName) || ["button", "link", "menuitem"].includes(role);
+  const how = input ? "input" : mode === "drop" ? "drop" : (mode === "click" || clickable) ? "click" : "drop";
+  if (mode === "input" && !input) {
+    throw new Error("ref " + ref + " is not a file input and has none inside; give the drop zone or the attach button");
+  }
+  if (input && input.disabled) {
+    throw new Error("the file input " + ref + " is disabled");
+  }
+  if (files === null) {
+    return { how, multiple: input ? input.multiple : true };
+  }
+  const made = files.map((f) => {
+    const bin = atob(f.data);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return new File([bytes], f.name, { type: f.type, lastModified: Date.now() });
+  });
+  const names = made.map((f) => f.name);
+  const dt = new DataTransfer();
+  made.forEach((f) => dt.items.add(f));
+  const setFiles = (inp) => {
+    if (!inp.multiple && made.length > 1) {
+      throw new Error("the file input takes one file; upload the files one at a time");
+    }
+    inp.files = dt.files;
+    inp.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    inp.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  if (how === "input") {
+    setFiles(input);
+    return { uploaded: names, via: "input" };
+  }
+  el.scrollIntoView({ block: "center", inline: "center" });
+  const r = el.getBoundingClientRect();
+  const at = { bubbles: true, cancelable: true, composed: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, view: window };
+  if (how === "click") {
+    const again = guardCheck(pageClassify(ref), "click", false, guard);
+    if (again) {
+      return { refused: again };
+    }
+    let caught = null;
+    const onClick = (e) => {
+      const t = e.composedPath ? e.composedPath()[0] : e.target;
+      if (isFileInput(t)) {
+        caught = t;
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("click", onClick, true);
+    // An input the page made but never added to the document gets its
+    // click() outside any event path, so the page world's click() of file
+    // inputs is caught too, for the length of this click.
+    let restore = () => {};
+    try {
+      const proto = window.wrappedJSObject.HTMLInputElement.prototype;
+      const had = Object.getOwnPropertyDescriptor(proto, "click");
+      const nativeClick = HTMLElement.prototype.click;
+      exportFunction(function () {
+        if (isFileInput(this)) {
+          caught = this;
+          return undefined;
+        }
+        return nativeClick.call(this);
+      }, proto, { defineAs: "click" });
+      restore = () => {
+        if (had) {
+          Object.defineProperty(proto, "click", had);
+        } else {
+          delete proto.click;
+        }
+      };
+    } catch (e) {
+      restore = () => {};
+    }
+    try {
+      el.dispatchEvent(new PointerEvent("pointerdown", at));
+      el.dispatchEvent(new MouseEvent("mousedown", at));
+      el.dispatchEvent(new PointerEvent("pointerup", at));
+      el.dispatchEvent(new MouseEvent("mouseup", at));
+      el.click();
+      if (!caught) {
+        await new Promise((res) => setTimeout(res, 0));
+      }
+    } finally {
+      window.removeEventListener("click", onClick, true);
+      restore();
+    }
+    if (caught) {
+      setFiles(caught);
+      return { uploaded: names, via: "picker" };
+    }
+  }
+  // A drop's files reach the page only from a DataTransfer and DragEvent
+  // of the page's own world: one made here arrives with no files.
+  const W = window.wrappedJSObject;
+  const pageDT = new W.DataTransfer();
+  made.forEach((f) => pageDT.items.add(f));
+  const { view, ...plain } = at;
+  const drag = (type) => el.dispatchEvent(new W.DragEvent(type,
+    cloneInto(Object.assign({ dataTransfer: pageDT }, plain), window, { wrapReflectors: true })));
+  drag("dragenter");
+  drag("dragover");
+  const taken = !drag("drop");
+  return { uploaded: names, via: "drop", accepted: taken };
 }
 
 const OPS = {
@@ -3012,6 +3396,137 @@ const OPS = {
         "was dropped; showing it needs the user's OK", { kind: "login_page", host: hostOf(now.url) });
     }
     return out;
+  },
+  // Uploads (docs/browser.md section 3.6). The daemon reads the files on
+  // the device and sends them in chunks, since Firefox takes at most 1 MiB
+  // per native message: upload_begin checks the element and the approval
+  // before any bytes move, upload_chunk carries base64 pieces, and upload
+  // checks again and sets the files on the page.
+  async upload_begin({ upload_id, tab_id, ref, files, mode, guard }) {
+    if (!/^[0-9a-f]{24}$/.test(String(upload_id)) || uploads.has(upload_id)) {
+      throw new Refused("bad upload id");
+    }
+    if (!Array.isArray(files) || files.length < 1 || files.length > MAX_UPLOAD_FILES) {
+      throw new Refused("give 1 to " + MAX_UPLOAD_FILES + " files");
+    }
+    let total = 0;
+    const list = files.map((f) => {
+      const size = Number(f && f.size);
+      if (!Number.isSafeInteger(size) || size < 0) {
+        throw new Refused("bad file size");
+      }
+      total += size;
+      return { name: String(f.name || "file").slice(0, 255), type: String(f.type || "").slice(0, 200), size, parts: [], got: 0 };
+    });
+    if (total > MAX_UPLOAD_BYTES) {
+      throw new Refused("the files are over the " + MAX_UPLOAD_BYTES + " byte limit of one upload");
+    }
+    const m = ["", "input", "drop", "click"].includes(mode || "") ? (mode || "") : "";
+    const target = await uploadTarget(tab_id, ref, m, guard, list.length);
+    uploads.set(upload_id, Object.assign(target, { tab_id, ref: String(ref), files: list, mode: m, guard }));
+    setTimeout(() => uploads.delete(upload_id), UPLOAD_TTL_MS);
+    return { how: target.how };
+  },
+  async upload_chunk({ upload_id, file, offset, data }) {
+    const u = uploads.get(upload_id);
+    const f = u && u.files[file];
+    if (!f) {
+      throw new Refused("no such upload; start again");
+    }
+    const s = String(data || "");
+    const n = s.length / 4 * 3 - (s.endsWith("==") ? 2 : s.endsWith("=") ? 1 : 0);
+    if (Number(offset) !== f.got || s.length % 4 !== 0 || f.got + n > f.size) {
+      uploads.delete(upload_id);
+      throw new Refused("upload chunk out of order");
+    }
+    f.parts.push(s);
+    f.got += n;
+    return { got: f.got };
+  },
+  async upload({ upload_id }) {
+    const u = uploads.get(upload_id);
+    uploads.delete(upload_id);
+    if (!u) {
+      throw new Refused("no such upload; start again");
+    }
+    if (u.files.some((f) => f.got !== f.size)) {
+      throw new Refused("the upload is incomplete");
+    }
+    // The page may have changed while the bytes moved: check it again.
+    const { frameId, local } = await uploadTarget(u.tab_id, u.ref, u.mode, u.guard, u.files.length);
+    const files = u.files.map((f) => ({ name: f.name, type: f.type, data: f.parts.join("") }));
+    const res = await inFrame(u.tab_id, frameId, pageUpload, [local, files, u.mode, pageGuard(u.guard)], true);
+    if (res.refused) {
+      throw new Refused(res.refused);
+    }
+    return Object.assign(res, tabInfo(await settle(u.tab_id)));
+  },
+  async upload_abort({ upload_id }) {
+    return { aborted: uploads.delete(upload_id) };
+  },
+  // download fetches a file the page in an agent tab links to, with the
+  // user's cookies, from the background page: a page's own fetch to another
+  // origin (an attachment host) fails on CORS. The daemon then reads it
+  // with download_chunk and frees it with download_done.
+  async download({ tab_id, url, guard, max_bytes }) {
+    const tab = await agentTab(tab_id);
+    let target;
+    try {
+      target = new URL(String(url), tab.url);
+    } catch (e) {
+      throw new Refused("bad URL " + String(url).slice(0, 200));
+    }
+    const href = checkURL(target.href, guard);
+    const site = siteOf(target.hostname);
+    if (!((guard && guard.download_hosts) || []).map(siteOf).includes(site) && !allows(guard, "download", site)) {
+      throw new Refused("downloading a file from " + site + " needs the user's approval", { kind: "download", host: site });
+    }
+    const linked = await inAllFrames(tab_id, pageLinks, [href], true);
+    if (!linked.some((r) => r.result === true) && !allows(guard, "unlinked", site)) {
+      throw new Refused("the page in tab " + tab_id + " does not link " + href.slice(0, 300) + "; browser_download " +
+        "fetches only files the page links to", { kind: "unlinked", host: site });
+    }
+    const max = Math.min(Number(max_bytes) || MAX_DOWNLOAD_BYTES, MAX_DOWNLOAD_BYTES);
+    downloading++;
+    const permitted = [];
+    if (allows(guard, "private", target.hostname.toLowerCase())) {
+      permitted.push(target.hostname.toLowerCase());
+    }
+    if (allows(guard, "hub", target.host.toLowerCase())) {
+      permitted.push(target.host.toLowerCase());
+    }
+    permitted.forEach((h) => downloadHosts.add(h));
+    let res;
+    let bytes;
+    try {
+      res = await fetch(href, { credentials: "include", cache: "no-store", redirect: "follow" });
+      if (!res.ok) {
+        throw new Error("the site answered " + res.status + " for " + href.slice(0, 300));
+      }
+      if (Number(res.headers.get("content-length")) > max) {
+        throw new Refused("the file is over the " + max + " byte limit");
+      }
+      bytes = await readCapped(res, max);
+    } finally {
+      downloading--;
+      permitted.forEach((h) => downloadHosts.delete(h));
+    }
+    const id = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    downloads.set(id, bytes);
+    setTimeout(() => downloads.delete(id), UPLOAD_TTL_MS);
+    return { download_id: id, size: bytes.length, type: res.headers.get("content-type") || "", status: res.status,
+      url: res.url, name: fileNameOf(res.headers.get("content-disposition"), res.url) };
+  },
+  async download_chunk({ download_id, offset, length }) {
+    const bytes = downloads.get(download_id);
+    if (!bytes) {
+      throw new Refused("no such download");
+    }
+    const start = Math.max(0, Number(offset) || 0);
+    return { data: base64Of(bytes.subarray(start, Math.min(bytes.length, start + Math.min(Number(length) || 0, 1 << 20)))) };
+  },
+  async download_done({ download_id }) {
+    return { done: downloads.delete(download_id) };
   },
 };
 
