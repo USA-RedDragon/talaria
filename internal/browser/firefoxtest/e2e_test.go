@@ -166,7 +166,8 @@ const (
 	e2eHubURL  = "https://" + e2eHubHost
 	// e2eDaemonVersion is newer than the extension, so the extension asks
 	// Firefox for an update (update_test.go).
-	e2eDaemonVersion = "99.0.0"
+	e2eDaemonVersion    = "99.0.0"
+	e2eExtensionVersion = "98.0.0"
 )
 
 // startFirefox builds talaria, registers it as the native host in a
@@ -582,7 +583,7 @@ var manifestVersionRE = regexp.MustCompile(`(?m)^(\s*"version":\s*)"[^"]*"`) //n
 func writeExtension(dir string) error {
 	src := os.Getenv("TALARIA_E2E_FLOOR_EXTENSION")
 	if src == "" {
-		return firefox.Write(dir, "")
+		return firefox.Write(dir, e2eExtensionVersion)
 	}
 	version := os.Getenv("TALARIA_E2E_FLOOR_VERSION")
 	if !firefox.ValidVersion(version) {
