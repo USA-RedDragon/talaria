@@ -3283,6 +3283,8 @@ def _act(op: str) -> Callable[[dict, Any, str], str]:
         out = _page(res)
         if op == "press" and isinstance(res, dict):
             out.update({k: res[k] for k in ("pressed", "default_action", "focused") if k in res})
+        if op == "type" and isinstance(res, dict) and isinstance(res.get("method"), str):
+            out["method"] = res["method"][:40]
         if op == "type" and grant.get("secret"):
             out["secret"] = True
         if op == "type" and missing_features(conn, {"trusted_contenteditable_type"}):
