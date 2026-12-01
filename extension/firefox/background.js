@@ -2161,6 +2161,94 @@ function installHelpers() {
     return loose;
   }
 
+  // editorLines is the editor's content as lines, one entry per block
+  // element or <br> line, with the spaces of each line collapsed. Blank
+  // lines count: an empty block (Gmail's <div><br></div>) is one empty
+  // line, and the <br> that only holds a block open is not another. The
+  // browser's innerText is no model of this: Firefox gives three line
+  // breaks for <div>A</div><div><br></div><div>B</div> where Chrome gives
+  // two.
+  function editorLines(root) {
+    const win = root.ownerDocument.defaultView;
+    const out = [];
+    let cur = null;
+    const flush = () => {
+      if (cur !== null) {
+        out.push(cur);
+        cur = null;
+      }
+    };
+    const clean = (s) => s.replace(/[\s\u00a0]+/g, " ").trim();
+    const visit = (n) => {
+      if (n.nodeType === Node.TEXT_NODE) {
+        const pre = n.parentElement && /^pre/.test(win.getComputedStyle(n.parentElement).whiteSpace);
+        const parts = pre ? n.nodeValue.split("\n") : [n.nodeValue];
+        parts.forEach((part, i) => {
+          if (i) {
+            out.push(cur === null ? "" : cur);
+            cur = null;
+          }
+          if (part !== "") {
+            cur = (cur === null ? "" : cur) + part;
+          }
+        });
+        return;
+      }
+      if (n.nodeType !== Node.ELEMENT_NODE) {
+        return;
+      }
+      if (n.tagName === "BR") {
+        out.push(cur === null ? "" : cur);
+        cur = null;
+        return;
+      }
+      const display = win.getComputedStyle(n).display;
+      if (display === "none") {
+        return;
+      }
+      const inline = display === "contents" || display.startsWith("inline");
+      if (!inline) {
+        flush();
+      }
+      for (const c of n.childNodes) {
+        visit(c);
+      }
+      if (!inline) {
+        flush();
+      }
+    };
+    for (const c of root.childNodes) {
+      visit(c);
+    }
+    flush();
+    if (!out.length) {
+      out.push("");
+    }
+    return out.map(clean);
+  }
+
+  // lineMismatch says how the editor's lines differ from the text's, or
+  // returns "" when they are the same, blank lines included.
+  function lineMismatch(has, want) {
+    let at = 0;
+    while (at < has.length && at < want.length && has[at] === want[at]) {
+      at++;
+    }
+    if (at === has.length && at === want.length) {
+      return "";
+    }
+    const blanks = (a) => a.filter((l) => l === "").length;
+    const text = (a) => a.filter((l) => l !== "").join("\n");
+    let why;
+    if (text(has) === text(want)) {
+      why = "the editor holds " + blanks(has) + " blank lines where the text has " + blanks(want) + " (line " + (at + 1) + " on)";
+    } else {
+      why = "the editor holds " + JSON.stringify(has[at] === undefined ? "(no line)" : has[at].slice(0, 120)) + " as line " + (at + 1) +
+        " where the text has " + JSON.stringify(want[at] === undefined ? "(no line)" : want[at].slice(0, 120));
+    }
+    return why + " (" + has.length + " lines against " + want.length + ", spaces counted as one); fix or clear it before sending";
+  }
+
   // typeRich replaces the text of a contenteditable editor so that rich
   // editors take it (Gmail's body, Draft.js, Lexical, ProseMirror). Gmail
   // saves a draft only from a trusted input event that comes between a
@@ -2268,7 +2356,7 @@ function installHelpers() {
     return shows() ? "paste" : "none";
   }
 
-  globalThis.__hermesHelpers = { pageClassify, guardCheck, elementFor, textOf, findText, deepActive, allElements, typeRich };
+  globalThis.__hermesHelpers = { pageClassify, guardCheck, elementFor, textOf, findText, deepActive, allElements, typeRich, editorLines, lineMismatch };
 }
 
 function pageInspect(ref, focus) {
@@ -2318,21 +2406,14 @@ function pageAct(action, ref, text, submit, guard) {
             "input events, and a paste); take a snapshot to see it");
         }
         // A page can still change the text after the edit (Gmail did), so
-        // compare what the editor holds a moment later with the text.
+        // compare the lines the editor holds a moment later with the
+        // text's lines. Blank lines count: a doubled one is not exact.
         await new Promise((res) => setTimeout(res, 500));
-        const norm = (s) => String(s || "").replace(/\s+/g, " ").trim();
-        const has = norm(el.innerText || el.textContent);
-        const want = norm(text);
-        if (has !== want) {
-          let at = 0;
-          while (at < has.length && has[at] === want[at]) {
-            at++;
-          }
-          const from = Math.max(0, at - 20);
-          return { typed: ref, submitted: false, method, exact: false,
-            mismatch: "the editor holds " + JSON.stringify(has.slice(from, from + 120)) + " where the text has " +
-              JSON.stringify(want.slice(from, from + 120)) + " (from character " + from + ", spaces and new lines " +
-              "counted as one space); fix or clear it before sending" };
+        const { editorLines, lineMismatch } = globalThis.__hermesHelpers;
+        const want = String(text).split("\n").map((l) => l.replace(/[\s\u00a0]+/g, " ").trim());
+        const mismatch = lineMismatch(editorLines(el), want);
+        if (mismatch) {
+          return { typed: ref, submitted: false, method, exact: false, mismatch };
         }
         if (submit) {
           const enter = { key: "Enter", code: "Enter", keyCode: 13, bubbles: true, cancelable: true };
