@@ -2153,14 +2153,15 @@ function installHelpers() {
   }
 
   // typeRich replaces the text of a contenteditable editor so that rich
-  // editors take it (Gmail's body, Draft.js, Lexical, ProseMirror). The
-  // browser's own insertText edits only in a document that has the focus,
-  // which a background agent tab does not, and editors that apply text from
-  // beforeinput to their own model undo any other change to their DOM. So,
-  // in order, until the editor shows the text: insertText; then per line a
-  // cancelable beforeinput (insertText, insertParagraph between lines),
-  // doing the edit and an input event itself when the page did not cancel
-  // it; then a paste. It returns the way that worked, or "none".
+  // editors take it (Gmail's body, Draft.js, Lexical, ProseMirror). Gmail
+  // saves a draft only from trusted input events. The browser's own
+  // insertText and insertParagraph, run from the content script, edit
+  // through Firefox's editor and fire trusted beforeinput and input events,
+  // also in a background tab without the focus. So, in order, until the
+  // editor shows the text: those commands per line; then per line a
+  // synthetic cancelable beforeinput, doing the edit and an input event
+  // itself when the page did not cancel it; then a synthetic paste. It
+  // returns the way that worked, or "none".
   async function typeRich(el, text) {
     const doc = el.ownerDocument;
     const norm = (s) => String(s || "").replace(/\s+/g, " ").trim();
@@ -2177,17 +2178,24 @@ function installHelpers() {
     };
     el.focus();
     selectAll();
-    let worked = false;
     try {
-      worked = doc.hasFocus() && doc.execCommand("insertText", false, text);
-    } catch (e) {
-      worked = false;
-    }
-    if (worked) {
-      await tick();
-      if (shows()) {
-        return "insertText";
+      if (text === "") {
+        doc.execCommand("delete", false);
       }
+      String(text).split("\n").forEach((line, i) => {
+        if (i) {
+          doc.execCommand("insertParagraph", false);
+        }
+        if (line) {
+          doc.execCommand("insertText", false, line);
+        }
+      });
+    } catch (e) {
+      // The synthetic events below.
+    }
+    await tick();
+    if (shows()) {
+      return "insertText";
     }
     selectAll();
     let handled = 0;
