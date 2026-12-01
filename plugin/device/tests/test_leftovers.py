@@ -135,6 +135,15 @@ class LeftoversTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/plugins/device/leftovers/keep", json={"chat": "chat-1"}).status_code,
                          400)
 
+    def test_the_agents_keep_and_hand_over_are_told_apart(self):
+        kept, handed = self.make("kept", 20), self.make("handed", 10)
+        cp.decide(_agent(), [kept], "keep", "the user asked for this build")
+        cp.decide(_agent(), [handed], "hand_over", "a cache the user may want")
+        got = {it["path"]: it for it in self.client.get("/api/plugins/device/leftovers").json()["items"]}
+        self.assertEqual(got[kept]["decision"], {"action": "keep", "reason": "the user asked for this build"})
+        self.assertEqual(got[handed]["decision"], {"action": "hand_over", "reason": "a cache the user may want"})
+        self.assertIsNone(got[kept]["user"])
+
     def test_device_delete_refuses_the_chats_folder_and_offline(self):
         made = self.make("on-device", 10)
         res = types.SimpleNamespace(binding=types.SimpleNamespace(device_id="d_1", dir=made + "/sub"))

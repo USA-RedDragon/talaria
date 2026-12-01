@@ -178,7 +178,7 @@ def _item(e: dict, chat: str, tip: str, title: str, names: dict, machine: str) -
         "size": int(e.get("size") or 0), "time": float(e.get("time") or 0), "by": by,
         "by_name": "" if by == chat else str(names.get(by) or ""), "tool": str(e.get("tool") or ""),
         "command": str(e.get("command") or "")[:300],
-        "decision": {"action": decision.get("action"), "reason": decision.get("reason") or ""} if decision else None,
+        "decision": {"action": "hand_over" if decision.get("handed_over") else decision.get("action"), "reason": decision.get("reason") or ""} if decision else None,
         "user": "keep" if e.get("user") == "keep" else None, "machine": machine,
     }
 
