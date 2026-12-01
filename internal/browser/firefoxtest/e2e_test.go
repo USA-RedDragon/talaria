@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -200,7 +201,7 @@ func startFirefoxGrants(ctx context.Context, t *testing.T) (*broker.Broker, *bid
 	}
 	writeFile(t, filepath.Join(host.ManifestDir(home), host.Name+".json"), manifest)
 	writeFile(t, filepath.Join(profile, "user.js"), []byte(userJS))
-	if err := firefox.Write(extDir, ""); err != nil {
+	if err := writeExtension(extDir); err != nil {
 		t.Fatal(err)
 	}
 
@@ -571,4 +572,33 @@ func writeFile(t *testing.T, path string, data []byte) {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+var manifestVersionRE = regexp.MustCompile(`(?m)^(\s*"version":\s*)"[^"]*"`) //nolint:gochecknoglobals // fixed pattern
+
+// writeExtension writes the extension under test: the current one, or the older
+// release in TALARIA_E2E_FLOOR_EXTENSION (a directory of its files) stamped
+// with TALARIA_E2E_FLOOR_VERSION, which the plugin must still support.
+func writeExtension(dir string) error {
+	src := os.Getenv("TALARIA_E2E_FLOOR_EXTENSION")
+	if src == "" {
+		return firefox.Write(dir, "")
+	}
+	version := os.Getenv("TALARIA_E2E_FLOOR_VERSION")
+	if !firefox.ValidVersion(version) {
+		return fmt.Errorf("TALARIA_E2E_FLOOR_VERSION %q is not an extension version", version)
+	}
+	if err := os.CopyFS(dir, os.DirFS(src)); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	data, err := root.ReadFile("manifest.json")
+	if err != nil {
+		return err
+	}
+	return root.WriteFile("manifest.json", manifestVersionRE.ReplaceAll(data, []byte(`${1}"`+version+`"`)), 0o600)
 }

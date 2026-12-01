@@ -1581,13 +1581,6 @@ def decide(tool_name: str, args: dict, conn: Any, inspected: Optional[dict] = No
             tool_name == "browser_type" and bool(args.get("submit")))
         link_away = tool_name == "browser_click" and kind == "link" and bool(host) and site_of(host) != page
     grant: dict = {"submit_hosts": [host] if submits else [], "visit_hosts": [host] if link_away else []}
-    lacking = missing_features(conn, {"trusted_contenteditable_type"}) if tool_name == "browser_type" and t.get("rich") else []
-    if lacking and no_user():
-        return {}, {"action": "block", "message": (
-            f"{tool_name} was not run: {_missing_text(conn, lacking)} This run has no user, so this call was not run. "
-            f"Do not retry; report this message.")}
-    if lacking:
-        grant["missing_features"] = lacking
     if tool_name == "browser_type" and t.get("field"):
         grant["secret"] = True  # typed into a password field: the result says so and never holds the text
     if isinstance(info.get("url"), str):
@@ -1793,10 +1786,9 @@ def _pre_tool_call(tool_name: str, args: Optional[dict], session_id: str) -> Opt
         _, conn = target(session_id, start=False, wait=_hook_wait())
     except Unavailable:
         return None
-    stop = _stale_stop(conn, tool_name, args)
-    if stop:
-        _tell_stale(session_id, conn, stop)
-        return {"action": "block", "message": f"{tool_name} was not run: {stop}"}
+    unmet = _unmet(conn, tool_name, args)
+    if unmet:
+        return {"action": "block", "message": f"{tool_name} was not run: {unmet}"}
     args = with_default_tab(tool_name, args, session_id, conn)
     key = _grant_key(_session(session_id), tool_name, args)
     _take_grant(key)
@@ -2425,14 +2417,9 @@ def _tool(fn: Callable[[dict, Any, str], Any], name: str) -> Callable[..., Any]:
         try:
             _, conn = target(session_id)
             device = conn.device_id
-            stop = _stale_stop(conn, name, args)
-            if stop:
-                return _err(stop, "extension_outdated")
-            if not stale_notice(conn, missing_features(conn, needed_features(name, args))):
-                return _err("The Firefox extension on this computer is older than this action needs, and no one allowed "
-                            "this action to run on it: the card was declined or nobody answered it. This action did not "
-                            "run. The user must open about:addons in Firefox, click the gear button, then Check for "
-                            "Updates; then try again.", "extension_outdated")
+            unmet = _unmet(conn, name, args)
+            if unmet:
+                return _err(unmet, "extension_outdated")
             args = with_default_tab(name, args, session_id, conn)
             tab = _tab_id(args)
             waiting = _peek_grant(_grant_key(sid, name, args))
@@ -2597,6 +2584,7 @@ def extension_stale(conn: Any) -> str:
             f"some fixes may not be active there.")
 
 
+MIN_EXTENSION_VERSION = "0.32.11"
 FEATURES_SINCE = {
     "script_ref_own_hosts": "0.32.11",
     "upload": "0.32.19",
@@ -2609,6 +2597,9 @@ FEATURE_WORDS = {
     "download": "downloading linked files",
     "trusted_contenteditable_type": "typing into a rich text editor",
 }
+RICH_TYPE_NOTE = ("This Firefox extension is older and types into rich text editors the old way: the text may not stick "
+                  "in editors that check isTrusted. Take a snapshot to see the result. Updating the extension fixes it "
+                  "(about:addons, the gear button, Check for Updates).")
 
 
 def extension_features(conn: Any) -> Optional[frozenset]:
@@ -2631,8 +2622,14 @@ def missing_features(conn: Any, needs: Any) -> list:
     return [] if have is None else sorted(f for f in needs if f not in have)
 
 
+def unsupported_extension(conn: Any) -> bool:
+    """Only an extension below MIN_EXTENSION_VERSION is unsupported; the floor moves by a deliberate change."""
+    ext = (getattr(conn, "browser", None) or {}).get("extension_version")
+    return bool((getattr(conn, "browser", None) or {}).get("connected")) and _older(ext, MIN_EXTENSION_VERSION)
+
+
 def needed_features(tool_name: str, args: dict) -> set:
-    """The extension features a browser tool call needs before it runs."""
+    """The extension features a browser tool call needs and has no older way to do without."""
     if tool_name == "browser_upload":
         return {"upload"}
     if tool_name == "browser_download":
@@ -2642,54 +2639,25 @@ def needed_features(tool_name: str, args: dict) -> set:
     return set()
 
 
-def _missing_text(conn: Any, missing: list) -> str:
+def _update_steps(conn: Any) -> str:
     where = conn.name or conn.device_id
     ext = (getattr(conn, "browser", None) or {}).get("extension_version") or "unknown"
-    what = ", ".join(f"{FEATURE_WORDS.get(f, f)} ({f})" for f in missing)
-    return (f"The Talaria Firefox extension on {where} ({ext}) is older than this call needs: it lacks {what}. "
-            f"To update it, open about:addons in Firefox, click the gear button, then Check for Updates.")
+    return f"The Talaria Firefox extension on {where} is {ext}. To update it, open about:addons in Firefox, click the gear button, then Check for Updates."
 
 
-def _stale_stop(conn: Any, tool_name: str, args: dict) -> str:
-    """With no user present and a call that needs a feature the extension lacks: the plain message
-    the call stops with, else \"\"."""
-    missing = missing_features(conn, needed_features(tool_name, args)) if no_user() else []
-    return (f"{_missing_text(conn, missing)} This run has no user, so this call was not run. Do not retry; "
-            f"report this message.") if missing else ""
-
-
-def _stale_key(conn: Any) -> str:
-    info = getattr(conn, "browser", None) or {}
-    return f"extension-update {conn.device_id} {info.get('extension_shipped') or ''}"
-
-
-def stale_text(conn: Any, missing: list) -> str:
-    """The card text when a user is present and the call needs a feature the Firefox extension
-    lacks and the card was not shown for that shipped extension on that computer yet."""
-    if no_user() or not missing or not choices().mark_notice(_stale_key(conn)):
+def _unmet(conn: Any, tool_name: str, args: dict) -> str:
+    """The plain message a single call fails with when the extension cannot do it at all, else \"\".
+    The run goes on: only this call fails."""
+    if tool_name in ("browser_tabs",) and args.get("action") in ("close", "list"):
         return ""
-    return (f"{_missing_text(conn, missing)} The extension installs the update and reloads itself as soon as no "
-            f"agent action runs. Run this browser action on the old extension anyway? This card is shown once for "
-            f"this update.")
-
-
-def stale_notice(conn: Any, missing: list) -> bool:
-    """One card per computer and shipped extension, with the exact clicks that update it, before a
-    call that needs a missing feature runs. False when the user declined (wants to update first)."""
-    text = stale_text(conn, missing)
-    if not text:
-        return True
-    shipped = str((getattr(conn, "browser", None) or {}).get("extension_shipped") or "")
-    return _confirm(text, rules=[_rule("extension-update", re.sub(r"[^a-z0-9]", "", shipped.lower())[:16] or "x")])
-
-
-def _tell_stale(session_id: str, conn: Any, stop: str) -> None:
-    """A scheduled run stopped on an old extension: tell the job's chat once per shipped extension."""
-    try:
-        if choices().mark_notice(_stale_key(conn) + " job"):
-            _jobs().tell_chat(_session(session_id), stop)
-    except Exception:
-        _core().logger.warning("device-browser: could not tell the job's chat about the old extension", exc_info=True)
+    if unsupported_extension(conn):
+        return (f"{_update_steps(conn)} It is older than {MIN_EXTENSION_VERSION}, the oldest this talaria supports, so "
+                f"this call was not run.")
+    missing = missing_features(conn, needed_features(tool_name, args))
+    if not missing:
+        return ""
+    what = ", ".join(f"{FEATURE_WORDS.get(f, f)} ({f})" for f in missing)
+    return f"This Firefox extension lacks {what}, and there is no older way to do it. {_update_steps(conn)}"
 
 
 def extension_update_note(conn: Any) -> str:
@@ -2734,6 +2702,9 @@ def browser_status(args: dict, session_id: str = "", **_kwargs) -> str:
         return _ok({"available": False, "reason": str(exc), "devices": _device_list(_known_user(session_id))})
     out = {"available": True, "device": conn.name, "device_id": conn.device_id, "why": _HOW.get(how, how)}
     out.update({k: v for k, v in conn.browser.items() if k not in ("connected", "extension_build", "extension_shipped")})
+    out["extension_min_version"] = MIN_EXTENSION_VERSION
+    out["extension_shipped_version"] = getattr(conn, "client_version", "")
+    out["extension_supported"] = not unsupported_extension(conn)
     note = extension_update_note(conn)
     if note:
         out["extension_update_note"] = note
@@ -3304,11 +3275,6 @@ def _act(op: str) -> Callable[[dict, Any, str], str]:
         if grant.get("confirm") and not _confirm(grant.get("confirm_text") or "Allow this browser action?",
                                                  rules=grant.get("person_rules")):
             return _err("the user did not allow this action", "declined")
-        if grant.get("missing_features") and not stale_notice(conn, grant["missing_features"]):
-            return _err("The Firefox extension on this computer is older than this action needs, and no one allowed "
-                        "this action to run on it: the card was declined or nobody answered it. This action did not "
-                        "run. The user must open about:addons in Firefox, click the gear button, then Check for "
-                        "Updates; then try again.", "extension_outdated")
         req["guard"] = guard_of(grant)
         if op == "type":
             req["text"] = str(args.get("text") or "")
@@ -3319,6 +3285,8 @@ def _act(op: str) -> Callable[[dict, Any, str], str]:
             out.update({k: res[k] for k in ("pressed", "default_action", "focused") if k in res})
         if op == "type" and grant.get("secret"):
             out["secret"] = True
+        if op == "type" and missing_features(conn, {"trusted_contenteditable_type"}):
+            out["note"] = RICH_TYPE_NOTE
         if _navigated(grant.get("page_url"), out.get("url")):
             out["navigated"] = True
         return _ok(out)
