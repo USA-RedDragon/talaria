@@ -1,19 +1,19 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: USA-RedDragon <USA-RedDragon@users.noreply.github.com>
-Date: Mon, 30 Nov 2026 17:38:47 -0600
+Date: Mon, 30 Nov 2026 19:20:26 -0600
 Subject: [PATCH] hermes: 0202 an agent decides on the files it created before
  done
 
 ---
- agent/turn_stop_gates.py                      |  47 ++++++-
- tests/agent/test_leftovers_stop_gate.py       | 118 ++++++++++++++++++
+ agent/turn_stop_gates.py                      |  55 ++++-
+ tests/agent/test_leftovers_stop_gate.py       | 189 ++++++++++++++++++
  tests/conftest.py                             |   3 +
  .../gateway/fixtures/local_recovery_probe.py  |   2 +-
- 4 files changed, 167 insertions(+), 3 deletions(-)
+ 4 files changed, 246 insertions(+), 3 deletions(-)
  create mode 100644 tests/agent/test_leftovers_stop_gate.py
 
 diff --git a/agent/turn_stop_gates.py b/agent/turn_stop_gates.py
-index 950aaad1..46542286 100644
+index 950aaad1..c1c436c3 100644
 --- a/agent/turn_stop_gates.py
 +++ b/agent/turn_stop_gates.py
 @@ -1,9 +1,10 @@
@@ -29,14 +29,16 @@ index 950aaad1..46542286 100644
  Each keeps the candidate answer as a budget-exhaustion fallback
  (``pending_verification_response``) and clears ``final_response`` so the finalizer can tell
  this gate from error exits (#61631). Nothing here imports ``agent.conversation_loop`` at
-@@ -95,6 +96,34 @@ def _kanban_stop_nudge(agent, messages) -> Optional[str]:
+@@ -95,6 +96,42 @@ def _kanban_stop_nudge(agent, messages) -> Optional[str]:
  _MAX_LSP_TURN_END_NOTES = 3
  
  
 +def _leftovers_notice(agent) -> Optional[str]:
 +    """What this agent (or a finished subagent below it) created that still exists and has no decision yet
-+    (``tools/created_paths.py``): shown once per turn before the agent may report done. Items still
-+    undecided at the next final answer are handed to the user as they are; nothing is deleted."""
++    (``tools/created_paths.py``). A final answer is not accepted while any is undecided: the agent is shown the
++    list and its turn goes on, as often as it takes, with a stricter prompt after the first. A turn that ends
++    while the agent still waits on its own background work (a process, a subagent, an undelivered completion)
++    is not its finish, so nothing is asked then. Nothing is deleted or decided for the agent."""
 +    if os.environ.get("HERMES_LEFTOVERS_ON_STOP", "").strip().lower() in ("0", "false", "no", "off"):
 +        return None
 +    try:
@@ -45,17 +47,23 @@ index 950aaad1..46542286 100644
 +        items = created_paths.pending(agent)
 +        if not items:
 +            return None
++        waiting = created_paths.pending_work(agent)
++        if waiting:
++            logger.info("leftovers: %s still waits on %s; not its finish", created_paths.creator_id(agent),
++                        ", ".join(waiting[:5]))
++            return None
 +        items = created_paths.refresh(agent, created_paths.agent_run(agent), items)
 +        if not items:
 +            return None
-+        turn = ("turn", getattr(agent, "_current_turn_id", None))
-+        if getattr(agent, "_leftovers_notice_turn", None) == turn:
-+            created_paths.decide(agent, [e["path"] for e in items], "hand_over",
-+                                 "the agent finished without deciding")
-+            return None
-+        agent._leftovers_notice_turn = turn
++        turn = getattr(agent, "_current_turn_id", None)
++        asked = getattr(agent, "_leftovers_asked", None)
++        count = asked[1] + 1 if isinstance(asked, tuple) and asked[0] == turn else 1
++        agent._leftovers_asked = (turn, count)
++        if count > 1:
++            logger.warning("leftovers: %s answered without deciding %d item(s); asking again (%d)",
++                           created_paths.creator_id(agent), len(items), count)
 +        names = created_paths.load(created_paths.chat_key(agent)).get("names") or {}
-+        return created_paths.notice_text(items, created_paths.creator_id(agent), names)
++        return created_paths.notice_text(items, created_paths.creator_id(agent), names, attempt=count)
 +    except Exception:
 +        logger.debug("leftovers check failed", exc_info=True)
 +        return None
@@ -64,7 +72,7 @@ index 950aaad1..46542286 100644
  def _late_lsp_verdicts(agent) -> Optional[str]:
      """Language-server verdicts on this turn's edits that no tool result carried yet (the edit was the
      last tool call; a one-shot run has no next turn to carry them): waits briefly for checks still
-@@ -218,6 +247,20 @@ def apply_stop_gates(
+@@ -218,6 +255,20 @@ def apply_stop_gates(
              "(kanban_complete/kanban_request_review/kanban_block) — nudging to finish"
          )
          return verdict
@@ -87,16 +95,17 @@ index 950aaad1..46542286 100644
          pending_verification_response=pending_verification_response,
 diff --git a/tests/agent/test_leftovers_stop_gate.py b/tests/agent/test_leftovers_stop_gate.py
 new file mode 100644
-index 00000000..773ba6b1
+index 00000000..836c3c25
 --- /dev/null
 +++ b/tests/agent/test_leftovers_stop_gate.py
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,189 @@
 +"""Before an agent reports done it is shown what it created that still exists (agent/turn_stop_gates.py), once
 +per turn, as Hermes' notice (never as the user's words). What is still undecided at the next final answer is
 +handed to the user as it is; nothing is deleted."""
 +
 +from __future__ import annotations
 +
++import json
 +from types import SimpleNamespace
 +
 +import pytest
@@ -135,7 +144,7 @@ index 00000000..773ba6b1
 +    cleanup_all_environments()
 +
 +
-+def test_notice_lists_what_still_exists_then_hands_the_rest_over(work):
++def test_notice_lists_what_still_exists_and_never_decides_for_the_agent(work):
 +    agent = _agent()
 +    kept, gone = work / "wt", work / "gone"
 +    kept.mkdir()
@@ -151,11 +160,81 @@ index 00000000..773ba6b1
 +    assert f"{kept}/ (" in notice["content"] and str(gone) not in notice["content"]
 +    assert messages[-2]["content"] == "done"
 +
++
++def test_an_agent_that_ignores_the_list_is_asked_until_it_decides(work, caplog):
++    agent = _agent()
++    (work / "wt").mkdir()
++    cp.record(agent, [{"path": str(work / "wt"), "dir": True}], "terminal")
++    messages = []
++    with caplog.at_level("WARNING", logger="agent.turn_stop_gates"):
++        for attempt in (1, 2, 3, 4):
++            verdict = _stop(agent, messages)
++            assert verdict.continue_turn and verdict.final_response is None, attempt
++            text = messages[-1]["content"]
++            assert ("request %d" % attempt in text) == (attempt > 1), text
++    assert sum("asking again" in r.message for r in caplog.records) == 3
++    entry = cp.load("chat-1")["entries"][0]
++    assert "decision" not in entry and cp.pending(agent)
++    cp.decide(agent, [str(work / "wt")], "hand_over", "a worktree the user may still want")
 +    verdict = _stop(agent, messages)
 +    assert not verdict.continue_turn and verdict.final_response == "done"
-+    entry = next(e for e in cp.load("chat-1")["entries"] if e["path"] == str(kept))
-+    assert entry["decision"]["action"] == "hand_over"
-+    assert cp.pending(agent) == []
++    assert cp.load("chat-1")["entries"][0]["decision"]["action"] == "hand_over"
++
++
++def test_no_card_text_says_the_agent_could_not_decide(work):
++    agent = _agent()
++    (work / "x").mkdir()
++    cp.record(agent, [{"path": str(work / "x"), "dir": True}], "terminal")
++    messages = []
++    for _ in range(3):
++        _stop(agent, messages)
++    data = json.dumps(cp.load("chat-1"))
++    assert "without deciding" not in data and "could not decide" not in data.lower()
++
++
++class _Proc:
++    def __init__(self, sid, owner):
++        self.id, self.owner_task_id, self.exited = sid, owner, False
++
++
++def test_a_subagent_waiting_on_its_own_job_is_not_finished(work):
++    from tools.process_registry import process_registry as reg
++    child = _agent("sa-0-wait")
++    child._current_task_id = "sa-0-wait"
++    tree = work / "hx-tidy"
++    tree.mkdir()
++    cp.record(child, [{"path": str(tree), "dir": True}], "terminal", "git worktree add hx-tidy")
++    proc = _Proc("proc_ci_watch", "sa-0-wait")
++    with reg._lock:
++        reg._running[proc.id] = proc
++    try:
++        messages = []
++        verdict = _stop(child, messages)
++        assert not verdict.continue_turn and verdict.final_response == "done"
++        assert messages == []
++    finally:
++        with reg._lock:
++            reg._running.pop(proc.id, None)
++    child._current_turn_id = "turn-2"
++    for f in tree.iterdir():
++        f.unlink()
++    tree.rmdir()
++    messages = []
++    verdict = _stop(child, messages)
++    assert not verdict.continue_turn and messages == []
++    entry = cp.load("chat-1")["entries"][0]
++    assert entry["exists"] is False and "decision" not in entry
++
++
++def test_a_parent_with_a_live_subagent_is_not_finished(work, monkeypatch):
++    from tools import approval_own_jobs
++    root = _agent()
++    (work / "r").mkdir()
++    cp.record(root, [{"path": str(work / "r"), "dir": True}], "terminal")
++    monkeypatch.setattr(approval_own_jobs, "_descendant_owners", lambda a: ({"sa-0-kid"}, {"sa-0-kid"}))
++    assert not _stop(root, []).continue_turn
++    monkeypatch.setattr(approval_own_jobs, "_descendant_owners", lambda a: (set(), set()))
++    assert _stop(root, []).continue_turn
 +
 +
 +def test_deleted_and_decided_paths_end_the_turn(work):

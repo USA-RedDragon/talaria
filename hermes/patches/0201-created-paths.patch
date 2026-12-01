@@ -5,24 +5,24 @@ Subject: [PATCH] hermes: 0201 one record per chat of the paths its agents
  created
 
 ---
- tests/tools/test_created_paths.py          | 206 ++++++
+ tests/tools/test_created_paths.py          | 215 ++++++
  tests/tools/test_created_paths_approval.py |  88 +++
  tools/approval_own_jobs.py                 |  14 +
- tools/created_paths.py                     | 738 +++++++++++++++++++++
+ tools/created_paths.py                     | 774 +++++++++++++++++++++
  tools/file_tools.py                        |  12 +-
  tools/terminal_tool.py                     |  24 +
  toolsets.py                                |   4 +-
- 7 files changed, 1082 insertions(+), 4 deletions(-)
+ 7 files changed, 1127 insertions(+), 4 deletions(-)
  create mode 100644 tests/tools/test_created_paths.py
  create mode 100644 tests/tools/test_created_paths_approval.py
  create mode 100644 tools/created_paths.py
 
 diff --git a/tests/tools/test_created_paths.py b/tests/tools/test_created_paths.py
 new file mode 100644
-index 00000000..478e4e23
+index 00000000..bb2476f1
 --- /dev/null
 +++ b/tests/tools/test_created_paths.py
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,215 @@
 +"""Paths the agents of a chat created (tools/created_paths.py): what each source records, and what it never
 +records (paths that existed before, paths outside the watched folders)."""
 +
@@ -229,6 +229,15 @@ index 00000000..478e4e23
 +    child._delegate_goal = "Build file tracking\nwith many details"
 +    cp.record(child, [{"path": "/w/.cache/n"}], "terminal")
 +    assert cp.load("chat-1")["names"] == {"sa-1": "Build file tracking"}
++
++
++def test_old_undecided_hand_overs_are_undecided_again(home):
++    cp._save("chat-1", {"chat": "chat-1", "tree": {}, "entries": [
++        {"path": "/w/.cache/a", "by": "chat-1", "exists": True,
++         "decision": {"action": "hand_over", "reason": "the agent finished without deciding"}},
++        {"path": "/w/.cache/b", "by": "chat-1", "exists": True,
++         "decision": {"action": "hand_over", "reason": "a cache the user may want"}}]})
++    assert [e["path"] for e in cp.pending(Agent())] == ["/w/.cache/a"]
 diff --git a/tests/tools/test_created_paths_approval.py b/tests/tools/test_created_paths_approval.py
 new file mode 100644
 index 00000000..ab293df6
@@ -357,10 +366,10 @@ index ef95a60b..2ab560a5 100644
              table.processes.setdefault(proc, info)
 diff --git a/tools/created_paths.py b/tools/created_paths.py
 new file mode 100644
-index 00000000..0009d875
+index 00000000..db8282eb
 --- /dev/null
 +++ b/tools/created_paths.py
-@@ -0,0 +1,738 @@
+@@ -0,0 +1,774 @@
 +"""Files and folders the agents of a chat created, kept per chat so nothing an agent leaves behind is lost.
 +
 +Three sources record a path, each only when it did not exist before:
@@ -482,6 +491,10 @@ index 00000000..0009d875
 +    data.setdefault("tree", {})
 +    data.setdefault("names", {})
 +    data["chat"] = key
++    for e in data["entries"]:
++        if isinstance(e, dict) and isinstance(e.get("decision"), dict) and \
++                e["decision"].get("reason") == "the agent finished without deciding":
++            del e["decision"]
 +    return data
 +
 +
@@ -581,6 +594,33 @@ index 00000000..0009d875
 +            return {str(r.get("subagent_id")) for r in _active_subagents.values() if r.get("subagent_id")}
 +    except Exception:
 +        return set()
++
++
++def pending_work(agent: Any) -> list[str]:
++    """What ``agent`` still waits on: its own or its live subagents' running background processes, completions
++    of theirs not yet delivered, and live subagents below it. Empty when its turn end is its real finish."""
++    out: list[str] = []
++    try:
++        from tools.approval_own_jobs import _descendant_owners, owner_ids
++        owners = owner_ids(agent)
++        kids_owners, kids = _descendant_owners(agent)
++        owners |= kids_owners
++        out += [f"subagent {k}" for k in sorted(kids)]
++    except Exception:
++        logger.debug("created paths: no subagent registry", exc_info=True)
++        return out
++    try:
++        from tools.process_registry import process_registry as reg
++        with reg._lock:
++            running = list(reg._running.values())
++        out += [f"process {s.id}" for s in running
++                if str(getattr(s, "owner_task_id", "") or "") in owners and not getattr(s, "exited", False)]
++        queued = list(getattr(reg.completion_queue, "queue", ()) or ())
++        out += [f"undelivered event of {e.get('session_id')}" for e in queued
++                if isinstance(e, dict) and str(e.get("owner_task_id") or "") in owners]
++    except Exception:
++        logger.debug("created paths: no process registry", exc_info=True)
++    return out
 +
 +
 +def pending(agent: Any, data: Optional[dict] = None) -> list[dict]:
@@ -1028,8 +1068,13 @@ index 00000000..0009d875
 +NOTICE_TITLE = "Files this agent created that still exist"
 +
 +
-+def notice_text(items: list[dict], me: str, names: Optional[dict] = None) -> str:
-+    lines = [NOTICE_TITLE, "",
++def notice_text(items: list[dict], me: str, names: Optional[dict] = None, attempt: int = 1) -> str:
++    lines = [NOTICE_TITLE, ""]
++    if attempt > 1:
++        lines += [f"You have not decided these yet (request {attempt}). You cannot finish until every item below "
++                  "is deleted, kept with a reason, or handed to the user with a reason. Do that now, with tool "
++                  "calls, before any other text.", ""]
++    lines += [
 +             "Before you report done, decide each item below:",
 +             "- delete it (rm -rf <path>; paths this chat created need no approval),",
 +             "- keep it: leftovers(action=\"keep\", paths=[...], reason=\"one line why\"),",
