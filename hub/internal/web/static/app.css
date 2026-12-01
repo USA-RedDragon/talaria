@@ -1,5 +1,5 @@
 :root {
-  --bg: #f6f7f9; --fg: #15181c; --muted: #646b75; --card: #fff; --line: #dfe3e8; --side: #eef0f3;
+  --bg: #f6f7f9; --fg: #15181c; --muted: #646b75; --card: #fff; --line: #dfe3e8; --side: #eef0f3; --navbg: #e6e9ee;
   --accent: #2f6fde; --ok: #1f9d55; --warn: #b7791f; --bad: #d64545; --code: #eef1f5; --hover: rgba(0, 0, 0, .05);
   --hl-kw: #d73a49; --hl-title: #6f42c1; --hl-num: #005cc5; --hl-str: #032f62; --hl-built: #e36209; --hl-comment: #6a737d;
   --hl-name: #22863a; --hl-add: #22863a; --hl-add-bg: #f0fff4; --hl-del: #b31d28; --hl-del-bg: #ffeef0;
@@ -7,7 +7,7 @@
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #111418; --fg: #e7eaee; --muted: #9aa3ad; --card: #1a1f25; --line: #2a313a; --side: #161a1f;
+  :root { --bg: #111418; --fg: #e7eaee; --muted: #9aa3ad; --card: #1a1f25; --line: #2a313a; --side: #161a1f; --navbg: #1c2128;
     --accent: #5b92f0; --code: #222932; --hover: rgba(255, 255, 255, .06);
     --hl-kw: #ff7b72; --hl-title: #d2a8ff; --hl-num: #79c0ff; --hl-str: #a5d6ff; --hl-built: #ffa657; --hl-comment: #8b949e;
     --hl-name: #7ee787; --hl-add: #aff5b4; --hl-add-bg: #033a16; --hl-del: #ffdcd7; --hl-del-bg: #67060c;
@@ -633,7 +633,16 @@ a.autolink { color: var(--accent); overflow-wrap: anywhere; }
   color: inherit; text-decoration: none; font-size: .9rem; border-top: 0; }
 .memnav:hover { background: var(--hover); }
 .memnav.on { background: var(--card); box-shadow: 0 0 0 1px var(--line); font-weight: 600; }
-.memdot { width: .5rem; height: .5rem; border-radius: 50%; background: var(--accent); flex: none; }
+.memnav svg { width: 1rem; height: 1rem; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* The Scheduled, Memory and Leftovers links: a block fixed above the footer on its own surface; the chat list scrolls above it. */
+.sidenav { position: relative; flex: none; background: var(--navbg); border-top: 1px solid var(--line); padding: .35rem 0 .15rem;
+  box-shadow: 0 -6px 14px -8px rgba(0, 0, 0, .28); }
+.sidenav:not(:has(> :not([hidden]))) { display: none; }
+.sidenav::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 1.6rem; pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--side)); }
+.sidenav .memnav { margin-bottom: .1rem; }
+.sessions { padding-bottom: 1.8rem; }
+.side-foot { background: var(--navbg); }
 .memcount { margin-left: auto; font-size: .72rem; background: var(--warn); color: #fff; border-radius: 99px; padding: 0 .45rem; font-weight: 600; }
 .memory { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .mem-head { flex: none; display: flex; align-items: center; gap: .5rem; padding: .4rem max(.75rem, calc((100% - 52rem) / 2)) 0; }
