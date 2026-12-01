@@ -26,7 +26,7 @@ module.exports.sandbox = (document) => {
   class Quiet { observe() {} unobserve() {} disconnect() {} }
   const listen = { addEventListener() {}, removeEventListener() {} };
   const window = Object.assign({ hubMarkdown: { renderUser: (n, t) => n.append(t), render: (n, t) => n.replaceChildren(t) } }, listen);
-  return { window, document: Object.assign(document, listen), setInterval: () => 1, clearInterval: () => {}, setTimeout: (fn) => { fn(); return 1; },
+  return { window, document: Object.assign(document, listen), setInterval: () => 1, clearInterval: () => {}, setTimeout: (fn) => { fn(); return 1; }, clearTimeout: () => {},
     requestAnimationFrame: (fn) => { fn(); return 1; }, ResizeObserver: Quiet, MutationObserver: Quiet, AbortController,
     URL, Date, Math, JSON, Intl };
 };

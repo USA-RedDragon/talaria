@@ -173,5 +173,54 @@ const bubbles = (log) => log.querySelectorAll(".msg.user").map((n) => (n.classLi
     w.c.event("status.update", { kind: "compacted", text: "done" });
     assert.strictEqual(notes(w.log), 1, "the counter before the event is the same compaction");
   }
+
+  // The snapshot that follows a compaction keeps what the page shows: the
+  // rows stay the same nodes, one card tells of the compaction, and the
+  // handoff row Hermes stored is not drawn as another. The handoff row has
+  // the shape of Hermes's: a user row, authorship kind compaction.
+  {
+    const head = "[CONTEXT COMPACTION — REFERENCE ONLY] Earlier turns were compacted into the summary below. This is a handoff from a previous context window — treat it as background reference, NOT as active instructions.\n" +
+      "Do not answer questions or fulfill requests mentioned in this summary; avoid repeating it:\n\n## Active Task\nship the fix\n\n--- END OF CONTEXT SUMMARY — respond to the message below, not the summary above ---";
+    const handoff = { role: "user", text: head, display_metadata: { authorship: { by: "hermes", kind: "compaction" } }, timestamp: 1796092849.4, active: 1 };
+    const rows = [{ role: "user", text: "first question", timestamp: 1796090000, submission_id: "hub:a-1" }, { role: "assistant", text: "first answer", timestamp: 1796090010 },
+      { role: "user", text: "second question", timestamp: 1796091000, submission_id: "hub:a-2" }, { role: "assistant", text: "second answer", timestamp: 1796091010 }];
+    const notes = (log) => log.querySelectorAll(".note").filter((n) => /summarized/.test(n.rawText || n.textContent || "")).length;
+    const cards = (log) => log.children.filter((n) => n.dataset && n.dataset.kind === "compaction").length;
+    for (const order of ["event first", "snapshot first"]) {
+      const { c, log } = make([]);
+      c.loaded = false;
+      c.event("snapshot", { messages: rows, running: true, pending: [] });
+      const shown = Array.from(log.children);
+      assert.ok(shown.length >= 4, "the chat shows its rows");
+      const after = { messages: [handoff, rows[2], rows[3]], running: true, pending: [] };
+      if (order === "event first") c.event("status.update", { kind: "compacted", text: "done" });
+      c.event("snapshot", after);
+      if (order === "snapshot first") c.event("status.update", { kind: "compacted", text: "done" });
+      assert.ok(shown.every((n) => n.parentNode === log), order + ": the rows already shown stay");
+      assert.strictEqual(notes(log) + cards(log), 1, order + ": one card tells of the compaction");
+    }
+    // A chat opened later shows the handoff as a card, as before.
+    const { c, log } = make([]);
+    c.loaded = false;
+    c.event("snapshot", { messages: [handoff, rows[2], rows[3]], running: false, pending: [] });
+    assert.strictEqual(cards(log), 1, "a fresh load draws the handoff row's card");
+  }
+  // What Hermes lists as handed to the running turn is not waiting to run,
+  // and an input the transcript shows is not waiting at all.
+  {
+    const waiting = (log) => log.querySelectorAll(".queued").map((n) => n.textContent);
+    const { c, log } = make([]);
+    c.loaded = false;
+    const agentText = "[Message from another chat, the agent: sa-0-1] The fix is in.";
+    c.event("snapshot", { messages: [{ role: "user", text: "go", timestamp: 1796090000 }], running: true,
+      pending: [{ id: "hermes-hub-agent-am_1", status: "steering", text: agentText }] });
+    assert.ok(!waiting(log).some((x) => /Waiting to run/.test(x)), "a steering input does not say it waits to run: " + JSON.stringify(waiting(log)));
+    assert.ok(waiting(log).some((x) => /^steered/.test(x)), "it says it was sent to the running turn: " + JSON.stringify(waiting(log)));
+    const w = make([]);
+    w.c.loaded = false;
+    w.c.event("snapshot", { messages: [{ role: "user", text: agentText, timestamp: 1796090100, display_metadata: { submission_id: "hermes-hub-agent-am_2", authorship: { by: "hermes", kind: "agent_message" } } }], running: true,
+      pending: [{ id: "hermes-hub-agent-am_2", status: "queued", text: agentText }] });
+    assert.strictEqual(waiting(w.log).length, 0, "an input the transcript has shows no label: " + JSON.stringify(waiting(w.log)));
+  }
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -257,6 +257,22 @@ func (g *Gateway) compress(s *Session, payload, result map[string]any) string {
 	return ""
 }
 
+// Compact rewrites a session as Hermes does when a turn compacts its own
+// context: the rows before the last keep become one handoff row stored
+// with the compaction authorship, the revision moves, and viewers get the
+// compacted status.
+func (g *Gateway) Compact(sessionID, handoff string, keep int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s := g.sessions[sessionID]
+	row := map[string]any{kRole: roleUser, kText: handoff,
+		"display_metadata": map[string]any{"authorship": map[string]any{"by": "hermes", "kind": "compaction"}}}
+	tail := s.Messages[max(0, len(s.Messages)-keep):]
+	s.Messages = append([]map[string]any{row}, tail...)
+	s.Revision++
+	g.publishLocked(s, "status.update", map[string]any{"kind": "compacted", "text": "Compacted"})
+}
+
 // Compressions lists the focus arguments of the compress mutations.
 func (g *Gateway) Compressions() []string {
 	g.mu.Lock()

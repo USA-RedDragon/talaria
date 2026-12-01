@@ -102,6 +102,7 @@ window.HubChatSession = (() => {
     const r = log.querySelector('[data-row="' + CSS.escape(row) + '"]');
     return r ? r.getBoundingClientRect().top - log.getBoundingClientRect().top : null;
   }
+  const compactionWait = 10 * 60 * 1000;
   function define(P) {
     const { el, api, t, toast, splitAttachments, sameText } = P;
 
@@ -579,7 +580,45 @@ window.HubChatSession = (() => {
         if (c.at) x.at = c.at;
       }
 
+      // newHandoffs lists the compaction handoff rows of a snapshot that this
+      // view has not drawn: Hermes stored a compaction since the view's last
+      // snapshot.
+      newHandoffs(s) {
+        const out = [];
+        for (const m of s.messages || []) {
+          if (!m || m.role !== "user" || m.active === 0 || m.active === false) continue;
+          const text = m.text != null ? m.text : (typeof m.content === "string" ? m.content : "");
+          const v = window.HubOrigin.classify(m);
+          if (v && v.notice && v.notice.kind === "compaction" && !this.handoffs.has(this.ui.hash(text))) out.push(text);
+        }
+        return out;
+      }
+
+      // continueAfterCompaction takes the snapshot that follows a compaction
+      // without redrawing: the rows on screen stay as they are, one card tells
+      // of the compaction, and the reader's place does not move. Hermes
+      // rewrote the transcript, but what this view shows is what happened.
+      continueAfterCompaction(s, fresh) {
+        this.host.clearAway();
+        if (!this.compactionNew) this.compacted();
+        for (const text of fresh) this.handoffs.add(this.ui.hash(text));
+        if (fresh.length) this.compactionNew = 0;
+        this.canBackground = !!s.tool_background;
+        this.host.setTitle(s.title);
+        this.setRunning(s.running);
+        this.host.activity.running(s.running);
+        this.showInfo(s.info || {});
+        this.prompts(s.prompts || []);
+        if (this.onLoad) this.onLoad();
+        this.onLoad = null;
+      }
+
       snapshot(s) {
+        const fresh = this.loaded && this.log.children.length ? this.newHandoffs(s) : [];
+        if (fresh.length || (this.loaded && this.log.children.length && this.compactionNew && Date.now() - this.compactionNew < compactionWait)) {
+          this.continueAfterCompaction(s, fresh);
+          return;
+        }
         this.host.clearAway();
         // A scroll that waits for its frame decides whether the reader is at
         // the end.
@@ -626,7 +665,9 @@ window.HubChatSession = (() => {
           const mine = new Map();
           for (const c of carried) if (c.act === "adopt") mine.set(c.at, c.p);
           const read = window.HubReconcile.readSteers(s);
+          const stored = window.HubReconcile.storedIds(s);
           (s.pending || []).forEach((p, i) => {
+            if (p.status !== "lost" && stored.has(window.HubReconcile.idOf(p))) return;
             if (p.status === "lost") this.lost(p.id, p.text);
             else if (p.status === "steering") {
               // Hermes also hands a background result or another agent's message to the running turn; the
@@ -634,9 +675,9 @@ window.HubChatSession = (() => {
               const v = window.HubOrigin.classify(p);
               // A steer the turn read shows in its row, where the turn read it.
               if (read(v.text != null ? v.text : p.text, window.HubReconcile.idOf(p))) return;
-              if (this.originCard(v, p.text, true)) return;
+              if (this.originCard(v, p.text, "steering")) return;
               const bubble = this.userText(v.text, true);
-              this.afterCards(v, true);
+              this.afterCards(v, "steering");
               const x = this.pending.find((y) => y.bubble === bubble);
               if (!x) return;
               x.id = window.HubReconcile.idOf(p);

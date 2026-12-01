@@ -50,6 +50,7 @@ window.HubReconcile = (() => {
     const msgs = (snap.messages || []).filter((m) => m && m.active !== 0 && m.active !== false);
     for (const m of msgs) {
       if (m.submission_id) started.add(m.submission_id);
+      if (m.display_metadata && m.display_metadata.submission_id) started.add(m.display_metadata.submission_id);
       // One stored row for several steers names each (steer_parts).
       const parts = m.display_metadata && m.display_metadata.steer_parts;
       if (Array.isArray(parts)) for (const x of parts) if (x && x.submission_id) started.add(x.submission_id);
@@ -136,6 +137,19 @@ window.HubReconcile = (() => {
     };
   }
 
+  // storedIds are the submission IDs the transcript of a snapshot shows: an
+  // input with one of them has started, whatever the pending list still says.
+  function storedIds(snap) {
+    const ids = new Set();
+    for (const m of (snap && snap.messages) || []) {
+      if (!m || m.role !== "user" || m.active === 0 || m.active === false) continue;
+      const md = m.display_metadata || {};
+      for (const id of [m.submission_id, md.submission_id]) if (id) ids.add(id);
+      if (Array.isArray(md.steer_parts)) for (const x of md.steer_parts) if (x && x.submission_id) ids.add(x.submission_id);
+    }
+    return ids;
+  }
+
   // anchor remembers where a reader who is not at the end of the log is:
   // the message row in view and where it starts (place), and the distance
   // to the end of the log for a page that has no row to name. It is null
@@ -153,5 +167,5 @@ window.HubReconcile = (() => {
     return true;
   }
 
-  return { idOf, carry, readSteers, anchor, restore };
+  return { idOf, carry, readSteers, storedIds, anchor, restore };
 })();

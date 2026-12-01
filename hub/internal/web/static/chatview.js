@@ -178,6 +178,8 @@ window.HubChatView = (() => {
       this.failed = [];
       this.at = 0;
       this.compactedAt = 0;
+      this.compactionNew = 0;
+      this.handoffs = new Set();
       this.status = null;
       this.calls = new Map();
       this.agentWaiting = new Map();
@@ -357,7 +359,8 @@ window.HubChatView = (() => {
     // the user did not type: nothing for a hidden one, else its card (see
     // notice.js). It returns true when that is all the message shows, and
     // false when the user's bubble with v.text follows. A queued card shows
-    // as waiting until its turn starts.
+    // as waiting until its turn starts, and one Hermes handed to the running
+    // turn (waiting is "steering") as sent to it.
     originCard(v, text, waiting) {
       const done = this.originCard1(v, text, waiting);
       if (done) this.afterCards(v, waiting);
@@ -381,6 +384,7 @@ window.HubChatView = (() => {
         return false;
       }
       if (n.kind === "compaction" && !waiting && this.at) this.compactedAt = this.at;
+      if (n.kind === "compaction" && this.handoffs) this.handoffs.add(this.ui.hash(text));
       if (this.known) for (const r of window.HubNotice.delegations(text)) this.known.finish(r.id, r.seconds);
       if (!this.agentWaiting) this.agentWaiting = new Map();
       const key = n.id || "text:" + text;
@@ -399,7 +403,7 @@ window.HubChatView = (() => {
       this.add(box);
       if (waiting) {
         box.classList.add("pending");
-        box.waitLabel = el("div", "queued", t("waiting"));
+        box.waitLabel = el("div", "queued", t(waiting === "steering" ? "steered" : "waiting"));
         box.after(box.waitLabel);
         this.agentWaiting.set(key, box);
       }
@@ -532,6 +536,7 @@ window.HubChatView = (() => {
       this.compactedAt = now;
       if (last && Math.abs(now - last) < compactionSpan) return;
       if (typeof this.compactions === "number") this.compactions++;
+      this.compactionNew = Date.now();
       this.add(this.env.el("div", "note", "Older messages were summarized to make room."));
     }
 
