@@ -56,9 +56,11 @@ window.HubLeftovers = (() => {
 
   const key = (it) => (it.backend_id || "") + "\n" + it.chat + "\n" + it.path;
 
-  // pending are the items a card asks about: the agent kept or handed them
-  // over, and the user has not kept them yet.
-  const pending = (items) => (items || []).filter((it) => it && it.decision && !it.user && !gone.has(key(it)));
+  // pending are the items a card asks about: the agent handed them to the
+  // user, and the user has not kept them yet. What the agent kept is only
+  // in the Leftovers list.
+  const pending = (items) => (items || []).filter((it) => it && it.decision && it.decision.action === "hand_over" &&
+    !it.user && !gone.has(key(it)));
   // forChat are a chat's pending items; forSubagent only those subagent
   // sub made.
   const forChat = (items) => pending(items);
@@ -73,7 +75,7 @@ window.HubLeftovers = (() => {
 
   // reasonText is the agent's reason with what it decided first.
   function reasonText(d) {
-    const head = d.action === "hand_over" ? "Could not decide" : "Kept";
+    const head = d.action === "hand_over" ? "Handed to you" : "Kept";
     const why = String(d.reason || "").trim();
     if (!why) return head + ".";
     return why.toLowerCase().startsWith(head.toLowerCase() + ":") ? why : head + ": " + why.charAt(0).toLowerCase() + why.slice(1);

@@ -44,7 +44,7 @@ const { connect } = require("../cdp.js").launch(bin, dir);
   await ev(`(location.hash = "#/s/pc/s1", 1)`);
   await c.until(`document.querySelector("#log .approval.leftovers .lo-it")`, "the end-of-task card");
   const card = await ev(`document.querySelector("#log .approval.leftovers").innerText`);
-  for (const want of ["3 things this task created still exist", "by: Build file tracking and the…", "Could not decide: looks like a test output", "git worktree add"]) {
+  for (const want of ["3 things this task created still exist", "by: Build file tracking and the…", "Handed to you: looks like a test output", "git worktree add"]) {
     if (!card.includes(want)) throw new Error("the card lacks " + want + ": " + card);
   }
   if ((card.match(/by:/g) || []).length !== 1) throw new Error("only the named subagent's item has by: " + card);

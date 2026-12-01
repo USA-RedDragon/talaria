@@ -38,7 +38,7 @@ assert.strictEqual(L.byLabel({ by: "sa-1-9be41d07", by_name: "sa-1-9be41d07" }),
 assert.strictEqual(L.byLabel({ by: "x", by_name: "20261112_103549_47fb42" }), "");
 
 const item = (path, o) => Object.assign({ backend_id: "pc", chat: "root", session_id: "s1", chat_title: "Build", path, dir: false, size: 1048576,
-  time: Date.now() / 1000 - 3600, by: "root", by_name: "", tool: "write_file", command: "", decision: { action: "keep", reason: "Needed later." },
+  time: Date.now() / 1000 - 3600, by: "root", by_name: "", tool: "write_file", command: "", decision: { action: "hand_over", reason: "Needed later." },
   user: null, machine: "desktop" }, o);
 const items = [
   item("/w/worktree", { size: 1288 * 1048576, by: "sa-0-32c7822c", by_name: long, tool: "terminal", command: "git worktree add /w/worktree" }),
@@ -46,6 +46,7 @@ const items = [
   item("/w/scratch", { by: "sa-1-9be41d07", by_name: "" }),
   item("/w/kept", { user: "keep" }),
   item("/w/nodecision", { decision: null }),
+  item("/w/agentkept", { decision: { action: "keep", reason: "The build the user asked for." } }),
 ];
 assert.deepStrictEqual(L.forChat(items).map((x) => x.path), ["/w/worktree", "/w/out.bin", "/w/scratch"]);
 assert.deepStrictEqual(L.forSubagent(items, "sa-0-32c7822c").map((x) => x.path), ["/w/worktree"]);
@@ -68,8 +69,9 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
   assert.ok(text.includes("3 things this task created still exist"), text);
   assert.ok(text.includes("by: Build file tracking and the…"), text);
   assert.ok(text.includes("with git worktree add /w/worktree"), text);
-  assert.ok(text.includes("Could not decide: looks like a test output."), text);
-  assert.ok(text.includes("Kept: needed later."), text);
+  assert.ok(text.includes("Handed to you: looks like a test output."), text);
+  assert.ok(text.includes("Handed to you: needed later."), text);
+  assert.ok(!/could not decide/i.test(text) && !text.includes("agentkept"), text);
   for (const s of strings(box)) assert.ok(!/\bsa-\d/.test(s) && !s.includes("root"), "an ID shows: " + s);
   const rows = box.querySelectorAll(".lo-it");
   assert.strictEqual(rows.length, 3);

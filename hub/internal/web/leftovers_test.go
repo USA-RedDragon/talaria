@@ -19,14 +19,15 @@ import (
 )
 
 const (
-	pathWorktree = "/home/alice/.cache/hx-leftovers"
-	pathOutBin   = "/home/alice/Projects/relift/out.bin"
-	pathScratch  = "/home/alice/.cache/hx-pyexec/scratch"
-	pathNotes    = "/home/alice/Projects/relift/notes.tmp"
-	pathDmrgo    = "/home/alice/Projects/dmrgo/.worktrees/fix-ts"
-	mib          = 1 << 20
-	chatRoot     = "s1-root"
-	userKeep     = "keep"
+	pathWorktree   = "/home/alice/.cache/hx-leftovers"
+	pathOutBin     = "/home/alice/Projects/relift/out.bin"
+	pathScratch    = "/home/alice/.cache/hx-pyexec/scratch"
+	pathNotes      = "/home/alice/Projects/relift/notes.tmp"
+	pathDmrgo      = "/home/alice/Projects/dmrgo/.worktrees/fix-ts"
+	mib            = 1 << 20
+	chatRoot       = "s1-root"
+	userKeep       = "keep"
+	actionHandOver = "hand_over"
 )
 
 type delBody struct {
@@ -64,13 +65,13 @@ func leftoverFixture(now time.Time) []devicetest.Leftover {
 		{Chat: chatRoot, SessionID: "s1", Sessions: []string{"s1"}, ChatTitle: titleBuild, Path: pathWorktree, Dir: true, Size: 1288 * mib,
 			Time: at(3 * time.Hour), By: "sa-0-32c7822c", ByName: "Build file tracking and the end-of-task card for agent leftovers",
 			Tool: toolTerminal, Command: "git worktree add " + pathWorktree, Machine: pcName,
-			Decision: &devicetest.LeftoverDecision{Action: userKeep, Reason: "The worktree holds the unpushed patch series."}},
+			Decision: &devicetest.LeftoverDecision{Action: actionHandOver, Reason: "The worktree holds the unpushed patch series."}},
 		{Chat: chatRoot, SessionID: "s1", ChatTitle: titleBuild, Path: pathOutBin, Size: 18 * mib, Time: at(40 * time.Minute),
 			By: chatRoot, Tool: "write_file", Machine: pcName,
-			Decision: &devicetest.LeftoverDecision{Action: "hand_over", Reason: "Looks like a test output, but the task asked for a binary."}},
+			Decision: &devicetest.LeftoverDecision{Action: actionHandOver, Reason: "Looks like a test output, but the task asked for a binary."}},
 		{Chat: chatRoot, SessionID: "s1", ChatTitle: titleBuild, Path: pathScratch, Dir: true, Size: 2516582, Time: at(3 * time.Hour),
 			By: "sa-1-9be41d07", ByName: "", Tool: toolTerminal, Command: "mkdir -p " + pathScratch, Machine: pcName,
-			Decision: &devicetest.LeftoverDecision{Action: userKeep, Reason: "Pytest fixtures the next run reuses."}},
+			Decision: &devicetest.LeftoverDecision{Action: actionHandOver, Reason: "Pytest fixtures the next run reuses."}},
 		{Chat: chatRoot, SessionID: "s1", ChatTitle: titleBuild, Path: pathNotes, Size: 4096, Time: at(20 * 24 * time.Hour),
 			By: chatRoot, Tool: "write_file", Machine: pcName, User: &kept},
 		{Chat: "s2", SessionID: "s2", ChatTitle: "dmrgo", Path: pathDmrgo, Dir: true, Size: 610 * mib, Time: at(9 * 24 * time.Hour),
