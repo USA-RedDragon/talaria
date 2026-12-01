@@ -135,6 +135,49 @@ def is_missing_dir_refusal(error: Optional[str]) -> bool:
 EXIT_KILLED = 130
 EXIT_LOST = 255
 EXIT_REASON_OOM = "oom"
+# The exit message's "trace": what the talaria-fstrack helper saw the command's own processes create
+# (docs/protocol.md section 4.12).
+TRACE_MODES = ("lsm", "fentry")
+MAX_TRACED_PATHS = 500
+MAX_TRACE_PATH = 4096
+
+
+def _count(value: Any) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def parse_trace(raw: Any) -> Optional[dict]:
+    """A device's ``trace`` of a command's created paths, checked field by field: ``{"mode", "created": [{"path",
+    "dir", "size", "uid", "sudo"}], "more", "lost", "incomplete"}``. None when it is not a well-formed trace. Entries that are not
+    absolute paths (or hold a NUL or a newline) are skipped; more than MAX_TRACED_PATHS count in ``more``."""
+    if not isinstance(raw, dict) or raw.get("mode") not in TRACE_MODES or not isinstance(raw.get("created"), list):
+        return None
+    created: list[dict] = []
+    more = _count(raw.get("more"))
+    for item in raw["created"]:
+        path = item.get("path") if isinstance(item, dict) else None
+        if not isinstance(path, str) or not path.startswith("/") or len(path) > MAX_TRACE_PATH \
+                or any(c in path for c in "\x00\n\r"):
+            continue
+        if len(created) >= MAX_TRACED_PATHS:
+            more += 1
+            continue
+        uid = item.get("uid")
+        created.append({"path": path, "dir": item.get("dir") is True, "size": _count(item.get("size")),
+                        "uid": uid if isinstance(uid, int) and not isinstance(uid, bool) and uid >= 0 else -1,
+                        "sudo": item.get("sudo") is True})
+    return {"mode": raw["mode"], "created": created, "more": more, "lost": _count(raw.get("lost")),
+            "incomplete": raw.get("incomplete") is True}
+
+
+def with_trace(result: Any, trace: Optional[dict]) -> Any:
+    """The command's result with its trace: ``trace`` ({"mode", "more", "lost"}) and ``created_paths``, the traced
+    paths with source ``trace`` (Hermes's tools/created_paths.py). Without a trace the result is unchanged."""
+    if not trace or not isinstance(result, dict):
+        return result
+    return {**result, "trace": {k: trace[k] for k in ("mode", "more", "lost", "incomplete")},
+            "created_paths": [{**c, "source": "trace"} for c in trace["created"]]}
+
 
 PING_INTERVAL_S = 25
 PING_TIMEOUT_S = 15
@@ -513,6 +556,7 @@ class DeviceProcess:
         self.error = ""
         self.cwd = ""
         self.created: list[dict] = []
+        self.trace: Optional[dict] = None
         self._lock = threading.Lock()
         threading.Thread(target=self._pump, name=f"device-pump-{request_id[:8]}", daemon=True).start()
 
@@ -1119,8 +1163,10 @@ class Hub:
         proc.error = error
         if proc.refused and proc.cwd:
             self._forget_sandbox_dir(conn, proc.cwd)
-        # A device's report of the paths that appeared while the command ran is never kept: inotify names no
-        # process, so it holds what other chats, the user and builds made too (tools/created_paths.py).
+        # A device's report of the paths that appeared while the command ran ("created") is never kept: inotify
+        # names no process, so it holds what other chats, the user and builds made too (tools/created_paths.py).
+        # A trace is kept: the device's helper saw the command's own processes create those paths.
+        proc.trace = parse_trace(msg.get("trace"))
         note = f"[{error}]" if error else ""
         if msg.get("reason") == EXIT_REASON_OOM:
             note = oom_note(msg.get("memory_max"))
@@ -2963,6 +3009,8 @@ class DeviceShell(BaseEnvironment):
             result = self._refusal_result(result, proc, effective)
         elif note and isinstance(result, dict):
             result = {**result, "output": note + str(result.get("output") or "")}
+        if proc is not None:
+            result = with_trace(result, getattr(proc, "trace", None))
         self.cwd = self._safe_cwd()
         hub().set_device_cwd(self._binding, self.cwd, self._owner)
         self.last_used = time.monotonic()

@@ -1,8 +1,9 @@
 """What a device command created: the plugin no longer asks a device to watch folders and never hands a
-device's report of new paths to Hermes. A device's inotify report holds whatever any process made while the
-command ran (other chats' commands, the user's editor, builds), so it is no evidence that the command made
-anything; Hermes records only what its file tools and the command's own words prove (tools/created_paths.py).
-Run inside the Hermes runtime with scripts/test-plugin.sh."""
+device's inotify report of new paths ("created") to Hermes. That report holds whatever any process made while
+the command ran (other chats' commands, the user's editor, builds), so it is no evidence that the command made
+anything. A trace is: the talaria-fstrack helper saw the command's own processes create those paths, so a
+well-formed "trace" reaches Hermes as the result's "trace" and "created_paths" items with source "trace"
+(tools/created_paths.py). Run inside the Hermes runtime with scripts/test-plugin.sh."""
 from __future__ import annotations
 
 import os
@@ -13,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_core import Store, core  # noqa: E402
+from test_core import Base, Store, core  # noqa: E402
 from test_resume import Recorder  # noqa: E402
 
 
@@ -65,9 +66,70 @@ class CreatedTests(unittest.TestCase):
         proc, _ = self.run_cmd({})
         self.assertEqual(proc.created, [])
 
-    def test_the_command_result_never_carries_created_paths(self):
-        src = (Path(core.__file__)).read_text(encoding="utf-8")
-        self.assertNotIn('"created_paths":', src)
+    def test_a_trace_is_kept(self):
+        self.attach(set())
+        proc, _ = self.run_cmd({"created": [{"path": "/home/alice/.cache/other-chat", "dir": True}], "trace": {
+            "mode": "lsm", "more": 2, "lost": 0, "created": [
+                {"path": "/home/alice/src/out", "dir": True, "size": 40, "uid": 1000, "sudo": False},
+                {"path": "/opt/thing", "dir": True, "size": 4, "uid": 0, "sudo": True},
+            ]}})
+        self.assertEqual(proc.created, [])
+        self.assertEqual(proc.trace, {"mode": "lsm", "more": 2, "lost": 0, "incomplete": False, "created": [
+            {"path": "/home/alice/src/out", "dir": True, "size": 40, "uid": 1000, "sudo": False},
+            {"path": "/opt/thing", "dir": True, "size": 4, "uid": 0, "sudo": True}]})
+
+    def test_no_trace_field(self):
+        self.attach(set())
+        proc, _ = self.run_cmd({})
+        self.assertIsNone(proc.trace)
+
+    def test_a_malformed_trace_is_dropped(self):
+        for bad in ("lsm", [], {"mode": "inotify", "created": []}, {"mode": "lsm"},
+                    {"mode": "lsm", "created": {"path": "/x"}}):
+            self.assertIsNone(core.parse_trace(bad), bad)
+
+    def test_trace_entries_are_checked(self):
+        got = core.parse_trace({"mode": "fentry", "more": -1, "lost": True, "created": [
+            {"path": "relative/x"}, {"path": "/a\nb"}, {"path": "/a\x00b"}, "x", {"path": 7},
+            {"path": "/ok", "dir": "yes", "size": "4", "uid": "0", "sudo": 1},
+        ]})
+        self.assertEqual(got, {"mode": "fentry", "more": 0, "lost": 0, "incomplete": False, "created": [
+            {"path": "/ok", "dir": False, "size": 0, "uid": -1, "sudo": False}]})
+
+    def test_a_trace_is_capped(self):
+        got = core.parse_trace({"mode": "lsm", "more": 3, "lost": 0,
+                                "created": [{"path": f"/p/{i}"} for i in range(core.MAX_TRACED_PATHS + 5)]})
+        self.assertEqual(len(got["created"]), core.MAX_TRACED_PATHS)
+        self.assertEqual(got["more"], 8)
+
+
+class TraceResultTests(Base):
+    """The device shell's command result carries a trace the device sent, and nothing else of the exit."""
+
+    def run_with(self, extra: dict) -> dict:
+        reply = self.device._reply
+
+        def with_extra(msg):
+            reply({**msg, **extra} if msg.get("type") == "exit" else msg)
+
+        self.device._reply = with_extra
+        self.bind()
+        env = core.DeviceRouterEnvironment(cwd=str(self.placeholder), timeout=30, task_id="t")
+        return env.execute("echo hi")
+
+    def test_the_result_carries_the_trace_with_source_trace(self):
+        r = self.run_with({"trace": {"mode": "lsm", "more": 1, "lost": 2, "created": [
+            {"path": f"{self.root}/out", "dir": True, "size": 40, "uid": 1000, "sudo": False}]}})
+        self.assertEqual(r["returncode"], 0)
+        self.assertEqual(r["trace"], {"mode": "lsm", "more": 1, "lost": 2, "incomplete": False})
+        self.assertEqual(r["created_paths"], [{"path": f"{self.root}/out", "dir": True, "size": 40, "uid": 1000,
+                                               "sudo": False, "source": "trace"}])
+
+    def test_an_inotify_report_or_a_malformed_trace_adds_nothing(self):
+        for extra in ({"created": [{"path": f"{self.root}/x", "dir": True}]}, {"trace": {"mode": "lsm"}}):
+            r = self.run_with(extra)
+            self.assertNotIn("trace", r)
+            self.assertNotIn("created_paths", r)
 
 
 if __name__ == "__main__":
