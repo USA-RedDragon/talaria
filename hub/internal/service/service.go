@@ -1411,6 +1411,9 @@ func (b *backend) listN(ctx context.Context, n int) ([]hub.Session, error) {
 			if r.Source != nil {
 				s.Source = *r.Source
 			}
+			if r.CronJobID != nil {
+				s.CronJob = *r.CronJobID
+			}
 			switch {
 			case r.LastActiveAt != nil && realTime(*r.LastActiveAt):
 				s.UpdatedAt = time.UnixMilli(int64(*r.LastActiveAt * 1000))

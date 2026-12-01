@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,6 +69,7 @@ func jobRows(t *testing.T, bin string) {
 	dash.Runs["j2"] = []map[string]any{run("d2", 2*time.Hour), run("d1", 26*time.Hour)}
 	// A long name with a two-digit count of new runs.
 	var longIDs []string
+	olderIDs := make([]string, 0, 6)
 	for i := 1; i <= 12; i++ {
 		id := fmt.Sprintf("L%02d", i)
 		ago := time.Duration(i) * 20 * time.Minute
@@ -86,18 +88,28 @@ func jobRows(t *testing.T, bin string) {
 			StartedAt: float64(now.Add(-ago).Unix()),
 			Messages:  []map[string]any{{kRole: roleUser, kText: "go"}, {kRole: roleAssistant, kText: "done " + id}}})
 	}
+	// Runs older than the job lists, in the real shape: a local-<64 hex> id
+	// that names nothing, source cron, the job in the run's list row.
+	for i := range 6 {
+		id := fmt.Sprintf("local-%02d%s", i, strings.Repeat("ab", 31))
+		e.gw.AddSession(&gatewaytest.Session{ID: id, Title: jobWatch, Live: true, Source: jobCron, CronJobID: "j1",
+			StartedAt: float64(now.Add(-time.Duration(20+i) * time.Hour).Unix()),
+			Messages:  []map[string]any{{kRole: roleUser, kText: "go"}, {kRole: roleAssistant, kText: "done"}}})
+		olderIDs = append(olderIDs, id)
+	}
 	e.gw.AddSession(&gatewaytest.Session{ID: "plain", Title: "Plain chat", Live: true, StartedAt: float64(now.Add(-2 * time.Hour).Unix()),
 		Messages: []map[string]any{{kRole: roleUser, kText: "hi"}, {kRole: roleAssistant, kText: "hi there"}}})
 	// None of the run chats has been opened.
+
 	api := client(t)
 	m := login(t, e, api)
-	for _, id := range append([]string{"r1", "r2", "r3", "r4", "d1", "d2"}, longIDs...) {
+	for _, id := range append(append([]string{"r1", "r2", "r3", "r4", "d1", "d2"}, longIDs...), olderIDs...) {
 		if s := apiJSON(t, api, http.MethodPost, e.url+"/api/sessions/pc/"+id+"/read", m.CSRF, map[string]bool{"unread": true}, nil); s != http.StatusNoContent {
 			t.Fatalf("mark %s unread = %d", id, s)
 		}
 	}
 	prof := t.TempDir()
-	args := []string{filepath.Join("testdata", "jobrowsui", "run.js"), bin, e.url, prof}
+	args := []string{filepath.Join("testdata", "jobrowsui", "run.js"), bin, e.url, prof, strings.Join(olderIDs, ",")}
 	cmd := browserCmd(t.Context(), t, node, args...)
 	if shots := os.Getenv("JOBROWS_SHOTS"); shots != "" {
 		cmd.Env = append(os.Environ(), "JOBROWS_SHOTS="+shots)

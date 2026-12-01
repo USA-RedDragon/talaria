@@ -27,6 +27,9 @@ type Session struct {
 	// hub or the web app), "cli", "tui" or "acp" (an editor such as VS
 	// Code). "" when the backend did not say.
 	Source string
+	// CronJob is the scheduled job a run chat belongs to, "" for any other
+	// chat or when the backend did not say.
+	CronJob string
 	// Activity counts the subagents and background commands the session
 	// runs now.
 	Activity int

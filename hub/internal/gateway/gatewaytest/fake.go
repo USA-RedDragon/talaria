@@ -131,6 +131,9 @@ type Session struct {
 	RequestID string
 	// Source is the surface that started the session; "" lists as "acp".
 	Source string
+	// CronJobID is the job a cron run belongs to: a picker list row of a
+	// "cron" session carries it, as Hermes does (its id says nothing).
+	CronJobID string
 	// Effort is the reasoning effort; "" is the profile default.
 	Effort string
 	// Tools are the session's tools by toolset, as session.info lists them.
@@ -1278,6 +1281,9 @@ func (g *Gateway) hSessionList(_ *conn, p map[string]any) (any, string, func()) 
 			row["last_active_at"], row["pinned"] = nil, false
 			if s.LastActiveAt > 0 {
 				row["last_active_at"] = s.LastActiveAt
+			}
+			if s.CronJobID != "" && source == "cron" {
+				row["cron_job_id"] = s.CronJobID
 			}
 		}
 		rows = append(rows, row)

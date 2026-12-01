@@ -13,7 +13,8 @@
 // With JOBROWS_SHOTS set (Chrome only) it saves screenshots there.
 const assert = require("assert");
 const fs = require("fs");
-const [bin, url, dir] = process.argv.slice(2);
+const [bin, url, dir, older] = process.argv.slice(2);
+const olderIDs = (older || "").split(",").filter(Boolean);
 const firefox = /firefox/.test(bin);
 const shots = process.env.JOBROWS_SHOTS || "";
 
@@ -113,8 +114,8 @@ const { proc, connect } = open;
     const need = p.getBoundingClientRect().width;
     p.remove();
     const rr = r.getBoundingClientRect();
-    return { badge: b && b.textContent, need, have: n.clientWidth, vw: innerWidth, rowRight: rr.right,
-      badgeRight: b ? b.getBoundingClientRect().right : 0, whenRight: r.querySelector(".when").getBoundingClientRect().right };
+    return { badge: b ? b.textContent : null, need, have: n.clientWidth, vw: innerWidth, rowRight: rr.right,
+      whenRight: r.querySelector(".when").getBoundingClientRect().right };
   })()`);
   const longName = async () => {
     const widths = firefox ? [0] : [412, 1280];
@@ -129,9 +130,9 @@ const { proc, connect } = open;
         await sleep(300);
       }
       const f = await fits();
-      assert.strictEqual(f.badge, "12 new", JSON.stringify(f));
+      assert.strictEqual(f.badge, null, "a job row has no count of new runs: " + JSON.stringify(f));
       assert.ok(f.have >= f.need, `at ${f.vw}px the job name has ${f.have}px, its first 20 characters need ${f.need}px`);
-      assert.ok(f.badgeRight <= f.rowRight + 1 && f.whenRight <= f.rowRight + 1, "badge and time stay in the row: " + JSON.stringify(f));
+      assert.ok(f.whenRight <= f.rowRight + 1, "time stays in the row: " + JSON.stringify(f));
     }
     if (!firefox) {
       await c.send("Emulation.setDeviceMetricsOverride", { width: 412, height: 915, deviceScaleFactor: 2.625, mobile: true });
@@ -153,55 +154,54 @@ const { proc, connect } = open;
   assert.strictEqual(jobs.length, 3, JSON.stringify(all));
   const cw = await job("Chapter watch");
   assert.ok(cw, JSON.stringify(all));
-  assert.strictEqual(cw.badge, "4 new", "count of the Chapter watch row");
-  assert.ok(cw.unread && cw.dot, "the row has the unread dot");
+  assert.strictEqual(cw.badge, "", "its runs are folded, not new");
+  assert.ok(!cw.unread && !cw.dot, "the row has no unread dot");
   assert.ok(/^Scheduled, every 3 hours · \S/.test(cw.where), "subtitle: " + cw.where);
   assert.strictEqual(cw.href, "#/s/pc/r4", "the row opens the newest run");
   const dg = await job("Morning digest");
-  assert.strictEqual(dg.badge, "1 new", "Morning digest counts its one run that did not fail");
+  assert.strictEqual(dg.badge, "", "Morning digest counts none: its failed run is its own row");
   assert.ok(/^Scheduled, every day at 9:00 AM/.test(dg.where), dg.where);
   // The failed run is its own row, the other runs of its job are not.
   const own = all.filter((r) => !r.job).map((r) => r.href);
   assert.ok(own.includes("#/s/pc/d2"), "the failed run keeps its row: " + own);
   for (const id of ["r1", "r2", "r3", "r4", "d1"]) assert.ok(!own.includes("#/s/pc/" + id), id + " is in its job's row");
   assert.ok(own.includes("#/s/pc/plain"), "a chat of no job is unchanged");
+  // Runs older than the job lists (local-<hash> ids, the job in the chat's cron_job) are in its row too.
+  for (const id of olderIDs) assert.ok(!own.includes("#/s/pc/" + id), id + " is in its job's row, not a row of its own");
+  assert.strictEqual(all.filter((r) => !r.job && /^Chapter watch/.test(r.name || "")).length, 0, "no run of Chapter watch is a row of its own: " + JSON.stringify(all));
   assert.strictEqual(await ev(`document.querySelectorAll("#sessions .jobruns").length`), 0, "runs are listed only when opened");
   await longName();
   await shot("collapsed");
 
-  // A tap on the row opens the newest run; the count drops.
+  // A tap on the row opens the newest run.
   await tap(`#sessions .jobrow a.go[href="#/s/pc/r4"]`);
   await until(`location.hash === "#/s/pc/r4"`, "the newest run to open");
   await side();
-  await until(`Array.from(document.querySelectorAll("#sessions .jobrow .badge")).some((b) => b.textContent === "3 new")`, "the count to drop to 3");
-  assert.strictEqual((await job("Chapter watch")).badge, "3 new");
 
   // The chevron lists the runs, newest first, with how each ended.
   await tap(`#sessions .jobrow .jobtoggle[aria-label*="Chapter watch"]`);
-  await until(`document.querySelectorAll("#sessions .jobrun").length === 4`, "the four runs");
+  await until(`document.querySelectorAll("#sessions .jobrun").length === 5`, "the five newest runs");
   const listed = await ev(`Array.from(document.querySelectorAll("#sessions .jobrun")).map((r) => ({ name: r.querySelector(".name").textContent, how: r.querySelector(".where").textContent, href: r.querySelector("a.go").getAttribute("href"), unread: r.classList.contains("unread") }))`);
-  assert.deepStrictEqual(listed.map((r) => r.href), ["#/s/pc/r4", "#/s/pc/r3", "#/s/pc/r2", "#/s/pc/r1"]);
+  assert.deepStrictEqual(listed.map((r) => r.href).slice(0, 4), ["#/s/pc/r4", "#/s/pc/r3", "#/s/pc/r2", "#/s/pc/r1"]);
   for (const r of listed) {
     assert.ok(/^Run at \d{1,2}:\d{2}/.test(r.name) || /^Run at \w+ \d{1,2}:\d{2}/.test(r.name), r.name);
     assert.strictEqual(r.how, "Finished");
   }
-  assert.deepStrictEqual(listed.map((r) => r.unread), [false, true, true, true]);
+  assert.deepStrictEqual(listed.map((r) => r.unread), [false, false, false, false, false]);
   const link = await ev(`document.querySelector("#sessions .jobruns-all").getAttribute("href")`);
   assert.strictEqual(link, "#/scheduled/pc/j1");
   await shot("expanded");
 
-  // A tap on a run opens it; the count drops again.
+  // A tap on a run opens it.
   await tap(`#sessions .jobrun a.go[href="#/s/pc/r2"]`);
   await until(`location.hash === "#/s/pc/r2"`, "run r2 to open");
   await side();
-  await until(`Array.from(document.querySelectorAll("#sessions .jobrow .badge")).some((b) => b.textContent === "2 new")`, "the count to drop to 2");
 
   // It survives a reload, and so does the open list.
   await nav(url + "/?again=1#/s/pc/r2");
   await until(`document.querySelectorAll("#sessions .jobrow").length === 3`, "the job rows after the reload");
   await side();
-  await until(`Array.from(document.querySelectorAll("#sessions .jobrow .badge")).some((b) => b.textContent === "2 new")`, "the count after the reload");
-  assert.strictEqual(await ev(`document.querySelectorAll("#sessions .jobrun").length`), 4, "the open list after the reload");
+  assert.strictEqual(await ev(`document.querySelectorAll("#sessions .jobrun").length`), 5, "the open list after the reload");
 
   // The link opens the job on the Scheduled page.
   await tap("#sessions .jobruns-all");

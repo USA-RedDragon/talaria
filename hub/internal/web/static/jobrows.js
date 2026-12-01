@@ -1,15 +1,18 @@
 "use strict";
 // HubJobRows puts the run chats of one scheduled job in one row of the
 // chat list. Which job a chat belongs to is not guessed from its title: the
-// hub lists each job's runs (GET /api/scheduled/chats, the same runs as the
-// Scheduled page), and a chat is a run of the job that lists it.
+// chat says (cron_job, the job Hermes recorded for the run), or the hub
+// lists the job's runs (GET /api/scheduled/chats, the same runs as the
+// Scheduled page) and the chat is one of them.
 //
 // HubJobRows.group(chats, jobs, opts) is the grouping alone (no page
 // needed): chats are the list's chats in the order the list shows them; the
 // answer holds the same chats in that order, where the run chats of one job
-// are replaced, at the place of the newest, by one {job, runs, newest,
-// unread} entry. A run that needs the user stays its own row: a failed run
-// and a chat that waits on an approval or a question.
+// are replaced, at the place of the newest, by one {job, chats, newest}
+// entry. A run that needs the user stays its own row: a failed run and a
+// chat that waits on an approval or a question. A run folded into a row is
+// routine output, never "new": a job that runs every five minutes would
+// count its runs up for ever. What is new is what stays its own row.
 // opts.skip(chat) is true for a chat that must stay as it is (a pinned one).
 (function () {
   const keyOf = (b, s) => b + "\n" + s;
@@ -22,9 +25,11 @@
     return idx;
   }
 
-  // A scheduled run's session id is cron_<job id>_<date>_<time>. The job id
-  // survives edits of the job and does not depend on how many runs the hub
-  // reads, so a run older than the job's listed runs still finds its job.
+  // A legacy scheduled run's session id is cron_<job id>_<date>_<time>. A run
+  // the scheduler fires now has a local-<hash> id that says nothing; Hermes
+  // records its job (the chat's cron_job). Either way the job id survives
+  // edits of the job and does not depend on how many runs the hub reads, so a
+  // run older than the job's listed runs still finds its job.
   const cronJobId = /^cron_([0-9a-f]{6,64})_\d{8}_\d{6}/;
 
   // hitOf is the job (and its run, when listed) a chat belongs to.
@@ -32,7 +37,8 @@
     const hit = idx.get(keyOf(c.backend_id, c.id));
     if (hit) return hit;
     const m = cronJobId.exec(c.id || "");
-    const job = m && byJob.get(keyOf(c.backend_id, m[1]));
+    const id = c.cron_job || (m && m[1]);
+    const job = id && byJob.get(keyOf(c.backend_id, id));
     return job ? { job, run: { session_id: c.id, started_at: c.updated_at, result: "Finished", failed: false } } : null;
   }
 
@@ -59,12 +65,11 @@
       const k = keyOf(hit.job.backend_id, hit.job.id);
       let g = made.get(k);
       if (!g) {
-        g = { job: hit.job, chats: [], newest: c, unread: 0, running: false, key: k, recent: [] };
+        g = { job: hit.job, chats: [], newest: c, running: false, key: k, recent: [] };
         made.set(k, g);
         out.push({ group: g });
       }
       g.chats.push(c);
-      if (c.unread && !c.running) g.unread++;
       if (c.running) g.running = true;
     }
     // The runs the row lists, newest first, as the job lists them: those
@@ -130,13 +135,13 @@
     function item(g, many) {
       const isOpen = openJobs.has(g.key);
       const wrap = el("div", "jobgroup");
-      const row = el("div", "item jobrow" + (g.unread ? " unread" : ""));
+      const row = el("div", "item jobrow");
       row.dataset.key = "job\n" + g.key;
       if (g.chats.some((c) => ctx.isCurrent(c))) row.classList.add("active");
       const a = el("a", "go");
       a.href = ctx.hash(g.newest);
       a.draggable = false;
-      const m = el("span", "mark" + (g.unread ? " unread" : g.running ? " running" : ""));
+      const m = el("span", "mark" + (g.running ? " running" : ""));
       m.setAttribute("aria-hidden", "true");
       a.append(m);
       const col = el("span", "col");
@@ -144,21 +149,16 @@
       top.append(el("span", "name", g.job.name));
       col.append(top);
       const where = "Scheduled, " + g.job.schedule + " \u00B7 " + g.job.runs_in + (many ? " \u00B7 " + g.job.backend : "");
-      // The count sits at the end of the second line, and the time
-      // follows it, so the name keeps the width of the whole line.
+      // The time sits at the end of the second line, so the name keeps the
+      // width of the whole line.
       const sub = el("span", "jobsub");
       sub.append(el("span", "where", where));
-      if (g.unread) {
-        const b = el("span", "badge", g.unread + " new");
-        b.title = g.unread + (g.unread === 1 ? " run" : " runs") + " you have not opened";
-        sub.append(b);
-      }
       const w = el("span", "when", ctx.ago(g.newest.updated_at));
       if (w.textContent) w.title = new Date(g.newest.updated_at).toLocaleString();
       sub.append(w);
       col.append(sub);
       a.append(col);
-      a.setAttribute("aria-label", g.job.name + ", scheduled job" + (g.unread ? ", " + g.unread + " new" : ""));
+      a.setAttribute("aria-label", g.job.name + ", scheduled job");
       a.onclick = () => ctx.opened();
       const tog = el("button", "more jobtoggle");
       tog.type = "button";
@@ -178,12 +178,12 @@
       if (isOpen) {
         const runs = el("div", "jobruns");
         for (const { run, chat } of g.recent) {
-          const r = el("div", "item jobrun" + (chat.unread && !chat.running ? " unread" : "") + (ctx.isCurrent(chat) ? " active" : ""));
+          const r = el("div", "item jobrun" + (ctx.isCurrent(chat) ? " active" : ""));
           r.dataset.key = chat.backend_id + "\n" + chat.id;
           const ra = el("a", "go");
           ra.href = ctx.hash(chat);
           ra.draggable = false;
-          ra.append(ctx.mark(chat));
+          ra.append(ctx.mark({ ...chat, unread: false }));
           const rc = el("span", "col");
           rc.append(el("span", "name", "Run at " + when(run.started_at || chat.updated_at)), el("span", "where", word(run)));
           ra.append(rc);
