@@ -124,6 +124,10 @@ const (
 	ByHermes = "hermes"
 )
 
+// kindHidden is a display kind, or an authorship kind, that shows nothing:
+// model scaffolding.
+const kindHidden = "hidden"
+
 // View is how a row shows.
 type View struct {
 	Show   string         `json:"show"`
@@ -236,7 +240,7 @@ func byAuthor(r Row) (View, bool) {
 	kind := strings.TrimSpace(r.DisplayKind)
 	switch a.By {
 	case ByUser:
-		if kind == "hidden" {
+		if kind == kindHidden {
 			return View{Show: ShowHidden, Why: whyAuthor}, true
 		}
 		v := typed(r, whyAuthor)
@@ -248,7 +252,7 @@ func byAuthor(r Row) (View, bool) {
 		}
 		return v, true
 	case ByHermes:
-		if kind == "hidden" || a.Kind == "hidden" {
+		if kind == kindHidden || a.Kind == kindHidden {
 			return View{Show: ShowHidden, Why: whyAuthor}, true
 		}
 		if a.Kind == "agent_message" {
@@ -310,7 +314,7 @@ func classify(r Row) View {
 	}
 	kind := strings.TrimSpace(r.DisplayKind)
 	switch {
-	case kind == "hidden":
+	case kind == kindHidden:
 		return View{Show: ShowHidden, Why: whyKind}
 	case typedKind(kind):
 		if kind == "steer" {

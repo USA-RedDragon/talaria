@@ -102,7 +102,7 @@ func writtenByHermes(meta json.RawMessage) bool {
 			By string `json:"by"`
 		} `json:"authorship"`
 	}
-	return json.Unmarshal(meta, &m) == nil && m.Authorship.By == "hermes"
+	return json.Unmarshal(meta, &m) == nil && m.Authorship.By == byHermes
 }
 
 // OpenTurnPrompt finds the user message of the turn a transcript ends in:
@@ -124,7 +124,7 @@ func OpenTurnPrompt(rows []json.RawMessage) (OpenPrompt, bool) {
 				continue
 			}
 			return OpenPrompt{}, false
-		case "user":
+		case roleUser:
 			if r.DisplayKind == "hidden" || noteKind(r.DisplayKind) || writtenByHermes(r.Meta) {
 				return OpenPrompt{}, false
 			}
@@ -188,7 +188,7 @@ type UserMessage struct {
 // with a row id that is not hidden and not a note Hermes wrote.
 func typedRow(raw json.RawMessage) (UserMessage, bool) {
 	var r transcriptRow
-	if json.Unmarshal(raw, &r) != nil || r.Role != "user" || r.RowID <= 0 ||
+	if json.Unmarshal(raw, &r) != nil || r.Role != roleUser || r.RowID <= 0 ||
 		(r.RowKind != "" && r.RowKind != "message") || r.DisplayKind == "hidden" || noteKind(r.DisplayKind) {
 		return UserMessage{}, false
 	}

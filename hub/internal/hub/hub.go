@@ -418,6 +418,12 @@ type Pending struct {
 	Authorship *Authorship `json:"authorship,omitempty"`
 }
 
+// Who wrote a row, as Authorship.By says.
+const (
+	byUser   = "user"
+	byHermes = "hermes"
+)
+
 // Authorship is who wrote a user message or an input, as Talaria's Hermes
 // stores it (agent/authorship.py): By "user" or "hermes", Kind what Hermes
 // wrote, TypedText the user's own words when the text holds more.
@@ -430,7 +436,7 @@ type Authorship struct {
 // ParseAuthorship reads an authorship object, nil when raw is none.
 func ParseAuthorship(raw json.RawMessage) *Authorship {
 	var a Authorship
-	if len(raw) == 0 || json.Unmarshal(raw, &a) != nil || (a.By != "user" && a.By != "hermes") {
+	if len(raw) == 0 || json.Unmarshal(raw, &a) != nil || (a.By != byUser && a.By != byHermes) {
 		return nil
 	}
 	return &a

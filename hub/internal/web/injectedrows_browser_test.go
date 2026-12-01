@@ -32,7 +32,7 @@ func TestInjectedRowsBrowserChrome(t *testing.T) {
 		return map[string]any{"authorship": a}
 	}
 	typed := func(words string) map[string]any {
-		return map[string]any{"authorship": map[string]any{"by": "user", "typed_text": words}}
+		return map[string]any{"authorship": map[string]any{"by": byUser, "typed_text": words}}
 	}
 	batch := injectedBatch + "\n\n" + injectedProc1 + "\n\n" + injectedProc2 + "\n\n" + injectedFooter
 	e.gw.AddSession(&gatewaytest.Session{ID: "injected", Title: "Injected rows", Live: true, StartedAt: 900, Messages: []map[string]any{
@@ -40,10 +40,10 @@ func TestInjectedRowsBrowserChrome(t *testing.T) {
 		{kRole: roleAssistant, kText: "Running the tests and the linter.", kTimestamp: 1764540001.0},
 		{kRole: roleUser, kText: batch, keyDisplayMeta: by("hermes", "batch_header"), kTimestamp: 1764540100.0},
 		{kRole: roleAssistant, kText: "Both passed.", kTimestamp: 1764540101.0},
-		{kRole: roleUser, kText: injectedSteerOpen + "\n" + injectedAgent + "\n" + injectedSteerClose, keyDisplayKind: "steer",
+		{kRole: roleUser, kText: injectedSteerOpen + "\n" + injectedAgent + "\n" + injectedSteerClose, keyDisplayKind: stepSteer,
 			keyDisplayMeta: by("hermes", "agent_message"), kTimestamp: 1764540200.0},
 		{kRole: roleUser, kText: "[Project memory: talaria] Hermes needs a 64K context window.", keyDisplayMeta: by("hermes", "note"), kTimestamp: 1764540201.0},
-		{kRole: roleUser, kText: injectedSteerOpen + "\nalso run the race tests\n" + injectedSteerClose, keyDisplayKind: "steer",
+		{kRole: roleUser, kText: injectedSteerOpen + "\nalso run the race tests\n" + injectedSteerClose, keyDisplayKind: stepSteer,
 			keyDisplayMeta: typed("also run the race tests"), kTimestamp: 1764540202.0},
 		{kRole: roleAssistant, kText: "Race tests pass too.", kTimestamp: 1764540203.0},
 		{kRole: roleUser, kText: "ship it\n\n[Runtime note: the working folder is /repo]", keyDisplayMeta: typed("ship it"), kTimestamp: 1764540300.0},

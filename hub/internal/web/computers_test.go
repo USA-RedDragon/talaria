@@ -276,9 +276,9 @@ func TestSessionsCarrySource(t *testing.T) {
 	t.Parallel()
 	e := setup(t)
 	e.gw.AddSession(&gatewaytest.Session{ID: "s-code", Title: "From VS Code", Live: true, StartedAt: 200, Source: gateway.SourceACP,
-		Messages: []map[string]any{{"role": "user", "text": "hi"}}})
+		Messages: []map[string]any{{kRole: roleUser, "text": "hi"}}})
 	e.gw.AddSession(&gatewaytest.Session{ID: "s-cli", Title: "From the CLI", Live: true, StartedAt: 300, Source: gateway.SourceCLI,
-		Messages: []map[string]any{{"role": "user", "text": "hi"}}})
+		Messages: []map[string]any{{kRole: roleUser, "text": "hi"}}})
 	c := client(t)
 	login(t, e, c)
 	var list []map[string]any

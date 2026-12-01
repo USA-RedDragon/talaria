@@ -22,4 +22,7 @@ const (
 	choiceSession  = "session"
 	statusError    = "error"
 	textOnIt       = "on it"
+
+	keySteer = "steer"
+	byUser   = "user"
 )
