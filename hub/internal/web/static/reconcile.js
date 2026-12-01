@@ -92,15 +92,22 @@ window.HubReconcile = (() => {
     return out;
   }
 
-  // readSteers gives take(text), which tells whether the running turn of
-  // the snapshot has read a steer with that text: Hermes lists a steer as
-  // steering until the turn ends, and stores it where the turn read it,
-  // after a tool result, so the row shows it there and it is not drawn
-  // again at the end. Only the open turn's rows count (after its prompt,
-  // the last user row that is not a steer), and each read steer answers
-  // one take.
+  // readSteers gives take(text, id), which tells whether the running turn of
+  // the snapshot has read a steer: Hermes lists a steer as steering until the
+  // turn ends, and stores it where the turn read it, after a tool result, so
+  // the row shows it there and it is not drawn again at the end. A row that
+  // merged several steers names each in display_metadata.steer_parts, and the
+  // steer's submission ID is matched there, whatever the text. A row without
+  // parts is matched by its lines: only the open turn's rows count (after its
+  // prompt, the last user row that is not a steer), and each read steer
+  // answers one take.
   function readSteers(snap) {
     const msgs = (snap && snap.messages) || [];
+    const ids = new Set();
+    for (const m of msgs) {
+      const parts = m && m.role === "user" && m.display_metadata && m.display_metadata.steer_parts;
+      if (Array.isArray(parts)) for (const x of parts) if (x && x.submission_id) ids.add(x.submission_id);
+    }
     // Each steer row as its lines, oldest row first.
     const rows = [];
     for (let i = msgs.length - 1; i >= 0; i--) {
@@ -108,11 +115,14 @@ window.HubReconcile = (() => {
       if (!m || m.role !== "user") continue;
       const s = steerText(m);
       if (s === null) break;
+      if (m.display_metadata && Array.isArray(m.display_metadata.steer_parts)) continue;
       rows.unshift(s.split("\n"));
     }
-    return (text) => {
+    return (text, id) => {
+      if (!snap || !snap.running) return false;
+      if (id && ids.has(id)) return true;
       const want = String(text || "").trim().split("\n");
-      if (!snap || !snap.running || want.join("") === "") return false;
+      if (want.join("") === "") return false;
       for (const lines of rows) {
         for (let i = 0; i + want.length <= lines.length; i++) {
           if (want.every((w, k) => lines[i + k] === w)) {

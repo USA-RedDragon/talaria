@@ -104,6 +104,37 @@ assert.strictEqual(read(""), false);
 assert.strictEqual(R.readSteers({ ...snap4, running: false })("one"), false);
 assert.strictEqual(R.readSteers({ running: true })("one"), false);
 
+
+// Hermes merges the steers one batch read into one row and names each in
+// display_metadata.steer_parts (patch 0206). The row's text is the marker
+// around the parts' words joined by newlines, and a part that carries a
+// file note has lines of its own; the steers match on the parts' submission
+// IDs, whatever the text. A process notice between two steer rows ends no
+// search, and a steer with another ID is not read.
+const part = (n, text) => ({ text, submission_id: id(n), ticket: "t" + n, at: 1796092900 + n });
+const file = "[The user attached a file: image-165.png. It is saved at /home/u/.hermes/attachments/image-165.png. Read it with your tools when the request needs its contents.]";
+const merged = (parts) => ({ role: "user", display_kind: "steer", text: open + "\n" + parts.map((x) => x.text).join("\n") + "\n" + close, display_metadata: { steer_parts: parts } });
+const snap5 = {
+  running: true,
+  messages: [
+    { role: "user", text: "the prompt" },
+    ...tool(1),
+    merged([part(1, "and now context is slim again\n\n" + file), part(2, "but never saw the compression card either")]),
+    ...tool(2),
+    { role: "user", display_kind: "process_complete", text: "[IMPORTANT: Background process proc_1 completed (exit code 0).\n]" },
+    ...tool(3),
+    merged([part(3, "[The user attached a file: image-161.png]"), part(4, "same words"), part(5, "same words")]),
+  ],
+};
+const read5 = R.readSteers(snap5);
+assert.strictEqual(read5("and now context is slim again", id(1)), true, "matched by ID though the pending text lost its file note");
+assert.strictEqual(read5("but never saw the compression card either", id(2)), true);
+assert.strictEqual(read5("[The user attached a file: image-161.png]", id(3)), true, "past a process notice row");
+assert.strictEqual(read5("same words", id(4)), true);
+assert.strictEqual(read5("same words", id(5)), true);
+assert.strictEqual(read5("same words", id(6)), false, "another submission is not read");
+assert.strictEqual(R.readSteers({ ...snap5, running: false })("x", id(1)), false);
+
 // A pending input is known by the ID the page sent it under, else by the hub's.
 assert.strictEqual(R.idOf({ id: "adm-2", submission_id: id(2) }), id(2));
 assert.strictEqual(R.idOf({ id: "adm-9" }), "adm-9");

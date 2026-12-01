@@ -633,7 +633,7 @@ window.HubChatSession = (() => {
               // sender named in the input ID decides if it is the user's bubble or a card.
               const v = window.HubOrigin.classify(p);
               // A steer the turn read shows in its row, where the turn read it.
-              if (read(v.text != null ? v.text : p.text)) return;
+              if (read(v.text != null ? v.text : p.text, window.HubReconcile.idOf(p))) return;
               if (this.originCard(v, p.text, true)) return;
               const bubble = this.userText(v.text, true);
               this.afterCards(v, true);
