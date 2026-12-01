@@ -24,6 +24,8 @@ type numberedFiles struct {
 	cancel    context.CancelFunc
 }
 
+const imagePNG = "image.png"
+
 func (d *numberedFiles) PutFile(ctx context.Context, _, _, _, name string, _ []byte) (string, bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -56,7 +58,7 @@ func TestRetriedPromptWithAnImageSavesItOnce(t *testing.T) {
 	files := &numberedFiles{}
 	e.svc.SetFiles(files)
 	ctx := hub.WithSubmissionID(context.Background(), "hub:retry-1")
-	img := hub.Attachment{Name: "image.png", Data: []byte(pngHead)}
+	img := hub.Attachment{Name: imagePNG, Data: []byte(pngHead)}
 	var first string
 	for i := range 4 {
 		res, err := e.svc.Prompt(ctx, userAlice, backendPC, sLive, "well that's an issue", img)
@@ -101,7 +103,7 @@ func TestPromptKeepsItsImageNoteWhenTheRequestIsCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(hub.WithSubmissionID(context.Background(), "hub:gone-1"))
 	defer cancel()
 	e.svc.SetFiles(&numberedFiles{cancel: cancel})
-	if _, err := e.svc.Prompt(ctx, userAlice, backendPC, sLive, "look", hub.Attachment{Name: "image.png", Data: []byte(pngHead)}); err != nil {
+	if _, err := e.svc.Prompt(ctx, userAlice, backendPC, sLive, "look", hub.Attachment{Name: imagePNG, Data: []byte(pngHead)}); err != nil {
 		t.Fatal(err)
 	}
 	text, _ := lastSubmit(t, e.gw)
@@ -117,7 +119,7 @@ func TestImageCopyThatFailsOnceIsTriedAgain(t *testing.T) {
 	e := setup(t, service.Options{})
 	files := &numberedFiles{failFirst: true}
 	e.svc.SetFiles(files)
-	if _, err := e.svc.Prompt(context.Background(), userAlice, backendPC, sLive, "look", hub.Attachment{Name: "image.png", Data: []byte(pngHead)}); err != nil {
+	if _, err := e.svc.Prompt(context.Background(), userAlice, backendPC, sLive, "look", hub.Attachment{Name: imagePNG, Data: []byte(pngHead)}); err != nil {
 		t.Fatal(err)
 	}
 	text, _ := lastSubmit(t, e.gw)
@@ -133,7 +135,7 @@ func TestImageCopyRefusedForGoodIsNotRepeated(t *testing.T) {
 	e := setup(t, service.Options{})
 	files := &refusingFiles{}
 	e.svc.SetFiles(files)
-	if _, err := e.svc.Prompt(context.Background(), userAlice, backendPC, sLive, "look", hub.Attachment{Name: "image.png", Data: []byte(pngHead)}); err != nil {
+	if _, err := e.svc.Prompt(context.Background(), userAlice, backendPC, sLive, "look", hub.Attachment{Name: imagePNG, Data: []byte(pngHead)}); err != nil {
 		t.Fatal(err)
 	}
 	if files.calls != 1 {

@@ -3,6 +3,7 @@ package service
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"sync"
 	"time"
 
@@ -55,7 +56,7 @@ func stagedDigest(text string, files []hub.Attachment) string {
 	for _, f := range files {
 		write([]byte(hub.CleanName(f.Name)))
 		write(f.Data)
-		write([]byte{byte(f.From), byte(f.From >> 8), byte(f.To), byte(f.To >> 8)})
+		write([]byte(fmt.Sprintf("%d-%d", f.From, f.To)))
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
