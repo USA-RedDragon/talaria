@@ -1,0 +1,3 @@
+# Upstream tests of the SOUL.md files of profiles this patch removes a stray copy of
+tests/agent/test_soul_md_profile_isolation.py
+tests/agent/test_soul_legacy_bot_protocol.py
