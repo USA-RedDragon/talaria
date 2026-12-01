@@ -923,10 +923,21 @@ def is_child(session_id: str) -> bool:
     try:
         from hermes_cli.goals import _get_session_db
         db = _get_session_db()
-        row = db.get_session(session_id) if db is not None else None
+        source = _session_source(db, session_id) if db is not None else None
     except Exception:
         return True
-    return isinstance(row, dict) and row.get("source") == "subagent"
+    return source == "subagent"
+
+
+def _session_source(db, session_id: str) -> Optional[str]:
+    """The stored ``source`` of a session, None for an unknown one. ``db`` is what Hermes's goals module hands out: a
+    storage-interface handle (``sessions.get`` returns a record) or, on Hermes before that interface, a SessionDB."""
+    get_session = getattr(db, "get_session", None)
+    if get_session is None:
+        record = db.sessions.get(session_id)
+        return record.source if record is not None else None
+    row = get_session(session_id)
+    return row.get("source") if isinstance(row, dict) else None
 
 
 def _unattended_review() -> bool:
