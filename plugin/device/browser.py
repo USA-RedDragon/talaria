@@ -29,7 +29,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Optional
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 TOOLSET = "device-browser"
 GRANT_TTL_S = 600
@@ -267,6 +267,10 @@ class Choices:
             return True
         self._change(edit)
         return bool(done)
+
+    def mark_notice(self, key: str) -> bool:
+        """Record that the notice ``key`` was shown; False when it was before."""
+        return self.mark_ask("", "notice " + key)
 
     def unmark_ask(self, job_id: str, rule: str) -> None:
         self._set("_asks", f"{job_id} {rule}", None)
@@ -762,7 +766,8 @@ ALLOW_MARK = re.compile(r"\s*\[allow:([a-z_]{1,32}) ([A-Za-z0-9.:\[\]_-]{1,260})
 PERSON_ONLY = frozenset({"hub", "private", "login_page", "login_script", "protected_write", "sensitive_write",
                          "filled_password", "sensitive"})
 # Checks that the plugin's own approvals already name: an answer there counts here too.
-_ALLOW_RULES = {"visit": "visit", "click": "click", "script": "script", "script_write": "script-write"}
+_ALLOW_RULES = {"visit": "visit", "click": "click", "script": "script", "script_write": "script-write",
+                "upload": "upload", "download": "download"}
 # Checks the in-page guard also makes, with the guard flag that carries the user's answer.
 _ALLOW_FLAGS = {"sensitive": "sensitive", "click": "confirmed"}
 _ALLOW_WORDS = {
@@ -780,6 +785,9 @@ _ALLOW_WORDS = {
     "filled_password": "run a script on a page with a filled password field on",
     "scripted": "act in a tab that ran a script, on",
     "opener": "run a script in a tab another tab opened, on",
+    "upload": "upload files to",
+    "download": "download a file, with your cookies, from",
+    "unlinked": "download a file that the page does not link, with your cookies, from",
 }
 
 
@@ -1511,6 +1519,10 @@ def decide(tool_name: str, args: dict, conn: Any, inspected: Optional[dict] = No
         return _decide_eval(args, conn, where)
     if tool_name == "browser_login":
         return _decide_login(args, conn, where)
+    if tool_name == "browser_upload":
+        return _decide_upload(args, conn, where, inspected)
+    if tool_name == "browser_download":
+        return _decide_download(args, conn, where, inspected)
     if tool_name in ("browser_navigate", "browser_tabs"):
         if tool_name == "browser_tabs" and args.get("action") != "open":
             return {}, None
@@ -1635,7 +1647,86 @@ def decide(tool_name: str, args: dict, conn: Any, inspected: Optional[dict] = No
 
 
 GATED = frozenset({"browser_batch", "browser_navigate", "browser_tabs", "browser_click", "browser_type", "browser_press",
-                   "browser_eval", "browser_login"})
+                   "browser_eval", "browser_login", "browser_upload", "browser_download"})
+
+MAX_UPLOAD_PATHS = 10
+
+
+def upload_paths(args: dict) -> list[str]:
+    """The ``paths`` of a browser_upload: 1 to MAX_UPLOAD_PATHS absolute paths."""
+    raw = args.get("paths")
+    if isinstance(raw, str):
+        raw = [raw]
+    paths = [str(x).strip() for x in (raw if isinstance(raw, list) else []) if str(x).strip()]
+    if not paths or len(paths) > MAX_UPLOAD_PATHS:
+        raise ValueError(f"paths needs 1 to {MAX_UPLOAD_PATHS} absolute file paths on the computer whose Firefox it is")
+    return paths
+
+
+def _file_names(paths: list[str]) -> str:
+    names = [p.replace("\\", "/").rsplit("/", 1)[-1] for p in paths]
+    return ", ".join(f"`{n[:80]}`" for n in names)
+
+
+def _decide_upload(args: dict, conn: Any, where: str, inspected: Optional[dict]) -> tuple[dict, Optional[dict]]:
+    """browser_upload asks once per site (rule ``browser:upload:<site>``); the card names the files."""
+    tab = _tab_id(args)
+    ref = str(args.get("ref") or "")
+    try:
+        paths = upload_paths(args)
+    except ValueError:
+        return {}, None
+    if tab is None or not ref:
+        return {}, None
+    info = inspected if inspected is not None else inspect_in_hook(conn, {"tab_id": tab, "ref": ref})
+    if not isinstance(info, dict) or info.get("error"):
+        return {}, None
+    host = str(info.get("host") or "")
+    page = site_of(host)
+    grant: dict = {"upload_hosts": [host]}
+    sensitive = [s for s in (info.get("sensitive") or []) if isinstance(s, str)]
+    files = _file_names(paths)
+    if sensitive:
+        grant["confirm"] = sensitive
+        grant["person_rules"] = [_rule("sensitive", page)]
+        grant["confirm_text"] = (f"Allow uploading {files} from {conn.name} to {page} in {where}? The page has "
+                                 f"{', '.join(s.replace('_', '-') for s in sensitive)} fields.")
+    return grant, {"action": "approve", "rule_key": _rule("upload", page),
+                   "message": f"Upload {files} from {conn.name} to {page} in {where} with the user's logins. "
+                              f"Approving for this chat (or always) lets the agent upload files to {page} again "
+                              f"without asking."}
+
+
+def download_url(args: dict, page_url: str) -> str:
+    """The absolute http(s) URL of a browser_download, resolved against the page it is on."""
+    url = str(args.get("url") or "").strip()
+    if not url:
+        raise ValueError("url is required: the address of a file the page links to")
+    full = urljoin(page_url or "", url)
+    if urlsplit(full).scheme not in ("http", "https"):
+        raise ValueError(f"url must be an http or https address, got {url[:200]}")
+    return full
+
+
+def _decide_download(args: dict, conn: Any, where: str, inspected: Optional[dict]) -> tuple[dict, Optional[dict]]:
+    """browser_download asks once per site of the file (rule ``browser:download:<site>``)."""
+    tab = _tab_id(args)
+    if tab is None:
+        return {}, None
+    info = inspected if inspected is not None else inspect_in_hook(conn, {"tab_id": tab})
+    info = info if isinstance(info, dict) else {}
+    try:
+        url = download_url(args, str(info.get("url") or ""))
+    except ValueError:
+        return {}, None
+    host = urlsplit(url).hostname or ""
+    site = site_of(host)
+    to = str(args.get("path") or "").strip() or "its Downloads folder"
+    return {"download_hosts": [host], "download_url": url}, {
+        "action": "approve", "rule_key": _rule("download", site),
+        "message": f"Download {url[:300]} with the user's cookies from {where} and save it on {conn.name} in "
+                   f"{to[:200]}. Approving for this chat (or always) lets the agent download files from {site} that "
+                   f"pages link to again without asking."}
 
 
 SCHEDULE_TOOLS = frozenset({"cronjob_manage", "browser_use_device"})
@@ -1697,6 +1788,7 @@ def _pre_tool_call(tool_name: str, args: Optional[dict], session_id: str) -> Opt
         return None
     stop = "" if tool_name == "browser_tabs" and args.get("action") in ("close", "list") else _stale_stop(conn)
     if stop:
+        _tell_stale(session_id, conn, stop)
         return {"action": "block", "message": f"{tool_name} was not run: {stop}"}
     args = with_default_tab(tool_name, args, session_id, conn)
     key = _grant_key(_session(session_id), tool_name, args)
@@ -1861,6 +1953,7 @@ _PERSON_RULE_WORDS = {
     "sensitive": "actions on pages of {} with password, payment or one-time code fields",
     "lift-private": "requests to the loopback or private network host {}",
     "lift-hub": "requests to the Talaria hub at {}",
+    "extension-update": "browser actions on the old Firefox extension until this update ({})",
 }
 
 
@@ -2328,6 +2421,9 @@ def _tool(fn: Callable[[dict, Any, str], Any], name: str) -> Callable[..., Any]:
             stop = "" if name == "browser_tabs" and args.get("action") in ("close", "list") else _stale_stop(conn)
             if stop:
                 return _err(stop, "extension_outdated")
+            if not stale_notice(conn):
+                return _err("the user chose to update the Firefox extension before this action runs: about:addons, "
+                            "gear button, Check for Updates. Wait for the user, then try again.", "extension_outdated")
             args = with_default_tab(name, args, session_id, conn)
             tab = _tab_id(args)
             waiting = _peek_grant(_grant_key(sid, name, args))
@@ -2498,6 +2594,45 @@ def _stale_stop(conn: Any) -> str:
     stale = extension_stale(conn) if no_user() and _older(info.get("extension_version"), getattr(conn, "client_version", "")) else ""
     return (f"{stale} This run has no user, so it stops before any browser work rather than run on the old "
             f"extension. Do not retry; report this message.") if stale else ""
+
+
+def _stale_key(conn: Any) -> str:
+    info = getattr(conn, "browser", None) or {}
+    return f"extension-update {conn.device_id} {info.get('extension_shipped') or ''}"
+
+
+def stale_text(conn: Any) -> str:
+    """The card text when a user is present and the Firefox extension is older than the one the
+    daemon ships and the card was not shown for that shipped extension on that computer yet."""
+    info = getattr(conn, "browser", None) or {}
+    if no_user() or not _older(info.get("extension_version"), getattr(conn, "client_version", "")):
+        return ""
+    stale = extension_stale(conn)
+    if not stale or not choices().mark_notice(_stale_key(conn)):
+        return ""
+    return (f"{stale} In Firefox on {conn.name or conn.device_id}: open about:addons, click the gear button at the "
+            f"top of the Extensions page, then Check for Updates. The extension installs the update and reloads "
+            f"itself as soon as no agent action runs. Run this browser action on the old extension now? This card "
+            f"is shown once for this update.")
+
+
+def stale_notice(conn: Any) -> bool:
+    """One card per computer and shipped extension, with the exact clicks that update it, before a
+    browser action runs on the old one. False when the user declined (wants to update first)."""
+    text = stale_text(conn)
+    if not text:
+        return True
+    shipped = str((getattr(conn, "browser", None) or {}).get("extension_shipped") or "")
+    return _confirm(text, rules=[_rule("extension-update", re.sub(r"[^a-z0-9]", "", shipped.lower())[:16] or "x")])
+
+
+def _tell_stale(session_id: str, conn: Any, stop: str) -> None:
+    """A scheduled run stopped on an old extension: tell the job's chat once per shipped extension."""
+    try:
+        if choices().mark_notice(_stale_key(conn) + " job"):
+            _jobs().tell_chat(_session(session_id), stop)
+    except Exception:
+        _core().logger.warning("device-browser: could not tell the job's chat about the old extension", exc_info=True)
 
 
 def extension_update_note(conn: Any) -> str:
@@ -3043,6 +3178,9 @@ def act_req(op: str, a: dict) -> dict:
 def guard_of(grant: dict) -> dict:
     out = {"submit_hosts": grant.get("submit_hosts") or [], "visit_hosts": grant.get("visit_hosts") or [],
            "sensitive": bool(grant.get("confirm")), "confirmed": bool(grant.get("protected_ok"))}
+    for k in ("upload_hosts", "download_hosts"):
+        if grant.get(k):
+            out[k] = list(grant[k])
     if grant.get("login_page") and grant.get("confirm"):
         out["login_page"] = True  # the user allowed this one action on a sign-in page of an autologin host
     if grant.get("allow") and grant.get("confirm"):
@@ -3128,6 +3266,56 @@ def _act(op: str) -> Callable[[dict, Any, str], str]:
         return _ok(out)
     act.__name__ = op
     return act
+
+
+def _transfer_grant(tool: str, args: dict, req: dict, conn: Any, sid: str) -> tuple[dict, Optional[str]]:
+    grant = _take_grant(_grant_key(_session(sid), tool, args))
+    if not grant:
+        grant, refusal = _decide_late(tool, args, req, conn)
+        if refusal:
+            return {}, refusal
+    if grant.get("confirm") and not _confirm(grant.get("confirm_text") or "Allow this browser action?",
+                                             rules=grant.get("person_rules")):
+        return {}, _err("the user did not allow this action", "declined")
+    return grant, None
+
+
+def _upload(args: dict, conn: Any, sid: str) -> str:
+    req: dict = {"tab_id": _need_tab(args), "ref": _need_ref(args), "paths": upload_paths(args)}
+    mode = str(args.get("mode") or "").strip()
+    if mode and mode not in ("input", "drop", "click"):
+        raise ValueError("mode is input, drop or click (default: what the element is)")
+    grant, refusal = _transfer_grant("browser_upload", args, req, conn, sid)
+    if refusal:
+        return refusal
+    req["guard"] = guard_of(grant)
+    if mode:
+        req["mode"] = mode
+    res = call(conn, "upload", req, _core().BROWSER_MAX_TIMEOUT_S)
+    out = _page(res)
+    if isinstance(res, dict):
+        out.update({k: res[k] for k in ("uploaded", "via", "accepted") if k in res})
+        if res.get("via") == "drop" and not res.get("accepted"):
+            out["note"] = ("The element did not take the drop (the page did not cancel it). Take a snapshot to check, "
+                           "or give the file input or the attach button as ref.")
+    return _ok(out)
+
+
+def _download(args: dict, conn: Any, sid: str) -> str:
+    tab = _need_tab(args)
+    req: dict = {"tab_id": tab}
+    grant, refusal = _transfer_grant("browser_download", args, req, conn, sid)
+    if refusal:
+        return refusal
+    url = str(grant.get("download_url") or "") or download_url(args, "")
+    req.update(url=url, guard=guard_of(grant))
+    path = str(args.get("path") or "").strip()
+    if path:
+        req["path"] = path
+    res = call(conn, "download", req, _core().BROWSER_MAX_TIMEOUT_S)
+    out = {k: res[k] for k in ("path", "size", "type", "url", "status", "name") if isinstance(res, dict) and k in res}
+    out["note"] = "Saved on the computer whose Firefox it is. browser_upload takes this path to attach it elsewhere."
+    return _ok(out)
 
 
 def _hover(args: dict, conn: Any, _sid: str) -> str:
@@ -3563,6 +3751,17 @@ SCHEMAS = {
         "browser_check", "Diagnose why Firefox does not fill saved logins (tab visibility, window state, screen "
         "lock). Example: {}",
         {"tab_id": {"type": "integer", "description": "Agent tab; omit for any"}}, []),
+    "browser_upload": _schema(
+        "browser_upload", "Attach files of the browser's computer to a file input, attach button or drop zone. Up to "
+        "10 files, 25 MB each. Example: {\"tab_id\": 12, \"ref\": \"e9\", \"paths\": [\"/home/me/a.pdf\"]}",
+        {"tab_id": _TAB, "ref": _REF, "paths": {"type": "array", "items": {"type": "string"}},
+         "mode": {"type": "string", "enum": ["input", "drop", "click"]}},
+        ["ref", "paths"]),
+    "browser_download": _schema(
+        "browser_download", "Save a file the page links to (any host) with the user's cookies on the browser's "
+        "computer; returns its path for browser_upload. Example: {\"tab_id\": 12, \"url\": \"https://x.com/f/1\"}",
+        {"tab_id": _TAB, "url": {"type": "string"}, "path": {"type": "string", "description": "Default: Downloads"}},
+        ["url"]),
     "browser_screenshot": _schema(
         "browser_screenshot", "Save a screenshot to show the user (the tab is kept): put the returned show_user line in your reply; it is a Markdown image, "
         "![description](/absolute/path.png). "
@@ -3588,6 +3787,8 @@ HANDLERS = {
     "browser_screenshot": _tool(_screenshot, "browser_screenshot"),
     "browser_login": _tool(_login, "browser_login"),
     "browser_check": _tool(_check, "browser_check"),
+    "browser_upload": _tool(_upload, "browser_upload"),
+    "browser_download": _tool(_download, "browser_download"),
 }
 
 EMOJI = "\U0001F310"

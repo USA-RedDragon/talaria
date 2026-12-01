@@ -276,7 +276,7 @@ class ToolTests(BrowserBase):
         names = {"browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_vision",
                  "browser_tabs", "browser_back", "browser_status", "browser_screenshot", "browser_press",
                  "browser_hover", "browser_scroll", "browser_eval", "browser_use_device", "browser_login",
-                 "browser_check", "browser_batch"}
+                 "browser_check", "browser_batch", "browser_upload", "browser_download"}
         self.assertEqual(set(browser.SCHEMAS), names)
         self.assertEqual(self.registry.get_toolset_for_tool("browser_click"), "device-browser")
         defs = {d["function"]["name"] if "function" in d else d["name"]
@@ -347,6 +347,67 @@ class ToolTests(BrowserBase):
         self.assertTrue(status["available"], "a chat with a user keeps working")
         self.assertIn("Check for Updates", status["extension_update_note"])
         self.assertNotIn("extension_shipped", status)
+
+    def test_stale_extension_shows_one_card_with_the_clicks_when_a_user_is_present(self):
+        conn = self.device.conn
+        conn.client_version = "0.32.18"
+        conn.browser.update(extension_version="0.3.0", extension_shipped="aaaaaaaaaaaaaaaa", extension_build="bbbbbbbbbbbbbbbb")
+        cards = lambda: [c for c in self.confirmed.call_args_list  # noqa: E731
+                         if c.kwargs.get("rules", [""])[0].startswith("browser:extension-update:")]
+        self.run_tool("browser_tabs", action="list")
+        self.assertEqual(len(cards()), 1)
+        text, rules = cards()[0].args[0], cards()[0].kwargs["rules"]
+        self.assertEqual(rules, ["browser:extension-update:aaaaaaaaaaaaaaaa"])
+        for words in ("about:addons", "gear button", "Check for Updates", "shown once"):
+            self.assertIn(words, text)
+        self.run_tool("browser_tabs", action="list")
+        self.assertEqual(len(cards()), 1, "the card is shown once per shipped extension")
+        conn.browser.update(extension_shipped="cccccccccccccccc")
+        self.run_tool("browser_tabs", action="list")
+        self.assertEqual(len(cards()), 2, "a newer shipped extension asks again")
+        self.confirmed.return_value = False
+        conn.browser.update(extension_shipped="dddddddddddddddd")
+        out = self.run_tool("browser_tabs", action="list")
+        self.assertEqual(out["code"], "extension_outdated")
+
+    def test_stale_extension_in_a_scheduled_run_tells_the_jobs_chat_once(self):
+        conn = self.device.conn
+        conn.client_version = "0.32.18"
+        conn.browser.update(extension_version="0.3.0", extension_shipped="aaaaaaaaaaaaaaaa")
+        with mock.patch.object(browser, "no_user", lambda: True), \
+                mock.patch.object(browser._jobs(), "tell_chat", return_value=True) as tell:
+            self.run_tool("browser_navigate", url="https://example.com/")
+            self.run_tool("browser_navigate", url="https://example.com/")
+        self.assertEqual(tell.call_count, 1)
+        self.assertIn("Check for Updates", tell.call_args.args[1])
+
+    def test_upload_asks_per_site_and_names_the_files(self):
+        self.fake.inspect = {"url": "https://mail.example.com/", "host": "mail.example.com", "sensitive": [],
+                             "target": {"kind": "other"}}
+        out = self.run_tool("browser_upload", tab_id=7, ref="e4", paths=["/home/u/report.pdf", "/home/u/notes.txt"])
+        self.assertEqual(self.decision["rule_key"], "browser:upload:mail.example.com")
+        self.assertIn("`report.pdf`, `notes.txt`", self.decision["message"])
+        req = self.last("upload")["args"]
+        self.assertEqual(req["paths"], ["/home/u/report.pdf", "/home/u/notes.txt"])
+        self.assertEqual(req["guard"]["upload_hosts"], ["mail.example.com"])
+        self.assertNotIn("error", out)
+        self.answer = False
+        self.assertIn("denied", self.run_tool("browser_upload", tab_id=7, ref="e4", paths=["/home/u/a"])["error"])
+        out = self.run_tool("browser_upload", tab_id=7, ref="e4", paths=[])
+        self.assertIn("paths", out["error"])
+
+    def test_download_asks_per_site_of_the_file_and_resolves_the_link(self):
+        self.fake.inspect = {"url": "https://support.example.com/tickets/1", "host": "support.example.com", "sensitive": []}
+        self.run_tool("browser_download", tab_id=7, url="https://attachment.freshdesk.com/inline/x?token=1")
+        self.assertEqual(self.decision["rule_key"], "browser:download:attachment.freshdesk.com")
+        req = self.last("download")["args"]
+        self.assertEqual(req["url"], "https://attachment.freshdesk.com/inline/x?token=1")
+        self.assertEqual(req["guard"]["download_hosts"], ["attachment.freshdesk.com"])
+        self.assertNotIn("path", req)
+        self.run_tool("browser_download", tab_id=7, url="/files/a.pdf", path="/home/u/in")
+        self.assertEqual(self.decision["rule_key"], "browser:download:support.example.com")
+        req = self.last("download")["args"]
+        self.assertEqual((req["url"], req["path"]), ("https://support.example.com/files/a.pdf", "/home/u/in"))
 
     def test_newer_extension_says_the_daemon_is_behind_and_does_not_stop_a_run(self):
         conn = self.device.conn
@@ -1675,7 +1736,8 @@ class ToolTests(BrowserBase):
             self.assertLessEqual(set(example), set(schema["parameters"]["properties"]), name)
             self.assertLessEqual(set(schema["parameters"]["required"]), set(example) | {"device"}, name)
             total += len(json.dumps({"type": "function", "function": schema}, ensure_ascii=False))
-        self.assertLess(total, 12300, "the eager toolset's schemas cost about chars/4 tokens on every turn")
+        # 12300 before browser_upload and browser_download (about 1,100 chars together).
+        self.assertLess(total, 13500, "the eager toolset's schemas cost about chars/4 tokens on every turn")
 
     def test_vision_multimodal(self):
         with mock.patch.object(browser, "_native_vision", lambda: True), \

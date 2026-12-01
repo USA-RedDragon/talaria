@@ -30,7 +30,7 @@ DEVICE_ARG = "device"
 DIR_ARG = "device_dir"
 NONE_WORDS = frozenset({"none", "sandbox", "default", "off"})
 ALLOW_TOOL = "browser_allow_site"
-RULE_RE = re.compile(r"browser:(visit|submit|script|script-write|login|click):[a-z0-9][a-z0-9.-]{0,252}")
+RULE_RE = re.compile(r"browser:(visit|submit|script|script-write|login|click|upload|download):[a-z0-9][a-z0-9.-]{0,252}")
 MAX_DIR = 4096
 
 _core_ref: Any = None
@@ -427,6 +427,26 @@ def ask_chat(session_id: str, rule: str, tool_name: str) -> str:
     return f" The job's chat was told once and can ask the user there with {ALLOW_TOOL}."
 
 
+def tell_chat(session_id: str, text: str) -> bool:
+    """For a run of a job: send ``text`` to the job's chat, as the run's agent. False when there is
+    no job chat to tell."""
+    job_id = _br().cron_job_id(session_id)
+    chat = _job_chat(job_id) if job_id else ""
+    agents = sys.modules.get("hermes_device_agents")
+    if not chat or agents is None or not agents.BUS.connected():
+        return False
+    caller = agents.caller_of(session_id)
+    msg = f"Scheduled job {job_id} stopped before its browser work. {text}"
+
+    def send() -> None:
+        try:
+            agents.BUS.call(agents.OP_SEND, caller, {"to": chat, "text": msg})
+        except Exception as exc:
+            _core().logger.info("device: could not tell chat %s about job %s: %s", chat, job_id, exc)
+    threading.Thread(target=send, daemon=True, name=f"device-job-tell-{job_id[:12]}").start()
+    return True
+
+
 def allow_gate(args: dict) -> Optional[dict]:
     br = _br()
     rule = str(args.get("rule") or "").strip()
@@ -442,7 +462,7 @@ def allow_gate(args: dict) -> Optional[dict]:
             return card
     what = {"visit": "open", "submit": "submit forms on", "script": "run read-only scripts on",
             "script-write": "run scripts that change data on", "login": "sign in with the saved login on",
-            "click": "click on"}[kind]
+            "click": "click on", "upload": "upload files to", "download": "download linked files from"}[kind]
     return {"action": "approve", "rule_key": rule,
             "message": (f"Let the agent {what} {site} in your Firefox with your logins"
                         f"{f', for scheduled job {job}' if job else ''}? Only \"Always\" also covers scheduled runs, "
