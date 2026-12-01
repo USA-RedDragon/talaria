@@ -37,7 +37,7 @@ func TestTracerReconnectsAfterTheServiceRestarts(t *testing.T) {
 	tr := &fstrack.Tracer{Dial: func(ctx context.Context, _ string) (*fstrack.Client, error) {
 		a, b := net.Pipe()
 		conns = append(conns, a)
-		go h.srv.ServeConn(ctx, b, 1000)
+		go h.srv.ServeConn(context.WithoutCancel(ctx), b, 1000)
 		return fstrack.NewClient(ctx, a)
 	}}
 	w, err := tr.Watch(ctx(t), cg)
@@ -65,7 +65,7 @@ func TestTracerOnAnUnavailableService(t *testing.T) {
 	srv := fstrack.NewServer(nil, fstrack.ServerOptions{Unavailable: "no BTF"})
 	tr := &fstrack.Tracer{Dial: func(ctx context.Context, _ string) (*fstrack.Client, error) {
 		a, b := net.Pipe()
-		go srv.ServeConn(ctx, b, 1000)
+		go srv.ServeConn(context.WithoutCancel(ctx), b, 1000)
 		return fstrack.NewClient(ctx, a)
 	}}
 	if _, err := tr.Watch(ctx(t), "/x"); !errors.Is(err, fstrack.ErrUnavailable) {

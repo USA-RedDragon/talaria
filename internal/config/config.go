@@ -9,6 +9,7 @@ import (
 	"math"
 	"net"
 	"net/url"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -217,7 +218,9 @@ func (c Config) Validate() error {
 	if r := c.Fstrack.RingSizeMiB; r == 0 || r > 1024 || r&(r-1) != 0 {
 		return ErrFstrackRing
 	}
-	if !filepath.IsAbs(c.Fstrack.Socket) {
+	// The service runs on Linux only, so its socket is a slash path on
+	// every system.
+	if !path.IsAbs(c.Fstrack.Socket) {
 		return fmt.Errorf("fstrack.socket %q: %w", c.Fstrack.Socket, ErrRelativePath)
 	}
 	if c.Reconnect.MinBackoff <= 0 || c.Reconnect.MinBackoff > c.Reconnect.MaxBackoff {
