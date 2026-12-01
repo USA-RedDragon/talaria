@@ -1,0 +1,6 @@
+# Tests of the steer, wait and Stop paths this patch changes
+tests/agent/test_steer.py
+tests/gateway/test_prompt_queued_transfer.py
+tests/gateway/test_prompt_queued_controls.py
+tests/tools/test_process_wait_clarity.py
+tests/tools/test_terminal_yield_to_background.py

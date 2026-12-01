@@ -1,0 +1,773 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: USA-RedDragon <USA-RedDragon@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 23:00:00 +0000
+Subject: [PATCH] hermes: 0206 a user message releases a wait, steers combine,
+ a Stop takes unread inputs back
+
+---
+ agent/interrupt_control.py                  |  75 ++++++++--
+ agent/prompt_builder.py                     |  40 ++++-
+ gateway/session_authority.py                |  55 ++++++-
+ gateway/session_controls.py                 |   4 +-
+ gateway/session_queued_controls.py          |  13 +-
+ hermes_state_runtime.py                     |   6 +
+ tests/agent/test_steer_combined.py          | 157 ++++++++++++++++++++
+ tests/gateway/test_stop_withdraws_inputs.py |  96 ++++++++++++
+ tests/tools/test_subagent_job_watch.py      |   3 +-
+ tools/kanban_tools.py                       |   2 +-
+ tools/process_registry.py                   |  11 +-
+ tui_gateway/contracts/canonical_sessions.py |  13 ++
+ 12 files changed, 441 insertions(+), 34 deletions(-)
+ create mode 100644 tests/agent/test_steer_combined.py
+ create mode 100644 tests/gateway/test_stop_withdraws_inputs.py
+
+diff --git a/agent/interrupt_control.py b/agent/interrupt_control.py
+index b853a222..dedb3aab 100644
+--- a/agent/interrupt_control.py
++++ b/agent/interrupt_control.py
+@@ -6,6 +6,7 @@ Extracted from ``run_agent.py``; every method resolves through ``AIAgent``'s MRO
+ import contextlib
+ import logging
+ import threading
++import time
+ from typing import Optional
+ 
+ from agent.interrupt_compat import request_hard_interrupt
+@@ -95,18 +96,19 @@ def _ic_slot(agent, lock_attr: str, slot: str):
+ 
+ 
+ def _part(part) -> tuple:
+-    """``(ticket, text, authorship)`` of a buffered part (a pair from an older writer has no authorship)."""
+-    return (part[0], part[1], part[2] if len(part) > 2 else None)
++    """``(ticket, text, authorship, info)`` of a buffered part (a pair from an older writer has no authorship; ``info``
++    is ``{"at": epoch seconds it arrived, "submission_id": the client's id for it}``, each key optional)."""
++    return (part[0], part[1], part[2] if len(part) > 2 else None, dict(part[3]) if len(part) > 3 and part[3] else {})
+ 
+ 
+ def _steer_parts(agent) -> list:
+-    """The buffered steers as ``(ticket, text, authorship)`` triples; ``_pending_steer`` is their newline join.
++    """The buffered steers as ``(ticket, text, authorship, info)`` tuples; ``_pending_steer`` is their newline join.
+     A ticket names one submission (a gateway transfer); authorship (agent/authorship.py) who wrote the text. A
+     buffer another writer set directly is one ticketless part of unknown authorship."""
+     pending = _ic_slot(agent, "_pending_steer_lock", "_pending_steer")
+     parts = [_part(p) for p in vars(agent).get("_pending_steer_parts") or []]
+     if "\n".join(p[1] for p in parts) != (pending or ""):
+-        return [(None, pending, None)] if pending else []
++        return [(None, pending, None, {})] if pending else []
+     return parts
+ 
+ 
+@@ -124,7 +126,7 @@ def drained_steer_authorship(agent, steer_text: str) -> Optional[dict]:
+     if drained != steer_text or not parts:
+         return None
+     typed_parts, kinds, unknown = [], set(), False
+-    for _ticket, text, authorship in (_part(p) for p in parts):
++    for _ticket, text, authorship, _info in (_part(p) for p in parts):
+         found = A.normalize(authorship)
+         if found is None:
+             unknown = True
+@@ -139,6 +141,15 @@ def drained_steer_authorship(agent, steer_text: str) -> Optional[dict]:
+     return A.injected(kinds.pop() if len(kinds) == 1 else A.NOTE)
+ 
+ 
++def drained_steer_parts(agent, steer_text: str) -> list:
++    """The ``(ticket, text, authorship, info)`` parts that make up *steer_text*, what the last drain returned
++    (empty when it was another text)."""
++    drained, parts = vars(agent).get("_steer_last_drain", (None, None)) if hasattr(agent, "__dict__") else (None, None)
++    if drained != steer_text or not parts:
++        return []
++    return [_part(p) for p in parts]
++
++
+ def _steer_fates(agent) -> dict:
+     """``{ticket: consumed}`` for ticketed steers that left the buffer: True when a drain handed the text
+     to the turn, False when it was dropped unread. ``withdraw_steer`` reads each one once."""
+@@ -151,7 +162,7 @@ def requeue_drained_steer(agent, steer_text: str) -> None:
+     with _ic_lock(agent, "_pending_steer_lock"):
+         drained, parts = vars(agent).pop("_steer_last_drain", (None, None))
+         if drained != steer_text or not parts:
+-            parts = [(None, steer_text, None)]
++            parts = [(None, steer_text, None, {})]
+         for ticket, *_ in parts:
+             _steer_fates(agent).pop(ticket, None)
+         _set_steer_parts(agent, _steer_parts(agent) + parts)
+@@ -296,6 +307,8 @@ class InterruptControlMixin:
+                 _fence(), when_in_flight=False, failure_log="Compression hard-cancel fence admission failed"
+             )
+             self._pending_redirect = None
++        if hard_cancel:
++            self._withdraw_steers_for_stop()
+ 
+         # Codex watches a private interrupt event rather than Hermes' per-thread flag.
+         _request_interrupt = _ic_codex_method(self, "request_interrupt")
+@@ -339,6 +352,30 @@ class InterruptControlMixin:
+             print("\n⚡ Interrupt requested" + (f": '{message[:40]}...'" if message and len(message) > 40 else f": '{message}'" if message else ""))
+         return True
+ 
++    def _withdraw_steers_for_stop(self) -> None:
++        """A Stop takes back every steer no drain has read, in the same step that publishes it: none is delivered
++        later, and ``take_withdrawn_steers`` returns them to whoever sent them. A ticketed one reads unconsumed to
++        ``withdraw_steer``."""
++        with _ic_lock(self, "_pending_steer_lock"):
++            parts = _steer_parts(self)
++            for ticket, *_ in parts:
++                if ticket is not None:
++                    _steer_fates(self)[ticket] = False
++            _set_steer_parts(self, [])
++            withdrawn = vars(self).get("_withdrawn_steers") or []
++            self._withdrawn_steers = withdrawn + [
++                {"ticket": ticket, "submission_id": info.get("submission_id"), "text": text, "at": info.get("at"),
++                 "authorship": authorship}
++                for ticket, text, authorship, info in parts
++            ]
++
++    def take_withdrawn_steers(self) -> list:
++        """The steers a Stop took back since the last call, oldest first (each ``{ticket, submission_id, text, at,
++        authorship}``)."""
++        with _ic_lock(self, "_pending_steer_lock"):
++            withdrawn, self._withdrawn_steers = vars(self).get("_withdrawn_steers") or [], []
++        return withdrawn
++
+     def hard_interrupt(self, message: Optional[str] = None, *, tool_reason: Optional[str] = None) -> None:
+         """Explicit stop preserving the ``interrupt()`` ABI (frontends feature-detect this and fall back to
+         legacy ``interrupt()`` for third-party agents). Bypasses dynamic dispatch: legacy subclasses may
+@@ -378,18 +415,29 @@ class InterruptControlMixin:
+                 _set_steer_parts(self, [])
+         return True
+ 
+-    def steer(self, text: str, *, ticket=None, authorship=None) -> bool:
++    def steer(self, text: str, *, ticket=None, authorship=None, submission_id=None, yield_tools: bool = True) -> bool:
+         """Queue user text for delivery as its own user row after the current tool batch finishes (no
+-        interrupt); multiple calls concatenate with newlines. Returns False for empty text. ``ticket``
+-        names the submission, so ``withdraw_steer`` can settle exactly it, whatever text others carry.
+-        ``authorship`` (agent/authorship.py): who wrote *text*; the row it becomes carries it."""
++        interrupt); steers that arrive before that batch ends are delivered together, in order, each with the
++        time it arrived. Returns False for empty text, or once a Stop is pending (the text then belongs to the
++        next turn). ``ticket`` names the submission, so ``withdraw_steer`` can settle exactly it, whatever text
++        others carry; ``submission_id`` is the client's own id for it. ``authorship`` (agent/authorship.py): who
++        wrote *text*; the row it becomes carries it. A tool that runs a long foreground wait is asked to yield
++        (``request_tool_yield``) so the text is read now, not when the wait ends; ``yield_tools=False`` is for
++        text that can wait for the tool."""
+         if not text or not text.strip():
+             return False
++        if getattr(self, "_hard_interrupt_requested", None) is not None and self._hard_interrupt_requested.is_set():
++            return False
+         cleaned = text.strip()
++        info = {"at": time.time()}
++        if submission_id:
++            info["submission_id"] = submission_id
+         with _ic_lock(self, "_pending_steer_lock"):
+-            _set_steer_parts(self, _steer_parts(self) + [(ticket, cleaned, authorship)])
++            _set_steer_parts(self, _steer_parts(self) + [(ticket, cleaned, authorship, info)])
+         # The turn no longer ran on its own (first-task-done detection reads this off the result).
+         self._turn_user_intervened = True
++        if yield_tools:
++            self.request_tool_yield()
+         return True
+ 
+     def request_tool_yield(self, tool_call_id: Optional[str] = None) -> int:
+@@ -448,10 +496,7 @@ class InterruptControlMixin:
+         # `sleep` poller, a build), so ask the tool workers to YIELD: terminal hands the live
+         # process to the background registry and returns; tools that don't yield are unaffected.
+         if getattr(self, "_executing_tools", False):
+-            accepted = self.steer(cleaned, authorship=typed())
+-            if accepted:
+-                self.request_tool_yield()
+-            return accepted
++            return self.steer(cleaned, authorship=typed())
+ 
+         _model_active = getattr(self, "_model_request_active", None)
+         with _ic_lock(self, "_pending_redirect_lock"):
+diff --git a/agent/prompt_builder.py b/agent/prompt_builder.py
+index 1a4dba51..1006a13b 100644
+--- a/agent/prompt_builder.py
++++ b/agent/prompt_builder.py
+@@ -607,10 +607,44 @@ def steer_user_row(steer_text: str, authorship: Optional[dict[str, Any]] = None)
+     return row
+ 
+ 
++def combined_steer_text(parts: list) -> str:
++    """One block for several steers that arrived before the same step: each message in arrival order, under its
++    own number and the time it arrived, with the words as they were sent."""
++    from datetime import datetime
++    blocks = []
++    for number, (_ticket, text, _authorship, info) in enumerate(parts, 1):
++        at = info.get("at") if isinstance(info, dict) else None
++        when = f" at {datetime.fromtimestamp(at).astimezone().strftime('%H:%M:%S %Z')}" if isinstance(at, (int, float)) else ""
++        blocks.append(f"Message {number} of {len(parts)}{when}:\n{text}")
++    return f"The user sent {len(parts)} messages since your last step, oldest first:\n\n" + "\n\n".join(blocks)
++
++
++def steer_parts_metadata(parts: list) -> list[dict[str, Any]]:
++    """What the stored row keeps of each message in a combined steer, so a client can show every one: its
++    ``submission_id`` (the client's id for it), ``text`` as sent, ``at`` (epoch seconds) and who wrote it."""
++    from agent.authorship import normalize
++    out = []
++    for ticket, text, authorship, info in parts:
++        entry: dict[str, Any] = {"text": text}
++        for key, value in (("submission_id", info.get("submission_id")), ("ticket", ticket), ("at", info.get("at")),
++                           ("authorship", normalize(authorship))):
++            if value is not None:
++                entry[key] = value
++        out.append(entry)
++    return out
++
++
+ def steer_user_rows(agent: Any, steer_text: str) -> list[dict[str, Any]]:
+-    """The row of the text the agent's last steer drain returned, with who wrote it."""
+-    from agent.interrupt_control import drained_steer_authorship
+-    return [steer_user_row(steer_text, drained_steer_authorship(agent, steer_text))]
++    """The one row for the text the agent's last steer drain returned, with who wrote it. Several steers become
++    one block (``combined_steer_text``) in one marker; the row's ``display_metadata.steer_parts`` keeps each."""
++    from agent.interrupt_control import drained_steer_authorship, drained_steer_parts
++    authorship = drained_steer_authorship(agent, steer_text)
++    parts = drained_steer_parts(agent, steer_text)
++    if len(parts) < 2:
++        return [steer_user_row(steer_text, authorship)]
++    row = steer_user_row(combined_steer_text(parts), authorship)
++    row["display_metadata"] = {**(row.get("display_metadata") or {}), "steer_parts": steer_parts_metadata(parts)}
++    return [row]
+ 
+ 
+ STEER_CHANNEL_NOTE = (
+diff --git a/gateway/session_authority.py b/gateway/session_authority.py
+index 25880dcf..d87d0bf6 100644
+--- a/gateway/session_authority.py
++++ b/gateway/session_authority.py
+@@ -24,7 +24,7 @@ from gateway.session_pending_controls import PendingControls
+ from gateway.session_producer_lifecycle import drop_producer_turn, mark_producer_admission
+ from hermes_cli.observability.shared_metrics_busy import busy_row_settled
+ from hermes_state_runtime import (
+-    STEERING, RuntimeStoreError, admit_session_input, begin_runtime_epoch,
++    STEERING, WITHDRAWN, RuntimeStoreError, admit_session_input, begin_runtime_epoch,
+     cancel_session_input, claim_session_input, get_session_admission,
+     list_session_admissions, recover_session_inputs, resolve_unknown_session_input,
+ )
+@@ -953,6 +953,14 @@ class SessionAuthority:
+         return self._receipt(row)
+ 
+     async def interrupt(self, actor, ref, generation):
++        return (await self.interrupt_withdrawing(actor, ref, generation))[0]
++
++    async def interrupt_withdrawing(self, actor, ref, generation, *, withdraw_queued=False):
++        """Stop the running turn: ``(handle, withdrawn)``. Every steer the turn has not read is taken back in the
++        same step (``withdrawn``, each ``{kind: 'steer', admission_id, submission_id, text, at}``) and settles
++        cancelled, never queued again. With ``withdraw_queued`` each admission still queued for the session is
++        cancelled first and listed too (``kind: 'queued'``): the client returns them all to its composer, and
++        none runs later."""
+         self.authorize(actor, ref, 'session:control')
+         handle = self._handle(ref)
+         if handle.execution_generation != generation:
+@@ -960,7 +968,10 @@ class SessionAuthority:
+         from gateway import turn_carry
+         if turn_carry.forward_interrupt(self, ref, generation):
+             # gateway.restart_turn_handoff_per_turn: the previous gateway still runs this turn; the Stop goes there.
+-            return handle
++            return handle, []
++        withdrawn = await self._withdraw_queued(actor, ref) if withdraw_queued and handle.execution_state == 'running' else []
++        if withdrawn and self._handle(ref).execution_generation != generation:
++            return self._handle(ref), withdrawn  # the turn ended on its own while the queue was withdrawn
+         live, agent = self.sessions[ref.session_id], None
+         if handle.execution_state == 'running':
+             # Latches are written under the lock adopt_agent takes on the executor thread, BEFORE the
+@@ -984,7 +995,45 @@ class SessionAuthority:
+         from agent.interrupt_compat import request_hard_interrupt
+         if agent is not None:
+             request_hard_interrupt(agent)
+-        return self._handle(ref)
++            withdrawn = self._mark_withdrawn_steers(ref, generation, agent) + withdrawn
++        else:
++            _, latched = self.pending_steers.pop(ref.session_id, (None, ()))
++            withdrawn = [{'kind': 'steer', 'admission_id': None, 'submission_id': None, 'text': text, 'at': None}
++                         for text in latched] + withdrawn
++        return self._handle(ref), withdrawn
++
++    def _mark_withdrawn_steers(self, ref, generation, agent):
++        """The steers the Stop took back from *agent* (no await since it was called: no settlement reads them
++        between): a transfer among them settles cancelled instead of going back to its queue."""
++        take = getattr(agent, 'take_withdrawn_steers', None)
++        taken = take() if callable(take) else []
++        live = self.sessions[ref.session_id]
++        with live.event_stream.lock:
++            entry = self.steer_transfers.get(ref.session_id)
++            transfers = entry[1] if entry is not None and entry[0] == generation else {}
++            for item in taken:
++                if item.get('ticket') in transfers:
++                    transfers[item['ticket']] = WITHDRAWN
++        return [{'kind': 'steer', 'admission_id': item.get('ticket'), 'submission_id': item.get('submission_id'),
++                 'text': item['text'], 'at': item.get('at')} for item in taken]
++
++    async def _withdraw_queued(self, actor, ref):
++        withdrawn = []
++        live = self.sessions[ref.session_id]
++        with live.event_stream.lock:
++            queued = [row for row in self._pending_rows(ref) if row['status'] == 'queued']
++        for row in queued:
++            try:
++                await self.cancel_queued(actor, ref, row['admission_id'])
++            except RuntimeStoreError:
++                continue
++            payload = row['payload']
++            text = payload.get('text')
++            if text is None:
++                text = payload.get('native_text_v1', {}).get('event', {}).get('text', '')
++            withdrawn.append({'kind': 'queued', 'admission_id': row['admission_id'], 'submission_id': row['request_id'],
++                              'text': text, 'at': None})
++        return withdrawn
+ 
+     def _classic_turn_holds(self, route):
+         """The route's running slot is held by a turn this FIFO did not claim (the drain is serial:
+diff --git a/gateway/session_controls.py b/gateway/session_controls.py
+index a8b9b855..21b25502 100644
+--- a/gateway/session_controls.py
++++ b/gateway/session_controls.py
+@@ -981,7 +981,9 @@ class AuthorityConnection:
+         from gateway.session_managed_worker import interrupt_managed
+         if interrupt_managed(self.authority, self.actor, ref, params.get('execution_generation')):
+             return asdict(self.authority._handle(ref))
+-        return asdict(await self.authority.interrupt(self.actor, ref, params.get('execution_generation')))
++        handle, withdrawn = await self.authority.interrupt_withdrawing(
++            self.actor, ref, params.get('execution_generation'), withdraw_queued=True)
++        return {**asdict(handle), 'withdrawn_inputs': withdrawn}
+ 
+     def _resolve_response(self, frame):
+         from gateway.session_server_requests import may_settle, resolve
+diff --git a/gateway/session_queued_controls.py b/gateway/session_queued_controls.py
+index ca0c2271..bc3dc4bc 100644
+--- a/gateway/session_queued_controls.py
++++ b/gateway/session_queued_controls.py
+@@ -97,7 +97,7 @@ def steer_transfers(authority, session_id, generation):
+     if adopted_generation != generation:
+         agent = None
+     for admission_id, delivered in entry[1].items():
+-        if delivered and agent is not None and _withdraw(agent, admission_id):
++        if delivered is True and agent is not None and _withdraw(agent, admission_id):
+             entry[1][admission_id] = False
+     return dict(entry[1])
+ 
+@@ -137,7 +137,7 @@ def _receiving_agent(authority, session_id, generation):
+     return agent
+ 
+ 
+-def _deliver(authority, session_id, generation, agent, admission_id, text, authorship=None):
++def _deliver(authority, session_id, generation, agent, admission_id, text, authorship=None, submission_id=None):
+     """Hand the committed text to the claim's agent; the caller holds the stream lock. False once the
+     claim stopped executing (its settlement then decides the row) or its agent refused the text."""
+     entry = authority.steer_transfers.get(session_id)
+@@ -149,8 +149,9 @@ def _deliver(authority, session_id, generation, agent, admission_id, text, autho
+         ticketed = callable(getattr(agent, 'withdraw_steer', None))
+         from agent.authorship import UNATTRIBUTED, call_steer, injected
+         authorship = authorship or injected(UNATTRIBUTED)
+-        entry[1][admission_id] = bool(call_steer(agent.steer, text, authorship, ticket=admission_id) if ticketed
+-                                      else call_steer(agent.steer, text, authorship))
++        entry[1][admission_id] = bool(
++            call_steer(agent.steer, text, authorship, ticket=admission_id, submission_id=submission_id) if ticketed
++            else call_steer(agent.steer, text, authorship))
+     return entry[1][admission_id]
+ 
+ 
+@@ -166,7 +167,7 @@ async def steer_queued(connection, ref, params):
+                 agent = _receiving_agent(authority, ref.session_id, row['generation'])
+                 if agent is not None:
+                     _deliver(authority, ref.session_id, row['generation'], agent, admission_id, row['payload']['text'],
+-                             admission_authorship(row))
++                             admission_authorship(row), row['request_id'])
+         return asdict(receipt)  # an exact retry replays the committed transfer
+     if receipt.status != 'queued':
+         raise RuntimeStoreError('admission_started')
+@@ -198,7 +199,7 @@ async def steer_queued(connection, ref, params):
+     if fresh:
+         with live.event_stream.lock:
+             delivered = _deliver(authority, session_id, generation, agent, admission_id, text,
+-                                 admission_authorship(row))
++                                 admission_authorship(row), row['request_id'])
+         if not delivered:
+             # The claim ended first: the text reached nobody, so the admission is queued again.
+             await tracked_write(authority, partial(revert_steer_input, authority.db, epoch=authority.epoch,
+diff --git a/hermes_state_runtime.py b/hermes_state_runtime.py
+index e8d6b4cd..4b345019 100644
+--- a/hermes_state_runtime.py
++++ b/hermes_state_runtime.py
+@@ -420,6 +420,8 @@ def cancel_session_input(db, *, epoch: int, admission_id: str) -> dict:
+ # with it: ``steered`` once the claim completes with the text delivered, ``interrupted`` otherwise, or
+ # back to ``queued`` (its own FIFO place) when the text never reached the claim's agent.
+ STEERING = 'steering'
++# ``steer_transfers`` value of a steer a Stop took back unread: it settles cancelled, never back to its queue.
++WITHDRAWN = 'withdrawn'
+ 
+ 
+ def steer_replayed(row) -> bool:
+@@ -462,6 +464,10 @@ def settle_steer_transfers(conn, *, epoch: int, generation: int, transfers, outc
+     its text reached the claim's agent (``transfers[id]``) and the claim completed; a delivered text
+     under any other ending is ``interrupted`` (never replayed); an undelivered one is queued again."""
+     for admission_id, delivered in (transfers or {}).items():
++        if delivered == WITHDRAWN:
++            conn.execute("UPDATE session_admissions SET outcome='interrupted' WHERE admission_id=? AND status='terminal' "
++                         "AND outcome=? AND owner_epoch=? AND generation=?", (admission_id, STEERING, epoch, generation))
++            continue
+         if not delivered:
+             _requeue_transfer(conn, admission_id=admission_id, epoch=epoch, generation=generation)
+             continue
+diff --git a/tests/agent/test_steer_combined.py b/tests/agent/test_steer_combined.py
+new file mode 100644
+index 00000000..0d147992
+--- /dev/null
++++ b/tests/agent/test_steer_combined.py
+@@ -0,0 +1,157 @@
++"""A user message during a wait releases it and reaches the model; steers that arrive together are one block;
++a Stop takes back every steer no drain read."""
++import threading
++import time
++
++import pytest
++
++from agent.authorship import typed
++from agent.prompt_builder import steer_user_rows
++from tests.agent.test_steer import _bare_agent
++from tools.process_registry import ProcessRegistry
++
++
++@pytest.fixture
++def registry(tmp_path, monkeypatch):
++    monkeypatch.setenv("HERMES_HOME", str(tmp_path / ".hermes"))
++    return ProcessRegistry()
++
++
++def _running_tools(agent):
++    agent._executing_tools = True
++    agent._tool_worker_threads = set()
++    agent._tool_worker_threads_lock = threading.Lock()
++    agent._tool_worker_call_ids = {}
++    agent._hard_interrupt_requested = threading.Event()
++    return agent
++
++
++def _wait_in_tool_worker(agent, registry, sid):
++    from agent.tool_executor import _registered_tool_worker
++
++    out, started = {}, threading.Event()
++
++    def worker():
++        with _registered_tool_worker(agent, "call-1"):
++            started.set()
++            t0 = time.monotonic()
++            out["result"] = registry.wait(sid, timeout=30)
++            out["seconds"] = time.monotonic() - t0
++
++    thread = threading.Thread(target=worker)
++    thread.start()
++    assert started.wait(5)
++    time.sleep(0.3)
++    return thread, out
++
++
++@pytest.mark.parametrize("notify", [True, False])
++def test_a_steer_during_a_process_wait_releases_it_and_the_message_reaches_the_next_step(registry, notify):
++    agent = _running_tools(_bare_agent())
++    session = registry.spawn_local("sleep 60", cwd="/tmp", task_id="t-steerwait")
++    session.notify_on_complete = notify
++    thread, out = _wait_in_tool_worker(agent, registry, session.id)
++    try:
++        assert agent.steer("stop, do the other thing", ticket="adm-1", authorship=typed())
++        thread.join(5)
++        assert not thread.is_alive()
++        assert out["seconds"] < 2.5
++        result = out["result"]
++        assert result["status"] == "interrupted" and result["process_running"] is True
++        assert "user sent you a new message" in result["note"] and "wait was released" in result["note"]
++        assert ("you are notified when it exits" in result["note"]) is notify
++        assert registry.poll(session.id)["status"] == "running"
++
++        from agent.agent_runtime_helpers import apply_pending_steer_to_tool_results
++
++        messages = [{"role": "assistant", "content": "", "tool_calls": []}, {"role": "tool", "content": "x"}]
++        apply_pending_steer_to_tool_results(agent, messages, 1)
++        assert messages[-1]["role"] == "user" and "stop, do the other thing" in messages[-1]["content"]
++    finally:
++        registry.kill_process(session.id)
++        thread.join(5)
++
++
++def test_a_steer_that_can_wait_for_its_tool_does_not_release_the_wait(registry):
++    agent = _running_tools(_bare_agent())
++    session = registry.spawn_local("sleep 60", cwd="/tmp", task_id="t-steerwait2")
++    thread, out = _wait_in_tool_worker(agent, registry, session.id)
++    try:
++        assert agent.steer("later", yield_tools=False)
++        thread.join(1.5)
++        assert thread.is_alive()
++    finally:
++        registry.kill_process(session.id)
++        thread.join(5)
++
++
++def test_a_wait_on_a_deadline_worker_is_released_through_the_tool_worker_it_acts_for(registry):
++    from tools.interrupt import acting_for_tid, request_yield
++
++    session = registry.spawn_local("sleep 60", cwd="/tmp", task_id="t-steerwait3")
++    out, tid = {}, {}
++
++    def worker():
++        tid["id"] = threading.current_thread().ident
++
++        def deadline_worker():
++            acting_for_tid.set(tid["id"])
++            out["r"] = registry.wait(session.id, timeout=30)
++
++        inner = threading.Thread(target=deadline_worker)
++        inner.start()
++        inner.join()
++
++    thread = threading.Thread(target=worker)
++    thread.start()
++    try:
++        time.sleep(0.5)
++        request_yield(tid["id"])
++        thread.join(5)
++        assert not thread.is_alive() and out["r"]["status"] == "interrupted"
++    finally:
++        registry.kill_process(session.id)
++
++
++def test_three_steers_are_one_row_in_order_each_with_its_time_and_submission_id():
++    agent = _bare_agent()
++    for i, text in enumerate(["alpha", "beta\nwith a second line", "gamma"], 1):
++        assert agent.steer(text, ticket=f"adm-{i}", authorship=typed(), submission_id=f"sub-{i}")
++    drained = agent._drain_pending_steer()
++    rows = steer_user_rows(agent, drained)
++    assert len(rows) == 1
++    content = rows[0]["content"]
++    assert content.count("OUT-OF-BAND USER MESSAGE") == 2
++    positions = [content.index(t) for t in ("Message 1 of 3 at", "alpha", "Message 2 of 3 at", "beta\nwith a second line",
++                                              "Message 3 of 3 at", "gamma")]
++    assert positions == sorted(positions)
++    meta = rows[0]["display_metadata"]
++    assert [p["submission_id"] for p in meta["steer_parts"]] == ["sub-1", "sub-2", "sub-3"]
++    assert [p["ticket"] for p in meta["steer_parts"]] == ["adm-1", "adm-2", "adm-3"]
++    assert [p["text"] for p in meta["steer_parts"]] == ["alpha", "beta\nwith a second line", "gamma"]
++    assert all(isinstance(p["at"], float) and p["authorship"] == {"by": "user"} for p in meta["steer_parts"])
++    assert meta["authorship"] == {"by": "user", "typed_text": "alpha\nbeta\nwith a second line\ngamma"}
++
++
++def test_one_steer_keeps_its_plain_marker():
++    agent = _bare_agent()
++    agent.steer("only", authorship=typed())
++    [row] = steer_user_rows(agent, agent._drain_pending_steer())
++    assert "Message 1" not in row["content"] and "only" in row["content"]
++    assert "steer_parts" not in row["display_metadata"]
++
++
++def test_a_stop_takes_back_every_unread_steer_and_none_is_delivered_later():
++    agent = _running_tools(_bare_agent())
++    agent._execution_thread_id = None
++    agent.steer("one", ticket="adm-1", authorship=typed(), submission_id="sub-1")
++    agent.steer("two", authorship=typed())
++    agent.hard_interrupt()
++    assert agent._drain_pending_steer() is None and agent._drain_leftover_steer() is None
++    taken = agent.take_withdrawn_steers()
++    assert [(t["ticket"], t["submission_id"], t["text"]) for t in taken] == [("adm-1", "sub-1", "one"), (None, None, "two")]
++    assert agent.take_withdrawn_steers() == []
++    assert agent.withdraw_steer("adm-1") is True
++    assert agent.steer("after the stop") is False
++    agent.clear_interrupt(hard_cancel=True)
++    assert agent.steer("next turn") is True
+diff --git a/tests/gateway/test_stop_withdraws_inputs.py b/tests/gateway/test_stop_withdraws_inputs.py
+new file mode 100644
+index 00000000..df7e7847
+--- /dev/null
++++ b/tests/gateway/test_stop_withdraws_inputs.py
+@@ -0,0 +1,96 @@
++"""A Stop takes back every input no turn read, with the interrupt: steers and queued messages come back to the
++client with their submission ids and none is delivered later."""
++import asyncio
++import threading
++
++import pytest
++
++from agent.interrupt_control import InterruptControlMixin
++from gateway import session_finite
++from hermes_state_runtime import list_session_admissions
++from tests.gateway.test_prompt_queued_controls import _call, _completions, _connection, _ledger, interactive
++from tests.gateway.test_prompt_queued_transfer import _drained
++from tests.gateway.test_session_authority_cancel_settlement import _authority, _submit
++
++
++class StopAgent(InterruptControlMixin):
++    """The agent's own steer and Stop code, with only the state they read."""
++
++    def __init__(self):
++        self._pending_steer, self._pending_steer_lock = None, threading.Lock()
++        self._pending_redirect, self._pending_redirect_lock = None, threading.Lock()
++        self._hard_interrupt_requested = threading.Event()
++        self._execution_thread_id = None
++        self._active_children, self._active_children_lock = [], threading.Lock()
++        self._interrupt_requested = False
++        self.quiet_mode = True
++        self.drained = []
++
++
++@pytest.mark.asyncio
++async def test_a_stop_returns_every_unread_input_with_its_submission_id_and_none_runs_later(tmp_path, monkeypatch):
++    db, authority = _authority(tmp_path, monkeypatch)
++    interactive(db)
++    agent, claimed, release, ran, frames = StopAgent(), asyncio.Event(), asyncio.Event(), [], []
++
++    async def execute(authority, ref, row):
++        ran.append(row['payload']['text'])
++        authority.adopt_agent(ref.session_id, row['generation'], agent)
++        claimed.set()
++        await asyncio.wait_for(release.wait(), 30)
++        return 'done'
++    monkeypatch.setattr(session_finite, 'execute_finite_admission', execute)
++    authority.sessions['s'].event_stream.observers.add(frames.append)
++    with db:
++        running = await _submit(authority, 'running')
++        await asyncio.wait_for(claimed.wait(), 30)
++        steered = await _submit(authority, 'steered')
++        await _submit(authority, 'queued-1')
++        await _submit(authority, 'queued-2')
++        conn = _connection(authority)
++        reply = await _call(conn, 'prompt.steer_queued', admission_id=steered.admission_id)
++        assert 'error' not in reply, reply
++        assert agent.steer('typed elsewhere')
++
++        stopped = await _call(conn, 'session.interrupt', execution_generation=running.execution_generation or
++                              authority._handle(running.ref).execution_generation)
++        assert 'error' not in stopped, stopped
++        withdrawn = stopped['result']['withdrawn_inputs']
++        assert [(w['kind'], w['submission_id'], w['text']) for w in withdrawn] == [
++            ('steer', 'steered', 'steered'), ('steer', None, 'typed elsewhere'),
++            ('queued', 'queued-1', 'queued-1'), ('queued', 'queued-2', 'queued-2')]
++        assert withdrawn[0]['admission_id'] == steered.admission_id
++        assert agent._drain_pending_steer() is None and agent._drain_leftover_steer() is None
++
++        release.set()
++        await _drained(authority)
++        await asyncio.sleep(0.2)
++        await _drained(authority)
++    assert ran == ['running'], 'no withdrawn input becomes a turn after the Stop'
++    assert agent._drain_pending_steer() is None
++    assert _ledger(db) == [('running', 'terminal', 'completed'), ('steered', 'terminal', 'interrupted'),
++                           ('queued-1', 'terminal', 'cancelled'), ('queued-2', 'terminal', 'cancelled')]
++    assert (steered.admission_id, 'cancelled') in _completions(frames)
++
++
++@pytest.mark.asyncio
++async def test_a_stop_with_nothing_unread_answers_an_empty_list(tmp_path, monkeypatch):
++    db, authority = _authority(tmp_path, monkeypatch)
++    interactive(db)
++    agent, claimed, release = StopAgent(), asyncio.Event(), asyncio.Event()
++
++    async def execute(authority, ref, row):
++        authority.adopt_agent(ref.session_id, row['generation'], agent)
++        claimed.set()
++        await asyncio.wait_for(release.wait(), 30)
++        return 'done'
++    monkeypatch.setattr(session_finite, 'execute_finite_admission', execute)
++    with db:
++        running = await _submit(authority, 'running')
++        await asyncio.wait_for(claimed.wait(), 30)
++        stopped = await _call(_connection(authority), 'session.interrupt',
++                              execution_generation=authority._handle(running.ref).execution_generation)
++        release.set()
++        await _drained(authority)
++    assert stopped['result']['withdrawn_inputs'] == []
++    assert list_session_admissions(db, session_id='s', pending_only=True) == []
+diff --git a/tests/tools/test_subagent_job_watch.py b/tests/tools/test_subagent_job_watch.py
+index a6b15c18..98241e52 100644
+--- a/tests/tools/test_subagent_job_watch.py
++++ b/tests/tools/test_subagent_job_watch.py
+@@ -206,11 +206,12 @@ def test_released_wait_of_a_child_keeps_the_job_watched_and_tells_the_truth(seam
+ def test_released_wait_of_a_top_level_agent_keeps_the_promise_of_a_notification(tmp_path, monkeypatch):
+     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+     session = process_registry.spawn_local("sleep 30", task_id="top-task", owner_task_id="top-task")
++    session.notify_on_complete = True
+     try:
+         interrupt_mod.request_yield(threading.current_thread().ident)
+         result = json.loads(_handle_process({"action": "wait", "session_id": session.id, "timeout": 5},
+                                             task_id="top-task"))
+-        assert result["status"] == "interrupted" and "you will be notified on exit" in result["note"]
++        assert result["status"] == "interrupted" and "you are notified when it exits" in result["note"]
+     finally:
+         process_registry.kill_process(session.id)
+ 
+diff --git a/tools/kanban_tools.py b/tools/kanban_tools.py
+index 04f5b498..702147af 100644
+--- a/tools/kanban_tools.py
++++ b/tools/kanban_tools.py
+@@ -652,7 +652,7 @@ def inject_new_comments_from_env(agent: Any) -> bool:
+             + "Take it into account for the work you're doing right now:\n" + "\n".join(lines))
+     try:
+         from agent.authorship import KANBAN, call_steer, injected
+-        return bool(call_steer(agent.steer, note, injected(KANBAN)))
++        return bool(call_steer(agent.steer, note, injected(KANBAN), yield_tools=False))
+     except Exception:
+         logger.debug("comment-inject: steer failed", exc_info=True)
+         return False
+diff --git a/tools/process_registry.py b/tools/process_registry.py
+index f119381a..91e375cc 100644
+--- a/tools/process_registry.py
++++ b/tools/process_registry.py
+@@ -2188,7 +2188,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
+             self.note_sync_wait(session_id, -1)
+ 
+     def _wait_loop(self, session_id, session, effective_timeout, timeout_note, release) -> dict:
+-        from tools.interrupt import consume_yield as _consume_yield, is_interrupted as _is_interrupted
++        from tools.interrupt import acting_for_tid, consume_yield as _consume_yield, is_interrupted as _is_interrupted
+         deadline = time.monotonic() + effective_timeout
+         while time.monotonic() < deadline:
+             session = self._refresh_detached_session(session)
+@@ -2207,16 +2207,19 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
+                 result = {
+                     "status": "interrupted", "command": session.command, "output": _output_tail(session, 1000),
+                     "process_running": True, "released_by": why, "note": why}
+-            elif _consume_yield(threading.current_thread().ident):
++            elif _consume_yield(threading.current_thread().ident) or _consume_yield(acting_for_tid.get()):
+                 # A steer/redirect landed mid-turn: redirect() asks tool workers to YIELD so
+                 # the user's message is delivered instead of parked behind this wait. The
+                 # process is untouched and still notify-tracked; the model should read the
+                 # steer text and respond, not re-issue the wait (kimi-code#3697 class).
++                watched = ("notify_on_complete is set: you are notified when it exits." if session.notify_on_complete
++                           else "it is not notify-tracked: poll it later, or end your turn and ask for a watch.")
+                 result = {
+                     "status": "interrupted", "command": session.command, "output": _output_tail(session, 1000),
+                     "process_running": True,
+-                    "note": ("User sent a new message -- wait released; the process is still "
+-                             "running and you will be notified on exit. Respond to the user now.")}
++                    "note": ("The user sent you a new message, so this wait was released. The message follows this "
++                             "result: read and answer it now, before anything else. The process is untouched and "
++                             f"still running; {watched} Do not wait on it again unless the message needs it.")}
+             if result is not None:
+                 if timeout_note:
+                     result["timeout_note"] = timeout_note
+diff --git a/tui_gateway/contracts/canonical_sessions.py b/tui_gateway/contracts/canonical_sessions.py
+index 80919648..65835255 100644
+--- a/tui_gateway/contracts/canonical_sessions.py
++++ b/tui_gateway/contracts/canonical_sessions.py
+@@ -85,6 +85,17 @@ class CanonicalResumeParams(ProfileParams):
+     display_projection: bool = False
+ 
+ 
++class CanonicalWithdrawnInput(Result):
++    """An input a Stop took back before the turn read it: it is never delivered; the client returns it to its
++    composer. ``steer`` was handed to the running turn, ``queued`` waited behind it."""
++
++    kind: Literal['steer', 'queued']
++    admission_id: str | None = None
++    submission_id: str | None = None
++    text: str
++    at: float | None = None
++
++
+ class CanonicalSessionHandle(Result):
+     ref: CanonicalSessionRef
+     instance_id: str
+@@ -92,6 +103,8 @@ class CanonicalSessionHandle(Result):
+     revision: int
+     execution_generation: int
+     execution_state: Literal['idle', 'running', 'waiting', 'unknown', 'terminal']
++    # Only ``session.interrupt`` answers it: the inputs the Stop withdrew, oldest first.
++    withdrawn_inputs: list[CanonicalWithdrawnInput] | None = None
+ 
+ 
+ class CanonicalAuthorship(Result):
