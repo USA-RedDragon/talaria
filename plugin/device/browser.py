@@ -3831,20 +3831,44 @@ def offered() -> bool:
     """check_fn of browser_status: browser tools are on and some connected device offers
     browser control."""
     core = _core()
-    return enabled() and any(core.CAPABILITY_BROWSER in c.capabilities for c in core.hub().devices())
+    return enabled() and (run_has_browser_device() or any(
+        core.CAPABILITY_BROWSER in c.capabilities for c in core.hub().devices()))
 
 
 def available() -> bool:
     """check_fn of the other tools: as offered, and that device's extension is connected, or Firefox is
     closed and the device can start it."""
     core = _core()
-    return enabled() and any(core.CAPABILITY_BROWSER in c.capabilities and (
-        c.browser.get("connected") or not_running(c)) for c in core.hub().devices())
+    return enabled() and (run_has_browser_device() or any(
+        core.CAPABILITY_BROWSER in c.capabilities and (c.browser.get("connected") or not_running(c))
+        for c in core.hub().devices()))
+
+
+def run_has_browser_device() -> bool:
+    """The run in progress is a scheduled job's that has a browser device. Its tools are listed
+    whether or not that computer is connected at this moment: a gateway that has just restarted
+    lists them before the computer is back, and a run without the tools could only fall back to
+    tools that cannot work. The tools themselves wait for the computer and say when it is away."""
+    try:
+        job = cron_job_id(_core().current_session_id())
+        rec = choices().job(job) if job else None
+    except Exception:
+        _core().logger.debug("device: cannot tell whether the run has a browser device", exc_info=True)
+        return False
+    return bool(rec and rec.get("device_id"))
 
 
 def register(ctx: Any, core: Any) -> None:
     global _core_ref
     _core_ref = core
+    try:
+        from tools.registry import no_cache_check_fn
+    except ImportError:  # a Hermes without uncached probes
+        def no_cache_check_fn(fn):
+            return fn
+    # The verdict depends on the run asking (a job's device), so Hermes must not cache it for all runs.
+    no_cache_check_fn(offered)
+    no_cache_check_fn(available)
     for name, schema in SCHEMAS.items():
         ctx.register_tool(name, TOOLSET, schema, HANDLERS[name],
                           check_fn=offered if name in ("browser_status", "browser_use_device") else available,

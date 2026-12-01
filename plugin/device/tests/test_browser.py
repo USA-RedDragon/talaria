@@ -2117,6 +2117,44 @@ class BrowserDeviceTests(BrowserBase):
         self.assertIn("laptop [d_pc2], the browser device of scheduled job job8, is not connected", out["error"])
         self.assertFalse(self.tab_opens(self.sandbox_fake))
 
+    def offered_names(self):
+        """The browser tools Hermes lists for the run in progress (its check_fns decide)."""
+        names = set(browser.SCHEMAS)
+        return {d["function"]["name"] if "function" in d else d["name"]
+                for d in self.registry.get_definitions(names, quiet=True)}
+
+    def test_cron_run_on_a_connected_computer_gets_every_browser_tool(self):
+        browser.choices().set_job("job9", {"device_id": "d_pc", "name": "pc", "user": "alice",
+                                           "session_id": "fresh", "at": 1.0})
+        self.run_of("job9")
+        self.assertEqual(self.offered_names(), set(browser.SCHEMAS))
+
+    def test_cron_run_on_a_computer_with_an_older_extension_gets_every_browser_tool(self):
+        self.device.conn.client_version = "0.32.22"
+        self.device.conn.browser.update(extension_version="0.32.17", extension_shipped="aaaaaaaaaaaaaaaa",
+                                        extension_build="bbbbbbbbbbbbbbbb")
+        browser.choices().set_job("job9", {"device_id": "d_pc", "name": "pc", "user": "alice",
+                                           "session_id": "fresh", "at": 1.0})
+        self.run_of("job9")
+        self.assertEqual(self.offered_names(), set(browser.SCHEMAS))
+
+    def test_cron_run_starting_while_its_computer_reconnects_still_gets_the_browser_tools(self):
+        """A gateway that has just restarted lists tools before the computer is back. The run must
+        still be offered the tools: they say the computer is not connected, not that they do not exist."""
+        browser.choices().set_job("job9", {"device_id": "d_pc", "name": "pc", "user": "alice",
+                                           "session_id": "fresh", "at": 1.0})
+        self.hub.detach(self.device.conn)
+        self.hub.detach(self.sandbox.conn)
+        self.run_of("job9")
+        self.assertEqual(self.offered_names(), set(browser.SCHEMAS))
+        out = self.run_tool("browser_navigate", url="https://example.com/")
+        self.assertIn("pc [d_pc], the browser device of scheduled job job9, is not connected", out["error"])
+
+    def test_chat_with_no_computer_connected_is_still_offered_no_browser_tools(self):
+        self.hub.detach(self.device.conn)
+        self.hub.detach(self.sandbox.conn)
+        self.assertEqual(self.offered_names(), set())
+
     def test_job_made_in_a_sandbox_chat_gets_no_record_and_no_note(self):
         """The sandbox browser is the default, so nothing is stored and nothing is offered."""
         self.second()
