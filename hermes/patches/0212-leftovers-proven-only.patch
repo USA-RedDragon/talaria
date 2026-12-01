@@ -8,9 +8,9 @@ A Talaria device's report of the paths that appeared while a command ran is igno
 ---
  tests/tools/test_created_paths.py          |  15 +-
  tests/tools/test_created_paths_approval.py |  15 +-
- tests/tools/test_created_paths_no_leak.py  | 222 +++++++++++++++++++++
- tools/created_paths.py                     | 187 +++++++++++++----
- 4 files changed, 390 insertions(+), 49 deletions(-)
+ tests/tools/test_created_paths_no_leak.py  | 223 +++++++++++++++++++++
+ tools/created_paths.py                     | 191 ++++++++++++++----
+ 4 files changed, 395 insertions(+), 49 deletions(-)
  create mode 100644 tests/tools/test_created_paths_no_leak.py
 
 diff --git a/tests/tools/test_created_paths.py b/tests/tools/test_created_paths.py
@@ -89,10 +89,10 @@ index ab293df6..f3a336ff 100644
 +    assert judge
 diff --git a/tests/tools/test_created_paths_no_leak.py b/tests/tools/test_created_paths_no_leak.py
 new file mode 100644
-index 00000000..bc793584
+index 00000000..7646b33e
 --- /dev/null
 +++ b/tests/tools/test_created_paths_no_leak.py
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,223 @@
 +"""A chat's created paths hold only what its own agents provably made (tools/created_paths.py): what its file
 +tools wrote and what a command's own words name, absent before the command and present after it. A device's
 +report of the paths that appeared while a command ran is no evidence (inotify names no process), so another
@@ -263,6 +263,7 @@ index 00000000..bc793584
 +        e(f"{h}/.cache/tmp.abc", command="mktemp -d ~/.cache/tmp.XXX"),
 +        e(f"{h}/out.log", command="make > ~/out.log"),
 +        e(f"{h}/.cache/sub", command="mkdir -p ~/.cache/other/x"),
++        e(f"{h}/.cache/site/gen", command="mkdir -p ~/.cache/site/gen && cat > ~/.cache/site/gen/g.sh <<'EOF'\n#!/bin/sh\n# it's cut"),
 +        e("docker-volume:v1", command="docker volume create v1", kind="volume"),
 +    ]
 +    data = {"chat": chat, "entries": entries, "tree": {}, "names": {}}
@@ -272,7 +273,7 @@ index 00000000..bc793584
 +    return h
 +
 +
-+PROVEN = {".cache/y", "Projects/repo/build", ".cache/wt", ".cache/note.md", ".cache/p", ".cache/tmp.abc",
++PROVEN = {".cache/site/gen", ".cache/y", "Projects/repo/build", ".cache/wt", ".cache/note.md", ".cache/p", ".cache/tmp.abc",
 +          "out.log"}
 +
 +
@@ -316,7 +317,7 @@ index 00000000..bc793584
 +    out = cp.delete(agent, [str(other)])
 +    assert out["unknown"] == [str(other)] and other.exists()
 diff --git a/tools/created_paths.py b/tools/created_paths.py
-index 6d111f9c..9eb1bab9 100644
+index 6d111f9c..3b298baf 100644
 --- a/tools/created_paths.py
 +++ b/tools/created_paths.py
 @@ -1,12 +1,17 @@
@@ -470,16 +471,21 @@ index 6d111f9c..9eb1bab9 100644
  
  
  def _running_subagents() -> set[str]:
-@@ -654,7 +747,7 @@ _OPTS_WITH_VALUE = {"git": {"-b", "-B", "--reason", "--orphan"}, "mkdir": {"-m",
+@@ -654,8 +747,12 @@ _OPTS_WITH_VALUE = {"git": {"-b", "-B", "--reason", "--orphan"}, "mkdir": {"-m",
  
  def command_candidates(command: str, cwd: Optional[str]) -> dict:
      """What ``command`` may create: ``{"paths": [(kind, path)], "mktemp": bool, "volumes": [name]}``."""
 -    out: dict = {"paths": [], "mktemp": False, "volumes": []}
 +    out: dict = {"paths": [], "mktemp": False, "volumes": [], "parents": []}
      segs = _words(command or "")
++    if segs is None and "\n" in (command or ""):
++        # A heredoc's body (or a command cut at 300 characters inside one) does not split; its first line is
++        # the command itself.
++        segs = _words(command.split("\n", 1)[0])
      if not segs:
          return out
-@@ -683,9 +776,11 @@ def command_candidates(command: str, cwd: Optional[str]) -> dict:
+     for words in segs:
+@@ -683,9 +780,11 @@ def command_candidates(command: str, cwd: Optional[str]) -> dict:
                          r = _resolve(w, gcwd if gcwd and posixpath.isabs(gcwd) else cwd)
                          if r:
                              out["paths"].append(r)
@@ -491,7 +497,7 @@ index 6d111f9c..9eb1bab9 100644
          rest: list[str] = []
          i = 0
          while i < len(args):
-@@ -707,6 +802,8 @@ def command_candidates(command: str, cwd: Optional[str]) -> dict:
+@@ -707,6 +806,8 @@ def command_candidates(command: str, cwd: Optional[str]) -> dict:
              continue
          if prog == "mkdir":
              skip = False
@@ -500,7 +506,7 @@ index 6d111f9c..9eb1bab9 100644
              for w in rest:
                  if skip:
                      skip = False
-@@ -714,6 +811,8 @@ def command_candidates(command: str, cwd: Optional[str]) -> dict:
+@@ -714,6 +815,8 @@ def command_candidates(command: str, cwd: Optional[str]) -> dict:
                      skip = True
                  elif not w.startswith("-"):
                      targets.append(w)
@@ -509,7 +515,7 @@ index 6d111f9c..9eb1bab9 100644
          elif prog == "git" and len(rest) >= 3 and rest[0] == "worktree" and rest[1] == "add":
              skip = False
              for w in rest[2:]:
-@@ -723,6 +822,7 @@ def command_candidates(command: str, cwd: Optional[str]) -> dict:
+@@ -723,6 +826,7 @@ def command_candidates(command: str, cwd: Optional[str]) -> dict:
                      skip = True
                  elif not w.startswith("-"):
                      targets.append(w)
@@ -517,7 +523,7 @@ index 6d111f9c..9eb1bab9 100644
                      break
          elif prog == "mktemp" and len(segs) == 1:
              out["mktemp"] = True
-@@ -740,6 +840,8 @@ def command_candidates(command: str, cwd: Optional[str]) -> dict:
+@@ -740,6 +844,8 @@ def command_candidates(command: str, cwd: Optional[str]) -> dict:
              r = _resolve(t, cwd)
              if r:
                  out["paths"].append(r)
@@ -526,7 +532,7 @@ index 6d111f9c..9eb1bab9 100644
      return out
  
  
-@@ -761,7 +863,10 @@ def watched(path: str, home: str, bound: Optional[str]) -> bool:
+@@ -761,7 +867,10 @@ def watched(path: str, home: str, bound: Optional[str]) -> bool:
  
  
  class CommandProbe:
@@ -538,7 +544,7 @@ index 6d111f9c..9eb1bab9 100644
  
      def __init__(self, command: str, cwd: Optional[str], run: Run, bound: Optional[str]):
          self.cands = command_candidates(command, cwd)
-@@ -772,10 +877,12 @@ class CommandProbe:
+@@ -772,10 +881,12 @@ class CommandProbe:
          self.volumes: list[str] = []
          self.active = bool(self.cands["paths"] or self.cands["mktemp"] or self.cands["volumes"])
  
@@ -552,7 +558,7 @@ index 6d111f9c..9eb1bab9 100644
          script = "printf 'H\\t%s\\n' \"$HOME\"; "
          if self.cands["volumes"]:
              script += ("for v in " + " ".join(_q(v) for v in self.cands["volumes"]) + "; do "
-@@ -791,47 +898,57 @@ class CommandProbe:
+@@ -791,47 +902,57 @@ class CommandProbe:
                  self.home = line[2:].strip()
              elif line.startswith("V\t"):
                  self.volumes.append(line[2:].strip())
@@ -632,7 +638,7 @@ index 6d111f9c..9eb1bab9 100644
      if items:
          record(agent, items, "terminal", command)
      if volumes:
-@@ -847,7 +964,8 @@ def _record_volumes(agent: Any, volumes: list[dict], command: str) -> None:
+@@ -847,7 +968,8 @@ def _record_volumes(agent: Any, volumes: list[dict], command: str) -> None:
              if v["path"] not in have:
                  data["entries"].append({"path": v["path"], "by": creator_id(agent), "tool": "terminal",
                                          "command": command[:300], "time": time.time(), "size": 0, "dir": False,
@@ -642,7 +648,7 @@ index 6d111f9c..9eb1bab9 100644
          _save(key, data)
  
  
-@@ -1016,8 +1134,9 @@ LEFTOVERS_SCHEMA = {
+@@ -1016,8 +1138,9 @@ LEFTOVERS_SCHEMA = {
      "name": "leftovers",
      "description": (
          "List, decide and delete the files your lane created. That is yours and every subagent's below you, "
