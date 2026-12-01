@@ -2422,8 +2422,10 @@ def _tool(fn: Callable[[dict, Any, str], Any], name: str) -> Callable[..., Any]:
             if stop:
                 return _err(stop, "extension_outdated")
             if not stale_notice(conn):
-                return _err("the user chose to update the Firefox extension before this action runs: about:addons, "
-                            "gear button, Check for Updates. Wait for the user, then try again.", "extension_outdated")
+                return _err("The Firefox extension on this computer is older than the one talaria ships, and no one allowed "
+                            "this action to run on it: the card was declined or nobody answered it. This action did not "
+                            "run. The user must open about:addons in Firefox, click the gear button, then Check for "
+                            "Updates; then try again.", "extension_outdated")
             args = with_default_tab(name, args, session_id, conn)
             tab = _tab_id(args)
             waiting = _peek_grant(_grant_key(sid, name, args))

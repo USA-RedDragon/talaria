@@ -369,6 +369,9 @@ class ToolTests(BrowserBase):
         conn.browser.update(extension_shipped="dddddddddddddddd")
         out = self.run_tool("browser_tabs", action="list")
         self.assertEqual(out["code"], "extension_outdated")
+        self.assertNotIn("chose", out["error"])
+        for words in ("older", "about:addons", "gear", "Check for Updates", "no one allowed"):
+            self.assertIn(words, out["error"])
 
     def test_stale_extension_in_a_scheduled_run_tells_the_jobs_chat_once(self):
         conn = self.device.conn
