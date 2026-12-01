@@ -506,7 +506,7 @@ func (s *Server) StartOn(ctx context.Context, user, deviceID, dir string) (hub.S
 		s.log.Warn("bind after starting a session on a computer failed; deleting the session", "device", d.ID,
 			"session_id", sess.ID, "error", err.Error())
 		dctx, cancel := context.WithTimeout(ctx, createTimeout)
-		if derr := s.opts.Sessions.DeleteSession(dctx, user, b.cfg.ID, sess.ID); derr != nil {
+		if derr := s.opts.Sessions.DeleteSession(hub.WithDeleteVia(dctx, "hub: unbound session cleanup"), user, b.cfg.ID, sess.ID); derr != nil {
 			s.log.Warn("deleting the unbound session failed", "device", d.ID, "session_id", sess.ID, "error", derr.Error())
 		}
 		cancel()

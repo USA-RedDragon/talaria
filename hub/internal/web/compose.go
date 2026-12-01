@@ -496,7 +496,7 @@ func (s *Server) handleBranch(w http.ResponseWriter, r *http.Request) {
 		if err != nil || !samePlace(parent, p) {
 			s.log.Warn("deleting a branch that would run elsewhere than its parent", "backend", backendID,
 				"parent", sessionID, "branch", child.ID, "parent_place", parent.Kind, "branch_place", p.Kind)
-			if derr := s.svc.DeleteSession(context.WithoutCancel(r.Context()), user, backendID, child.ID); derr != nil {
+			if derr := s.svc.DeleteSession(hub.WithDeleteVia(context.WithoutCancel(r.Context()), "hub: misplaced branch removed"), user, backendID, child.ID); derr != nil {
 				s.log.Error("delete a misplaced branch", "backend", backendID, "branch", child.ID, "error", derr.Error())
 			}
 			errorJSON(w, http.StatusConflict, "The copy would not run where this chat runs, so the hub removed it. Try again")

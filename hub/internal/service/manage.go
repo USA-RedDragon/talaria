@@ -144,6 +144,8 @@ func (s *Service) DeleteSession(ctx context.Context, user, backendID, sessionID 
 			return refusal(err)
 		}
 		b.gone(ls)
+		// The record of who deleted a chat: a deletion is for good.
+		s.log.Info("chat deleted", "user", user, "backend", backendID, "session", sessionID, "via", hub.DeleteVia(ctx))
 		return nil
 	})
 }

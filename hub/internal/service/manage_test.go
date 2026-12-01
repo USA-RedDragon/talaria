@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
@@ -215,4 +217,40 @@ func TestModelsAndReasoning(t *testing.T) {
 	if _, err := e.svc.Models(ctx, userBob, backendPC, sLive); !errors.Is(err, hub.ErrForbidden) {
 		t.Fatalf("models for another user: %v", err)
 	}
+}
+
+// A deletion is logged with who asked for it, so "did we delete this?" has an
+// answer.
+func TestDeleteSessionLogsWhoDeletedIt(t *testing.T) {
+	t.Parallel()
+	var buf syncBuf
+	e := setup(t, service.Options{Logger: slog.New(slog.NewTextHandler(&buf, nil))})
+	ctx := hub.WithDeleteVia(context.Background(), "test: cleanup")
+	if err := e.svc.DeleteSession(ctx, userAlice, backendPC, sLive); err != nil {
+		t.Fatal(err)
+	}
+	got := buf.String()
+	for _, want := range []string{"chat deleted", "user=" + userAlice, "backend=" + backendPC, "session=" + sLive, `via="test: cleanup"`} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("log lacks %q: %s", want, got)
+		}
+	}
+}
+
+// syncBuf is a log sink the service writes from its own goroutines.
+type syncBuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }

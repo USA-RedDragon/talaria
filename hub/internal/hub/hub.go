@@ -623,3 +623,19 @@ type SessionChecker interface {
 	// such as a deleted one. An error means it could not tell.
 	SessionExists(ctx context.Context, user, backendID, sessionID string) (bool, error)
 }
+
+type deleteViaKey struct{}
+
+// WithDeleteVia names what asked for a deletion, for the log: "web" is the
+// default, a person using the hub.
+func WithDeleteVia(ctx context.Context, via string) context.Context {
+	return context.WithValue(ctx, deleteViaKey{}, via)
+}
+
+// DeleteVia is what WithDeleteVia named, "web" when nothing did.
+func DeleteVia(ctx context.Context) string {
+	if v, ok := ctx.Value(deleteViaKey{}).(string); ok && v != "" {
+		return v
+	}
+	return "web"
+}
