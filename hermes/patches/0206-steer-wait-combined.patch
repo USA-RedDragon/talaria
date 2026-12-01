@@ -5,19 +5,21 @@ Subject: [PATCH] hermes: 0206 a user message releases a wait, steers combine,
  a Stop takes unread inputs back
 
 ---
- agent/interrupt_control.py                  |  75 ++++++++--
- agent/prompt_builder.py                     |  40 ++++-
- gateway/session_authority.py                |  55 ++++++-
- gateway/session_controls.py                 |   4 +-
- gateway/session_queued_controls.py          |  13 +-
- hermes_state_runtime.py                     |   6 +
- tests/agent/test_steer_combined.py          | 157 ++++++++++++++++++++
- tests/gateway/test_stop_withdraws_inputs.py |  96 ++++++++++++
- tests/tools/test_subagent_job_watch.py      |   3 +-
- tools/kanban_tools.py                       |   2 +-
- tools/process_registry.py                   |  11 +-
- tui_gateway/contracts/canonical_sessions.py |  13 ++
- 12 files changed, 441 insertions(+), 34 deletions(-)
+ agent/interrupt_control.py                    |  75 +++++++--
+ agent/prompt_builder.py                       |  40 ++++-
+ apps/shared/src/gateway-contract.generated.ts |   9 +
+ apps/shared/src/gateway-contract.openrpc.json |  75 +++++++++
+ gateway/session_authority.py                  |  55 +++++-
+ gateway/session_controls.py                   |   4 +-
+ gateway/session_queued_controls.py            |  13 +-
+ hermes_state_runtime.py                       |   6 +
+ tests/agent/test_steer_combined.py            | 157 ++++++++++++++++++
+ tests/gateway/test_stop_withdraws_inputs.py   |  96 +++++++++++
+ tests/tools/test_subagent_job_watch.py        |   3 +-
+ tools/kanban_tools.py                         |   2 +-
+ tools/process_registry.py                     |  11 +-
+ tui_gateway/contracts/canonical_sessions.py   |  13 ++
+ 14 files changed, 525 insertions(+), 34 deletions(-)
  create mode 100644 tests/agent/test_steer_combined.py
  create mode 100644 tests/gateway/test_stop_withdraws_inputs.py
 
@@ -230,6 +232,119 @@ index 1a4dba51..1006a13b 100644
  
  
  STEER_CHANNEL_NOTE = (
+diff --git a/apps/shared/src/gateway-contract.generated.ts b/apps/shared/src/gateway-contract.generated.ts
+index e87dc81f..fcfaef58 100644
+--- a/apps/shared/src/gateway-contract.generated.ts
++++ b/apps/shared/src/gateway-contract.generated.ts
+@@ -5342,6 +5342,15 @@ export interface CanonicalSessionHandle {
+   revision: number
+   execution_generation: number
+   execution_state: 'idle' | 'running' | 'waiting' | 'unknown' | 'terminal'
++  withdrawn_inputs?: CanonicalWithdrawnInput[] | null
++}
++/** An input a Stop took back before the turn read it: it is never delivered; the client returns it to its composer. ``steer`` was handed to the running turn, ``queued`` waited behind it. */
++export interface CanonicalWithdrawnInput {
++  kind: 'steer' | 'queued'
++  admission_id?: string | null
++  submission_id?: string | null
++  text: string
++  at?: number | null
+ }
+ export interface CanonicalCorrectionParams {
+   profile?: string | null
+diff --git a/apps/shared/src/gateway-contract.openrpc.json b/apps/shared/src/gateway-contract.openrpc.json
+index 94d2f181..903eb970 100644
+--- a/apps/shared/src/gateway-contract.openrpc.json
++++ b/apps/shared/src/gateway-contract.openrpc.json
+@@ -10574,6 +10574,21 @@
+             ],
+             "title": "Execution State",
+             "type": "string"
++          },
++          "withdrawn_inputs": {
++            "anyOf": [
++              {
++                "items": {
++                  "$ref": "#/components/schemas/CanonicalWithdrawnInput"
++                },
++                "type": "array"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "Withdrawn Inputs"
+           }
+         },
+         "required": [
+@@ -12383,6 +12398,66 @@
+         "title": "CanonicalVoiceStopped",
+         "type": "object"
+       },
++      "CanonicalWithdrawnInput": {
++        "additionalProperties": false,
++        "description": "An input a Stop took back before the turn read it: it is never delivered; the client returns it to its\ncomposer. ``steer`` was handed to the running turn, ``queued`` waited behind it.",
++        "properties": {
++          "kind": {
++            "enum": [
++              "steer",
++              "queued"
++            ],
++            "title": "Kind",
++            "type": "string"
++          },
++          "admission_id": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "Admission Id"
++          },
++          "submission_id": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "Submission Id"
++          },
++          "text": {
++            "title": "Text",
++            "type": "string"
++          },
++          "at": {
++            "anyOf": [
++              {
++                "type": "number"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "At"
++          }
++        },
++        "required": [
++          "kind",
++          "text"
++        ],
++        "title": "CanonicalWithdrawnInput",
++        "type": "object"
++      },
+       "CapabilityEntry": {
+         "additionalProperties": false,
+         "properties": {
 diff --git a/gateway/session_authority.py b/gateway/session_authority.py
 index 25880dcf..d87d0bf6 100644
 --- a/gateway/session_authority.py
