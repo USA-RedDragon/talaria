@@ -371,6 +371,9 @@ const (
 	promptSent    = "sent"
 	promptHeld    = "held"
 	promptCommand = "command"
+	// promptDeferred is a slash command the hub holds until the chat's turn
+	// ends.
+	promptDeferred = "deferred"
 )
 
 type promptJSON struct {

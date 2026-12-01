@@ -681,7 +681,8 @@ window.HubChatSession = (() => {
           const stored = window.HubReconcile.storedIds(s);
           (s.pending || []).forEach((p, i) => {
             if (p.status !== "lost" && stored.has(window.HubReconcile.idOf(p))) return;
-            if (p.status === "lost") this.lost(p.id, p.text);
+            if (p.command) this.commandItem(p);
+            else if (p.status === "lost") this.lost(p.id, p.text);
             else if (p.status === "steering") {
               // Hermes also hands a background result or another agent's message to the running turn; the
               // sender named in the input ID decides if it is the user's bubble or a card.
@@ -711,6 +712,8 @@ window.HubChatSession = (() => {
           });
           for (const c of carried) {
             if (c.act !== "again") continue;
+            // A command the hub holds is drawn from its own record, not as a message.
+            if (c.p.command) { this.commandItem({ id: c.p.id, text: c.p.text, running: !!c.p.running }); continue; }
             const bubble = this.userText(c.p.text, true, c.p.atts);
             const x = this.pending.find((y) => y.bubble === bubble);
             if (!x) continue;
@@ -965,6 +968,10 @@ window.HubChatSession = (() => {
           case "input.held": this.heldEvent(p); break;
           case "input.sent": this.sentEvent(p); break;
           case "input.not_sent": this.notSentEvent(p); break;
+          case "command.queued": this.commandQueued(p); break;
+          case "command.started": this.commandStarted(p); break;
+          case "command.done": this.commandDone(p); break;
+          case "command.cancelled": this.commandGone(p.id); break;
           case "approval.request": case "clarify.request": this.approval(p); if (kind === "approval.request") this.waitingNotes(p, true); break;
           case "approval.settled": case "clarify.settled": this.cards.settled(p.prompt_id, p); this.waitingNotes(p, false); break;
           case "approval.outcome": this.cards.outcome(p.prompt_id, outcomeText(p)); break;
@@ -1215,7 +1222,7 @@ window.HubChatSession = (() => {
       // fresh snapshot shows as waiting again is no longer marked waiting.
       async checkPending() {
         const now = Date.now();
-        const old = this.pending.filter((p) => p.id && !p.inflight && !p.held && !p.retrying && now - (p.at || now) >= pendingAge);
+        const old = this.pending.filter((p) => p.id && !p.command && !p.inflight && !p.held && !p.retrying && now - (p.at || now) >= pendingAge);
         if (!old.length || this.checking || !this.loaded || this.dead || !this.transport.inputs) return;
         this.checking = true;
         try {
@@ -1296,8 +1303,111 @@ window.HubChatSession = (() => {
           this.pending = this.pending.filter((x) => x !== p);
           p.bubble.remove();
           if (p.label) p.label.remove();
+          if (p.line) p.line.remove();
         }
         if (texts.length) H.recall(texts.join("\n\n"));
+      }
+
+      // commandItem draws a slash command the hub holds for the end of the
+      // turn (or runs now) from its record: the received bubble and a line
+      // that says what it waits for. It is a pending input, so Stop takes it
+      // back into the message box as it does a queued message. One that is
+      // drawn already stays as it is.
+      commandItem(p) {
+        const known = this.pending.find((x) => x.command && x.id === p.id);
+        if (known) {
+          if (p.running) this.commandStarted(p);
+          return known;
+        }
+        const cmd = window.HubCmd.parse(p.text);
+        if (!cmd) return null;
+        const bubble = this.userText(p.text, true);
+        bubble.classList.remove("pending");
+        bubble.classList.add("command");
+        const line = this.add(el("div", "status cmdline", window.HubCmd.waiting(cmd)));
+        return this.commandAdopt(p.id, p.text, cmd, bubble, line, !!p.running);
+      }
+
+      // commandAdopt makes the bubble and line of a command a pending input.
+      commandAdopt(id, text, cmd, bubble, line, running) {
+        let x = this.pending.find((y) => y.bubble === bubble);
+        if (!x) {
+          x = { bubble, label: null, text, at: Date.now() };
+          this.pending.push(x);
+        }
+        x.id = id;
+        x.qid = id;
+        x.admitted = true;
+        x.command = true;
+        x.cmd = cmd;
+        x.line = line;
+        if (running) this.commandStarted({ id });
+        return x;
+      }
+
+      // commandDeferred takes the answer "deferred" to a command this page
+      // sent: the hub holds it. If a snapshot or an event drew it already,
+      // this page's own copy goes.
+      commandDeferred(id, text, cmd, bubble, line) {
+        const known = this.pending.find((x) => x.command && x.id === id);
+        if (known) {
+          bubble.remove();
+          line.remove();
+          return;
+        }
+        line.textContent = window.HubCmd.waiting(cmd);
+        this.commandAdopt(id, text, cmd, bubble, line, false);
+      }
+
+      // commandQueued handles command.queued: another device sent it, or a
+      // snapshot did not have it yet. A command this page is sending waits
+      // for its own answer.
+      commandQueued(d) {
+        if (!d || !d.id) return;
+        const known = this.pending.find((x) => x.command && x.id === d.id);
+        if (known) {
+          // It ran and went back to the queue: it waits for the next end of a turn.
+          if (known.tick) {
+            clearInterval(known.tick);
+            known.tick = 0;
+            known.line.textContent = window.HubCmd.waiting(known.cmd);
+          }
+          return;
+        }
+        if (this.sentCmds && this.sentCmds.has(d.id)) return;
+        this.commandItem({ id: d.id, text: d.text || "" });
+      }
+
+      commandStarted(d) {
+        const x = this.pending.find((y) => y.command && y.id === d.id) || this.commandItem({ id: d.id, text: d.text || "" });
+        if (!x || x.tick) return;
+        x.t0 = Date.now();
+        const paint = () => { if (x.line) x.line.textContent = window.HubCmd.running(x.cmd, Date.now() - x.t0); };
+        paint();
+        x.tick = setInterval(paint, 1000);
+      }
+
+      // commandDone shows the result of a command the hub ran when the turn
+      // ended. The compaction itself is the card Hermes' transcript has.
+      commandDone(d) {
+        const x = this.pending.find((y) => y.command && y.id === d.id);
+        if (!x) return;
+        clearInterval(x.tick);
+        this.pending = this.pending.filter((y) => y !== x);
+        x.line.className = "msg result";
+        x.line.textContent = window.HubCmd.result(x.cmd, d.message);
+        this.cmdKeep = (this.cmdKeep || []).concat([x.bubble, x.line]).slice(-10);
+        this.bottom();
+      }
+
+      // commandGone drops a command that was taken back.
+      commandGone(id) {
+        const x = this.pending.find((y) => y.command && y.id === id);
+        if (!x) return;
+        clearInterval(x.tick);
+        this.pending = this.pending.filter((y) => y !== x);
+        x.bubble.remove();
+        if (x.line) x.line.remove();
       }
 
       // recalled settles a message the user's Stop waits for: true when
@@ -1336,6 +1446,7 @@ window.HubChatSession = (() => {
         let steer = !!chat.running;
         const cmd = !page && this.transport.commands !== false ? window.HubCmd.parse(text) : null;
         const cid = window.HubSend.newID();
+        if (cmd) (chat.sentCmds = chat.sentCmds || new Set()).add(cid);
         const shown = files.map((a) => ({ name: a.file.name || "attachment", image: a.image,
           url: a.url ? URL.createObjectURL(a.file) : "", pdf: a.pdf, pages: a.pages }));
         const bubble = chat.userText(text, true, files.length ? shown : undefined);
@@ -1351,6 +1462,9 @@ window.HubChatSession = (() => {
         const item = () => chat.pending.find((x) => x.cid === cid);
         chat.bottom();
         if (!page) H.clearInput();
+        // The command is on its way and shows in the log: the draft of it goes now,
+        // so a reload does not bring it back into the box.
+        if (cmd) H.sent(chat);
         // A command runs now, not in a queue: the bubble shows as received, and
         // a line says what is going on until the result replaces it.
         let line = null, tick = 0;
@@ -1377,16 +1491,17 @@ window.HubChatSession = (() => {
           if (!cmd.compress) line.endLine = endLine;
           if (mine) chat.pending = chat.pending.filter((x) => x !== mine);
           chat.cmdKeep = (chat.cmdKeep || []).concat([bubble, line]).slice(-10);
-          if (cmd.compress && steer) {
-            // Hermes compresses only between turns: wait for this one to end.
-            chat.bottom();
-            await new Promise((done) => (chat.afterTurn = chat.afterTurn || []).push(done));
-            steer = false;
-          }
+          // Hermes compresses only between turns. The hub takes the command
+          // at once: it runs it now, or holds it until the turn ends and
+          // answers "deferred", whatever this page shows or does after.
+          const waits = cmd.compress && steer;
+          if (cmd.compress) steer = false;
           const t0 = Date.now();
           const paint = () => { if (line) line.textContent = window.HubCmd.running(cmd, Date.now() - t0); };
-          paint();
-          tick = setInterval(paint, 1000);
+          if (!waits) {
+            paint();
+            tick = setInterval(paint, 1000);
+          }
           chat.bottom();
         }
         let body = steer ? { text, steer: true, id: cid } : { text, id: cid };
@@ -1412,7 +1527,12 @@ window.HubChatSession = (() => {
             },
           });
           if (cmd && mine) {
-            if (r && r.status === "command") endLine(window.HubCmd.result(cmd, r.output));
+            if (r && r.status === "deferred") {
+              clearInterval(tick);
+              chat.cmdKeep = (chat.cmdKeep || []).filter((n) => n !== bubble && n !== line);
+              chat.commandDeferred(r.id || cid, text, cmd, bubble, line);
+              line = null;
+            } else if (r && r.status === "command") endLine(window.HubCmd.result(cmd, r.output));
             else {
               // Hermes made a prompt of it: it goes on as a message.
               endLine();

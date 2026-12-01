@@ -405,6 +405,13 @@ var migrations = []migration{
 			`ALTER TABLE subagent_events DROP COLUMN display_kind`,
 			`ALTER TABLE subagent_events DROP COLUMN seen`},
 	},
+	{
+		version: 30,
+		sqlite: []string{
+			`CREATE TABLE command_queue (backend_id TEXT NOT NULL, session_id TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (backend_id, session_id, id))`},
+		postgres: []string{
+			`CREATE TABLE command_queue (backend_id TEXT NOT NULL, session_id TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL, at BIGINT NOT NULL, PRIMARY KEY (backend_id, session_id, id))`},
+	},
 }
 
 // migrateLockKey is the PostgreSQL advisory lock that keeps two replicas

@@ -32,7 +32,13 @@ func (s *Service) command(ctx context.Context, b *backend, user, sessionID, id, 
 		return hub.PromptResult{}, fmt.Errorf("%w: /diff reads the server's folder, not the chat's folder", hub.ErrUnknownCommand)
 	}
 	if strings.EqualFold(name, compressCommand) || strings.EqualFold(name, compactAlias) {
-		return s.compress(ctx, b, sessionID, arg)
+		res, err := s.compress(ctx, b, sessionID, arg)
+		if errors.Is(err, hub.ErrBusy) {
+			// Hermes compresses only between turns: the hub holds the
+			// command and runs it when this one ends.
+			return s.deferred(ctx, b, sessionID, id, text)
+		}
+		return res, err
 	}
 	if b.heldCount(sessionID) > 0 {
 		return hub.PromptResult{}, errCommandAway
@@ -140,6 +146,11 @@ func (b *backend) steerOrFind(ctx context.Context, sessionID string, r gateway.R
 func (ls *live) busy() bool {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
+	return ls.busyLocked()
+}
+
+// busyLocked is busy with ls.mu held.
+func (ls *live) busyLocked() bool {
 	if !ls.turnStart.IsZero() {
 		return true
 	}

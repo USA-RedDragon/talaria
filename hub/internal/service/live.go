@@ -111,6 +111,11 @@ type live struct {
 	// turnStart is when the running turn started, or when the hub saw it
 	// running first; zero while idle.
 	turnStart time.Time
+	// cmds are the slash commands the hub holds for the chat until its turn
+	// ends, queued or running, as a snapshot lists them; cmdRun is set
+	// while the runner works through them (ls.mu; see cmdq.go).
+	cmds   []hub.Pending
+	cmdRun bool
 	// watched keeps the session subscribed with no viewer while it runs,
 	// so the hub sees its prompts (see Service.Watch).
 	watched bool
@@ -507,6 +512,7 @@ func (ls *live) turnNotices(ev gateway.Event) {
 			ls.b.svc.notice(n)
 		}
 		ls.turnStart = time.Time{}
+		ls.kickCommandsLocked()
 	case hub.KindToolComplete:
 		var p struct {
 			Name       string `json:"name"`
@@ -558,6 +564,7 @@ func (ls *live) apply(ev gateway.Event) {
 		if json.Unmarshal(ev.Payload, &p) == nil {
 			if p.Pending != nil {
 				ls.setInputs(p.Pending)
+				ls.kickCommandsLocked()
 			}
 			ls.fences(p.Revision, nil)
 		}
@@ -945,7 +952,14 @@ func (ls *live) snapshotWithPrompts() hub.Event {
 			qraw = nil
 		}
 	}
-	if c := ls.withPrompts; c.ok && sameBytes(c.src, ev.Data) && bytes.Equal(c.prompts, raw) && bytes.Equal(c.questions, qraw) {
+	var craw []byte
+	if len(ls.cmds) > 0 {
+		var err error
+		if craw, err = json.Marshal(ls.cmds); err != nil {
+			craw = nil
+		}
+	}
+	if c := ls.withPrompts; c.ok && sameBytes(c.src, ev.Data) && bytes.Equal(c.prompts, raw) && bytes.Equal(c.questions, qraw) && bytes.Equal(c.commands, craw) {
 		ev.Data = c.out
 		return ev
 	}
@@ -954,6 +968,13 @@ func (ls *live) snapshotWithPrompts() hub.Event {
 		return ev
 	}
 	m["prompts"] = raw
+	var pend []json.RawMessage
+	if m["pending"] != nil {
+		_ = json.Unmarshal(m["pending"], &pend)
+	}
+	if praw, err := json.Marshal(withCommands(pend, ls.cmds)); err == nil {
+		m["pending"] = praw
+	}
 	if qraw != nil {
 		m["questions"] = qraw
 	}
@@ -961,7 +982,7 @@ func (ls *live) snapshotWithPrompts() hub.Event {
 	if err != nil {
 		return ev
 	}
-	ls.withPrompts = promptedSnapshot{ok: true, src: ev.Data, prompts: raw, questions: qraw, out: data}
+	ls.withPrompts = promptedSnapshot{ok: true, src: ev.Data, prompts: raw, questions: qraw, commands: craw, out: data}
 	ev.Data = data
 	return ev
 }
@@ -971,6 +992,7 @@ func (ls *live) snapshotWithPrompts() hub.Event {
 type promptedSnapshot struct {
 	ok                      bool
 	src, prompts, questions []byte
+	commands                []byte
 	out                     json.RawMessage
 }
 

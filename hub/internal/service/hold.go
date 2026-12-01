@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -197,7 +198,13 @@ func (b *backend) emitLocal(sessionID, kind string, in hub.HeldInput) {
 		return
 	}
 	ls.mu.Lock()
+	if strings.HasPrefix(kind, "command.") {
+		ls.applyCommandEvent(kind, in)
+	}
 	ls.emit(kind, data)
+	if kind == hub.KindCommandQueued {
+		ls.kickCommandsLocked()
+	}
 	ls.mu.Unlock()
 }
 

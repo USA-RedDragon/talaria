@@ -538,6 +538,8 @@ func toPromptJSON(res hub.PromptResult) promptJSON {
 	switch {
 	case res.Held:
 		out.Status, out.HeldUntil = promptHeld, res.HeldUntil
+	case res.Deferred:
+		out.Status = promptDeferred
 	case res.Command:
 		out.Status, out.Output = promptCommand, res.Output
 	}

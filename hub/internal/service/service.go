@@ -77,6 +77,10 @@ type Options struct {
 	// them. Nil: the hub reads a subagent's steps from Hermes every time,
 	// and they are gone once Hermes cannot read them.
 	SubagentLog hub.SubagentLog
+	// Commands keeps the slash commands that wait for a turn to end
+	// (/compress sent while the chat runs), for every replica and across
+	// restarts. Nil: each replica keeps its own in memory.
+	Commands hub.CommandQueue
 	// Questions keeps the questions of subagents once they are over, for
 	// the chat's card after a reload. Nil: such a card is gone then.
 	Questions hub.QuestionLog
@@ -119,6 +123,8 @@ type Service struct {
 	dir      Directory
 	grants   Grants
 	opts     Options
+	// cmds is the queue of commands that wait for a turn to end.
+	cmds hub.CommandQueue
 	// beforeDetach runs in an idle detach, after the session left the
 	// map and before the gateway is told, for a test to open it again.
 	beforeDetach func()
@@ -221,7 +227,10 @@ func New(cfgs []config.Backend, dir Directory, opts Options) *Service {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	s := &Service{backends: map[string]*backend{}, dir: dir, grants: opts.Grants, opts: opts, log: opts.Logger, origin: uuid.NewString(), stop: stop,
-		uploads: make(chan struct{}, maxUploads)}
+		uploads: make(chan struct{}, maxUploads), cmds: opts.Commands}
+	if s.cmds == nil {
+		s.cmds = &memCommands{}
+	}
 	for _, c := range cfgs {
 		b := &backend{svc: s, cfg: c, dialer: opts.Dialer(c), sessions: map[string]*live{},
 			log: s.log.With("backend", c.ID), held: map[string][]*heldPrompt{}, remote: map[string][]hub.HeldInput{},
@@ -232,6 +241,9 @@ func New(cfgs []config.Backend, dir Directory, opts Options) *Service {
 	if opts.Relay != nil {
 		s.relayOut = make(chan []byte, 256)
 		go s.relay(ctx, opts.Relay)
+	}
+	if opts.Commands != nil {
+		go s.resumeCommands(ctx)
 	}
 	return s
 }
@@ -943,6 +955,17 @@ func clarifyAnswer(p gateway.Prompt, a hub.Answer) (string, error) {
 
 // CancelInput drops a queued input before it runs.
 func (s *Service) CancelInput(ctx context.Context, user, backendID, sessionID, inputID string) error {
+	b, err := s.backend(ctx, user, backendID)
+	if err != nil {
+		return err
+	}
+	// A slash command the hub holds for the end of the turn is taken back
+	// as a message is; one that runs already stays.
+	if ok, err := s.cancelCommand(ctx, b, sessionID, inputID); err != nil {
+		return refusal(err)
+	} else if ok {
+		return nil
+	}
 	return s.input(ctx, user, backendID, sessionID, inputID, gateway.AdmissionQueued, func(ls *live, _ gateway.PendingAdmission) (string, any) {
 		return gateway.MethodPromptCancel, gateway.AdmissionParams{SessionID: ls.id, AdmissionID: inputID}
 	})
@@ -1737,6 +1760,7 @@ func (b *backend) subscribed(ctx context.Context, c *gateway.Client, ls *live, s
 			pending = append(pending, hub.Pending{ID: p.AdmissionID, Status: hub.PendingLost, Text: p.Text, SubmissionID: sub(p), Authorship: hub.ParseAuthorship(p.Authorship)})
 		}
 	}
+	pending = append(pending, b.loadCommands(ctx, ls)...)
 	ls.mu.Lock()
 	ls.mergeQuestions(saved)
 	questions := slices.Clone(ls.questions)
@@ -1811,6 +1835,7 @@ func (b *backend) subscribed(ctx context.Context, c *gateway.Client, ls *live, s
 	}
 	b.heldEventsLocked(ls, ls.id, snap.SessionID)
 	ls.flushEarly()
+	ls.kickCommandsLocked()
 }
 
 func info(i gateway.SnapshotInfo) hub.Info {
@@ -1920,7 +1945,7 @@ func (b *backend) detachIdle(ls *live) {
 	defer ls.opMu.Unlock()
 	b.mu.Lock()
 	ls.mu.Lock()
-	if len(ls.viewers) > 0 || ls.pending || ls.pins > 0 || ls.watched {
+	if len(ls.viewers) > 0 || ls.pending || ls.pins > 0 || ls.watched || len(ls.cmds) > 0 {
 		ls.mu.Unlock()
 		b.mu.Unlock()
 		return

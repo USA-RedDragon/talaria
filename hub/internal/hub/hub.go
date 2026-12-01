@@ -216,6 +216,9 @@ type PromptResult struct {
 	// of a prompt: Output is what it answered, and ID is "".
 	Command bool
 	Output  string
+	// Deferred is true for a slash command that waits for the running turn
+	// to end: the hub holds it, and ID is its submission ID.
+	Deferred bool
 }
 
 type submissionKey struct{}
@@ -416,6 +419,10 @@ type Pending struct {
 	// Authorship is who wrote the input, as Hermes says; nil from an older
 	// Hermes.
 	Authorship *Authorship `json:"authorship,omitempty"`
+	// Command marks a slash command the hub holds until the turn ends;
+	// Running says it runs now.
+	Command bool `json:"command,omitempty"`
+	Running bool `json:"running,omitempty"`
 }
 
 // Who wrote a row, as Authorship.By says.
