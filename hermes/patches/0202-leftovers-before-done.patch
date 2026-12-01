@@ -5,11 +5,11 @@ Subject: [PATCH] hermes: 0202 an agent decides on the files it created before
  done
 
 ---
- agent/turn_stop_gates.py                      |  55 ++++-
- tests/agent/test_leftovers_stop_gate.py       | 217 ++++++++++++++++++
+ agent/turn_stop_gates.py                      |  55 +++-
+ tests/agent/test_leftovers_stop_gate.py       | 248 ++++++++++++++++++
  tests/conftest.py                             |   3 +
  .../gateway/fixtures/local_recovery_probe.py  |   2 +-
- 4 files changed, 274 insertions(+), 3 deletions(-)
+ 4 files changed, 305 insertions(+), 3 deletions(-)
  create mode 100644 tests/agent/test_leftovers_stop_gate.py
 
 diff --git a/agent/turn_stop_gates.py b/agent/turn_stop_gates.py
@@ -95,10 +95,10 @@ index 950aaad1..c1c436c3 100644
          pending_verification_response=pending_verification_response,
 diff --git a/tests/agent/test_leftovers_stop_gate.py b/tests/agent/test_leftovers_stop_gate.py
 new file mode 100644
-index 00000000..8572d74a
+index 00000000..97215ff8
 --- /dev/null
 +++ b/tests/agent/test_leftovers_stop_gate.py
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,248 @@
 +"""Before an agent reports done it is shown what it created that still exists (agent/turn_stop_gates.py), once
 +per turn, as Hermes' notice (never as the user's words). What is still undecided at the next final answer is
 +handed to the user as it is; nothing is deleted."""
@@ -257,6 +257,7 @@ index 00000000..8572d74a
 +    for who, name in ((child, "c"), (grandchild, "g"), (sibling, "s")):
 +        (work / name).mkdir()
 +        cp.record(who, [{"path": str(work / name), "dir": True}], "terminal")
++        cp.mark_finished(who)
 +    messages = [{"role": "user", "content": "task"}]
 +    assert _stop(child, messages).continue_turn
 +    text = messages[-1]["content"]
@@ -316,6 +317,36 @@ index 00000000..8572d74a
 +    messages = []
 +    assert _stop(agent, messages).continue_turn
 +    assert "not a decision" in messages[-1]["content"]
++
++
++def test_a_parent_never_hears_of_a_running_subagents_paths(work):
++    root, kid = _agent(), _agent("sa-0-472a75b5")
++    (work / "hx-agentsend").mkdir()
++    cp.record(kid, [{"path": str(work / "hx-agentsend"), "dir": True}], "terminal")
++    messages = [{"role": "user", "content": "go"}]
++    assert not _stop(root, messages).continue_turn
++    assert len(messages) == 1
++
++
++class _Unit:
++    def __init__(self):
++        import threading
++        self.done, self.delivered, self.handed_off = threading.Event(), False, False
++
++
++def test_no_notice_while_a_subagent_of_the_agent_is_live(work):
++    from tools.delegate_tool_subunits import UNITS_ATTR
++    root = _agent()
++    (work / "own").mkdir()
++    cp.record(root, [{"path": str(work / "own"), "dir": True}], "terminal")
++    unit = _Unit()
++    setattr(root, UNITS_ATTR, [unit])
++    messages = []
++    assert not _stop(root, messages).continue_turn and messages == []
++    unit.done.set()
++    assert not _stop(root, messages).continue_turn and messages == []
++    unit.delivered = True
++    assert _stop(root, messages).continue_turn and messages[-1]["content"].startswith(cp.NOTICE_TITLE)
 diff --git a/tests/conftest.py b/tests/conftest.py
 index 359c4295..eb2f4d1e 100644
 --- a/tests/conftest.py

@@ -6,3 +6,4 @@ tests/tools/test_tool_search.py
 tests/tools/test_registry.py
 tests/tui_gateway/test_gui_surface_toolsets.py
 tests/tools/test_approval_own_provenance.py
+tests/tools/test_delegate.py
