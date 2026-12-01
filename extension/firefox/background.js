@@ -2167,10 +2167,9 @@ function installHelpers() {
   // keydown and its keyup. The browser's own insertText and
   // insertParagraph, run from the content script, edit through Firefox's
   // editor and fire trusted beforeinput and input events, also in a
-  // background tab without the focus; each goes between a keydown, keypress
-  // and keyup of its key (the last character of the line, or Enter), as
-  // browser_press sends them. So, in order, until the editor shows the
-  // text: those commands per line; then per line a
+  // background tab without the focus; each goes between the keydown and
+  // keyup of an input method's key (see keyed). So, in order, until the
+  // editor shows the text: those commands per line; then per line a
   // synthetic cancelable beforeinput, doing the edit and an input event
   // itself when the page did not cancel it; then a synthetic paste. It
   // returns the way that worked, or "none".
@@ -2190,27 +2189,27 @@ function installHelpers() {
     };
     el.focus();
     selectAll();
-    const keyed = (key, edit) => {
-      const code = key === "Enter" ? "Enter" : key === "Backspace" ? "Backspace" : key === " " ? "Space" : "";
-      const keyCode = key === "Enter" ? 13 : key === "Backspace" ? 8 : key.toUpperCase().charCodeAt(0);
-      const init = { key, code, keyCode, which: keyCode, bubbles: true, cancelable: true, composed: true };
+    // keyed wraps an edit in the keydown and keyup of an input method's key
+    // (key Process, keyCode 229), which names no character, and sends no
+    // keypress. A key that names a character or Enter is one the page may
+    // type itself: Gmail's reply box, right after it opens, typed each
+    // line's last character and an Enter for each line again at the end.
+    const keyed = (edit) => {
+      const init = { key: "Process", code: "", keyCode: 229, which: 229, bubbles: true, cancelable: true, composed: true };
       el.dispatchEvent(new KeyboardEvent("keydown", init));
-      if (key !== "Backspace") {
-        el.dispatchEvent(new KeyboardEvent("keypress", Object.assign({}, init, { charCode: key === "Enter" ? 13 : key.charCodeAt(0) })));
-      }
       edit();
       el.dispatchEvent(new KeyboardEvent("keyup", init));
     };
     try {
       if (text === "") {
-        keyed("Backspace", () => doc.execCommand("delete", false));
+        keyed(() => doc.execCommand("delete", false));
       }
       String(text).split("\n").forEach((line, i) => {
         if (i) {
-          keyed("Enter", () => doc.execCommand("insertParagraph", false));
+          keyed(() => doc.execCommand("insertParagraph", false));
         }
         if (line) {
-          keyed(line.slice(-1), () => doc.execCommand("insertText", false, line));
+          keyed(() => doc.execCommand("insertText", false, line));
         }
       });
     } catch (e) {
