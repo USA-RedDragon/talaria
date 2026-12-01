@@ -83,8 +83,10 @@ const (
 	CapabilityDetach = "detach"
 	// CapabilityFileRead: the device serves TypeFileStat and TypeFileRead.
 	CapabilityFileRead = "file_read"
-	// CapabilityCreated: the device reports what each command created
-	// (Exit.Created).
+	// CapabilityCreated is retired: devices from v0.32.24 never offer it.
+	// Devices v0.32.18 to v0.32.23 offered it and reported in Exit.Created
+	// every path that appeared while a command ran, made by any process;
+	// plugins from v0.32.24 ignore that report.
 	CapabilityCreated = "created"
 )
 
@@ -312,8 +314,8 @@ type Exec struct {
 	Login   bool    `json:"login"`
 	Timeout float64 `json:"timeout"`
 	Stdin   *string `json:"stdin,omitempty"`
-	// Track lists more folders, such as the chat's bound folder, in which
-	// a device with CapabilityCreated records what the command creates.
+	// Track is retired with CapabilityCreated; plugins from v0.32.24 never
+	// send it and devices ignore it.
 	Track []string `json:"track,omitempty"`
 }
 
@@ -352,15 +354,13 @@ type Exit struct {
 	Signal    string `json:"signal,omitempty"`
 	Reason    string `json:"reason,omitempty"`
 	MemoryMax int64  `json:"memory_max,omitempty"`
-	// Created (CapabilityCreated) lists the top-most new paths the command
-	// created under the watched folders that still exist; CreatedMore
-	// counts those left out past the device's limit.
+	// Created and CreatedMore are retired with CapabilityCreated: devices
+	// from v0.32.24 never set them and plugins ignore them.
 	Created     []CreatedPath `json:"created,omitempty"`
 	CreatedMore int           `json:"created_more,omitempty"`
 }
 
-// CreatedPath is one path a command created. Shared is set when another
-// command ran at the same time, so it may have made the path instead.
+// CreatedPath is one entry of the retired Exit.Created report.
 type CreatedPath struct {
 	Path   string `json:"path"`
 	Dir    bool   `json:"dir,omitempty"`
