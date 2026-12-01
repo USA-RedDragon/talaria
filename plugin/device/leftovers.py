@@ -188,7 +188,7 @@ def _session_chat(db, session_id: str) -> str:
     if db is None:
         return session_id
     try:
-        chain = db.get_compression_lineage(session_id) or [session_id]
+        chain = db.compression_lineage(session_id) or [session_id]
         return chain[0] if isinstance(chain[0], str) and chain[0] else session_id
     except Exception:
         return session_id

@@ -81,6 +81,9 @@ class SessionStoreTests(unittest.TestCase):
     def test_leftovers_chat_facts(self):
         self.assertEqual(leftovers._chat_facts(leftovers._db(), "root"), ("tip", "Chat 2"))
         self.assertEqual(leftovers._chat_facts(None, "root"), ("root", ""))
+        self.assertEqual(leftovers._session_chat(leftovers._db(), "tip"), "root")
+        self.assertEqual(leftovers._session_chat(leftovers._db(), "sub"), "sub")
+        self.assertEqual(leftovers._session_chat(None, "tip"), "tip")
 
 
 if __name__ == "__main__":
