@@ -2163,11 +2163,14 @@ function installHelpers() {
 
   // typeRich replaces the text of a contenteditable editor so that rich
   // editors take it (Gmail's body, Draft.js, Lexical, ProseMirror). Gmail
-  // saves a draft only from trusted input events. The browser's own
-  // insertText and insertParagraph, run from the content script, edit
-  // through Firefox's editor and fire trusted beforeinput and input events,
-  // also in a background tab without the focus. So, in order, until the
-  // editor shows the text: those commands per line; then per line a
+  // saves a draft only from a trusted input event that comes between a
+  // keydown and its keyup. The browser's own insertText and
+  // insertParagraph, run from the content script, edit through Firefox's
+  // editor and fire trusted beforeinput and input events, also in a
+  // background tab without the focus; each goes between a keydown, keypress
+  // and keyup of its key (the last character of the line, or Enter), as
+  // browser_press sends them. So, in order, until the editor shows the
+  // text: those commands per line; then per line a
   // synthetic cancelable beforeinput, doing the edit and an input event
   // itself when the page did not cancel it; then a synthetic paste. It
   // returns the way that worked, or "none".
@@ -2187,16 +2190,27 @@ function installHelpers() {
     };
     el.focus();
     selectAll();
+    const keyed = (key, edit) => {
+      const code = key === "Enter" ? "Enter" : key === "Backspace" ? "Backspace" : key === " " ? "Space" : "";
+      const keyCode = key === "Enter" ? 13 : key === "Backspace" ? 8 : key.toUpperCase().charCodeAt(0);
+      const init = { key, code, keyCode, which: keyCode, bubbles: true, cancelable: true, composed: true };
+      el.dispatchEvent(new KeyboardEvent("keydown", init));
+      if (key !== "Backspace") {
+        el.dispatchEvent(new KeyboardEvent("keypress", Object.assign({}, init, { charCode: key === "Enter" ? 13 : key.charCodeAt(0) })));
+      }
+      edit();
+      el.dispatchEvent(new KeyboardEvent("keyup", init));
+    };
     try {
       if (text === "") {
-        doc.execCommand("delete", false);
+        keyed("Backspace", () => doc.execCommand("delete", false));
       }
       String(text).split("\n").forEach((line, i) => {
         if (i) {
-          doc.execCommand("insertParagraph", false);
+          keyed("Enter", () => doc.execCommand("insertParagraph", false));
         }
         if (line) {
-          doc.execCommand("insertText", false, line);
+          keyed(line.slice(-1), () => doc.execCommand("insertText", false, line));
         }
       });
     } catch (e) {
