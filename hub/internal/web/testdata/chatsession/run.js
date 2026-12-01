@@ -82,6 +82,32 @@ const bubbles = (log) => log.querySelectorAll(".msg.user").map((n) => (n.classLi
     assert.deepStrictEqual(bubbles(log), ["go on"]);
   }
 
+  // The prompt a running turn's start carries is not drawn again when a stored row has its submission
+  // ID, whichever event brings it and in whatever order: the snapshot first, then the start; and a
+  // start that came twice.
+  for (const when of ["after", "twice"]) {
+    const { c, log } = make([]);
+    c.loaded = false;
+    const row = { role: "user", content: "first words", timestamp: 1796090000, row_id: 5,
+      display_metadata: { submission_id: "hub:bbbbbbbb-1", authorship: { by: "user" } } };
+    c.event("snapshot", { messages: [{ role: "user", text: "hi", timestamp: 1796089000 }, row,
+      { role: "assistant", text: "", tool_calls: [{ id: "c1", function: { name: "terminal", arguments: "{}" } }], timestamp: 1796090001 },
+      { role: "tool", tool_call_id: "c1", name: "terminal", text: "{}", timestamp: 1796090002 }], running: true, pending: [] });
+    c.event("message.start", { text: "first words", admission_id: "adm-5", submission_id: "hub:bbbbbbbb-1" });
+    if (when === "twice") c.event("message.start", { text: "first words", admission_id: "adm-5", submission_id: "hub:bbbbbbbb-1" });
+    assert.deepStrictEqual(bubbles(log), ["hi", "first words"], when + ": the stored prompt shows once");
+  }
+  // A start whose prompt no stored row has still draws it, once, with its origin and submission ID in data attributes.
+  {
+    const { c, log } = make([]);
+    c.event("message.start", { text: "new words", admission_id: "adm-6", submission_id: "hub:bbbbbbbb-2" });
+    c.event("message.start", { text: "new words", admission_id: "adm-6", submission_id: "hub:bbbbbbbb-2" });
+    assert.deepStrictEqual(bubbles(log), ["new words"]);
+    const b = log.querySelectorAll(".msg.user")[0];
+    assert.strictEqual(b.dataset.origin, "start");
+    assert.strictEqual(b.dataset.sub, "hub:bbbbbbbb-2");
+  }
+
   // The check: a message the hub still queues stays waiting, unasked again.
   {
     const { c, calls } = make([{ id: "adm-4", submission_id: "hub:aaaaaaaa-4", status: "queued" }]);

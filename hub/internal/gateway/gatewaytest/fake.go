@@ -244,6 +244,9 @@ type Gateway struct {
 	// QueueWhileRunning makes prompt.submit queue a prompt behind the
 	// running turn, as Hermes does, instead of running it at once.
 	QueueWhileRunning bool
+	// RealRows stores a user row as Hermes does: its words as content and
+	// its submission ID in display_metadata.
+	RealRows bool
 	steerScript       []string
 	steered           []string
 	orphanBranches    bool
@@ -1419,6 +1422,12 @@ func (g *Gateway) hPromptSubmit(c *conn, p map[string]any) (any, string, func())
 	row := map[string]any{kRole: roleUser, kText: str(p, kText), kSubmission: str(p, kSubmission)}
 	if kind := str(p, "injected_kind"); kind != "" {
 		row["display_metadata"] = Authored("hermes", kind)
+	} else if g.RealRows {
+		// Hermes stores the submission ID in display_metadata and the words as content.
+		delete(row, kText)
+		delete(row, kSubmission)
+		row["content"] = str(p, kText)
+		row["display_metadata"] = map[string]any{"gateway_input_owner": "owner-1", kSubmission: str(p, kSubmission), "authorship": map[string]any{"by": "user"}}
 	} else {
 		row["display_metadata"] = Authored("user", "")
 	}
