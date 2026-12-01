@@ -137,6 +137,18 @@ const q = (s) => JSON.stringify(s);
   await cmd("review t-busy");
   await until(`/Deleted 1, kept 1 · /.test(${status(T.busy)})`, "the busy group done");
 
+  // The agent's keep is the record's, not the page's: after a reload the kept
+  // row still says Kept (with the agent's reason), has Delete and no Keep.
+  await ev(`(location.reload(), 1)`);
+  await until(`${group(T.busy)}`, "the page after a reload");
+  await until(`${rows(T.busy)} === 1`, "the busy group's kept row after a reload");
+  if (!(await ev(`${group(T.busy)}.querySelector(".lo-row .lo-kept") && ${group(T.busy)}.querySelector(".lo-row .lo-kept").textContent === "Kept"`)) ||
+      (await ev(`${group(T.busy)}.querySelectorAll(".lo-row button[aria-label^='Keep ']").length`)) !== 0 ||
+      (await ev(`${group(T.busy)}.querySelectorAll(".lo-row button[aria-label^='Delete ']").length`)) !== 1) {
+    throw new Error("after a reload the agent's keep is lost: " + (await ev(`${group(T.busy)}.innerText`)));
+  }
+  if (!(await ev(`${group(T.busy)}.querySelector(".lo-row").innerText.includes("Mockup the user asked to keep.") || [...${group(T.busy)}.querySelectorAll(".lo-row [title]")].some((x) => x.title === "Mockup the user asked to keep.")`))) throw new Error("the agent's reason is not shown");
+
   // Keep and Delete still work as before: Keep marks, Delete asks first.
   await ev(`([...${group(T.idle)}.querySelectorAll(".lo-row button")].find((b) => b.getAttribute("aria-label") && b.getAttribute("aria-label").startsWith("Keep ")).click(), 1)`);
   await until(`${group(T.idle)}.querySelectorAll(".lo-kept").length === 2`, "Keep marks a row");

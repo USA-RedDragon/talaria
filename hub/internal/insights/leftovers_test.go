@@ -81,7 +81,8 @@ func TestLeftovers(t *testing.T) {
 	}
 	big, small := all.Items[0], all.Items[1]
 	if big.Path != pathBig || big.BackendID != "pc" || big.SessionID != "tip1" || big.Chat != "root1" || big.ByName != "Build file tracking" ||
-		big.Decision == nil || big.Decision.Action != "keep" || big.User != "" || small.User != "keep" || small.Decision != nil {
+		big.Decision == nil || big.Decision.Action != "keep" || big.User != "" || small.User != "keep" || small.Decision != nil ||
+		big.Kept != hub.KeptByAgent || small.Kept != hub.KeptByUser {
 		t.Fatalf("items = %+v / %+v", big, small)
 	}
 	if all, err := s.AllLeftovers(ctx, bob); err != nil || len(all.Items) != 0 {

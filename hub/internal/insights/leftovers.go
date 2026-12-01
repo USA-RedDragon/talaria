@@ -33,6 +33,12 @@ func leftoverItems(backendID string, l device.Leftovers) []hub.Leftover {
 		if x.User != nil {
 			it.User = *x.User
 		}
+		switch {
+		case it.User == "keep":
+			it.Kept = hub.KeptByUser
+		case it.Decision != nil && it.Decision.Action == "keep":
+			it.Kept = hub.KeptByAgent
+		}
 		out = append(out, it)
 	}
 	return out

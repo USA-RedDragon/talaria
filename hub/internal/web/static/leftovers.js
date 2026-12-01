@@ -375,7 +375,11 @@ window.HubLeftovers = (() => {
             d.setAttribute("aria-label", "Delete " + it.path);
             d.disabled = lock;
             d.onclick = () => { confirmFor = k; draw(); };
-            if (it.user === "keep" || (t && t.kept && t.kept.has(it.path))) side.append(el("span", "lo-kept", "Kept"));
+            if (it.kept || it.user === "keep" || (t && t.kept && t.kept.has(it.path))) {
+              const kd = el("span", "lo-kept", "Kept");
+              if (it.kept === "agent" && it.decision && it.decision.reason) kd.title = it.decision.reason;
+              side.append(kd);
+            }
             else {
               const kb = el("button", "", "Keep");
               kb.type = "button";

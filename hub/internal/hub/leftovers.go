@@ -5,6 +5,12 @@ import (
 	"errors"
 )
 
+// Who kept a leftover (Leftover.Kept).
+const (
+	KeptByUser  = "user"
+	KeptByAgent = "agent"
+)
+
 // LeftoverDecision is what the agent decided for a path it left: keep or
 // hand_over, with its reason.
 type LeftoverDecision struct {
@@ -33,7 +39,10 @@ type Leftover struct {
 	Command   string            `json:"command"`
 	Decision  *LeftoverDecision `json:"decision"`
 	User      string            `json:"user,omitempty"`
-	Machine   string            `json:"machine"`
+	// Kept is who kept it, from the leftovers record: KeptByUser, KeptByAgent
+	// (a keep decision, not a hand over) or "" while it is undecided.
+	Kept    string `json:"kept,omitempty"`
+	Machine string `json:"machine"`
 }
 
 // LeftoverReport is a list of leftovers, biggest first, and the backends

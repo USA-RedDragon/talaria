@@ -22,6 +22,7 @@ const (
 	tidyChatError   = "t-error"
 	tidyChatRunning = "t-running"
 	tidyBig         = 412 * mib
+	tidyReason      = "Mockup the user asked to keep."
 )
 
 // tidyFixture is five chats' leftovers: one to tidy now, one whose review
@@ -54,12 +55,16 @@ func tidyFixture(now time.Time) []devicetest.Leftover {
 }
 
 // tidyEffect is what a chat's agent does in its review: it deletes what is
-// 100 MiB or more and keeps the rest.
+// 100 MiB or more and keeps the rest, with a reason, as the agent's decision
+// (not the user's mark).
 func tidyEffect(items []devicetest.Leftover, chat string) []devicetest.Leftover {
 	var out []devicetest.Leftover
 	for _, it := range items {
 		if it.Chat == chat && it.Size >= 100*mib {
 			continue
+		}
+		if it.Chat == chat && it.User == nil {
+			it.Decision = &devicetest.LeftoverDecision{Action: "keep", Reason: tidyReason}
 		}
 		out = append(out, it)
 	}

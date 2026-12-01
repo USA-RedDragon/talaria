@@ -101,6 +101,10 @@ func TestLeftoversAPI(t *testing.T) {
 		all.TotalSize != 1288*mib+610*mib+18*mib+2516582+4096 || all.Items[4].User != userKeep {
 		t.Fatalf("order or fields = %+v", all)
 	}
+	// Handed over: the user decides, so nothing is kept. Kept by the user: user.
+	if all.Items[0].Kept != "" || all.Items[1].Kept != "" || all.Items[4].Kept != hub.KeptByUser {
+		t.Fatalf("kept = %q %q %q", all.Items[0].Kept, all.Items[1].Kept, all.Items[4].Kept)
+	}
 
 	var one hub.LeftoverReport
 	if code := apiJSON(t, c, http.MethodGet, e.url+"/api/leftovers/pc?session=s1", "", nil, &one); code != http.StatusOK || len(one.Items) != 4 {
