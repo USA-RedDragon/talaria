@@ -192,6 +192,14 @@ window.HubChatSession = (() => {
       // (mainCtx).
       cardContext() { return this.mainCtx(); }
 
+      // clearCmdLines takes away the "Running /skill..." lines of commands
+      // that Hermes made into prompts: their turn is over.
+      clearCmdLines() {
+        for (const n of (this.cmdKeep || []).slice()) {
+          if (n.endLine && n.classList && n.classList.contains("cmdline")) n.endLine();
+        }
+      }
+
       setRunning(on) {
         this.running = !!on;
         if (!on && this.afterTurn && this.afterTurn.length) this.afterTurn.splice(0).forEach((f) => f());
@@ -938,6 +946,7 @@ window.HubChatSession = (() => {
             // The end of a message handed to the running turn, not of a turn.
             if (p.outcome && !p.status && p.admission_id) { this.transferEnded(p); break; }
             this.turnEnd(p);
+            this.clearCmdLines();
             if (p.usage) this.showInfo({ usage: p.usage });
             this.host.replied(this);
             this.setRunning(false);
@@ -1352,13 +1361,20 @@ window.HubChatSession = (() => {
             line.className = "msg result";
             line.textContent = result;
             if (!line.isConnected) chat.add(line);
-          } else line.remove();
+          } else {
+            // A removed line stays out: the snapshot draws the command's
+            // lines again from cmdKeep, and this one is over.
+            line.remove();
+            chat.cmdKeep = (chat.cmdKeep || []).filter((n) => n !== line);
+          }
           line = null;
         };
         if (cmd) {
           bubble.classList.remove("pending");
           bubble.classList.add("command");
           line = chat.add(el("div", "status cmdline", window.HubCmd.waiting(cmd)));
+          // The end of a turn clears the line of a command that became one.
+          if (!cmd.compress) line.endLine = endLine;
           if (mine) chat.pending = chat.pending.filter((x) => x !== mine);
           chat.cmdKeep = (chat.cmdKeep || []).concat([bubble, line]).slice(-10);
           if (cmd.compress && steer) {
