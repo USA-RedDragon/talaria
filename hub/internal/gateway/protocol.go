@@ -160,6 +160,10 @@ type ListRow struct {
 	// LastActiveAt is when the session last changed, in Unix seconds; only
 	// with ListParams.Picker, and nil when Hermes did not say.
 	LastActiveAt *float64 `json:"last_active_at"`
+	// CronJobID is the scheduled job a run session belongs to, only with
+	// ListParams.Picker and on a row whose Source is "cron". A run the
+	// scheduler fires has a local-<hash> id that does not name its job.
+	CronJobID *string `json:"cron_job_id"`
 }
 
 // ListResult is session.list's result.
