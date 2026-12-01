@@ -163,6 +163,19 @@ class InsightsTests(unittest.TestCase):
             insights.rewound("missing", db=self.db)
         self.assertEqual(ctx.exception.status, 404)
 
+    def test_rewound_leaves_out_rows_a_compaction_replaced(self):
+        self.chat("s1", "Compacted")
+        old = [self.db.append_message("s1", role, text) for role, text in (("user", "one"), ("assistant", "a1"))]
+        handoff = self.db.append_message("s1", "user", "[CONTEXT COMPACTION — REFERENCE ONLY] summary")
+        self.db._execute_write(lambda conn: (
+            conn.execute("UPDATE messages SET active = 0 WHERE id IN (?, ?)", old),
+            conn.execute("UPDATE messages SET _compressed_summary = 1 WHERE id = ?", (handoff,))))
+        self.assertEqual(insights.rewound("s1", db=self.db)["groups"], [])
+        ids = [self.db.append_message("s1", role, text) for role, text in (("user", "two"), ("assistant", "a2"))]
+        self.db.rewind_to_message("s1", ids[0])
+        out = insights.rewound("s1", db=self.db)
+        self.assertEqual([[r["text"] for r in g["rows"]] for g in out["groups"]], [["two", "a2"]])
+
     def test_rewound_splits_groups_at_a_live_row(self):
         self.chat("s1", "Split")
         ids = [self.db.append_message("s1", role, text) for role, text in (

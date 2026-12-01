@@ -347,7 +347,8 @@ def rewound(session_id: str, db=None) -> dict:
     Row is the display row of a user or assistant message with text, ``{"row_kind": "message",
     "row_id", "role", "text", "timestamp", "display_kind", "display_metadata"}``; tool rows are in
     no group's ``rows``, and ``count`` is the number of ``rows``. Rows that a compaction archived
-    (``compacted``) are not rewound rows and never listed."""
+    (``compacted``) are not rewound rows and never listed, nor are the originals of rows a compaction carried into
+    its new transcript: every hidden row before the newest compaction handoff row is that compaction's."""
     if not isinstance(session_id, str) or not session_id or len(session_id) > 200:
         raise Refused(400, "bad_session", "bad session id")
     db = db or _db()
@@ -357,7 +358,9 @@ def rewound(session_id: str, db=None) -> dict:
     with db._read_ctx() as conn:
         hidden = conn.execute(
             "SELECT id, role, content, timestamp, display_kind, display_metadata FROM messages "
-            "WHERE session_id = ? AND active = 0 AND compacted = 0 ORDER BY id", (tip,)).fetchall()
+            "WHERE session_id = ? AND active = 0 AND compacted = 0 "
+            "AND id > COALESCE((SELECT MAX(id) FROM messages WHERE session_id = ? AND _compressed_summary = 1), 0) "
+            "ORDER BY id", (tip, tip)).fetchall()
         live = [r[0] for r in conn.execute(
             "SELECT id FROM messages WHERE session_id = ? AND active = 1 AND id > ? ORDER BY id",
             (tip, hidden[0][0])).fetchall()] if hidden else []
