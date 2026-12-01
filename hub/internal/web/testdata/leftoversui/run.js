@@ -61,13 +61,14 @@ const { connect } = require("../cdp.js").launch(bin, dir);
   await ev(`(location.hash = "#/leftovers", 1)`);
   await c.until(`document.querySelectorAll("#leftovers .lo-row").length === 5`, "the five rows");
   const paths = await ev(`[...document.querySelectorAll("#leftovers .lo-row .lo-path")].map((n) => n.textContent)`);
-  if (!paths[0].endsWith("hx-leftovers") || !paths[1].endsWith("fix-ts") || !paths[2].endsWith("out.bin") || !paths[4].endsWith("notes.tmp")) throw new Error("order: " + paths);
+  // Grouped by chat, the biggest chat first, each chat's items biggest first.
+  if (!paths[0].endsWith("hx-leftovers") || !paths[1].endsWith("out.bin") || !paths[3].endsWith("notes.tmp") || !paths[4].endsWith("fix-ts")) throw new Error("order: " + paths);
   const page = await ev(`document.getElementById("leftovers").innerText`);
-  for (const want of ["Leftovers", "in 5 items", "by: Fix the TypeScript build", "chat dmrgo", "on the Hermes server"]) {
+  for (const want of ["Leftovers", "in 5 items", "by: Fix the TypeScript build", "dmrgo", "on the Hermes server", "Tidy up"]) {
     if (!page.includes(want)) throw new Error("the page lacks " + want + ": " + page);
   }
   await noIDs("#leftovers");
-  const link = await ev(`[...document.querySelectorAll("#leftovers .lo-facts a")].map((a) => a.getAttribute("href"))`);
+  const link = await ev(`[...document.querySelectorAll("#leftovers .lo-gh a")].map((a) => a.getAttribute("href"))`);
   if (!link.includes("#/s/pc/s1") || !link.includes("#/s/pc/s2")) throw new Error("chat links: " + link);
   for (const [w, h] of sizes) {
     for (const scheme of ["light", "dark"]) {

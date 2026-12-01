@@ -4,7 +4,11 @@
 // the sidebar. It is the only place they show; a chat never shows them.
 // Nothing is deleted without the user's choice, and every delete asks
 // first. Who made an item shows as the subagent's task name, never its ID.
-// Text from Hermes is only ever set with textContent.
+// Rows are grouped by chat; each group's "Tidy up" asks that chat's agent to
+// review its leftovers (POST /api/leftovers/<backend>/tidy) and reports what
+// it deleted and kept. A chat that runs a turn is not an error: the hub
+// queues the review for the turn's end. Text from Hermes is only ever set
+// with textContent.
 //
 // setup(ctx) gives it the page's api(method, path, body), el and
 // chatHash(backend, session). size, age and byLabel are pure, for the node
@@ -47,6 +51,27 @@ window.HubLeftovers = (() => {
   }
 
   const key = (it) => (it.backend_id || "") + "\n" + it.chat + "\n" + it.path;
+  const gkey = (it) => (it.backend_id || "") + "\n" + it.chat;
+  const plural = (n) => (n === 1 ? "1 item" : n + " items");
+
+  // groups splits the items by chat, the biggest chat first. A chat whose
+  // Tidy up is on screen stays listed with no items left.
+  function groups(items, tidy) {
+    const by = new Map();
+    for (const it of items) {
+      let g = by.get(gkey(it));
+      if (!g) {
+        g = { key: gkey(it), backend: it.backend_id, chat: it.chat, sid: it.session_id, title: it.chat_title || "Untitled chat", machine: it.machine, items: [], size: 0 };
+        by.set(g.key, g);
+      }
+      g.items.push(it);
+      g.size += it.size || 0;
+    }
+    for (const [k, t] of tidy) {
+      if (!by.has(k)) by.set(k, { key: k, backend: t.backend, chat: t.chat, sid: t.sid, title: t.title, machine: t.machine, items: [], size: 0 });
+    }
+    return [...by.values()].sort((a, b) => b.size - a.size || a.title.localeCompare(b.title));
+  }
 
   function withText(it) {
     const c = String(it.command || "").trim();
@@ -58,7 +83,7 @@ window.HubLeftovers = (() => {
   function icon(name) { return window.HubIcons.icon(name); }
 
   // facts is the line under a path: size, by, with, created (card) or
-  // size, chat, age, by, machine (page).
+  // size, age, by, with, machine (page; the group header names the chat).
   function facts(el, it, list) {
     const f = el("div", "lo-facts");
     const fact = (label, value, tag) => {
@@ -68,16 +93,7 @@ window.HubLeftovers = (() => {
       f.append(s);
     };
     fact("size", size(it.size));
-    if (list) {
-      let chat = it.chat_title || "Untitled chat";
-      if (ctx && ctx.chatHash && it.session_id) {
-        const a = el("a", "", chat);
-        a.href = ctx.chatHash(it.backend_id, it.session_id);
-        chat = a;
-      }
-      fact("chat", chat);
-      fact("age", age(it.time).replace(/ ago$/, ""));
-    }
+    if (list) fact("age", age(it.time).replace(/ ago$/, ""));
     const by = byLabel(it);
     if (by) {
       const b = el("b", "lo-by", by);
@@ -105,6 +121,9 @@ window.HubLeftovers = (() => {
     let confirmFor = "";
     let errs = new Map();
     let timer = 0;
+    // tidy is where each chat's Tidy up is, by group key: phase queued
+    // (waits for the chat's turn), busy (the agent reviews), done or error.
+    const tidy = new Map();
 
     function badge() {
       const n = (data.items || []).length;
@@ -118,10 +137,11 @@ window.HubLeftovers = (() => {
         data = await ctx.api("GET", "/api/leftovers");
         loaded = true;
       } catch (_) {
-        return;
+        return false;
       }
       badge();
       if (shown) draw();
+      return true;
     }
 
     function soon() {
@@ -174,6 +194,119 @@ window.HubLeftovers = (() => {
       draw();
     }
 
+
+    const pollFirst = 700, pollEvery = 2000, pollSlow = 5000, pollFails = 5;
+
+    // startTidy asks the group's chat to review its leftovers and follows
+    // the review until its turn has ended.
+    async function startTidy(g) {
+      const old = tidy.get(g.key);
+      if (old) clearTimeout(old.timer);
+      const t = { phase: "busy", backend: g.backend, chat: g.chat, sid: g.sid, title: g.title, machine: g.machine,
+        before: g.items.map((it) => it.path), n: g.items.length, at: 0, msg: "", timer: 0, fails: 0, since: Date.now() };
+      tidy.set(g.key, t);
+      draw();
+      try {
+        const r = await post("/api/leftovers/" + encodeURIComponent(g.backend) + "/tidy", { chat: g.chat });
+        t.sid = (r && r.session_id) || t.sid;
+        t.phase = r && r.state === "queued" ? "queued" : "busy";
+      } catch (e) {
+        fail(t, e.message);
+        return;
+      }
+      draw();
+      later(t, pollFirst);
+    }
+
+    function fail(t, msg) {
+      clearTimeout(t.timer);
+      t.phase = "error";
+      t.msg = msg || "the hub did not answer";
+      draw();
+    }
+
+    function later(t, ms) {
+      clearTimeout(t.timer);
+      t.timer = setTimeout(() => poll(t), ms);
+    }
+
+    async function poll(t) {
+      if (tidy.get(gkey({ backend_id: t.backend, chat: t.chat })) !== t) return;
+      let st;
+      try {
+        st = await ctx.api("GET", "/api/leftovers/" + encodeURIComponent(t.backend) + "/tidy?session=" + encodeURIComponent(t.sid));
+      } catch (e) {
+        if (++t.fails >= pollFails) fail(t, e.message);
+        else later(t, pollEvery);
+        return;
+      }
+      t.fails = 0;
+      const state = (st && st.state) || "idle";
+      if (state === "failed") return fail(t, (st && st.message) || "the chat did not take the review");
+      if (state === "queued" || state === "running") {
+        const phase = state === "queued" ? "queued" : "busy";
+        if (phase !== t.phase) {
+          t.phase = phase;
+          draw();
+        }
+        later(t, Date.now() - t.since > 120000 ? pollSlow : pollEvery);
+        return;
+      }
+      // The turn ended: what is left is what the agent kept.
+      if (!(await refresh())) return fail(t, "could not read what changed. Reload the page");
+      const left = new Set((data.items || []).filter((it) => gkey(it) === gkey({ backend_id: t.backend, chat: t.chat })).map((it) => it.path));
+      t.kept = new Set(t.before.filter((p) => left.has(p)));
+      t.deleted = t.before.length - t.kept.size;
+      t.phase = "done";
+      t.at = Date.now();
+      draw();
+    }
+
+    function status(el, t, retry) {
+      const s = el("div", "gstat");
+      s.setAttribute("role", "status");
+      switch (t.phase) {
+      case "busy":
+        s.append("The agent is going through " + plural(t.n) + "…");
+        break;
+      case "queued":
+        s.append("The chat is working. The review starts when its turn ends.");
+        break;
+      case "done":
+        s.classList.add("done");
+        s.append("✓ Deleted " + t.deleted + ", kept " + t.kept.size + " · " + (age(t.at / 1000) || "just now"));
+        break;
+      case "error": {
+        s.classList.add("err");
+        s.append("Can’t tidy: " + t.msg + " ");
+        const r = el("button", "", "Retry");
+        r.type = "button";
+        r.onclick = retry;
+        s.append(r);
+        break;
+      }
+      default:
+        return null;
+      }
+      return s;
+    }
+
+    function tidyButton(el, g, t) {
+      const b = el("button", "tidy");
+      b.type = "button";
+      b.title = "Ask this chat’s agent to review its leftovers now";
+      if (t && (t.phase === "busy" || t.phase === "queued")) {
+        b.disabled = true;
+        b.setAttribute("aria-busy", "true");
+        b.append(el("span", "spin"), t.phase === "busy" ? "Reviewing…" : "Queued — runs when the chat is free");
+        return b;
+      }
+      b.append(icon("tidy"), "Tidy up");
+      b.disabled = !g.items.length;
+      b.onclick = () => startTidy(g);
+      return b;
+    }
+
     function draw() {
       const el = ctx.el;
       const scroll = root.querySelector(".sched-scroll");
@@ -183,15 +316,16 @@ window.HubLeftovers = (() => {
       const w = el("div", "sched-wrap");
       const items = data.items || [];
       for (const [b, msg] of Object.entries(data.errors || {})) w.append(el("p", "sched-err", b + ": " + msg));
-      const list = el("div", "lo-panel");
-      const head = el("div", "lo-ph");
+      const head = el("div", "lo-ph lo-top");
       head.append(el("h1", "", "Leftovers"));
       const tot = el("span", "lo-total");
-      if (items.length) tot.append(el("b", "", size(data.total_size)), " in " + (items.length === 1 ? "1 item" : items.length + " items") + " · biggest first");
+      if (items.length) tot.append(el("b", "", size(data.total_size)), " in " + plural(items.length) + " · biggest first");
       else if (loaded) tot.textContent = "0 B in 0 items";
       head.append(tot);
-      list.append(head);
-      if (!items.length) {
+      w.append(head);
+      const gs = groups(items, tidy);
+      if (!gs.length) {
+        const list = el("div", "lo-panel");
         const e = el("div", "lo-empty");
         if (!loaded) e.append(el("p", "", "Loading…"));
         else {
@@ -199,8 +333,25 @@ window.HubLeftovers = (() => {
             el("p", "", "Nothing that an agent created is still on disk. Items appear here when an agent keeps or hands over a file or folder."));
         }
         list.append(e);
-      } else {
-        for (const it of items) {
+        w.append(list);
+      }
+      for (const g of gs) {
+        const t = tidy.get(g.key);
+        const lock = !!t && (t.phase === "busy" || t.phase === "queued");
+        const box = el("section", "lo-group");
+        const h = el("div", "lo-gh");
+        const gt = el("div", "gt");
+        let name = g.title;
+        if (ctx.chatHash && g.sid) {
+          name = el("a", "", g.title);
+          name.href = ctx.chatHash(g.backend, g.sid);
+        }
+        gt.append(name, el("span", "sub", plural(g.items.length) + " · " + size(g.size)));
+        h.append(gt, tidyButton(el, g, t));
+        const st = t && status(el, t, () => startTidy(g));
+        if (st) h.append(st);
+        box.append(h);
+        for (const it of g.items) {
           const k = key(it);
           const r = el("div", "lo-row");
           r.append(el("div", "lo-path", it.path));
@@ -222,8 +373,9 @@ window.HubLeftovers = (() => {
             const d = el("button", "danger", "Delete");
             d.type = "button";
             d.setAttribute("aria-label", "Delete " + it.path);
+            d.disabled = lock;
             d.onclick = () => { confirmFor = k; draw(); };
-            if (it.user === "keep") side.append(el("span", "lo-kept", "Kept"));
+            if (it.user === "keep" || (t && t.kept && t.kept.has(it.path))) side.append(el("span", "lo-kept", "Kept"));
             else {
               const kb = el("button", "", "Keep");
               kb.type = "button";
@@ -234,10 +386,12 @@ window.HubLeftovers = (() => {
             side.append(d);
           }
           r.append(side);
-          list.append(r);
+          box.append(r);
         }
+        w.append(box);
       }
-      w.append(list);
+      const note = el("p", "lo-note", "Tidy up asks that chat’s agent to review its leftovers now and delete or keep each one. Items you kept stay kept.");
+      if (items.length) w.append(note);
       s.append(w);
       root.append(s);
       s.scrollTop = top;
