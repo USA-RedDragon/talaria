@@ -4,13 +4,14 @@ package firefoxtest_test
 
 import (
 	"context"
-	"github.com/USA-RedDragon/talaria/internal/browser/broker"
 	"io"
 	"net/http"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/USA-RedDragon/talaria/internal/browser/broker"
 )
 
 // gmailPage has editors whose DOM is like Gmail's message body: a root div
