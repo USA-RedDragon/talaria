@@ -5,13 +5,15 @@ Subject: [PATCH] hermes: 0202 an agent decides on the files it created before
  done
 
 ---
- agent/turn_stop_gates.py                |  45 +++++++++-
- tests/agent/test_leftovers_stop_gate.py | 109 ++++++++++++++++++++++++
- 2 files changed, 152 insertions(+), 2 deletions(-)
+ agent/turn_stop_gates.py                      |  47 ++++++-
+ tests/agent/test_leftovers_stop_gate.py       | 118 ++++++++++++++++++
+ tests/conftest.py                             |   3 +
+ .../gateway/fixtures/local_recovery_probe.py  |   2 +-
+ 4 files changed, 167 insertions(+), 3 deletions(-)
  create mode 100644 tests/agent/test_leftovers_stop_gate.py
 
 diff --git a/agent/turn_stop_gates.py b/agent/turn_stop_gates.py
-index 950aaad1..82681159 100644
+index 950aaad1..46542286 100644
 --- a/agent/turn_stop_gates.py
 +++ b/agent/turn_stop_gates.py
 @@ -1,9 +1,10 @@
@@ -27,7 +29,7 @@ index 950aaad1..82681159 100644
  Each keeps the candidate answer as a budget-exhaustion fallback
  (``pending_verification_response``) and clears ``final_response`` so the finalizer can tell
  this gate from error exits (#61631). Nothing here imports ``agent.conversation_loop`` at
-@@ -95,6 +96,32 @@ def _kanban_stop_nudge(agent, messages) -> Optional[str]:
+@@ -95,6 +96,34 @@ def _kanban_stop_nudge(agent, messages) -> Optional[str]:
  _MAX_LSP_TURN_END_NOTES = 3
  
  
@@ -35,6 +37,8 @@ index 950aaad1..82681159 100644
 +    """What this agent (or a finished subagent below it) created that still exists and has no decision yet
 +    (``tools/created_paths.py``): shown once per turn before the agent may report done. Items still
 +    undecided at the next final answer are handed to the user as they are; nothing is deleted."""
++    if os.environ.get("HERMES_LEFTOVERS_ON_STOP", "").strip().lower() in ("0", "false", "no", "off"):
++        return None
 +    try:
 +        from tools import created_paths
 +
@@ -60,7 +64,7 @@ index 950aaad1..82681159 100644
  def _late_lsp_verdicts(agent) -> Optional[str]:
      """Language-server verdicts on this turn's edits that no tool result carried yet (the edit was the
      last tool call; a one-shot run has no next turn to carry them): waits briefly for checks still
-@@ -218,6 +245,20 @@ def apply_stop_gates(
+@@ -218,6 +247,20 @@ def apply_stop_gates(
              "(kanban_complete/kanban_request_review/kanban_block) — nudging to finish"
          )
          return verdict
@@ -83,10 +87,10 @@ index 950aaad1..82681159 100644
          pending_verification_response=pending_verification_response,
 diff --git a/tests/agent/test_leftovers_stop_gate.py b/tests/agent/test_leftovers_stop_gate.py
 new file mode 100644
-index 00000000..ae9281fb
+index 00000000..773ba6b1
 --- /dev/null
 +++ b/tests/agent/test_leftovers_stop_gate.py
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,118 @@
 +"""Before an agent reports done it is shown what it created that still exists (agent/turn_stop_gates.py), once
 +per turn, as Hermes' notice (never as the user's words). What is still undecided at the next final answer is
 +handed to the user as it is; nothing is deleted."""
@@ -121,6 +125,7 @@ index 00000000..ae9281fb
 +    from tools.terminal_tool_lifecycle import cleanup_all_environments
 +    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
 +    monkeypatch.setenv("HERMES_VERIFY_ON_STOP", "0")
++    monkeypatch.setenv("HERMES_LEFTOVERS_ON_STOP", "1")
 +    monkeypatch.setenv("TERMINAL_ENV", "local")
 +    monkeypatch.setattr(cp, "_running_subagents", set)
 +    root = tmp_path / "home" / ".cache"
@@ -180,6 +185,14 @@ index 00000000..ae9281fb
 +    assert str(work / "s") not in text
 +
 +
++def test_off_switch(work, monkeypatch):
++    agent = _agent()
++    (work / "a").mkdir()
++    cp.record(agent, [{"path": str(work / "a"), "dir": True}], "terminal")
++    monkeypatch.setenv("HERMES_LEFTOVERS_ON_STOP", "0")
++    assert not _stop(agent, []).continue_turn
++
++
 +def test_nothing_created_means_no_notice(work):
 +    messages = [{"role": "user", "content": "hi"}]
 +    assert not _stop(_agent(), messages).continue_turn
@@ -196,6 +209,33 @@ index 00000000..ae9281fb
 +    (work / "b").write_text("b")
 +    agent._current_turn_id = "turn-2"
 +    assert _stop(agent, messages).continue_turn
+diff --git a/tests/conftest.py b/tests/conftest.py
+index 359c4295..eb2f4d1e 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -425,6 +425,9 @@ def _hermetic_environment(tmp_path, tmp_path_factory, monkeypatch):
+     # makes ensure() raise FeatureUnavailable immediately instead.
+     # extras tests override this var in both directions.
+     monkeypatch.setenv("HERMES_DISABLE_LAZY_INSTALLS", "1")
++    # Scripted models answer a fixed number of calls; the notice of files an agent created (Talaria 0202)
++    # would ask for one more. Its own tests turn it back on.
++    monkeypatch.setenv("HERMES_LEFTOVERS_ON_STOP", "0")
+ 
+     # 5. Reset plugin singleton so tests don't leak plugins from
+     #    ~/.hermes/plugins/ (which, per step 3, is now empty — but the
+diff --git a/tests/gateway/fixtures/local_recovery_probe.py b/tests/gateway/fixtures/local_recovery_probe.py
+index ae6b430c..23309ad7 100644
+--- a/tests/gateway/fixtures/local_recovery_probe.py
++++ b/tests/gateway/fixtures/local_recovery_probe.py
+@@ -48,7 +48,7 @@ class Model(BaseHTTPRequestHandler):
+ 
+ # Windows children need the system environment (Winsock, temp, PATHEXT); POSIX uses the first three.
+ CHILD_ENV_KEYS = ('PATH', 'LANG', 'TZ', 'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'PATHEXT',
+-                  'LOCALAPPDATA', 'APPDATA', 'PROGRAMDATA', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE')
++                  'LOCALAPPDATA', 'APPDATA', 'PROGRAMDATA', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'HERMES_LEFTOVERS_ON_STOP')
+ 
+ 
+ def child_env():
 -- 
 2.56.0
 
