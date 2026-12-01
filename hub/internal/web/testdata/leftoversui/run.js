@@ -41,67 +41,29 @@ const { connect } = require("../cdp.js").launch(bin, dir);
   await send("Page.enable");
   await c.load(url + "/auth/login?next=/", `document.getElementById("sessions").children.length > 0`, "the chat list");
   await c.until(`!document.getElementById("leftnav").hidden && /GB/.test(document.getElementById("leftsize").textContent)`, "the Leftovers link with its size");
+  // No leftovers ever show in a chat, nor in a subagent's panel.
   await ev(`(location.hash = "#/s/pc/s1", 1)`);
-  await c.until(`document.querySelector("#log .approval.leftovers .lo-it")`, "the end-of-task card");
-  const card = await ev(`document.querySelector("#log .approval.leftovers").innerText`);
-  for (const want of ["3 things this task created still exist", "by: Build file tracking and the…", "Handed to you: looks like a test output", "git worktree add"]) {
-    if (!card.includes(want)) throw new Error("the card lacks " + want + ": " + card);
-  }
-  if ((card.match(/by:/g) || []).length !== 1) throw new Error("only the named subagent's item has by: " + card);
-  await noIDs("#log .approval.leftovers");
-  if (await ev(`document.querySelector("#log .approval.leftovers").closest(".msg.user")`)) throw new Error("the card is a user bubble");
-
-  for (const [w, h] of sizes) {
-    for (const scheme of ["light", "dark"]) {
-      await look(w, h, scheme);
-      if (await isOpen()) await click("#actclose");
-      await ev(`document.querySelector("#log .approval.leftovers").scrollIntoView({ block: "end" }); 1`);
-      await shot(`card-${w}-${scheme}`);
-      if (!(await isOpen())) await click("#actbtn");
-      const row = `.row[data-act="sa-0-32c7822c"]`;
-      await c.until(`document.querySelector('${row} .row-head')`, "the subagent row");
-      if (!(await ev(`!!document.querySelector('${row} .mc')`))) await click(`${row} .row-head`);
-      await c.until(`document.querySelector('${row} .mc .approval.leftovers .lo-it')`, "the subagent's card", 30000);
-      const sub = await ev(`document.querySelector('${row} .mc .approval.leftovers').innerText`);
-      if (!sub.includes("1 thing this task created still exists") || !sub.includes("hx-leftovers")) throw new Error("the subagent's card: " + sub);
-      await noIDs(`${row} .mc .approval.leftovers`);
-      await ev(`document.querySelector('${row} .mc .approval.leftovers').scrollIntoView({ block: "end" }); 1`);
-      await shot(`subagent-${w}-${scheme}`);
-    }
-  }
-
-  // Every button acts at once. Keep in the subagent panel's card keeps its
-  // item; the chat's card drops it too.
-  await look(1280, 900, "light");
+  await c.until(`/patch series is rebased/.test(document.getElementById("log").innerText)`, "the chat");
   if (!(await isOpen())) await click("#actbtn");
   const subRow = `.row[data-act="sa-0-32c7822c"]`;
-  await ev(`[...document.querySelectorAll('${subRow} .mc .approval.leftovers button')].find((b) => b.textContent === "Keep").click(); 1`);
-  await c.until(`document.querySelector('${subRow} .mc .approval.settled-lo')`, "the subagent's settled card");
-  const subDone = await ev(`document.querySelector('${subRow} .mc .approval.settled-lo').innerText`);
-  if (!/kept 1/.test(subDone)) throw new Error("the subagent's summary: " + subDone);
+  await c.until(`document.querySelector('${subRow} .row-head')`, "the subagent row");
+  if (!(await ev(`!!document.querySelector('${subRow} .mc')`))) await click(`${subRow} .row-head`);
+  await c.until(`/worktree/.test(document.querySelector('${subRow} .mc').innerText)`, "the subagent's steps");
+  await sleep(1500);
+  const shown = await ev(`[...document.querySelectorAll("#log .leftovers, #log [class*=lo-], .mc .leftovers, .mc [class*=lo-]")].length`);
+  if (shown) throw new Error("leftovers show in a chat: " + shown);
+  if (/still exist|Handed to you|Kept:/.test(await ev(`document.getElementById("log").innerText + document.querySelector('${subRow} .mc').innerText`))) {
+    throw new Error("leftovers text in a chat");
+  }
   await click("#actclose");
-  await c.until(`document.querySelectorAll("#log .approval.leftovers .lo-it").length === 2`, "the chat's card without the kept item");
-  if (await ev(`[...document.querySelectorAll("#log button")].some((b) => b.textContent === "Apply")`)) throw new Error("the card still has Apply");
-  // Delete on the out.bin row asks first, then deletes at once.
-  const outRow = `[...document.querySelectorAll("#log .lo-it")].find((r) => r.innerText.includes("out.bin"))`;
-  await ev(`[...${outRow}.querySelectorAll("button")].find((b) => b.textContent === "Delete").click(); 1`);
-  await c.until(`/Delete 1 item \\(18 MB\\) from disk\\?/.test(document.querySelector("#log .lo-confirm").innerText)`, "the confirm");
-  await shot("card-confirm-1280-light");
-  await click("#log .lo-confirm button", "Delete");
-  await c.until(`document.querySelectorAll("#log .approval.leftovers .lo-it").length === 1`, "the deleted row gone");
-  await ev(`[...document.querySelectorAll("#log .approval.leftovers .lo-it button")].find((b) => b.textContent === "Keep").click(); 1`);
-  await c.until(`document.querySelector("#log .approval.settled-lo")`, "the settled card");
-  const done = await ev(`document.querySelector("#log .approval.settled-lo").innerText`);
-  if (!/deleted 1 \(18 MB\), kept 1/.test(done)) throw new Error("the summary: " + done);
-  await shot("card-applied-1280-light");
 
   // The page: what is left, biggest first.
   await ev(`(location.hash = "#/leftovers", 1)`);
-  await c.until(`document.querySelectorAll("#leftovers .lo-row").length === 4`, "the four rows");
+  await c.until(`document.querySelectorAll("#leftovers .lo-row").length === 5`, "the five rows");
   const paths = await ev(`[...document.querySelectorAll("#leftovers .lo-row .lo-path")].map((n) => n.textContent)`);
-  if (!paths[0].endsWith("hx-leftovers") || !paths[1].endsWith("fix-ts") || !paths[3].endsWith("notes.tmp")) throw new Error("order: " + paths);
+  if (!paths[0].endsWith("hx-leftovers") || !paths[1].endsWith("fix-ts") || !paths[2].endsWith("out.bin") || !paths[4].endsWith("notes.tmp")) throw new Error("order: " + paths);
   const page = await ev(`document.getElementById("leftovers").innerText`);
-  for (const want of ["Leftovers", "in 4 items", "by: Fix the TypeScript build", "chat dmrgo", "on the Hermes server"]) {
+  for (const want of ["Leftovers", "in 5 items", "by: Fix the TypeScript build", "chat dmrgo", "on the Hermes server"]) {
     if (!page.includes(want)) throw new Error("the page lacks " + want + ": " + page);
   }
   await noIDs("#leftovers");
@@ -115,12 +77,17 @@ const { connect } = require("../cdp.js").launch(bin, dir);
     }
   }
   await look(1280, 900, "light");
+  // Keep acts at once: the row shows Kept, nothing is deleted.
+  const outKeep = `[...document.querySelectorAll("#leftovers .lo-row")].find((r) => r.innerText.includes("out.bin"))`;
+  await ev(`[...${outKeep}.querySelectorAll("button")].find((b) => b.textContent === "Keep").click(); 1`);
+  await c.until(`/Kept/.test(${outKeep}.innerText)`, "the kept row");
+  if ((await ev(`document.querySelectorAll("#leftovers .lo-row").length`)) !== 5) throw new Error("Keep removed a row");
   await click("#leftovers .lo-row button", "Delete");
   await c.until(`document.querySelector("#leftovers .lo-confirm")`, "the page's confirm");
-  if ((await ev(`document.querySelectorAll("#leftovers .lo-row").length`)) !== 4) throw new Error("deleted before the confirm");
+  if ((await ev(`document.querySelectorAll("#leftovers .lo-row").length`)) !== 5) throw new Error("deleted before the confirm");
   await shot("page-confirm-1280-light");
-  for (let n = 4; n > 0; n--) {
-    if (n < 4) await click("#leftovers .lo-row button", "Delete");
+  for (let n = 5; n > 0; n--) {
+    if (n < 5) await click("#leftovers .lo-row button", "Delete");
     await click("#leftovers .lo-confirm button", "Delete");
     await c.until(`document.querySelectorAll("#leftovers .lo-row").length === ${n - 1}`, (n - 1) + " rows");
   }

@@ -180,7 +180,6 @@ window.HubChatView = (() => {
       this.calls = new Map();
       this.agentWaiting = new Map();
       this.asks = [];
-      this.leftCard = null;
       for (const u of this.urls || []) if (!this.keep || !this.keep.has(u)) URL.revokeObjectURL(u);
       this.urls = [];
     }
@@ -204,18 +203,6 @@ window.HubChatView = (() => {
     add(node) {
       if (this.sink) return this.sink.appendChild(node);
       return this.putNode(node, this.waiting() || this.statusLine());
-    }
-
-    // leftovers draws the end-of-task card of the items an agent left
-    // (leftovers.js) at the end of the log, in place of the one before;
-    // none removes it.
-    leftovers(items) {
-      if (this.leftCard && this.leftCard.node.classList.contains("settled-lo") && !items.length) return;
-      if (this.leftCard) this.leftCard.node.remove();
-      this.leftCard = null;
-      if (!items.length) return;
-      this.leftCard = window.HubLeftovers.card(items, { el: this.env.el, onEmpty: () => { this.leftCard = null; } });
-      this.add(this.leftCard.node);
     }
 
     ask(box) {

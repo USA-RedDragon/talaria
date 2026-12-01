@@ -76,9 +76,6 @@ type Options struct {
 	Models hub.ModelSetup
 	// Insights serves chat search and the Usage page. Nil: neither.
 	Insights hub.Insights
-	// LeftoverCards shows the end-of-task leftovers card in chats; the
-	// Leftovers list is there either way.
-	LeftoverCards bool
 	// Files serves the file viewer of chats on computers. Nil: none.
 	Files hub.ChatFiles
 	// Notices keeps notification settings, push subscriptions and
@@ -174,7 +171,6 @@ type Server struct {
 	memory       hub.Memory
 	models       hub.ModelSetup
 	insights     hub.Insights
-	leftCards    bool
 	files        hub.ChatFiles
 	notices      hub.NotifyStore
 	notifier     Notifier
@@ -262,7 +258,7 @@ func New(cfg *config.Config, opts Options) (*Server, error) {
 		snapshot: opts.Snapshot, scratch: opts.Scratch, hubKeys: hubKeys(cfg), started: opts.Started,
 		authState: st,
 		devices:   opts.Devices, deviceAPI: opts.DeviceAPI, onRevoke: opts.OnRevoke, sandboxes: opts.Sandboxes, computers: opts.Computers, loginGrants: opts.LoginGrants, memory: opts.Memory, models: opts.Models,
-		insights: opts.Insights, leftCards: opts.LeftoverCards, files: opts.Files,
+		insights: opts.Insights, files: opts.Files,
 		notices: opts.Notices, notifier: opts.Notifier, claude: opts.Claude, scheduled: opts.Scheduled,
 		claudeCode: opts.ClaudeCode, subagents: opts.Subagents, chats: opts.Chats, marksKeep: opts.MarksKeep, prompts: opts.Prompts,
 		partners: opts.Partners, agentMessages: opts.AgentMessages, partnerOwners: owners,

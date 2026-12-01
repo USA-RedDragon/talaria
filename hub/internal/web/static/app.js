@@ -887,9 +887,7 @@
     },
     restoreView: (c) => restoreView(c),
     replied: (c) => claude.afterReply(c.backend, c.info.provider, c.session, c.info.model || (c.info.usage || {}).model || ""),
-    idleLoaded: (c) => window.HubLeftovers.check(c, c.backend, c.session),
     turnDone: (c) => {
-      window.HubLeftovers.check(c, c.backend, c.session);
       if (me.leftovers) leftPage.soon();
       refreshList().then(() => {
         const s = lastList && lastList.sessions.find(isCurrent);
@@ -3079,8 +3077,7 @@
   } });
 
   const scheduled = window.HubScheduled({ api, el, chatHash, defaultBackend: () => me.default_backend || "" });
-  const leftPage = window.HubLeftovers.setup({ api, el, chatHash, enabled: () => !!(me && me.leftovers),
-    cards: () => !!(me && me.leftover_cards) });
+  const leftPage = window.HubLeftovers.setup({ api, el, chatHash, enabled: () => !!(me && me.leftovers) });
   const memory = window.HubMemory({ api, el, sessions: () => lastList, chatHash, closeSide: () => openSide(false),
     defaultBackend: () => me.default_backend || "" });
   const notices = window.HubNotify({ api, el, csrf: () => csrf,

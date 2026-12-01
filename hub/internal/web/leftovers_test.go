@@ -52,7 +52,6 @@ func setupLeftovers(t *testing.T) (*hubEnv, *devicetest.Plugin) {
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: b.URL, Provider: providerBasic, Username: b.Username, Password: b.Password})
 		opts.Insights = insights.New(insights.Options{Access: lateAccess{&e}, Requesters: map[string]device.Requester{"pc": d}})
 		opts.Files = fakeFiles{}
-		opts.LeftoverCards = true
 	})
 	return e, devicetest.NewPlugin(e.gw, "pc", pub)
 }
