@@ -1738,5 +1738,22 @@ class SessionIdTests(unittest.TestCase):
             self.assertEqual(__import__("contextvars").Context().run(override), "ov")
 
 
+class HookOwnerTests(unittest.TestCase):
+    def test_first_place_this_hermes_has(self):
+        point = ("no_such_hermes_module|os", "", "getcwd", None)
+        self.assertIs(core.hook_owner(point), os)
+        point = ("os|json", "JSONDecoder", "decode", None)
+        import json
+        self.assertIs(core.hook_owner(point), json.JSONDecoder)
+        with self.assertRaises(ModuleNotFoundError):
+            core.hook_owner(("no_such_hermes_module", "", "x", None))
+
+    def test_checkpoint_manager_is_found(self):
+        point = next(h for h in core.HOOK_POINTS if h[2] == "ensure_checkpoint")
+        owner = core.hook_owner(point)
+        moved = importlib.util.find_spec("agent.checkpoints") is not None
+        self.assertEqual(owner.__module__, "agent.checkpoints.manager" if moved else "tools.checkpoint_manager")
+
+
 if __name__ == "__main__":
     unittest.main()

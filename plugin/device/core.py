@@ -2063,7 +2063,14 @@ def device_denylist(home: str) -> tuple[set[str], list[str], set[str]]:
     a device home. Hermes's builders realpath on the server and add server HERMES_HOME files, so
     they are called with a probe home; entries under it are moved to the device home, /etc
     entries are kept, and the server's HERMES_HOME entries are dropped."""
-    from agent.file_safety import build_write_approval_paths, build_write_denied_paths, build_write_denied_prefixes
+    from agent import file_safety
+    from agent.file_safety import build_write_denied_paths, build_write_denied_prefixes
+    if hasattr(file_safety, "build_write_approval_paths"):
+        approval_paths = file_safety.build_write_approval_paths
+    else:
+        # Upstream keyed the approval paths by approval class after v0.23.1 (~/.ssh/config, login shell rc files).
+        def approval_paths(h: str) -> set[str]:
+            return set(file_safety._approval_paths_by_key(h))
 
     home = posixpath.normpath(home)
 
@@ -2076,7 +2083,7 @@ def device_denylist(home: str) -> tuple[set[str], list[str], set[str]]:
 
     denied = {q for p in build_write_denied_paths(_PROBE_HOME) if (q := rebase(p))}
     prefixes = [q for p in build_write_denied_prefixes(_PROBE_HOME) if (q := rebase(p))]
-    approval = {q for p in build_write_approval_paths(_PROBE_HOME) if (q := rebase(p))}
+    approval = {q for p in approval_paths(_PROBE_HOME) if (q := rebase(p))}
     return denied, prefixes, approval
 
 
@@ -2928,6 +2935,8 @@ class DeviceShell(BaseEnvironment):
         # file tools and probes send bash, which Git Bash runs as it is.
         if kwargs.get("bounded_capture") and runs_powershell(self._binding.device_id):
             command = powershell_command(command)
+        # A command in the session's own folder moves the session with its cd (an explicit other folder does not).
+        moves = not cwd or effective == self.cwd
         result, proc = self._attempt(command, effective, kwargs)
         note = ""
         if proc is not None and proc.refused and is_missing_dir_refusal(proc.error):
@@ -2937,6 +2946,10 @@ class DeviceShell(BaseEnvironment):
                 if proc is None or not proc.refused:
                     note = f"[talaria: the folder {missing} no longer exists, so the command ran in {fallback}]\n"
                     effective = fallback
+                    # Hermes after v0.23.1 moves the session only for a command in its own folder, and the
+                    # fallback is not that folder; the session moves to where the command ended all the same.
+                    if moves and isinstance(result, dict) and result.get("cwd_observed") and result.get("cwd"):
+                        self.cwd = result["cwd"]
                     break
         if proc is not None and proc.refused:
             self.cwd = self._binding.dir
@@ -3580,7 +3593,9 @@ HOOK_POINTS: tuple[tuple[str, str, str, Callable], ...] = (
     ("gateway.session_context_refs", "", "managed_turn_text", _make_managed_turn_text),
     ("acp_adapter.edit_approval", "", "_required_path", _make_required_path),
     ("acp_adapter.edit_approval", "", "_read_text_if_exists", _make_read_text_if_exists),
-    ("tools.checkpoint_manager", "CheckpointManager", "ensure_checkpoint", _make_ensure_checkpoint),
+    # Upstream moved the checkpoint manager to agent.checkpoints.manager after v0.23.1.
+    ("agent.checkpoints.manager|tools.checkpoint_manager", "CheckpointManager", "ensure_checkpoint",
+     _make_ensure_checkpoint),
     ("agent.agent_init", "", "_init_session_state", _make_init_session_state),
     ("gateway.session_tui_side", "", "_spawn", _make_side_spawn),
     ("gateway.run_background", "GatewayBackgroundMixin", "_run_background_task", _make_run_background_task),
@@ -3590,17 +3605,35 @@ HOOK_POINTS: tuple[tuple[str, str, str, Callable], ...] = (
 )
 
 
-def install_hooks() -> list[str]:
-    """Wrap the Hermes internals in :data:`HOOK_POINTS`. Returns the names it could not wrap."""
+def hook_owner(point: tuple[str, str, str, Callable]) -> Any:
+    """The module or class that holds a :data:`HOOK_POINTS` entry's function. The entry's module may list
+    places separated by ``|``: the first that this Hermes has and that holds the class is used."""
     import importlib
-    missing = []
-    for module_name, cls, name, make in HOOK_POINTS:
-        label = f"{module_name}.{cls + '.' if cls else ''}{name}"
+    module_names, cls, _name, _make = point
+    candidates = module_names.split("|")
+    for i, module_name in enumerate(candidates):
         try:
             owner = importlib.import_module(module_name)
-            if cls:
-                owner = getattr(owner, cls)
-            _wrap(owner, name, make)
+        except ModuleNotFoundError as exc:
+            if i + 1 < len(candidates) and exc.name and module_name.startswith(exc.name):
+                continue
+            raise
+        if cls:
+            if not hasattr(owner, cls) and i + 1 < len(candidates):
+                continue
+            owner = getattr(owner, cls)
+        return owner
+    raise ModuleNotFoundError(module_names)
+
+
+def install_hooks() -> list[str]:
+    """Wrap the Hermes internals in :data:`HOOK_POINTS`. Returns the names it could not wrap."""
+    missing = []
+    for point in HOOK_POINTS:
+        module_name, cls, name, make = point
+        label = f"{module_name}.{cls + '.' if cls else ''}{name}"
+        try:
+            _wrap(hook_owner(point), name, make)
         except Exception:
             logger.error("device: cannot wrap %s; device sessions may read server files there", label,
                          exc_info=True)

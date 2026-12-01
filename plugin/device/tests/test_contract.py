@@ -174,8 +174,10 @@ class HermesContractTests(unittest.TestCase):
         adopt = params(ProcessRegistry.adopt_local)
         for name in ("proc", "command", "cwd", "task_id", "session_key", "owner_task_id", "output_so_far"):
             self.assertIn(name, adopt)
-        self.assertEqual(params(ProcessRegistry._signal_kill)[:4],
-                         ["self", "session", "session_id", "consume_output"])
+        # The wrapper reads only the session and passes the rest through (upstream dropped session_id after v0.23.1).
+        kill = params(ProcessRegistry._signal_kill)
+        self.assertEqual(kill[:2], ["self", "session"])
+        self.assertIn("consume_output", kill)
         self.assertSource("tools/terminal_tool.py", "**_yield_kwargs(command", "yield_to_background_handler(")
         self.assertSource("tools/process_registry.py", "elif session.process:",
                           "self._terminate_host_pid(session.process.pid", "_take_handoff_group(session, proc)",
@@ -290,8 +292,9 @@ class HermesContractTests(unittest.TestCase):
         self.assertLess(text.index("_dispatch_pre_tool_call_hooks("), text.index("maybe_require_edit_approval("))
 
     def test_checkpoints(self):
-        from tools.checkpoint_manager import CheckpointManager
-        self.assertEqual(params(CheckpointManager.ensure_checkpoint), ["self", "working_dir", "reason"])
+        owner = core.hook_owner(next(h for h in core.HOOK_POINTS if h[2] == "ensure_checkpoint"))
+        self.assertIn(owner.__module__, ("tools.checkpoint_manager", "agent.checkpoints.manager"))
+        self.assertEqual(params(owner.ensure_checkpoint), ["self", "working_dir", "reason"])
         self.assertSource("agent/tool_executor.py", "agent._checkpoint_mgr.ensure_checkpoint(")
 
     def test_lineage_sources(self):
@@ -345,14 +348,19 @@ class HermesContractTests(unittest.TestCase):
 
     def test_write_denylist(self):
         from agent import file_safety
-        for fn in (file_safety.build_write_denied_paths, file_safety.build_write_denied_prefixes,
-                   file_safety.build_write_approval_paths):
+        # v0.23.1 lists the approval paths; later Hermes maps each to its approval class (and gates shell rc files).
+        keyed = not hasattr(file_safety, "build_write_approval_paths")
+        approval_builder = file_safety._approval_paths_by_key if keyed else file_safety.build_write_approval_paths
+        for fn in (file_safety.build_write_denied_paths, file_safety.build_write_denied_prefixes, approval_builder):
             self.assertEqual(params(fn), ["home"])
         denied, prefixes, approval = core.device_denylist("/home/alice")
         self.assertIn("/home/alice/.ssh/id_rsa", denied)
         self.assertIn("/etc/shadow", denied)
         self.assertIn("/home/alice/.aws/", prefixes)
-        self.assertEqual(approval, {"/home/alice/.ssh/config"})
+        if keyed:
+            self.assertEqual(approval, {"/home/alice/.ssh/config"} | {f"/home/alice/{rc}" for rc in file_safety.SHELL_RC_FILES})
+        else:
+            self.assertEqual(approval, {"/home/alice/.ssh/config"})
         self.assertFalse([p for p in denied if not (p.startswith("/home/alice/") or p.startswith("/etc/"))])
         self.assertSource("agent/file_safety.py", 'os.getenv("HERMES_WRITE_SAFE_ROOT", "").split(os.pathsep)')
         self.assertTrue(file_safety.HOME_CREDENTIAL_DIRS)

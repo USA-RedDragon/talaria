@@ -324,9 +324,12 @@ class RegistryHandoffTests(unittest.TestCase):
         self.state = Path(self.tmp.name) / "device" / "bindings.json"
         self.hub = core.Hub(self.state, parent_lookup=Store().lookup)
         self.cfg = {"backend_id": "alice", "grace_seconds": 30}
+        self.checkpoint = Path(self.tmp.name) / "processes.json"
+        # v0.23.1 has a CHECKPOINT_PATH constant; later Hermes resolves the path per call (_checkpoint_path).
+        moved = mock.patch.object(pr, "CHECKPOINT_PATH", self.checkpoint) if hasattr(pr, "CHECKPOINT_PATH") else \
+            mock.patch.object(pr, "_checkpoint_path", lambda: self.checkpoint)
         for p in (mock.patch.object(core, "settings", lambda: self.cfg),
-                  mock.patch.object(core, "hub", lambda: self.hub),
-                  mock.patch.object(pr, "CHECKPOINT_PATH", Path(self.tmp.name) / "processes.json")):
+                  mock.patch.object(core, "hub", lambda: self.hub), moved):
             p.start()
             self.addCleanup(p.stop)
         reset_handoff()
@@ -348,7 +351,7 @@ class RegistryHandoffTests(unittest.TestCase):
         self.hub.on_message(leg.conn, {"type": "output", "id": rid, "data": "one\n", "offset": 0})
         self.assertEqual(old.hand_off_for_restart(["device"]), 1)
         self.assertIsNone(proc.wait(0.3))
-        entry = next(e for e in json.loads(self.pr.CHECKPOINT_PATH.read_text()) if e["session_id"] == session.id)
+        entry = next(e for e in json.loads(self.checkpoint.read_text()) if e["session_id"] == session.id)
         self.assertEqual({k: entry["reattach"][k] for k in ("kind", "device_id", "rid", "offset")},
                          {"kind": "device", "device_id": "d_pc", "rid": rid, "offset": 4})
         self.assertEqual(entry["reattach"]["output_tail"], "one\n")
