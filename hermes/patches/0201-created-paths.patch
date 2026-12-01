@@ -5,24 +5,24 @@ Subject: [PATCH] hermes: 0201 one record per chat of the paths its agents
  created
 
 ---
- tests/tools/test_created_paths.py          | 215 ++++++
+ tests/tools/test_created_paths.py          | 254 +++++++
  tests/tools/test_created_paths_approval.py |  88 +++
  tools/approval_own_jobs.py                 |  14 +
- tools/created_paths.py                     | 774 +++++++++++++++++++++
+ tools/created_paths.py                     | 836 +++++++++++++++++++++
  tools/file_tools.py                        |  12 +-
  tools/terminal_tool.py                     |  24 +
  toolsets.py                                |   4 +-
- 7 files changed, 1127 insertions(+), 4 deletions(-)
+ 7 files changed, 1228 insertions(+), 4 deletions(-)
  create mode 100644 tests/tools/test_created_paths.py
  create mode 100644 tests/tools/test_created_paths_approval.py
  create mode 100644 tools/created_paths.py
 
 diff --git a/tests/tools/test_created_paths.py b/tests/tools/test_created_paths.py
 new file mode 100644
-index 00000000..bb2476f1
+index 00000000..80a0ca81
 --- /dev/null
 +++ b/tests/tools/test_created_paths.py
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,254 @@
 +"""Paths the agents of a chat created (tools/created_paths.py): what each source records, and what it never
 +records (paths that existed before, paths outside the watched folders)."""
 +
@@ -238,6 +238,45 @@ index 00000000..bb2476f1
 +        {"path": "/w/.cache/b", "by": "chat-1", "exists": True,
 +         "decision": {"action": "hand_over", "reason": "a cache the user may want"}}]})
 +    assert [e["path"] for e in cp.pending(Agent())] == ["/w/.cache/a"]
++
++
++def test_git_dash_c_worktree_add():
++    got = cp.command_candidates("git -C ~/.cache/hx-rewind worktree add ~/.cache/hx-upload/talaria -b x origin/main", "/w")
++    assert got["paths"] == [("home", ".cache/hx-upload/talaria")]
++    got = cp.command_candidates("git -C /r worktree add ../wt", "/w")
++    assert got["paths"] == [("abs", "/wt")]
++
++
++def test_files_inside_a_recorded_dir_are_covered_by_it(home):
++    agent = Agent()
++    cp.record(agent, [{"path": "/w/.cache/up/talaria/a.go"}, {"path": "/w/.cache/up/roll.sh"}], "write_file")
++    cp.record(agent, [{"path": "/w/.cache/up", "dir": True}], "terminal")
++    assert [e["path"] for e in cp.pending(agent)] == ["/w/.cache/up"]
++    data = cp.load("chat-1")
++    data["entries"].append({"path": "/w/.cache/up/late.txt", "by": "chat-1", "exists": True})
++    cp._save("chat-1", data)
++    assert [e["path"] for e in cp.pending(agent)] == ["/w/.cache/up"]
++
++
++def test_a_keep_until_later_is_not_a_decision(home):
++    agent = Agent()
++    cp.record(agent, [{"path": "/w/.cache/up", "dir": True}], "terminal")
++    out = cp.decide(agent, ["/w/.cache/up"], "keep", "needed until the rollout finishes; will be removed after")
++    assert not out["ok"] and "for good" in out["error"]
++    data = cp.load("chat-1")
++    data["entries"][0]["decision"] = {"action": "keep", "reason": "kept until the rollout finishes"}
++    cp._save("chat-1", data)
++    assert [e["path"] for e in cp.pending(agent)] == ["/w/.cache/up"]
++    assert "not a decision" in cp.notice_text(cp.pending(agent), "chat-1")
++    assert cp.decide(agent, ["/w/.cache/up"], "keep", "the release worktree the user asked for")["ok"]
++    assert cp.pending(agent) == []
++
++
++def test_the_users_keep_on_a_card_does_not_hide_a_path_from_its_agent(home):
++    agent = Agent(subagent_id="sa-1")
++    cp.record(agent, [{"path": "/w/.cache/tidy", "dir": True}], "terminal")
++    cp.user_mark("chat-1", ["/w/.cache/tidy"], kept=True)
++    assert [e["path"] for e in cp.pending(agent)] == ["/w/.cache/tidy"]
 diff --git a/tests/tools/test_created_paths_approval.py b/tests/tools/test_created_paths_approval.py
 new file mode 100644
 index 00000000..ab293df6
@@ -366,10 +405,10 @@ index ef95a60b..2ab560a5 100644
              table.processes.setdefault(proc, info)
 diff --git a/tools/created_paths.py b/tools/created_paths.py
 new file mode 100644
-index 00000000..db8282eb
+index 00000000..0571ec17
 --- /dev/null
 +++ b/tools/created_paths.py
-@@ -0,0 +1,774 @@
+@@ -0,0 +1,836 @@
 +"""Files and folders the agents of a chat created, kept per chat so nothing an agent leaves behind is lost.
 +
 +Three sources record a path, each only when it did not exist before:
@@ -610,6 +649,17 @@ index 00000000..db8282eb
 +        logger.debug("created paths: no subagent registry", exc_info=True)
 +        return out
 +    try:
++        from tools.delegate_tool_wait import waits_of
++        out += [f"watched process {w.get('session_id')}" for w in waits_of(agent)]
++    except Exception:
++        pass
++    try:
++        from tools.delegate_tool_subunits import units_of
++        out += ["a subagent result not yet delivered" for u in units_of(agent)
++                if not u.done.is_set() or (not u.delivered and not u.handed_off)]
++    except Exception:
++        pass
++    try:
 +        from tools.process_registry import process_registry as reg
 +        with reg._lock:
 +            running = list(reg._running.values())
@@ -623,6 +673,31 @@ index 00000000..db8282eb
 +    return out
 +
 +
++_TEMPORARY = re.compile(r"\b(until|till|after|once|for now|temporar\w*|in the meantime|meanwhile|will be "
++                        r"(?:removed|deleted|cleaned)|remove (?:it )?later|delete (?:it )?later|clean(?:ed)? up later|"
++                        r"still (?:running|in use|needed)|in progress)\b", re.I)
++
++
++def temporary_reason(reason: Any) -> bool:
++    """A keep that only defers the cleanup ("until the rollout finishes"): not a decision at a real finish."""
++    return isinstance(reason, str) and bool(_TEMPORARY.search(reason))
++
++
++def settled(e: dict) -> bool:
++    """The agent decided on the entry: deleted it, kept it for good with a reason, or handed it to the user."""
++    d = e.get("decision")
++    if not isinstance(d, dict):
++        return False
++    return not (d.get("action") == "keep" and temporary_reason(d.get("reason")))
++
++
++def _covered(e: dict, data: dict) -> bool:
++    """Inside another existing entry of the chat: that one stands for it."""
++    p = e.get("path")
++    return isinstance(p, str) and any(o is not e and o.get("exists", True) and isinstance(o.get("path"), str)
++                                      and o["path"] != p and _within(p, o["path"]) for o in data["entries"])
++
++
 +def pending(agent: Any, data: Optional[dict] = None) -> list[dict]:
 +    """Existing, undecided entries that ``agent`` or a finished subagent below it created."""
 +    key = chat_key(agent)
@@ -631,7 +706,7 @@ index 00000000..db8282eb
 +    running = _running_subagents() - {me}
 +    out = []
 +    for e in data["entries"]:
-+        if not isinstance(e, dict) or not e.get("exists", True) or e.get("decision") or e.get("user"):
++        if not isinstance(e, dict) or not e.get("exists", True) or settled(e) or _covered(e, data):
 +            continue
 +        chain = lineage(data, str(e.get("by") or ""))
 +        if me in chain and not running.intersection(chain[:chain.index(me)]):
@@ -665,6 +740,9 @@ index 00000000..db8282eb
 +    """Mark the chat's entries for ``paths`` kept or handed to the user, with ``reason``."""
 +    if action not in _DECISIONS:
 +        return {"ok": False, "error": f"unknown decision {action!r}"}
++    if action == "keep" and temporary_reason(reason):
++        return {"ok": False, "error": "a keep must be for good: if you still need the path, keep working and delete it "
++                                      "when you are done; otherwise hand it to the user with a reason"}
 +    key = chat_key(agent)
 +    wanted = {posixpath.normpath(p) for p in paths if isinstance(p, str) and p}
 +    done, unknown = [], []
@@ -850,6 +928,26 @@ index 00000000..db8282eb
 +            continue
 +        prog = posixpath.basename(words[0])
 +        args = words[1:]
++        if prog == "git":
++            gcwd = cwd
++            while len(args) >= 2 and args[0] in ("-C", "-c", "--git-dir", "--work-tree"):
++                if args[0] == "-C":
++                    r = _resolve(args[1], gcwd)
++                    gcwd = r[1] if r and r[0] == "abs" else (posixpath.join("~", r[1]) if r else None)
++                args = args[2:]
++            if len(args) >= 2 and args[:2] == ["worktree", "add"]:
++                skip = False
++                for w in args[2:]:
++                    if skip:
++                        skip = False
++                    elif w in _OPTS_WITH_VALUE["git"]:
++                        skip = True
++                    elif not w.startswith("-"):
++                        r = _resolve(w, gcwd if gcwd and posixpath.isabs(gcwd) else cwd)
++                        if r:
++                            out["paths"].append(r)
++                        break
++                continue
 +        targets: list[str] = []
 +        rest: list[str] = []
 +        i = 0
@@ -1088,6 +1186,9 @@ index 00000000..db8282eb
 +        what = e.get("tool") or "?"
 +        if what == "terminal" and e.get("command"):
 +            what = (e["command"].split("\n", 1)[0])[:60]
++        d = e.get("decision") if isinstance(e.get("decision"), dict) else None
++        if d and temporary_reason(d.get("reason")):
++            what += f'; you kept it "{d.get("reason")}", which is not a decision now that you are done'
 +        lines.append(f"- {e['path']}{'/' if e.get('dir') else ''} ({human_size(e.get('size') or 0)}, "
 +                     f"{_age(e.get('time'))} ago{who}; {what})")
 +    if len(items) > MAX_NOTICE_ITEMS:

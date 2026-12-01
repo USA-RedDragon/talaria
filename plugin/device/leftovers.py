@@ -195,6 +195,13 @@ def _session_chat(db, session_id: str) -> str:
         return session_id
 
 
+def _live(store, data: dict) -> list[dict]:
+    """The chat's entries that still exist, rolled up: one inside another entry is covered by it."""
+    live = [e for e in data["entries"] if isinstance(e, dict) and e.get("exists", True) and e.get("path")]
+    covered = getattr(store, "_covered", None)
+    return [e for e in live if not (covered and covered(e, {"entries": live}))]
+
+
 def list_items(session_id: str = "", refresh: bool = True) -> dict:
     store = _store()
     if store is None:
@@ -204,13 +211,13 @@ def list_items(session_id: str = "", refresh: bool = True) -> dict:
     items: list[dict] = []
     for chat in chats:
         data = store.load(chat)
-        live = [e for e in data["entries"] if isinstance(e, dict) and e.get("exists", True) and e.get("path")]
+        live = _live(store, data)
         if not live:
             continue
         if refresh:
             _refresh(store, chat, live)
             data = store.load(chat)
-            live = [e for e in data["entries"] if isinstance(e, dict) and e.get("exists", True) and e.get("path")]
+            live = _live(store, data)
         tip, title = _chat_facts(db, chat)
         machine = ""
         try:

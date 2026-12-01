@@ -79,6 +79,13 @@ class LeftoversTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/plugins/device/leftovers?session=chat-1").json()["items"][0]["chat"],
                          "chat-1")
 
+    def test_files_inside_a_recorded_dir_are_rolled_up(self):
+        top = self.make("upload", 10)
+        data = cp.load("chat-1")
+        data["entries"].append({"path": top + "/f", "by": "chat-1", "exists": True, "size": 10})
+        cp._save("chat-1", data)
+        self.assertEqual([it["path"] for it in self.client.get("/api/plugins/device/leftovers").json()["items"]], [top])
+
     def test_delete_only_a_recorded_path(self):
         made = self.make("scratch", 10)
         r = self.client.post("/api/plugins/device/leftovers/delete", json={"chat": "chat-1", "path": str(self.work)})

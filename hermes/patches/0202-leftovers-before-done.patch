@@ -6,10 +6,10 @@ Subject: [PATCH] hermes: 0202 an agent decides on the files it created before
 
 ---
  agent/turn_stop_gates.py                      |  55 ++++-
- tests/agent/test_leftovers_stop_gate.py       | 189 ++++++++++++++++++
+ tests/agent/test_leftovers_stop_gate.py       | 217 ++++++++++++++++++
  tests/conftest.py                             |   3 +
  .../gateway/fixtures/local_recovery_probe.py  |   2 +-
- 4 files changed, 246 insertions(+), 3 deletions(-)
+ 4 files changed, 274 insertions(+), 3 deletions(-)
  create mode 100644 tests/agent/test_leftovers_stop_gate.py
 
 diff --git a/agent/turn_stop_gates.py b/agent/turn_stop_gates.py
@@ -95,10 +95,10 @@ index 950aaad1..c1c436c3 100644
          pending_verification_response=pending_verification_response,
 diff --git a/tests/agent/test_leftovers_stop_gate.py b/tests/agent/test_leftovers_stop_gate.py
 new file mode 100644
-index 00000000..836c3c25
+index 00000000..8572d74a
 --- /dev/null
 +++ b/tests/agent/test_leftovers_stop_gate.py
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,217 @@
 +"""Before an agent reports done it is shown what it created that still exists (agent/turn_stop_gates.py), once
 +per turn, as Hermes' notice (never as the user's words). What is still undecided at the next final answer is
 +handed to the user as it is; nothing is deleted."""
@@ -288,6 +288,34 @@ index 00000000..836c3c25
 +    (work / "b").write_text("b")
 +    agent._current_turn_id = "turn-2"
 +    assert _stop(agent, messages).continue_turn
++
++
++def test_a_subagent_with_an_open_watch_is_not_finished_then_deletes_later(work):
++    from tools.delegate_tool_wait import waits_of
++    child = _agent("sa-0-roll")
++    tree = work / "hx-upload"
++    (tree / "talaria").mkdir(parents=True)
++    cp.record(child, [{"path": str(tree), "dir": True}], "terminal", "git -C x worktree add hx-upload/talaria")
++    waits_of(child).append({"session_id": "proc_roll", "command": "roll.sh", "note": "", "since": 0, "deadline": 9e9})
++    messages = []
++    assert not _stop(child, messages).continue_turn and messages == []
++    waits_of(child).clear()
++    (tree / "talaria").rmdir()
++    tree.rmdir()
++    child._current_turn_id = "turn-2"
++    assert not _stop(child, messages).continue_turn and messages == []
++
++
++def test_a_temporary_keep_at_the_real_finish_resumes_the_agent(work):
++    agent = _agent()
++    (work / "up").mkdir()
++    cp.record(agent, [{"path": str(work / "up"), "dir": True}], "terminal")
++    data = cp.load("chat-1")
++    data["entries"][0]["decision"] = {"action": "keep", "reason": "needed until the rollout finishes"}
++    cp._save("chat-1", data)
++    messages = []
++    assert _stop(agent, messages).continue_turn
++    assert "not a decision" in messages[-1]["content"]
 diff --git a/tests/conftest.py b/tests/conftest.py
 index 359c4295..eb2f4d1e 100644
 --- a/tests/conftest.py
