@@ -123,6 +123,72 @@ Flags:
 ```
 <!-- /docgen:output -->
 
+## status
+
+The version and whether optional features such as file tracking are on.
+
+<!-- docgen:output exec="scripts/cli-usage.sh status" -->
+```text
+Show this talaria's version and what is turned on
+
+Usage:
+  talaria status [flags]
+
+Flags:
+  -h, --help[=true|false]   help for status
+```
+<!-- /docgen:output -->
+
+## fstrack
+
+Optional file tracking: exactly which files agent commands create. See [Files agents create, and file tracking](../guides/file-tracking.md).
+
+<!-- docgen:output exec="scripts/cli-usage.sh fstrack" -->
+```text
+Optional file tracking: exactly which files agent commands create (docs/guides/file-tracking.md)
+
+Usage:
+  talaria fstrack [command]
+
+Available Commands:
+  install     Install the file tracking service (runs as root; asks first, and asks sudo for your password)
+  status      Say whether file tracking is on, and how
+  uninstall   Stop and remove the file tracking service
+
+Flags:
+  -h, --help[=true|false]   help for fstrack
+```
+<!-- /docgen:output -->
+
+### fstrack install
+
+<!-- docgen:output exec="scripts/cli-usage.sh fstrack install" -->
+```text
+Install the file tracking service (runs as root; asks first, and asks sudo for your password)
+
+Usage:
+  talaria fstrack install [flags]
+
+Flags:
+  -h, --help[=true|false]   help for install
+  -y, --yes[=true|false]    Do not ask; for scripts
+```
+<!-- /docgen:output -->
+
+### fstrack uninstall
+
+<!-- docgen:output exec="scripts/cli-usage.sh fstrack uninstall" -->
+```text
+Stop and remove the file tracking service
+
+Usage:
+  talaria fstrack uninstall [flags]
+
+Flags:
+  -h, --help[=true|false]   help for uninstall
+```
+<!-- /docgen:output -->
+
 ## browser
 
 Firefox browser control. See [Let the agent use Firefox](../guides/browser-extension.md).
