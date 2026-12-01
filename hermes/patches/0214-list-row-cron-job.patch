@@ -1,0 +1,206 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: USA-RedDragon <USA-RedDragon@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 12:00:00 +0000
+Subject: [PATCH] hermes: 0214 list rows of cron runs name their job
+
+A session.list row with picker: true and source cron carries cron_job_id: the job a legacy cron_<job>_<time> id names, or the job the run's scheduler admission (cron:<job>:<execution>) names. A run the unified runtime fires keeps a local-<hash> id that says nothing about its job, so a client could not tell which job a listed run belonged to without reading every job's run history. One read answers a whole page.
+---
+ apps/shared/src/gateway-contract.generated.ts |  1 +
+ apps/shared/src/gateway-contract.openrpc.json | 12 +++
+ gateway/session_picker_fields.py              |  5 ++
+ hermes_state_portability.py                   | 25 +++++++
+ tests/gateway/test_session_list_cron_job.py   | 73 +++++++++++++++++++
+ tui_gateway/contracts/canonical_sessions.py   |  3 +
+ 6 files changed, 119 insertions(+)
+ create mode 100644 tests/gateway/test_session_list_cron_job.py
+
+diff --git a/apps/shared/src/gateway-contract.generated.ts b/apps/shared/src/gateway-contract.generated.ts
+index fcfaef5892..f3552fa583 100644
+--- a/apps/shared/src/gateway-contract.generated.ts
++++ b/apps/shared/src/gateway-contract.generated.ts
+@@ -5329,6 +5329,7 @@ export interface CanonicalSessionListRow {
+   workspace?: string | null
+   last_active_at?: number | null
+   pinned?: boolean | null
++  cron_job_id?: string | null
+ }
+ export interface CanonicalControlParams {
+   profile?: string | null
+diff --git a/apps/shared/src/gateway-contract.openrpc.json b/apps/shared/src/gateway-contract.openrpc.json
+index 903eb97041..89fff968e4 100644
+--- a/apps/shared/src/gateway-contract.openrpc.json
++++ b/apps/shared/src/gateway-contract.openrpc.json
+@@ -11261,6 +11261,18 @@
+             ],
+             "default": null,
+             "title": "Pinned"
++          },
++          "cron_job_id": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "default": null,
++            "title": "Cron Job Id"
+           }
+         },
+         "required": [
+diff --git a/gateway/session_picker_fields.py b/gateway/session_picker_fields.py
+index 246350bfb0..5cc4266952 100644
+--- a/gateway/session_picker_fields.py
++++ b/gateway/session_picker_fields.py
+@@ -42,6 +42,9 @@ def fill_picker_fields(db, items):
+         [root for _, root, _, _ in items], [segment for _, _, segment, listed in items if listed is None],
+         [segment for _, _, segment, _ in items])
+     replies = {segment: _last_reply(candidates) for segment, candidates in replies.items()}
++    # A scheduled run's id says nothing about its job once the runtime mints it (``local-<hash>``): the
++    # job is the one its scheduler admission names, which the hub's sidebar folds a job's runs by.
++    cron = db.cron_run_jobs([row['session_id'] for row, _, _, _ in items if row.get('source') == 'cron'])
+     for row, root, segment, listed in items:
+         if listed is None:
+             listed = segments.get(segment)
+@@ -53,6 +56,8 @@ def fill_picker_fields(db, items):
+                    workspace=workspace_key(first), git_branch=listed.get('git_branch') or None,
+                    last_active_at=listed.get('_effective_last_active') or listed.get('last_active'),
+                    pinned=bool(listed.get('pinned')), last_reply=replies[segment])
++        if row['session_id'] in cron:
++            row['cron_job_id'] = cron[row['session_id']]
+ 
+ 
+ def current_segments(authority, session_ids):
+diff --git a/hermes_state_portability.py b/hermes_state_portability.py
+index b4bd5f958b..2a492a790c 100644
+--- a/hermes_state_portability.py
++++ b/hermes_state_portability.py
+@@ -287,6 +287,31 @@ class SessionPortabilityMixin:
+                 run = cron_run_from_request(rows[0]["request_id"], rows[0]["policy_job"])
+         return {"cron_job_id": run[0], "cron_execution_id": run[1]} if run else None
+ 
++    def cron_run_jobs(self, session_ids) -> dict[str, str]:
++        """``{session id: cron job id}`` of the cron run sessions among *session_ids*, in one read: a
++        legacy id names its job, a unified-runtime run is the one its scheduler admission names (the
++        same rule as :meth:`cron_run_identity`, for a page of ids). Ids that are no cron run are absent."""
++        ids = list(dict.fromkeys(sid for sid in session_ids if isinstance(sid, str)))
++        jobs = {sid: job for sid in ids if (job := legacy_cron_run_job(sid)) is not None}
++        rest = [sid for sid in ids if sid not in jobs]
++        if not rest:
++            return jobs
++        rows = []
++        with self._read_ctx() as conn:
++            for at in range(0, len(rest), 400):
++                chunk = rest[at:at + 400]
++                rows += conn.execute(
++                    "SELECT target_session_id, request_id, " + _CRON_POLICY_JOB_SQL + " AS policy_job"
++                    f" FROM session_admissions WHERE principal_id = '{CRON_PRINCIPAL_ID}'"
++                    f" AND target_session_id IN ({','.join('?' * len(chunk))}) ORDER BY seq DESC", chunk).fetchall()
++        for sid, request_id, policy_job in reversed(rows):  # the first admission (lowest seq) wins
++            run = cron_run_from_request(request_id)
++            if run is None and isinstance(policy_job, str):
++                run = cron_run_from_request(request_id, policy_job)
++            if run:
++                jobs[sid] = run[0]
++        return jobs
++
+     def _get_session_rich_row(self, session_id: str, compact_rows: bool = False) -> Optional[dict[str, Any]]:
+         """One session with the ``list_sessions_rich`` enriched columns, or None.
+         ``compact_rows=True`` omits the ``system_prompt`` blob. Public alias:
+diff --git a/tests/gateway/test_session_list_cron_job.py b/tests/gateway/test_session_list_cron_job.py
+new file mode 100644
+index 0000000000..4ede3506c1
+--- /dev/null
++++ b/tests/gateway/test_session_list_cron_job.py
+@@ -0,0 +1,73 @@
++"""A scheduled run's ``session.list`` row names its job (``cron_job_id``).
++
++The hub folds the run chats of one job into one sidebar row. A run the scheduler fires under the
++unified runtime keeps a runtime-minted ``local-<hash>`` id, so the id says nothing about the job;
++the job is the one its scheduler admission (``cron:<job>:<execution>``) names. These admit fires
++through the real producer, then build the picker rows as the listing does.
++"""
++import pytest
++
++from cron import jobs
++from tests.fakes.cron_owner import admit_fire, cron_owner
++
++
++def _rows(db, ids):
++    from gateway.session_picker_fields import fill_picker_fields
++    rows = [{'session_id': sid, 'id': sid, 'source': db.get_session(sid)['source']} for sid in ids]
++    fill_picker_fields(db, [(row, row['session_id'], row['session_id'], None) for row in rows])
++    return {row['session_id']: row for row in rows}
++
++
++@pytest.mark.asyncio
++async def test_runs_under_local_ids_and_legacy_ids_name_their_job(tmp_path, monkeypatch):
++    authority = cron_owner(tmp_path / 'home', monkeypatch)
++    db = authority.db
++    try:
++        alpha = jobs.create_job(prompt='alpha report', schedule='every 1h', deliver='local')['id']
++        beta = jobs.create_job(prompt='beta report', schedule='every 1h', deliver='local')['id']
++        legacy = f'cron_{alpha}_20261011_120000'
++        db.create_session(legacy, source='cron')
++        alpha_run, _ = await admit_fire(authority, alpha)
++        beta_run, _ = await admit_fire(authority, beta)
++        chat = 'local-' + 'ab' * 32
++        db.create_session(chat, source='gui')
++        assert alpha_run.startswith('local-') and len(alpha_run) == len('local-') + 64
++        rows = _rows(db, [alpha_run, beta_run, legacy, chat])
++        assert rows[alpha_run]['cron_job_id'] == alpha
++        assert rows[beta_run]['cron_job_id'] == beta
++        assert rows[legacy]['cron_job_id'] == alpha
++        assert rows[chat].get('cron_job_id') is None
++    finally:
++        db.close()
++
++
++@pytest.mark.asyncio
++async def test_a_cron_session_with_no_admission_names_no_job(tmp_path, monkeypatch):
++    authority = cron_owner(tmp_path / 'home', monkeypatch)
++    db = authority.db
++    try:
++        orphan = 'local-' + 'cd' * 32
++        db.create_session(orphan, source='cron')
++        assert _rows(db, [orphan])[orphan].get('cron_job_id') is None
++    finally:
++        db.close()
++
++
++@pytest.mark.asyncio
++async def test_cron_run_jobs_answers_a_page_in_one_read(tmp_path, monkeypatch):
++    authority = cron_owner(tmp_path / 'home', monkeypatch)
++    db = authority.db
++    try:
++        job = jobs.create_job(prompt='report', schedule='every 1h', deliver='local')['id']
++        runs = [(await admit_fire(authority, job))[0] for _ in range(3)]
++        reads = []
++        original = db._read_ctx
++
++        def counting():
++            reads.append(1)
++            return original()
++        monkeypatch.setattr(db, '_read_ctx', counting)
++        assert db.cron_run_jobs(runs + ['nope']) == {sid: job for sid in runs}
++        assert len(reads) == 1
++    finally:
++        db.close()
+diff --git a/tui_gateway/contracts/canonical_sessions.py b/tui_gateway/contracts/canonical_sessions.py
+index 658352550e..21fe52d89e 100644
+--- a/tui_gateway/contracts/canonical_sessions.py
++++ b/tui_gateway/contracts/canonical_sessions.py
+@@ -283,6 +283,9 @@ class CanonicalSessionListRow(Result):
+     workspace: str | None = None
+     last_active_at: float | None = None
+     pinned: bool | None = None
++    # The cron job a scheduled run belongs to (``SessionDB.cron_run_jobs``), only on a ``source: 'cron'`` row
++    # with ``picker: true``. A run's id does not name it once the runtime mints it.
++    cron_job_id: str | None = None
+ 
+ 
+ class CanonicalListResult(Result):
+-- 
+2.56.0
+
