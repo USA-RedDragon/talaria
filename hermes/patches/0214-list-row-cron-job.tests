@@ -1,0 +1,4 @@
+# What it touches
+tests/tui_gateway/contracts/test_generated.py
+tests/hermes_state/test_cron_run_sessions.py
+tests/gateway/test_session_stored_reads_bounds.py
