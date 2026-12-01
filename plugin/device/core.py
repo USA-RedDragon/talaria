@@ -601,32 +601,6 @@ def format_bytes(n: int) -> str:
     return f"{n} bytes"
 
 
-MAX_CREATED_PATHS = 500
-
-
-def created_paths(raw: Any, more: Any = 0) -> list[dict]:
-    """The well-formed entries of an exit message's ``created`` list (absolute paths only), and, when the
-    device left some out, a last entry ``{"more": n}``."""
-    out: list[dict] = []
-    for item in raw if isinstance(raw, list) else ():
-        if len(out) >= MAX_CREATED_PATHS:
-            break
-        if not isinstance(item, dict):
-            continue
-        path = item.get("path")
-        if not isinstance(path, str) or not posixpath.isabs(path) or "\x00" in path:
-            continue
-        size = item.get("size")
-        entry = {"path": posixpath.normpath(path), "dir": item.get("dir") is True,
-                 "size": size if isinstance(size, int) and not isinstance(size, bool) and size >= 0 else 0}
-        if item.get("shared") is True:
-            entry["shared"] = True
-        out.append(entry)
-    if isinstance(more, int) and not isinstance(more, bool) and more > 0:
-        out.append({"more": more})
-    return out
-
-
 def oom_note(memory_max: Any) -> str:
     """The note the model sees for a command the device's kernel killed for memory (exit reason
     ``oom``, docs/protocol.md section 4.4)."""
@@ -1145,7 +1119,8 @@ class Hub:
         proc.error = error
         if proc.refused and proc.cwd:
             self._forget_sandbox_dir(conn, proc.cwd)
-        proc.created = created_paths(msg.get("created"), msg.get("created_more"))
+        # A device's report of the paths that appeared while the command ran is never kept: inotify names no
+        # process, so it holds what other chats, the user and builds made too (tools/created_paths.py).
         note = f"[{error}]" if error else ""
         if msg.get("reason") == EXIT_REASON_OOM:
             note = oom_note(msg.get("memory_max"))
@@ -1360,8 +1335,6 @@ class Hub:
         msg = {"type": TYPE_EXEC, "id": rid, "cmd": cmd, "cwd": cwd, "login": bool(login), "timeout": timeout}
         if stdin is not None:
             msg["stdin"] = stdin
-        if track and CAPABILITY_CREATED in conn.capabilities:
-            msg["track"] = [d for d in track if posixpath.isabs(d or "")]
         try:
             conn.send(msg)
         except Exception as exc:
@@ -2970,8 +2943,6 @@ class DeviceShell(BaseEnvironment):
             result = self._refusal_result(result, proc, effective)
         elif note and isinstance(result, dict):
             result = {**result, "output": note + str(result.get("output") or "")}
-        if proc is not None and getattr(proc, "created", None) and isinstance(result, dict):
-            result = {**result, "created_paths": list(proc.created)}
         self.cwd = self._safe_cwd()
         hub().set_device_cwd(self._binding, self.cwd, self._owner)
         self.last_used = time.monotonic()
@@ -3020,7 +2991,7 @@ class DeviceShell(BaseEnvironment):
         state = _EXEC_STATE.get()
         cwd = state["cwd"] if state else self._safe_cwd()
         proc = hub().start(self._binding.device_id, cmd=cmd_string, cwd=cwd, login=login,
-                           timeout=float(timeout), stdin=stdin_data, note=note, track=[self._binding.dir])
+                           timeout=float(timeout), stdin=stdin_data, note=note)
         if state is not None:
             state["proc"] = proc
         return proc

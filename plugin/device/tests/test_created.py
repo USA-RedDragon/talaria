@@ -1,6 +1,8 @@
-"""What a device command created (docs/protocol.md section 4.4, CapabilityCreated): the plugin asks the device
-to also watch the chat's bound folder and hands the paths the device reports to Hermes with the command's
-result. Run inside the Hermes runtime with scripts/test-plugin.sh."""
+"""What a device command created: the plugin no longer asks a device to watch folders and never hands a
+device's report of new paths to Hermes. A device's inotify report holds whatever any process made while the
+command ran (other chats' commands, the user's editor, builds), so it is no evidence that the command made
+anything; Hermes records only what its file tools and the command's own words prove (tools/created_paths.py).
+Run inside the Hermes runtime with scripts/test-plugin.sh."""
 from __future__ import annotations
 
 import os
@@ -39,36 +41,33 @@ class CreatedTests(unittest.TestCase):
         self.assertEqual(proc.wait(5), 0)
         return proc, sent
 
-    def test_track_is_sent_only_to_a_device_that_records(self):
+    def test_no_track_even_to_a_device_that_records(self):
         self.attach({core.CAPABILITY_CREATED})
-        _, sent = self.run_cmd({}, track=["/home/alice/src", "relative"])
-        self.assertEqual(sent["track"], ["/home/alice/src"])
+        _, sent = self.run_cmd({}, track=["/home/alice/src"])
+        self.assertNotIn("track", sent)
 
     def test_older_device_gets_no_track(self):
         self.attach(set())
         _, sent = self.run_cmd({}, track=["/home/alice/src"])
         self.assertNotIn("track", sent)
 
-    def test_exit_created_is_kept_on_the_process(self):
+    def test_a_device_report_of_new_paths_is_dropped(self):
+        """An older daemon still reports what appeared while the command ran; none of it is kept, shared or not."""
         self.attach({core.CAPABILITY_CREATED})
         proc, _ = self.run_cmd({"created": [
-            {"path": "/home/alice/.cache/x", "dir": True, "size": 4},
+            {"path": "/home/alice/.cache/other-chat", "dir": True, "size": 4},
             {"path": "/home/alice/src/out.txt", "size": 2, "shared": True},
-            {"path": "relative/no", "size": 1},
-            {"path": "/home/alice/bad-size", "size": -3},
-            "junk",
         ], "created_more": 7})
-        self.assertEqual(proc.created, [
-            {"path": "/home/alice/.cache/x", "dir": True, "size": 4},
-            {"path": "/home/alice/src/out.txt", "dir": False, "size": 2, "shared": True},
-            {"path": "/home/alice/bad-size", "dir": False, "size": 0},
-            {"more": 7},
-        ])
+        self.assertEqual(proc.created, [])
 
     def test_no_created_field(self):
         self.attach({core.CAPABILITY_CREATED})
         proc, _ = self.run_cmd({})
         self.assertEqual(proc.created, [])
+
+    def test_the_command_result_never_carries_created_paths(self):
+        src = (Path(core.__file__)).read_text(encoding="utf-8")
+        self.assertNotIn('"created_paths":', src)
 
 
 if __name__ == "__main__":
