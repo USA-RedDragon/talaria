@@ -1,0 +1,6 @@
+# New: a whole-history session.list is accepted
+tests/gateway/test_session_list_deep_limit.py
+# What it touches
+tests/gateway/test_session_list_audience.py
+tests/gateway/test_session_list_live_hidden.py
+tests/gateway/test_session_list_allowed_sources.py
