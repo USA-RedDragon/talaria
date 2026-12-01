@@ -358,6 +358,39 @@ type Exit struct {
 	// from v0.32.24 never set them and plugins ignore them.
 	Created     []CreatedPath `json:"created,omitempty"`
 	CreatedMore int           `json:"created_more,omitempty"`
+	// Trace is what the optional file tracking service saw the command
+	// create (section 4.12); nil when the command was not traced.
+	Trace *Trace `json:"trace,omitempty"`
+}
+
+// Trace is the file tracking report of one command.
+type Trace struct {
+	// Mode is the service's kernel hook: lsm or fentry.
+	Mode string `json:"mode"`
+	// Created holds the top-most created paths that existed when the
+	// command ended.
+	Created []TracedPath `json:"created"`
+	// More counts the top paths left out past MaxTracedPaths.
+	More int `json:"more,omitempty"`
+	// Lost counts the events the service lost; Incomplete is true when
+	// the trace may miss paths for any reason.
+	Lost       uint64 `json:"lost,omitempty"`
+	Incomplete bool   `json:"incomplete,omitempty"`
+}
+
+// MaxTracedPaths is the most entries of Trace.Created.
+const MaxTracedPaths = 500
+
+// TracedPath is one created path of a Trace.
+type TracedPath struct {
+	Path string `json:"path"`
+	Dir  bool   `json:"dir,omitempty"`
+	Size int64  `json:"size"`
+	// UID is the user that created the path; 0 for root and sudo.
+	UID uint32 `json:"uid"`
+	// Sudo is true when the path or anything created in it belongs to a
+	// user other than the device's, so deleting it needs root.
+	Sudo bool `json:"sudo,omitempty"`
 }
 
 // CreatedPath is one entry of the retired Exit.Created report.

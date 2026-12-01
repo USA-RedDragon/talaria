@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -93,6 +94,9 @@ func RunHolder(dir string) int {
 	if err != nil {
 		return fail(err)
 	}
+	if spec.Gate {
+		gateWait()
+	}
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		return fail(err)
@@ -172,3 +176,32 @@ func writeFileAtomic(path, data string) error {
 	}
 	return os.Rename(tmp, path)
 }
+
+// gateWait is the holder's side of the gate: it writes its cgroup, as in
+// /proc/self/cgroup ("-" without cgroup v2), and waits until the daemon has
+// registered it and says go, or has gone away.
+func gateWait() {
+	cg := "-"
+	if data, err := os.ReadFile("/proc/self/cgroup"); err == nil {
+		for l := range strings.SplitSeq(string(data), "\n") {
+			if p, ok := strings.CutPrefix(l, "0::"); ok && strings.HasPrefix(p, "/") {
+				cg = p
+			}
+		}
+	}
+	_, _ = fmt.Fprintf(os.Stdout, "cg %s\n", cg)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var b [8]byte
+		_, _ = os.Stdin.Read(b[:])
+	}()
+	select {
+	case <-done:
+	case <-time.After(gateTimeout):
+	}
+	_ = os.Stdin.Close()
+}
+
+// gateTimeout is how long a holder waits for the daemon's go.
+const gateTimeout = 20 * time.Second

@@ -4,6 +4,7 @@ package executor
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/talaria/internal/filelock"
+	"github.com/USA-RedDragon/talaria/internal/fstrack"
 )
 
 // A spooled command runs under a holder process (holder_unix.go), not as a
@@ -39,6 +42,7 @@ import (
 //	out         the command's stdout and stderr; the holder appends to it
 //	exit.json   how the shell ended; the holder writes it after the last output
 //	holder.log  what went wrong in the holder, if anything
+//	trace       the file tracking watch of the command's cgroup, if any
 const (
 	specFile   = "spec.json"
 	stateFile  = "state.json"
@@ -48,6 +52,7 @@ const (
 	outFile    = "out"
 	exitFile   = "exit.json"
 	holderLog  = "holder.log"
+	traceFile  = "trace"
 	spoolV     = 1
 	holderWait = 30 * time.Second
 )
@@ -69,6 +74,10 @@ type holdSpec struct {
 	Cwd   string   `json:"cwd"`
 	Stdin bool     `json:"stdin,omitempty"`
 	Unit  string   `json:"unit,omitempty"`
+	// Gate makes the holder report its cgroup and wait for the daemon's
+	// go before it starts the shell, so the daemon can register the
+	// cgroup with the file tracking service first.
+	Gate bool `json:"gate,omitempty"`
 }
 
 // holdState is state.json.
@@ -102,6 +111,11 @@ type Spool struct {
 	// Scope, when set, runs each holder and its command in a systemd
 	// scope of its own.
 	Scope *Scope
+	// Tracer, when set with Scope, watches each command's scope from
+	// before the shell starts until it ends, and its report goes in the
+	// Result. Without a scope of its own a command is not traced: its
+	// cgroup would be the daemon's.
+	Tracer Tracer
 }
 
 // NewSpool returns the spool in dir, created with mode 0700, whose holder
@@ -115,9 +129,12 @@ func NewSpool(dir, exe string, scope *Scope) (*Spool, error) {
 
 // spooled is the spool side of a Process.
 type spooled struct {
-	dir   string
-	scope *Scope
-	unit  string
+	dir    string
+	scope  *Scope
+	unit   string
+	tracer Tracer
+	// trace is the id of the command's file tracking watch.
+	trace string
 
 	mu        sync.Mutex
 	state     holdState
@@ -164,7 +181,7 @@ func (sp *Spool) start(id, shell string, req Request, out func([]byte), grace ti
 	if sp.Scope != nil {
 		unit = scopeUnit()
 	}
-	spec := holdSpec{V: spoolV, ID: id, Argv: argv, Cwd: req.Cwd, Stdin: req.Stdin != nil, Unit: unit}
+	spec := holdSpec{V: spoolV, ID: id, Argv: argv, Cwd: req.Cwd, Stdin: req.Stdin != nil, Unit: unit, Gate: sp.Tracer != nil && unit != ""}
 	if req.Stdin != nil {
 		if err := os.WriteFile(filepath.Join(dir, stdinFile), []byte(*req.Stdin), 0o600); err != nil {
 			return fail(err)
@@ -201,15 +218,32 @@ func (sp *Spool) start(id, shell string, req Request, out func([]byte), grace ti
 	if err != nil {
 		return fail(err)
 	}
+	var gate *os.File
+	if spec.Gate {
+		gr, gw, err := os.Pipe()
+		if err != nil {
+			return fail(err)
+		}
+		hc.Stdin, gate = gr, gw
+		defer gr.Close()
+		defer gw.Close()
+	}
 	if err := hc.Start(); err != nil {
 		return fail(err)
 	}
 	// The daemon reaps the holder while it runs; after a restart the
 	// service manager or init does.
 	go func() { _ = hc.Wait() }()
-	pid, err := readHandshake(pr, holderWait)
+	pid, trace, err := sp.handshake(pr, gate, dir)
 	_ = pr.Close()
 	if err != nil {
+		if trace != "" {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				_, _ = sp.Tracer.Finish(ctx, trace)
+			}()
+		}
 		if log, _ := os.ReadFile(filepath.Join(dir, holderLog)); len(log) > 0 {
 			err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(log)))
 		}
@@ -218,39 +252,88 @@ func (sp *Spool) start(id, shell string, req Request, out func([]byte), grace ti
 		}
 		return fail(err)
 	}
-	s := &spooled{dir: dir, scope: sp.Scope, unit: unit, state: st, released: make(chan struct{})}
+	s := &spooled{dir: dir, scope: sp.Scope, unit: unit, tracer: sp.Tracer, trace: trace, state: st,
+		released: make(chan struct{})}
 	return s.run(pid, 0, out), nil
 }
 
-// readHandshake reads the shell's pid that the holder writes to its
-// stdout once the shell runs, or the error it writes instead.
-func readHandshake(r io.Reader, timeout time.Duration) (int, error) {
-	type line struct {
-		s   string
-		err error
-	}
-	ch := make(chan line, 1)
+// watchTimeout bounds the registration of a command's cgroup; the command
+// runs untraced when the service does not answer in time.
+const watchTimeout = 5 * time.Second
+
+// handshake reads the holder's lines: with a gate first its cgroup, which
+// it registers with the Tracer before it lets the holder go on, then the
+// shell's pid. It returns the pid and the watch's id, "" when the command
+// is not traced.
+func (sp *Spool) handshake(r io.Reader, gate *os.File, dir string) (int, string, error) {
+	lines := make(chan line, 2)
 	go func() {
-		s, err := bufio.NewReader(r).ReadString('\n')
-		ch <- line{s, err}
-	}()
-	select {
-	case l := <-ch:
-		s := strings.TrimSpace(l.s)
-		if msg, ok := strings.CutPrefix(s, "err "); ok {
-			return 0, errors.New(msg)
-		}
-		pid, err := strconv.Atoi(s)
-		if err != nil || pid <= 0 {
-			if l.err != nil {
-				return 0, fmt.Errorf("the command holder ended before the command started: %w", l.err)
+		br := bufio.NewReader(r)
+		for range 2 {
+			s, err := br.ReadString('\n')
+			lines <- line{s, err}
+			if err != nil {
+				return
 			}
-			return 0, fmt.Errorf("the command holder said %q", s)
 		}
-		return pid, nil
-	case <-time.After(timeout):
-		return 0, fmt.Errorf("the command holder did not start the command within %s", timeout)
+	}()
+	deadline := time.After(holderWait)
+	next := func() (line, bool) {
+		select {
+		case l := <-lines:
+			return l, true
+		case <-deadline:
+			return line{}, false
+		}
 	}
+	l, ok := next()
+	trace := ""
+	if cg, isGate := strings.CutPrefix(strings.TrimSpace(l.s), "cg "); ok && isGate {
+		if cg != "-" {
+			ctx, cancel := context.WithTimeout(context.Background(), watchTimeout)
+			id, err := sp.Tracer.Watch(ctx, cg)
+			cancel()
+			if err != nil {
+				slog.Debug("Command runs without file tracking", "cgroup", cg, "error", err)
+			} else if err := os.WriteFile(filepath.Join(dir, traceFile), []byte(id), 0o600); err != nil {
+				slog.Warn("Could not record the file tracking watch", "dir", dir, "error", err)
+			} else {
+				trace = id
+			}
+		}
+		_, _ = gate.WriteString("go\n")
+		l, ok = next()
+	}
+	if gate != nil {
+		_ = gate.Close()
+	}
+	if !ok {
+		return 0, trace, fmt.Errorf("the command holder did not start the command within %s", holderWait)
+	}
+	pid, err := parseHandshake(l)
+	return pid, trace, err
+}
+
+type line struct {
+	s   string
+	err error
+}
+
+// parseHandshake reads the shell's pid that the holder writes to its
+// stdout once the shell runs, or the error it writes instead.
+func parseHandshake(l line) (int, error) {
+	s := strings.TrimSpace(l.s)
+	if msg, ok := strings.CutPrefix(s, "err "); ok {
+		return 0, errors.New(msg)
+	}
+	pid, err := strconv.Atoi(s)
+	if err != nil || pid <= 0 {
+		if l.err != nil {
+			return 0, fmt.Errorf("the command holder ended before the command started: %w", l.err)
+		}
+		return 0, fmt.Errorf("the command holder said %q", s)
+	}
+	return pid, nil
 }
 
 // Adoptable is a command an earlier daemon left in the spool.
@@ -322,7 +405,10 @@ func loadAdoptable(dir string) (Adoptable, bool) {
 // confirmed point on goes to out, from one goroutine in order, and its
 // deadline applies again.
 func (sp *Spool) Adopt(a Adoptable, out func([]byte)) *Process {
-	s := &spooled{dir: a.dir, scope: sp.Scope, unit: a.unit, state: a.state, released: make(chan struct{})}
+	s := &spooled{dir: a.dir, scope: sp.Scope, unit: a.unit, tracer: sp.Tracer, state: a.state, released: make(chan struct{})}
+	if id, err := os.ReadFile(filepath.Join(a.dir, traceFile)); err == nil && sp.Tracer != nil {
+		s.trace = strings.TrimSpace(string(id))
+	}
 	if sp.Scope == nil {
 		s.unit = ""
 	}
@@ -550,6 +636,16 @@ func (s *spooled) result(p *Process, ex holdExit) Result {
 }
 
 func (s *spooled) end(p *Process, res Result) {
+	if s.trace != "" && s.tracer != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		rep, err := s.tracer.Finish(ctx, s.trace)
+		cancel()
+		if err != nil {
+			slog.Warn("Could not read what the command created", "dir", s.dir, "error", err)
+		} else {
+			res.Trace = withoutSpool(rep, filepath.Dir(s.dir))
+		}
+	}
 	p.Detach()
 	p.mu.Lock()
 	p.result = res
@@ -605,4 +701,14 @@ func readJSONFile(path string, v any) error {
 		return err
 	}
 	return json.Unmarshal(data, v)
+}
+
+// withoutSpool drops the paths in the spool folder dir from rep: the
+// holder writes them from inside the command's scope.
+func withoutSpool(rep *fstrack.Report, dir string) *fstrack.Report {
+	in := func(p string) bool { return p == dir || strings.HasPrefix(p, dir+"/") }
+	r := *rep
+	r.Created = slices.DeleteFunc(slices.Clone(rep.Created), func(t fstrack.Top) bool { return in(t.Path) })
+	r.Modified = slices.DeleteFunc(slices.Clone(rep.Modified), func(m fstrack.Modified) bool { return in(m.Path) })
+	return &r
 }

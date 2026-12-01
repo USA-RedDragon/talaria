@@ -11,7 +11,10 @@ import (
 var ErrNoSpool = errors.New("commands cannot outlive the daemon on this system")
 
 // Spool is unused outside Unix: commands end with the daemon there.
-type Spool struct{ Dir string }
+type Spool struct {
+	Dir    string
+	Tracer Tracer
+}
 
 // spooled is unused outside Unix.
 type spooled struct{ released chan struct{} }

@@ -817,6 +817,8 @@ func (s *session) drop(reason string) {
 type command struct {
 	id  string
 	max int
+	// cwd is the command's folder, "" for an adopted command.
+	cwd string
 
 	mu      sync.Mutex
 	proc    *executor.Process
@@ -1174,6 +1176,9 @@ func (c *Client) wait(ctx context.Context, cmd *command, p *executor.Process) {
 			return
 		}
 		exit := exitMessage(cmd.id, res)
+		if res.Trace != nil {
+			exit.Trace = traceMessage(res.Trace, c.traceContext(cmd.cwd))
+		}
 		c.finished(cmd, exit)
 		if res.OOM {
 			slog.Warn("Command killed: out of memory", "id", cmd.id, "memory_max", res.MemoryMax)
@@ -1326,6 +1331,7 @@ func (c *Client) exec(ctx context.Context, s *session, req protocol.Exec) {
 		refuse(fmt.Sprintf("device %s refused: working directory %s", s.name, err))
 		return
 	}
+	cmd.cwd = cwd
 	timeout := time.Duration(req.Timeout * float64(time.Second))
 	ereq := executor.Request{
 		Cmd: req.Cmd, Cwd: cwd, Login: req.Login, Timeout: timeout, Stdin: req.Stdin, Env: c.opts.Env, Scope: c.opts.Scope,

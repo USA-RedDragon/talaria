@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/USA-RedDragon/talaria/internal/fstrack"
 	"github.com/USA-RedDragon/talaria/internal/proctree"
 	"github.com/USA-RedDragon/talaria/protocol"
 )
@@ -59,6 +60,9 @@ type Result struct {
 	// Note says what went wrong when the device could not learn how the
 	// command ended.
 	Note string
+	// Trace is what the file tracking service saw the command create,
+	// when a Spool with a Tracer ran it and the service answered.
+	Trace *fstrack.Report
 }
 
 // Process is a running command.
