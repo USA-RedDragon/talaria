@@ -7,10 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -63,17 +65,47 @@ const editorPage = `<title>editor</title>
 <div id="plain" contenteditable="true" role="textbox" aria-label="Plain editor" style="min-height:40px;border:1px solid">x</div>
 <div id="reply" contenteditable="true" role="textbox" aria-label="Reply body" style="min-height:40px;border:1px solid"></div>
 <p id="draft">no draft</p>
+<p id="replyout">reply[]</p>
+<div id="keys" contenteditable="true" role="textbox" aria-label="Keys editor" style="min-height:40px;border:1px solid"><div>first line</div><div>second line</div></div>
+<p id="keysout">keys[]</p>
 <script>
+const keysEd = document.getElementById("keys");
+keysEd.addEventListener("input", (e) => {
+  if (e.isTrusted) document.getElementById("keysout").textContent = "keys[" + [...keysEd.childNodes].map((n) => n.textContent).join("|").replace(/\u00a0/g, " ") + "]";
+});
 const reply = document.getElementById("reply");
 let keyDown = false;
 let edited = false;
-reply.addEventListener("keydown", () => { keyDown = true; });
-reply.addEventListener("input", (e) => { edited = edited || (keyDown && e.isTrusted); });
+// Like Gmail's inline reply (2026-12-01), it types a key's character
+// itself, after the edit, when the input inside that key did not insert
+// exactly that character (Enter: a new line). An IME key (keyCode 229)
+// names no character and is left to its input.
+let pending = null;
+const replayed = [];
+reply.addEventListener("keydown", (e) => {
+  keyDown = true;
+  pending = e.keyCode !== 229 && (e.key.length === 1 || e.key === "Enter") ? e.key : null;
+});
+reply.addEventListener("input", (e) => {
+  edited = edited || (keyDown && e.isTrusted);
+  if (pending !== null && e.data === pending) pending = null;
+});
 reply.addEventListener("keyup", () => {
   keyDown = false;
+  if (pending !== null) replayed.push(pending === "Enter" ? "\n" : pending);
+  pending = null;
   if (edited) {
     document.getElementById("draft").textContent = "Draft saved[" + reply.innerText.trim().replace(/\n/g, "\\n") + "]";
   }
+  clearTimeout(reply.replayTimer);
+  reply.replayTimer = setTimeout(() => {
+    if (replayed.length) {
+      const d = document.createElement("div");
+      d.textContent = replayed.splice(0).join("");
+      reply.appendChild(d);
+    }
+    document.getElementById("replyout").textContent = "reply" + reply.childNodes.length + "[" + [...reply.childNodes].map((n) => n.textContent).join("|") + "]";
+  }, 50);
 });
 let model = "old text";
 const ed = document.getElementById("ed");
@@ -271,6 +303,65 @@ func richTypeFlow(ctx context.Context, t *testing.T, b *broker.Broker, tabID int
 	}
 	if res["method"] != "insertText" {
 		t.Errorf("type into the reply editor used %v, not the browser's insertText", res["method"])
+	}
+	// A long reply with blank lines, bullets, quotes and punctuation at the
+	// line ends, as typed on Gmail when it added the ends again.
+	lines := []string{"Hi team:", ""}
+	for i := range 12 {
+		lines = append(lines, "- Item "+string(rune('a'+i))+`: the "export" job's run went fine at 10:42, then stopped.`)
+		if i%4 == 3 {
+			lines = append(lines, "")
+		}
+	}
+	lines = append(lines, "Next steps:", "", "Thanks,", "Jacob n")
+	long := strings.Join(lines, "\n")
+	call(ctx, t, b, "type", map[string]any{keyTab: tabID, keyRef: reply, keyText: long}, &res)
+	t.Logf("type %d characters into the reply editor: %v", len(long), res)
+	want := fmt.Sprintf("reply%d[%s]", len(lines), strings.Join(lines, "|"))
+	if text := pageOut(ctx, t, b, tabID, "reply"+strconv.Itoa(len(lines))+"[Hi"); !strings.Contains(text, want) {
+		t.Errorf("the reply editor does not hold exactly the long text in %d lines:\nwant %s\ngot  %q", len(lines), want, text)
+	}
+	if text := pageOut(ctx, t, b, tabID, `Draft saved[Hi team:`); !strings.Contains(text, `Draft saved[Hi team:\n`) {
+		t.Errorf("the reply editor saved no draft of the long text: %q", text)
+	}
+	if res["exact"] != true {
+		t.Errorf("type did not report the long text exact: %v", res)
+	}
+	editKeysFlow(ctx, t, b, tabID, refByName(snap.Snapshot, `"Keys editor"`))
+}
+
+// editKeysFlow presses editing keys in a contenteditable, as on Gmail's
+// body: each must edit or move the caret through the browser's editor.
+func editKeysFlow(ctx context.Context, t *testing.T, b *broker.Broker, tabID int, keys string) {
+	t.Helper()
+	steps := []struct{ key, action, out string }{
+		{"Control+End", "caret moved", ""},
+		{"Shift+Home", "selected", ""},
+		{"Backspace", "deleted", `keys[first line|]`},
+		{"x", "typed", `keys[first line|x]`},
+		{"Control+Home", "caret moved", ""},
+		{"Delete", "deleted", `keys[irst line|x]`},
+		{"End", "caret moved", ""},
+		{"Control+Backspace", "deleted", `keys[irst |x]`},
+		{"Enter", "new line", `keys[irst ||x]`},
+	}
+	for i, s := range steps {
+		args := map[string]any{keyTab: tabID, keyKey: s.key}
+		if i == 0 {
+			args[keyRef] = keys
+		}
+		var pressed struct {
+			DefaultAction string `json:"default_action"`
+		}
+		call(ctx, t, b, "press", args, &pressed)
+		if pressed.DefaultAction != s.action {
+			t.Errorf("press %s in the rich editor: default_action %q, want %q", s.key, pressed.DefaultAction, s.action)
+		}
+		if s.out != "" {
+			if text := pageOut(ctx, t, b, tabID, s.out); !strings.Contains(text, s.out) {
+				t.Errorf("after %s the rich editor is not %s: %q", s.key, s.out, text)
+			}
+		}
 	}
 }
 
