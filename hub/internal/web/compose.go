@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -279,7 +281,7 @@ func (s *Server) pruneMarks(ctx context.Context, user string, ss []hub.Session, 
 
 // marked adds the user's pins, unread state and what each chat waits for.
 // Without a chat store, or when it fails, chats are unpinned and read.
-func (s *Server) marked(ctx context.Context, user string, ss []hub.Session, fresh bool) []sessionJSON {
+func (s *Server) marked(ctx context.Context, user string, ss []hub.Session, fresh bool, also ...hub.SessionRef) []sessionJSON {
 	var (
 		marks map[hub.SessionRef]hub.ChatMark
 		base  time.Time
@@ -289,7 +291,11 @@ func (s *Server) marked(ctx context.Context, user string, ss []hub.Session, fres
 		if marks, base, err = s.chats.ChatMarks(ctx, user); err != nil {
 			s.log.Warn("read chat marks", "error", err.Error())
 			marks = nil
-		} else if fresh {
+		}
+	}
+	if fresh {
+		ss = s.withOlder(ctx, user, ss, marks, also)
+		if marks != nil {
 			s.pruneMarks(ctx, user, ss, marks)
 		}
 	}
@@ -301,6 +307,61 @@ func (s *Server) marked(ctx context.Context, user string, ss []hub.Session, fres
 			j.Pinned, j.PinPos, j.Unread, j.Page = m.Pinned, m.PinPos, m.IsUnread(x, base), m.Page
 		}
 		out = append(out, j)
+	}
+	return out
+}
+
+// maxAlso bounds the chats a page asks for by name.
+const maxAlso = 8
+
+// withOlder adds to ss, which holds only each backend's newest chats, the
+// chats that must be listed whatever their age: the user's pinned chats and
+// the ones in also. A chat Hermes does not have is left out.
+func (s *Server) withOlder(ctx context.Context, user string, ss []hub.Session, marks map[hub.SessionRef]hub.ChatMark, also []hub.SessionRef) []hub.Session {
+	f, ok := s.svc.(hub.SessionFinder)
+	if !ok {
+		return ss
+	}
+	have := make(map[hub.SessionRef]bool, len(ss))
+	for _, x := range ss {
+		have[hub.SessionRef{BackendID: x.BackendID, SessionID: x.ID}] = true
+	}
+	var need []hub.SessionRef
+	for ref, m := range marks {
+		if m.Pinned && !have[ref] {
+			need = append(need, ref)
+		}
+	}
+	for _, ref := range also {
+		if !have[ref] && !slices.Contains(need, ref) {
+			need = append(need, ref)
+		}
+	}
+	if len(need) == 0 {
+		return ss
+	}
+	found, err := f.FindSessions(ctx, user, need)
+	if err != nil {
+		s.log.Warn("find older chats", "error", err.Error())
+		return ss
+	}
+	if len(found) == 0 {
+		return ss
+	}
+	out := append(slices.Clone(ss), found...)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
+	return out
+}
+
+// askedChats reads the chats a page asks the list to hold: ?also=backend/session.
+func askedChats(r *http.Request) []hub.SessionRef {
+	var out []hub.SessionRef
+	for _, v := range r.URL.Query()["also"] {
+		b, id, ok := strings.Cut(v, "/")
+		if !ok || b == "" || id == "" || len(out) >= maxAlso {
+			continue
+		}
+		out = append(out, hub.SessionRef{BackendID: b, SessionID: id})
 	}
 	return out
 }

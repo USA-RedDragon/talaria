@@ -3,7 +3,10 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
@@ -82,4 +85,67 @@ func (s *Service) submitAgent(ctx context.Context, b *backend, sessionID, id, te
 		return gateway.Receipt{}, err
 	}
 	return receipt, nil
+}
+
+// deepFor is how long a deep read of a backend's chats is reused.
+const deepFor = 30 * time.Second
+
+// deepList is the backend's chats as far back as Hermes goes, for finding
+// chats that the newest page lacks. It is read at most once per deepFor,
+// by one caller at a time.
+func (b *backend) deepList(ctx context.Context) ([]hub.Session, error) {
+	b.deepMu.Lock()
+	defer b.deepMu.Unlock()
+	if b.deep != nil && time.Since(b.deepAt) < deepFor {
+		return b.deep, nil
+	}
+	list, err := b.listN(ctx, deepPage)
+	if err != nil {
+		return nil, err
+	}
+	b.deep, b.deepAt = list, time.Now()
+	return list, nil
+}
+
+// FindSessions returns the listed chats among refs that the user may see,
+// reading each backend as far back as Hermes goes. The chat list uses it
+// for the chats that its newest page lacks: pinned ones and the one that is
+// open. A chat Hermes does not have, or a backend that cannot be read, is
+// left out.
+func (s *Service) FindSessions(ctx context.Context, user string, refs []hub.SessionRef) ([]hub.Session, error) {
+	bs, err := s.Backends(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	want := map[hub.SessionRef]bool{}
+	for _, r := range refs {
+		want[r] = true
+	}
+	var (
+		mu  sync.Mutex
+		out []hub.Session
+		wg  sync.WaitGroup
+	)
+	for _, hb := range bs {
+		b := s.backends[hb.ID]
+		if !slices.ContainsFunc(refs, func(r hub.SessionRef) bool { return r.BackendID == hb.ID }) {
+			continue
+		}
+		wg.Go(func() {
+			list, err := b.deepList(ctx)
+			if err != nil {
+				b.log.Debug("deep list", "error", err.Error())
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			for _, x := range list {
+				if want[hub.SessionRef{BackendID: x.BackendID, SessionID: x.ID}] {
+					out = append(out, x)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return out, nil
 }

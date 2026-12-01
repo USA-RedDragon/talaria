@@ -96,7 +96,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	t0 = time.Now()
-	body := s.marked(r.Context(), user, ss, ue == nil)
+	body := s.marked(r.Context(), user, ss, ue == nil, askedChats(r)...)
 	addTiming(w, "marks", t0)
 	if ue != nil {
 		writeJSON(w, http.StatusOK, body)

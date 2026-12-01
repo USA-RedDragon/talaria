@@ -1040,6 +1040,10 @@ type backend struct {
 	listMu   sync.Mutex
 	listed   []hub.Session
 	listedAt time.Time
+	// deep is the last deep read (see deepList), guarded by deepMu.
+	deepMu sync.Mutex
+	deep   []hub.Session
+	deepAt time.Time
 	// listTouched is when a chat's turn started or ended or its title
 	// changed: a list from before it is out of date.
 	listTouched time.Time
@@ -1327,6 +1331,22 @@ func (b *backend) retry() {
 }
 
 func (b *backend) list(ctx context.Context) ([]hub.Session, error) {
+	out, err := b.listN(ctx, listPage)
+	if err == nil {
+		b.keepList(out)
+	}
+	return out, err
+}
+
+// listPage is how many of a backend's newest chats the chat list shows, and
+// deepPage how many a look for chats outside that page reads.
+const (
+	listPage = 200
+	deepPage = 20000
+)
+
+// listN reads the backend's n newest chats of each kind. It keeps nothing.
+func (b *backend) listN(ctx context.Context, n int) ([]hub.Session, error) {
 	c, err := b.conn(ctx)
 	if err != nil {
 		return nil, err
@@ -1336,8 +1356,8 @@ func (b *backend) list(ctx context.Context) ([]hub.Session, error) {
 	rows := map[string]hub.Session{}
 	// The live list with include_hidden adds archived (and hidden)
 	// sessions; the plain live list that follows clears the flag again.
-	lists := []gateway.ListParams{{Scope: gateway.ScopeStored, Limit: 200, Picker: true},
-		{Scope: gateway.ScopeLive, Limit: 200, IncludeHidden: true, Picker: true}, {Scope: gateway.ScopeLive, Limit: 200, Picker: true}}
+	lists := []gateway.ListParams{{Scope: gateway.ScopeStored, Limit: n, Picker: true},
+		{Scope: gateway.ScopeLive, Limit: n, IncludeHidden: true, Picker: true}, {Scope: gateway.ScopeLive, Limit: n, Picker: true}}
 	for _, lp := range lists {
 		var res gateway.ListResult
 		if err := c.Call(cctx, gateway.MethodSessionList, lp, &res); err != nil {
@@ -1378,7 +1398,6 @@ func (b *backend) list(ctx context.Context) ([]hub.Session, error) {
 		}
 		out = append(out, s)
 	}
-	b.keepList(out)
 	return out, nil
 }
 

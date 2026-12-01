@@ -90,6 +90,14 @@ type Command struct {
 	Skill       bool     `json:"skill"`
 }
 
+// SessionFinder is the optional part of a Service that finds chats the
+// newest page of Sessions lacks.
+type SessionFinder interface {
+	// FindSessions returns the chats among refs that the user may see and
+	// Hermes has, however old. The ones it cannot read are left out.
+	FindSessions(ctx context.Context, user string, refs []SessionRef) ([]Session, error)
+}
+
 // ChatActions is the optional part of a Service that edits a session's
 // history and reads it.
 type ChatActions interface {

@@ -5,6 +5,7 @@
 package gatewaytest
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -1244,7 +1245,20 @@ func (g *Gateway) hSessionList(_ *conn, p map[string]any) (any, string, func()) 
 	}
 	hidden, _ := p["include_hidden"].(bool)
 	rows := []map[string]any{}
+	// Hermes lists the newest sessions first and cuts the list at limit.
+	byRecency := make([]*Session, 0, len(g.sessions))
 	for _, s := range g.sessions {
+		byRecency = append(byRecency, s)
+	}
+	recency := func(s *Session) float64 { return max(s.LastActiveAt, s.StartedAt) }
+	slices.SortStableFunc(byRecency, func(a, b *Session) int {
+		return cmp.Or(cmp.Compare(recency(b), recency(a)), strings.Compare(a.ID, b.ID))
+	})
+	limit, _ := p["limit"].(float64)
+	for _, s := range byRecency {
+		if limit > 0 && float64(len(rows)) >= limit {
+			break
+		}
 		if scope == "live" && !s.Live || s.Archived && (scope == "stored" || !hidden) || scoped && !slices.Contains(keep, s.ID) {
 			continue
 		}

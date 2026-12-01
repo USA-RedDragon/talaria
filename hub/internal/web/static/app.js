@@ -155,7 +155,11 @@
   function keepUnreachable(prev, got, down) {
     if (!down.size || !prev) return got;
     const sent = new Set(got.map((s) => s.backend_id));
-    return got.concat(prev.sessions.filter((s) => down.has(s.backend_id) && !sent.has(s.backend_id)));
+    const have = new Set(got.map((s) => s.backend_id + "\n" + s.id));
+    // A backend that sent no rows keeps all its chats; one that sent the hub's
+    // copy of its newest page keeps the pinned chats that page lacks.
+    return got.concat(prev.sessions.filter((s) => down.has(s.backend_id) &&
+      (!sent.has(s.backend_id) || (s.pinned && !have.has(s.backend_id + "\n" + s.id)))));
   }
   // refreshListSoon is for the hub's word that the list changed: one fetch
   // for the changes of the next second.
@@ -173,7 +177,11 @@
     listRetry = 0;
     try {
       const meta = {};
-      const [backends, got] = await Promise.all([api("GET", "/api/backends"), api("GET", "/api/sessions", undefined, meta)]);
+      // The list holds the newest chats and the pinned ones; the chat that is
+      // open (a search result, an old link) is asked for by name, so it is
+      // listed whatever its age.
+      const also = view && !page && view.backend && view.session ? "?also=" + encodeURIComponent(view.backend) + "/" + encodeURIComponent(view.session) : "";
+      const [backends, got] = await Promise.all([api("GET", "/api/backends"), api("GET", "/api/sessions" + also, undefined, meta)]);
       const down = unreachableIDs(meta.headers && meta.headers.get("X-Talaria-Unreachable"));
       // Refreshing backends sent the hub's copy of their chats while the
       // fresh list is on its way, as during an agent restart: shown as
@@ -2496,6 +2504,9 @@
     // comes, never the empty New chat state.
     const listed = lastList && lastList.sessions.find((x) => x.backend_id === backend && x.id === session);
     setTitle(listed ? listed.title : "");
+    // A chat the list lacks (an old one a search result opens) is asked for
+    // by name, so it is listed and not taken for a gone one.
+    if (!listed) refreshListSoon();
     if (!listed) {
       // The list or the chat brings the title, at once when the hub has a
       // copy; say it is loading only when neither came for a while.
