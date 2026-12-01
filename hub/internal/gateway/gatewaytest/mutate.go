@@ -257,6 +257,16 @@ func (g *Gateway) compress(s *Session, payload, result map[string]any) string {
 	return ""
 }
 
+// Authored is the display_metadata of a row written by by, with the kind of
+// what Hermes wrote when there is one.
+func Authored(by, kind string) map[string]any {
+	a := map[string]any{"by": by}
+	if kind != "" {
+		a["kind"] = kind
+	}
+	return map[string]any{"authorship": a}
+}
+
 // Compact rewrites a session as Hermes does when a turn compacts its own
 // context: the rows before the last keep become one handoff row stored
 // with the compaction authorship, the revision moves, and viewers get the
@@ -266,7 +276,7 @@ func (g *Gateway) Compact(sessionID, handoff string, keep int) {
 	defer g.mu.Unlock()
 	s := g.sessions[sessionID]
 	row := map[string]any{kRole: roleUser, kText: handoff,
-		"display_metadata": map[string]any{"authorship": map[string]any{"by": "hermes", "kind": "compaction"}}}
+		"display_metadata": Authored("hermes", "compaction")}
 	tail := s.Messages[max(0, len(s.Messages)-keep):]
 	s.Messages = append([]map[string]any{row}, tail...)
 	s.Revision++

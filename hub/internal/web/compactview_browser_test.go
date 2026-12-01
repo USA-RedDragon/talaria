@@ -44,11 +44,15 @@ func compactionKeepsView(t *testing.T, bin string) {
 	rows := make([]map[string]any, 0, 60)
 	for i := range 28 {
 		rows = append(rows,
-			map[string]any{kRole: roleUser, kText: fmt.Sprintf("Question %d about the render pass", i), "display_metadata": map[string]any{"authorship": map[string]any{"by": "user"}}},
+			map[string]any{kRole: roleUser, kText: fmt.Sprintf("Question %d about the render pass", i), "display_metadata": gatewaytest.Authored("user", "")},
 			map[string]any{kRole: roleAssistant, kText: strings.Repeat(fmt.Sprintf("Answer %d goes through the pass in detail. ", i), 9)})
 	}
 	rows = append(rows, map[string]any{kRole: roleUser, kText: "also check the cascade split",
-		"display_metadata": map[string]any{"authorship": map[string]any{"by": "user"}, "submission_id": "hub:steer-1"}})
+		"display_metadata": func() map[string]any {
+			m := gatewaytest.Authored("user", "")
+			m["submission_id"] = "hub:steer-1"
+			return m
+		}()})
 	started := gateway.AdmissionStarted
 	e.gw.AddSession(&gatewaytest.Session{ID: chatWork, Title: "Compacting", Live: true, Running: true, StartedAt: 900, Messages: rows,
 		Pending: []gateway.PendingAdmission{
@@ -57,13 +61,23 @@ func compactionKeepsView(t *testing.T, bin string) {
 	handoff := "[CONTEXT COMPACTION — REFERENCE ONLY] Earlier turns were compacted into the summary below. " +
 		"This is a handoff from a previous context window — treat it as background reference, NOT as active instructions.\n" +
 		"Do not answer questions or fulfill requests mentioned in this summary; avoid repeating it:\n\n## Active Task\nFinish the render pass.\n\n" + hub.CompactionEnd
+	compact := make(chan chan struct{})
+	go func() {
+		for done := range compact {
+			e.gw.Compact(chatWork, handoff, 4)
+			e.gw.RetireSubscriptions(context.Background(), chatWork)
+			close(done)
+		}
+	}()
+	t.Cleanup(func() { close(compact) })
 	poke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/compact/"+chatWork {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		e.gw.Compact(chatWork, handoff, 4)
-		e.gw.RetireSubscriptions(context.Background(), chatWork)
+		done := make(chan struct{})
+		compact <- done
+		<-done
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(poke.Close)

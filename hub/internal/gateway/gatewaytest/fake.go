@@ -1418,9 +1418,9 @@ func (g *Gateway) hPromptSubmit(c *conn, p map[string]any) (any, string, func())
 	s.Attachments = append(s.Attachments, atts)
 	row := map[string]any{kRole: roleUser, kText: str(p, kText), kSubmission: str(p, kSubmission)}
 	if kind := str(p, "injected_kind"); kind != "" {
-		row["display_metadata"] = map[string]any{"authorship": map[string]any{"by": "hermes", "kind": kind}}
+		row["display_metadata"] = Authored("hermes", kind)
 	} else {
-		row["display_metadata"] = map[string]any{"authorship": map[string]any{"by": "user"}}
+		row["display_metadata"] = Authored("user", "")
 	}
 	s.Messages = append(s.Messages, row)
 	admission := randHex()
