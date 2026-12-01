@@ -201,7 +201,9 @@ func (b *backend) emitLocal(sessionID, kind string, in hub.HeldInput) {
 	if strings.HasPrefix(kind, "command.") {
 		ls.applyCommandEvent(kind, in)
 	}
-	ls.emit(kind, data)
+	if !isReview(in.ID) {
+		ls.emit(kind, data)
+	}
 	if kind == hub.KindCommandQueued {
 		ls.kickCommandsLocked()
 	}

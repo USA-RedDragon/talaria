@@ -66,3 +66,47 @@ var (
 	ErrLeftoverUnknown = errors.New("that path is not one this chat's agents created, or it is gone")
 	ErrLeftoverRefused = errors.New("not deleted")
 )
+
+// LeftoverTidy is the plugin's Tidy up request for one chat: the text of a
+// short review turn, to submit to SessionID as an injected message of Kind.
+type LeftoverTidy struct {
+	Chat      string `json:"chat"`
+	SessionID string `json:"session_id"`
+	Kind      string `json:"kind"`
+	Text      string `json:"text"`
+}
+
+// ErrNothingToReview is a chat with no leftovers to review.
+var ErrNothingToReview = errors.New("this chat has no leftovers")
+
+// LeftoverTidier builds the Tidy up review of a chat. Nothing is submitted
+// or deleted by it.
+type LeftoverTidier interface {
+	TidyLeftovers(ctx context.Context, user, backendID, chat string) (LeftoverTidy, error)
+}
+
+// Where a leftovers review is.
+const (
+	ReviewIdle    = "idle"
+	ReviewQueued  = "queued"
+	ReviewRunning = "running"
+	ReviewFailed  = "failed"
+)
+
+// ReviewState is where a chat's leftovers review is. Message says why a
+// review failed.
+type ReviewState struct {
+	State   string `json:"state"`
+	Message string `json:"message,omitempty"`
+}
+
+// LeftoverReviews submits the Tidy up review to a chat and reports where it
+// is. A chat that runs a turn is not an error: the review waits for the
+// turn's end.
+type LeftoverReviews interface {
+	// ReviewLeftovers submits text as an injected message of kind: now
+	// (ReviewRunning) or when the chat's turn ends (ReviewQueued).
+	ReviewLeftovers(ctx context.Context, user, backendID, sessionID, kind, text string) (ReviewState, error)
+	// ReviewState is where the session's review is.
+	ReviewState(ctx context.Context, user, backendID, sessionID string) (ReviewState, error)
+}

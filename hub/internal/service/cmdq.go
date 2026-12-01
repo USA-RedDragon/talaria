@@ -180,7 +180,7 @@ func (b *backend) loadCommands(ctx context.Context, ls *live) []hub.Pending {
 		}
 	}
 	ls.cmds = out
-	return slices.Clone(out)
+	return slices.DeleteFunc(slices.Clone(out), func(p hub.Pending) bool { return isReview(p.ID) })
 }
 
 // withCommands is pending, a snapshot's list, with its commands replaced by
@@ -197,6 +197,10 @@ func withCommands(pending []json.RawMessage, cmds []hub.Pending) []json.RawMessa
 		out = append(out, raw)
 	}
 	for _, c := range cmds {
+		if isReview(c.ID) {
+			// A leftovers review never shows in the chat.
+			continue
+		}
 		if raw, err := json.Marshal(c); err == nil {
 			out = append(out, raw)
 		}
@@ -250,6 +254,19 @@ func (b *backend) runCommands(ctx context.Context, ls *live) {
 			// Another replica ran them, or they were taken back.
 			b.loadCommands(ctx, ls)
 			return
+		}
+		if isReview(c.ID) {
+			if b.runReview(ctx, ls, c) {
+				actx, cancel := context.WithTimeout(ctx, cmdEventTimeout)
+				_, aerr := b.svc.cmds.AddCommand(actx, b.cfg.ID, ls.id, c)
+				cancel()
+				if aerr != nil {
+					b.log.Warn("put a queued review back", "session", ls.id, "error", aerr.Error())
+				}
+				b.cmdEvent(ls.id, hub.KindCommandQueued, hub.HeldInput{ID: c.ID, Text: c.Text})
+				return
+			}
+			continue
 		}
 		b.cmdEvent(ls.id, hub.KindCommandStarted, hub.HeldInput{ID: c.ID, Text: c.Text})
 		_, arg, _ := hub.SlashCommand(c.Text)

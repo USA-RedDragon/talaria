@@ -121,6 +121,12 @@ type live struct {
 	// while the runner works through them (ls.mu; see cmdq.go).
 	cmds   []hub.Pending
 	cmdRun bool
+	// review is the ID of the leftovers review the chat runs, "" when none;
+	// reviewAt is when it went out, reviewErr why the chat refused one (see
+	// review.go). ls.mu guards them.
+	review    string
+	reviewAt  time.Time
+	reviewErr string
 	// watched keeps the session subscribed with no viewer while it runs,
 	// so the hub sees its prompts (see Service.Watch).
 	watched bool
@@ -517,6 +523,7 @@ func (ls *live) turnNotices(ev gateway.Event) {
 			ls.b.svc.notice(n)
 		}
 		ls.turnStart = time.Time{}
+		ls.reviewEnded()
 		ls.kickCommandsLocked()
 	case hub.KindToolComplete:
 		var p struct {

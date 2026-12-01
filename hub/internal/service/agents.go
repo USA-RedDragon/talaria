@@ -47,7 +47,7 @@ func (s *Service) SubmitAgent(ctx context.Context, backendID, sessionID, id, tex
 	if !ok {
 		return "", hub.ErrUnknownBackend
 	}
-	receipt, err := s.submitAgent(ctx, b, sessionID, id, text)
+	receipt, err := s.submitAgent(ctx, b, sessionID, id, text, agentMessageKind)
 	if err != nil {
 		return "", err
 	}
@@ -60,9 +60,14 @@ func (s *Service) SubmitAgent(ctx context.Context, backendID, sessionID, id, tex
 	return hub.AgentSubmitQueued, nil
 }
 
+// agentMessageKind is the injected kind of another agent's message.
+const agentMessageKind = "agent_message"
+
 // submitAgent is SubmitAgent's prompt.submit, with the session's gate
 // held; the steer waits until the gate is free again, as a user's does.
-func (s *Service) submitAgent(ctx context.Context, b *backend, sessionID, id, text string) (gateway.Receipt, error) {
+// kind is the injected kind Hermes records on the row, so it never reads
+// as the user's own message.
+func (s *Service) submitAgent(ctx context.Context, b *backend, sessionID, id, text, kind string) (gateway.Receipt, error) {
 	release := b.gate(sessionID)
 	defer release()
 	if b.heldCount(sessionID) > 0 {
@@ -74,10 +79,10 @@ func (s *Service) submitAgent(ctx context.Context, b *backend, sessionID, id, te
 	}
 	defer ls.unpin()
 	var receipt gateway.Receipt
-	params := gateway.SubmitParams{SessionID: ls.id, Text: text, SubmissionID: id, InjectedKind: "agent_message"}
+	params := gateway.SubmitParams{SessionID: ls.id, Text: text, SubmissionID: id, InjectedKind: kind}
 	err = b.call(ctx, ls, gateway.MethodPromptSubmit, params, &receipt)
 	var r *gateway.RPCError
-	if errors.As(err, &r) && r.Message == gateway.ReasonInvalidParams && strings.Contains(string(r.Data), "injected_kind") {
+	if kind == agentMessageKind && errors.As(err, &r) && r.Message == gateway.ReasonInvalidParams && strings.Contains(string(r.Data), "injected_kind") {
 		// A Hermes from before row authorship: its submission ID still marks the message.
 		params.InjectedKind = ""
 		err = b.call(ctx, ls, gateway.MethodPromptSubmit, params, &receipt)
