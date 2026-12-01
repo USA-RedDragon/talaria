@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -16,6 +17,8 @@ func (s *Server) leftoverRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/leftovers/{backend}", s.api(s.handleChatLeftovers))
 	mux.Handle("POST /api/leftovers/{backend}/delete", s.api(s.handleDeleteLeftover))
 	mux.Handle("POST /api/leftovers/{backend}/keep", s.api(s.handleKeepLeftovers))
+	mux.Handle("POST /api/leftovers/{backend}/tidy", s.api(s.handleTidyLeftovers))
+	mux.Handle("GET /api/leftovers/{backend}/tidy", s.api(s.handleTidyState))
 }
 
 func (s *Server) hasLeftovers() bool {
@@ -40,6 +43,8 @@ func (s *Server) leftoverFail(w http.ResponseWriter, err error) {
 	case errors.Is(err, hub.ErrLeftoverRefused):
 		_, msg, _ := strings.Cut(err.Error(), ": ")
 		errorJSON(w, http.StatusUnprocessableEntity, msg)
+	case errors.Is(err, hub.ErrNothingToReview):
+		errorJSON(w, http.StatusNotFound, "Nothing to tidy: this chat has no leftovers")
 	case errors.Is(err, hub.ErrFilesTooOld):
 		s.filesFail(w, err)
 	default:
@@ -125,4 +130,57 @@ func (s *Server) handleKeepLeftovers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string][]string{"kept": kept})
+}
+
+// handleTidyLeftovers asks the chat's agent to review its leftovers: the
+// plugin builds the review, the hub submits it as the chat's injected
+// message, now or, while the chat runs a turn, when the turn ends. A busy
+// chat is no error.
+func (s *Server) handleTidyLeftovers(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.insights.(hub.LeftoverTidier)
+	rv, ok2 := s.svc.(hub.LeftoverReviews)
+	if !ok || !ok2 {
+		errorJSON(w, http.StatusNotFound, "this hub cannot tidy leftovers")
+		return
+	}
+	var body struct {
+		Chat string `json:"chat"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body) != nil || body.Chat == "" {
+		errorJSON(w, http.StatusBadRequest, "chat is required")
+		return
+	}
+	user, backend := userFrom(r), r.PathValue("backend")
+	req, err := t.TidyLeftovers(r.Context(), user, backend, body.Chat)
+	if err != nil {
+		s.leftoverFail(w, err)
+		return
+	}
+	st, err := rv.ReviewLeftovers(context.WithoutCancel(r.Context()), user, backend, req.SessionID, req.Kind, req.Text)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"state": st.State, "session_id": req.SessionID})
+}
+
+// handleTidyState says where a chat's leftovers review is: idle, queued
+// behind the chat's turn, running or failed.
+func (s *Server) handleTidyState(w http.ResponseWriter, r *http.Request) {
+	rv, ok := s.svc.(hub.LeftoverReviews)
+	if !ok {
+		errorJSON(w, http.StatusNotFound, "this hub cannot tidy leftovers")
+		return
+	}
+	sid := r.URL.Query().Get("session")
+	if sid == "" {
+		errorJSON(w, http.StatusBadRequest, "session is required")
+		return
+	}
+	st, err := rv.ReviewState(r.Context(), userFrom(r), r.PathValue("backend"), sid)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
 }

@@ -73,3 +73,21 @@ func (p *Plugin) KeepLeftovers(ctx context.Context, chat string, paths []string)
 	err := p.call(ctx, http.MethodPost, "/leftovers/keep", body, &out)
 	return out.Kept, err
 }
+
+// Tidy is the plugin's POST /leftovers/tidy answer: the text of the review
+// turn and the injected kind to submit it as.
+type Tidy struct {
+	Chat      string `json:"chat"`
+	SessionID string `json:"session_id"`
+	Kind      string `json:"kind"`
+	Text      string `json:"text"`
+}
+
+// TidyLeftovers asks for the Tidy up review of a chat. It deletes nothing.
+func (p *Plugin) TidyLeftovers(ctx context.Context, chat string) (Tidy, error) {
+	var out Tidy
+	body := struct {
+		Chat string `json:"chat"`
+	}{chat}
+	return out, p.callWith(ctx, p.slow(), http.MethodPost, "/leftovers/tidy", body, &out)
+}

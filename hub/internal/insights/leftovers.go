@@ -171,3 +171,28 @@ func (s *Service) KeepLeftovers(ctx context.Context, user, backendID, chat strin
 	}
 	return kept, nil
 }
+
+var _ hub.LeftoverTidier = (*Service)(nil)
+
+// TidyLeftovers asks the chat's plugin for its Tidy up review. See
+// hub.LeftoverTidier.
+func (s *Service) TidyLeftovers(ctx context.Context, user, backendID, chat string) (hub.LeftoverTidy, error) {
+	p, err := s.leftoverPlugin(ctx, user, backendID)
+	if err != nil {
+		return hub.LeftoverTidy{}, err
+	}
+	if chat == "" {
+		return hub.LeftoverTidy{}, fmt.Errorf("%w: chat is required", hub.ErrLeftoverRefused)
+	}
+	cctx, cancel := context.WithTimeout(ctx, s.opts.Timeout)
+	defer cancel()
+	t, err := p.TidyLeftovers(cctx, chat)
+	var pe *device.PluginError
+	switch {
+	case errors.As(err, &pe) && pe.Code == "nothing_to_review":
+		return hub.LeftoverTidy{}, hub.ErrNothingToReview
+	case err != nil:
+		return hub.LeftoverTidy{}, leftoverError(err)
+	}
+	return hub.LeftoverTidy{Chat: t.Chat, SessionID: cmp.Or(t.SessionID, chat), Kind: t.Kind, Text: t.Text}, nil
+}

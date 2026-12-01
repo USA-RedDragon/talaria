@@ -8,6 +8,11 @@ import (
 	"sync"
 )
 
+const (
+	keyChat      = "chat"
+	keySessionID = "session_id"
+)
+
 // Leftover is one item of the fake plugin's leftovers routes.
 type Leftover struct {
 	Chat      string            `json:"chat"`
@@ -47,6 +52,36 @@ func (p *Plugin) mountLeftovers(base string) {
 	p.gw.Handle("GET "+base+"/leftovers", http.HandlerFunc(p.listLeftovers), true)
 	p.gw.Handle("POST "+base+"/leftovers/delete", http.HandlerFunc(p.deleteLeftover), true)
 	p.gw.Handle("POST "+base+"/leftovers/keep", http.HandlerFunc(p.keepLeftovers), true)
+	p.gw.Handle("POST "+base+"/leftovers/tidy", http.HandlerFunc(p.tidyLeftovers), true)
+}
+
+// TidyText is the text of the fake plugin's Tidy up review.
+const TidyText = "Review only these leftovers with the leftovers tool and report what you deleted and kept."
+
+// tidyLeftovers answers POST /leftovers/tidy as the plugin does: the
+// review's text and kind for a chat that has leftovers, else 404
+// nothing_to_review.
+func (p *Plugin) tidyLeftovers(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Chat string `json:"chat"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil || body.Chat == "" {
+		leftoverError(w, http.StatusBadRequest, "bad_request", "chat is required")
+		return
+	}
+	p.record(r, map[string]any{keyChat: body.Chat})
+	p.lo.mu.Lock()
+	defer p.lo.mu.Unlock()
+	i := slices.IndexFunc(p.lo.items, func(it Leftover) bool { return it.Chat == body.Chat })
+	if i < 0 {
+		leftoverError(w, http.StatusNotFound, "nothing_to_review", "this chat has no leftovers")
+		return
+	}
+	if p.lo.offline[body.Chat] {
+		leftoverError(w, http.StatusConflict, "device_offline", "the computer is offline")
+		return
+	}
+	answer(w, map[string]string{keyChat: body.Chat, keySessionID: p.lo.items[i].SessionID, keyKind: "leftovers_review", "text": TidyText})
 }
 
 // SetLeftovers sets the leftovers the routes list.
@@ -69,6 +104,13 @@ func (p *Plugin) LeftoverOffline(chat string) {
 	p.lo.mu.Lock()
 	defer p.lo.mu.Unlock()
 	p.lo.offline[chat] = true
+}
+
+// LeftoverOnline undoes LeftoverOffline.
+func (p *Plugin) LeftoverOnline(chat string) {
+	p.lo.mu.Lock()
+	defer p.lo.mu.Unlock()
+	delete(p.lo.offline, chat)
 }
 
 // RefuseLeftover makes deletes of path fail with delete_refused and msg.
@@ -111,7 +153,7 @@ func (p *Plugin) deleteLeftover(w http.ResponseWriter, r *http.Request) {
 		leftoverError(w, http.StatusBadRequest, "bad_request", "chat and path are required")
 		return
 	}
-	p.record(r, map[string]any{"chat": body.Chat, keyPath: body.Path})
+	p.record(r, map[string]any{keyChat: body.Chat, keyPath: body.Path})
 	p.lo.mu.Lock()
 	defer p.lo.mu.Unlock()
 	i := slices.IndexFunc(p.lo.items, func(it Leftover) bool { return it.Chat == body.Chat && it.Path == body.Path })
@@ -137,7 +179,7 @@ func (p *Plugin) keepLeftovers(w http.ResponseWriter, r *http.Request) {
 		leftoverError(w, http.StatusBadRequest, "bad_request", "chat and paths are required")
 		return
 	}
-	p.record(r, map[string]any{"chat": body.Chat, "paths": body.Paths})
+	p.record(r, map[string]any{keyChat: body.Chat, "paths": body.Paths})
 	p.lo.mu.Lock()
 	defer p.lo.mu.Unlock()
 	kept := []string{}
