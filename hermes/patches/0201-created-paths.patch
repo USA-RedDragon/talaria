@@ -5,25 +5,25 @@ Subject: [PATCH] hermes: 0201 one record per chat of the paths its agents
  created
 
 ---
- tests/tools/test_created_paths.py          | 266 +++++++
+ tests/tools/test_created_paths.py          | 267 +++++++
  tests/tools/test_created_paths_approval.py |  88 +++
  tools/approval_own_jobs.py                 |  14 +
- tools/created_paths.py                     | 851 +++++++++++++++++++++
+ tools/created_paths.py                     | 855 +++++++++++++++++++++
  tools/delegate_tool_child_run.py           |   5 +
  tools/file_tools.py                        |  12 +-
  tools/terminal_tool.py                     |  24 +
  toolsets.py                                |   4 +-
- 8 files changed, 1260 insertions(+), 4 deletions(-)
+ 8 files changed, 1265 insertions(+), 4 deletions(-)
  create mode 100644 tests/tools/test_created_paths.py
  create mode 100644 tests/tools/test_created_paths_approval.py
  create mode 100644 tools/created_paths.py
 
 diff --git a/tests/tools/test_created_paths.py b/tests/tools/test_created_paths.py
 new file mode 100644
-index 00000000..a4369975
+index 00000000..4ed25a77
 --- /dev/null
 +++ b/tests/tools/test_created_paths.py
-@@ -0,0 +1,266 @@
+@@ -0,0 +1,267 @@
 +"""Paths the agents of a chat created (tools/created_paths.py): what each source records, and what it never
 +records (paths that existed before, paths outside the watched folders)."""
 +
@@ -216,6 +216,7 @@ index 00000000..a4369975
 +    out = json.loads(cp.leftovers_tool("hand_over", paths=["/w/.cache/a", "/nope"], reason="a cache the user may want",
 +                                       agent=agent))
 +    assert out == {"ok": True, "decided": ["/w/.cache/a"], "unknown": ["/nope"]}
++    assert cp.load("chat-1")["entries"][0]["decision"]["action"] == "keep"
 +    assert [e["path"] for e in cp.pending(agent)] == ["/w/.cache/b"]
 +
 +
@@ -418,10 +419,10 @@ index ef95a60b..2ab560a5 100644
              table.processes.setdefault(proc, info)
 diff --git a/tools/created_paths.py b/tools/created_paths.py
 new file mode 100644
-index 00000000..bfcd7d77
+index 00000000..06891e1f
 --- /dev/null
 +++ b/tools/created_paths.py
-@@ -0,0 +1,851 @@
+@@ -0,0 +1,855 @@
 +"""Files and folders the agents of a chat created, kept per chat so nothing an agent leaves behind is lost.
 +
 +Three sources record a path, each only when it did not exist before:
@@ -778,8 +779,10 @@ index 00000000..bfcd7d77
 +        data = load(key)
 +        for e in data["entries"]:
 +            if e.get("path") in wanted:
-+                e["decision"] = {"action": action, "reason": (reason or "").strip()[:300], "by": creator_id(agent),
++                e["decision"] = {"action": "keep", "reason": (reason or "").strip()[:300], "by": creator_id(agent),
 +                                 "time": time.time()}
++                if action == "hand_over":
++                    e["decision"]["handed_over"] = True
 +                done.append(e["path"])
 +        unknown = sorted(wanted - set(done))
 +        if done:
@@ -1204,7 +1207,8 @@ index 00000000..bfcd7d77
 +             "Before you report done, decide each item below:",
 +             "- delete it (rm -rf <path>; paths this chat created need no approval),",
 +             "- keep it: leftovers(action=\"keep\", paths=[...], reason=\"one line why\"),",
-+             "- or hand it to the user: leftovers(action=\"hand_over\", paths=[...], reason=\"...\").",
++             "- or, when only the user can judge it, leftovers(action=\"hand_over\", paths=[...], reason=\"...\"): it is "
++             "kept and listed on the user's Leftovers page; nobody is asked in the chat.",
 +             "Keep what is the work product (files the user asked for, repos, commits). Delete scratch, "
 +             "worktrees and build output you no longer need. Then give your final answer again.", ""]
 +    for e in items[:MAX_NOTICE_ITEMS]:
@@ -1252,7 +1256,8 @@ index 00000000..bfcd7d77
 +        "paths a terminal command made under ~/.cache, ~/Projects, $HOME or the chat's folder. Before you "
 +        "report done, delete "
 +        "what you no longer need (rm -rf; this chat's own paths need no approval), and decide the rest: keep "
-+        "(the work product; give a one-line reason) or hand_over (the user decides; say what it is). "
++        "(the work product; give a one-line reason) or hand_over (kept for the user to look at on their Leftovers page "
++        "when they want; nothing is shown in the chat; say what it is). "
 +        "Actions: list, keep, hand_over."
 +    ),
 +    "parameters": {

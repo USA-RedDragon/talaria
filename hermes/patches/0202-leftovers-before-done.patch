@@ -6,14 +6,14 @@ Subject: [PATCH] hermes: 0202 an agent decides on the files it created before
 
 ---
  agent/turn_stop_gates.py                      |  55 +++-
- tests/agent/test_leftovers_stop_gate.py       | 248 ++++++++++++++++++
+ tests/agent/test_leftovers_stop_gate.py       | 249 ++++++++++++++++++
  tests/conftest.py                             |   3 +
  .../gateway/fixtures/local_recovery_probe.py  |   2 +-
- 4 files changed, 305 insertions(+), 3 deletions(-)
+ 4 files changed, 306 insertions(+), 3 deletions(-)
  create mode 100644 tests/agent/test_leftovers_stop_gate.py
 
 diff --git a/agent/turn_stop_gates.py b/agent/turn_stop_gates.py
-index 950aaad1..c1c436c3 100644
+index 950aaad1..c9cda6bc 100644
 --- a/agent/turn_stop_gates.py
 +++ b/agent/turn_stop_gates.py
 @@ -1,9 +1,10 @@
@@ -82,8 +82,8 @@ index 950aaad1..c1c436c3 100644
 +        _append_interim_answer(
 +            agent, final_msg, messages, conversation_history, "leftovers interim flush failed"
 +        )
-+        from agent.authorship import NOTE, injected, user_row
-+        append_message(messages, user_row(_leftovers, injected(NOTE)))
++        from agent.authorship import HIDDEN, injected, user_row
++        append_message(messages, user_row(_leftovers, injected(HIDDEN)))
 +        agent._session_messages = messages
 +        return StopGateVerdict(
 +            continue_turn=True, final_response=None,
@@ -95,10 +95,10 @@ index 950aaad1..c1c436c3 100644
          pending_verification_response=pending_verification_response,
 diff --git a/tests/agent/test_leftovers_stop_gate.py b/tests/agent/test_leftovers_stop_gate.py
 new file mode 100644
-index 00000000..97215ff8
+index 00000000..ebb53fe1
 --- /dev/null
 +++ b/tests/agent/test_leftovers_stop_gate.py
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,249 @@
 +"""Before an agent reports done it is shown what it created that still exists (agent/turn_stop_gates.py), once
 +per turn, as Hermes' notice (never as the user's words). What is still undecided at the next final answer is
 +handed to the user as it is; nothing is deleted."""
@@ -156,7 +156,7 @@ index 00000000..97215ff8
 +    assert verdict.continue_turn and verdict.final_response is None
 +    notice = messages[-1]
 +    assert notice["role"] == "user" and notice["content"].startswith(cp.NOTICE_TITLE), notice
-+    assert authorship_of(notice) == {"by": "hermes", "kind": "note"}
++    assert authorship_of(notice) == {"by": "hermes", "kind": "hidden"}
 +    assert f"{kept}/ (" in notice["content"] and str(gone) not in notice["content"]
 +    assert messages[-2]["content"] == "done"
 +
@@ -178,7 +178,8 @@ index 00000000..97215ff8
 +    cp.decide(agent, [str(work / "wt")], "hand_over", "a worktree the user may still want")
 +    verdict = _stop(agent, messages)
 +    assert not verdict.continue_turn and verdict.final_response == "done"
-+    assert cp.load("chat-1")["entries"][0]["decision"]["action"] == "hand_over"
++    decision = cp.load("chat-1")["entries"][0]["decision"]
++    assert decision["action"] == "keep" and decision["handed_over"] is True
 +
 +
 +def test_no_card_text_says_the_agent_could_not_decide(work):
