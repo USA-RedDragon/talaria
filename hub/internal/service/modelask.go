@@ -28,7 +28,7 @@ func modelAskEvent(typ string, payload json.RawMessage) (ask, settled bool) {
 	if json.Unmarshal(payload, &p) != nil || p.Operation != gateway.OpModel {
 		return false, false
 	}
-	if p.Status == "confirmation_required" && p.Confirm != "" {
+	if p.Status == gateway.StatusConfirmationRequired && p.Confirm != "" {
 		return true, false
 	}
 	return false, true
@@ -72,7 +72,7 @@ func (ls *live) askEvent() (hub.Event, bool) {
 // request itself (no event comes with it). ls.mu is held.
 func (ls *live) noteModelAsk(provider, model string, res gateway.MutateResult) {
 	raw, err := json.Marshal(map[string]any{
-		"operation": gateway.OpModel, "status": "confirmation_required", "confirm": res.Confirm,
+		"operation": gateway.OpModel, "status": gateway.StatusConfirmationRequired, "confirm": res.Confirm,
 		"confirm_message": res.ConfirmMessage, "target_model": model, "target_provider": provider})
 	if err != nil {
 		return

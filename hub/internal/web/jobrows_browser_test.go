@@ -94,7 +94,7 @@ func jobRows(t *testing.T, bin string) {
 		id := fmt.Sprintf("local-%02d%s", i, strings.Repeat("ab", 31))
 		e.gw.AddSession(&gatewaytest.Session{ID: id, Title: jobWatch, Live: true, Source: jobCron, CronJobID: "j1",
 			StartedAt: float64(now.Add(-time.Duration(20+i) * time.Hour).Unix()),
-			Messages:  []map[string]any{{kRole: roleUser, kText: "go"}, {kRole: roleAssistant, kText: "done"}}})
+			Messages:  []map[string]any{{kRole: roleUser, kText: "go"}, {kRole: roleAssistant, kText: qDone}}})
 		olderIDs = append(olderIDs, id)
 	}
 	e.gw.AddSession(&gatewaytest.Session{ID: "plain", Title: "Plain chat", Live: true, StartedAt: float64(now.Add(-2 * time.Hour).Unix()),
