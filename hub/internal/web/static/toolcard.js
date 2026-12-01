@@ -111,6 +111,9 @@ window.HubToolCard = (() => {
   function memory() {
     const procs = new Map();
     const subs = new Map();
+    // The background runs a delegate_task started: when one is told finished
+    // (a notice in the chat), the cards that wait for it draw again.
+    const runs = new Map();
     const find = (m, id) => {
       if (!id) return "";
       if (m.has(id)) return m.get(id);
@@ -120,6 +123,19 @@ window.HubToolCard = (() => {
     return {
       proc: (id) => find(procs, id),
       sub: (id) => find(subs, id),
+      run: (id) => (id && runs.has(id) ? runs.get(id).done : undefined),
+      watch(id, fn) {
+        if (!id) return;
+        if (!runs.has(id)) runs.set(id, { done: undefined, fns: [] });
+        runs.get(id).fns.push(fn);
+      },
+      finish(id, seconds) {
+        if (!id) return;
+        if (!runs.has(id)) runs.set(id, { done: undefined, fns: [] });
+        const r = runs.get(id);
+        r.done = { seconds };
+        for (const fn of r.fns.splice(0)) fn();
+      },
       learn(name, args, res) {
         if (!isObj(res)) return;
         if (isObj(args) && typeof res.session_id === "string" && typeof res.command === "string") procs.set(res.session_id, res.command);
@@ -890,6 +906,12 @@ window.HubToolCard = (() => {
         if (T && T.valid(c.startedAt)) meta.append(" · ", T.ticking(el("span", "nowrap"), c.startedAt));
         return;
       }
+      // A subagent that runs in the background has no time yet: the call's own
+      // time is how long the dispatch took, and its total comes with its notice.
+      if (d.runsOn) {
+        meta.append(el("span", "notice-run", d.status));
+        return;
+      }
       const tone = d.waiting ? "wait" : d.tone === "warn" ? "wait" : d.tone || (d.idle ? "still" : d.state);
       let lead = d.status ? el("span", "notice-" + tone, d.status) : null;
       const m = more();
@@ -901,7 +923,8 @@ window.HubToolCard = (() => {
       }
       // The status and how long the call ran, never the clock time: the
       // message the card belongs to shows that.
-      if (T) T.finished(meta, 0, c.duration, lead || undefined);
+      const took = d.took !== undefined ? d.took : c.duration;
+      if (T) T.finished(meta, 0, took === null ? undefined : took, lead || undefined);
       else if (lead) meta.append(lead);
     }
 
@@ -1048,6 +1071,7 @@ window.HubToolCard = (() => {
     node.duration = dur;
     call.duration = dur;
     call.mem.learn(call.name, call.args, res);
+    if (call.name === "delegate_task" && isObj(res) && typeof res.delegation_id === "string") call.mem.watch(res.delegation_id, () => node.view.update(call));
     node.view.update(call);
     if (node.toolName === "agent_send" && ctx.refusal) ctx.refusal(node, call.out + " " + call.error);
     // A refused offer is a failed call that still shows its file card.

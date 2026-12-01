@@ -173,7 +173,15 @@
       out.status = "Queued, starts when a slot frees";
       out.tone = "warn";
     } else {
-      out.status = "Running in the background";
+      const done = c.mem && res.delegation_id ? c.mem.run(str(res.delegation_id)) : undefined;
+      if (done) {
+        out.status = "Finished";
+        out.took = typeof done.seconds === "number" ? done.seconds : null;
+      } else {
+        out.status = "Running in the background";
+        out.runsOn = true;
+        out.took = null;
+      }
     }
     if (many) {
       out.lines.push({ parts: goals.filter(Boolean).map(short).join("; "), dim: true, closed: true });

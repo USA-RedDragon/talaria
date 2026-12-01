@@ -6,7 +6,9 @@
 // outcome() as the page does), want holds only the fields the case checks:
 //   icon, title, status, state, tone, code, chips (list), sub (text),
 //   lines (texts), lineStyles ("dim mono" per line), more (text after the
-//   status), blocks (labels), raw (true or false), page, vision, waiting
+//   status), blocks (labels), raw (true or false), page, vision, waiting,
+//   took (seconds a finished card shows, null for none, "call" for the call's own), runsOn;
+// finish lists { id, seconds } the chat's notices told finished
 // usage: node run.js STATIC_DIR CASES_DIR
 const fs = require("fs");
 const vm = require("vm");
@@ -28,6 +30,7 @@ for (const f of fs.readdirSync(casesDir).filter((x) => x.endsWith(".json")).sort
   for (const c of JSON.parse(fs.readFileSync(path.join(casesDir, f), "utf8"))) {
     const mem = H.memory();
     for (const l of c.learn || []) mem.learn(l.name, l.args, l.res);
+    for (const f of c.finish || []) mem.finish(f.id, f.seconds);
     const call = Object.assign({ done: true, failed: false, out: "", res: null, mem }, c.call);
     if (c.call.result !== undefined) {
       const o = H.outcome(call.name, { result: typeof c.call.result === "string" ? c.call.result : JSON.stringify(c.call.result), is_error: c.call.is_error });
@@ -38,7 +41,7 @@ for (const f of fs.readdirSync(casesDir).filter((x) => x.endsWith(".json")).sort
       icon: d.icon, title: d.title, status: d.status, state: d.state, tone: d.tone || "", code: d.code, chips: d.chips,
       sub: d.sub ? text(d.sub.parts) : "", lines: d.lines.map((l) => text(l.parts)),
       lineStyles: d.lines.map((l) => [l.dim ? "dim" : "", l.mono ? "mono" : "", l.closed ? "closed" : "", l.wrap ? "wrap" : ""].filter(Boolean).join(" ")),
-      more: text(d.more), blocks: d.blocks.map((b) => b.label || b.kind || ""), raw: !!d.raw, page: d.page || null, vision: d.vision || null, waiting: !!d.waiting,
+      more: text(d.more), blocks: d.blocks.map((b) => b.label || b.kind || ""), raw: !!d.raw, took: d.took === undefined ? "call" : d.took, runsOn: !!d.runsOn, page: d.page || null, vision: d.vision || null, waiting: !!d.waiting,
     };
     const seen = {};
     for (const k of Object.keys(c.want)) seen[k] = all[k];

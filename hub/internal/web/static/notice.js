@@ -715,5 +715,21 @@ window.HubNotice = (() => {
     return n && n.kind === "compaction" ? { notice: n, tail } : null;
   }
 
-  return { parse, folded, card, stamp, metaLine, rename };
+  // delegations lists the background subagent runs that the text tells of as
+  // finished: { id, seconds } for each, seconds from the run's own duration
+  // line (null when it has none).
+  const delegationAny = /^\[ASYNC DELEGATION (?:COMPLETE|BATCH COMPLETE|TASK FAILED) \u2014 ([^\],\n]+)(?:, task \d+\/\d+)?\]$/gm;
+  function delegations(text) {
+    const t = String(text == null ? "" : text);
+    const heads = [...t.matchAll(delegationAny)];
+    return heads.map((h, i) => {
+      const seg = t.slice(h.index + h[0].length, i + 1 < heads.length ? heads[i + 1].index : t.length);
+      const tm = totalDuration.exec(seg);
+      const sm = tm ? null : statusLine.exec(seg);
+      const sec = tm ? Number(tm[1]) : sm ? Number(sm[3]) : NaN;
+      return { id: h[1], seconds: Number.isFinite(sec) ? sec : null };
+    });
+  }
+
+  return { parse, folded, card, stamp, metaLine, rename, delegations };
 })();
