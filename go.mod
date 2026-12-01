@@ -15,6 +15,7 @@ require (
 )
 
 require (
+	github.com/cilium/ebpf v0.22.0 // indirect
 	github.com/danieljoos/wincred v1.2.3 // indirect
 	github.com/dave/jennifer v1.7.1 // indirect
 	github.com/godbus/dbus/v5 v5.2.2 // indirect
@@ -25,4 +26,7 @@ require (
 	golang.org/x/tools v0.52.0 // indirect
 )
 
-tool github.com/USA-RedDragon/configulator/v2/cmd/configulator
+tool (
+	github.com/USA-RedDragon/configulator/v2/cmd/configulator
+	github.com/cilium/ebpf/cmd/bpf2go
+)

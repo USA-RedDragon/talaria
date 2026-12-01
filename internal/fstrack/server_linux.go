@@ -1,0 +1,482 @@
+package fstrack
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// Source is where events come from: the BPF programs, or a fake in tests.
+type Source interface {
+	// Mode is ModeLSM or ModeFentry.
+	Mode() string
+	// Read blocks for the next event. It returns ErrClosed once Close
+	// was called.
+	Read() (Event, error)
+	// Watch adds a cgroup id to the programs' filter.
+	Watch(cgroup uint64) error
+	// Unwatch removes it and returns how many of its events were lost.
+	Unwatch(cgroup uint64) (uint64, error)
+	// Seq is the sequence number of the last event the programs
+	// submitted.
+	Seq() (uint64, error)
+	Close() error
+}
+
+// ServerOptions configure a Server.
+type ServerOptions struct {
+	// CgroupRoot is the cgroup2 mount, /sys/fs/cgroup by default.
+	CgroupRoot string
+	// Version is the talaria version the service reports.
+	Version string
+	// Unavailable says why there is no source; the service then refuses
+	// every watch with it.
+	Unavailable string
+	// SkipFSCheck skips the check that a watched path is on cgroup2, for
+	// tests.
+	SkipFSCheck bool
+	// DrainTimeout bounds how long an unwatch waits for the events the
+	// kernel already has; 2s by default.
+	DrainTimeout time.Duration
+	// MaxWatchesPerUser bounds each user's watches; 1024 by default.
+	MaxWatchesPerUser int
+	// TreeLimit bounds the paths of one watch; DefaultTreeLimit by default.
+	TreeLimit int
+	// OrphanTTL is how long a watch whose connection closed stays for
+	// another connection of its user to end it; 6h by default. A watch
+	// whose cgroup is gone goes after GoneTTL, 10m by default.
+	OrphanTTL, GoneTTL time.Duration
+}
+
+type watch struct {
+	id       string
+	uid      uint32
+	cgroup   string
+	cgid     uint64
+	tree     *Tree
+	owner    uint64
+	orphaned time.Time
+}
+
+// Server is the file tracking service: it keeps the watches of its
+// clients and feeds them the events of the source.
+type Server struct {
+	src Source
+	o   ServerOptions
+
+	mu      sync.Mutex
+	watches map[string]*watch
+	byCg    map[uint64]*watch
+	pair    Pairer
+	// low is the highest sequence number up to which every event was
+	// read; ahead holds the ones read past a gap.
+	low     uint64
+	ahead   map[uint64]struct{}
+	tick    chan struct{}
+	waiters int
+	events  uint64
+	conns   uint64
+}
+
+// NewServer returns a service for src; src is nil when the programs could
+// not be loaded, and o.Unavailable says why.
+func NewServer(src Source, o ServerOptions) *Server {
+	if o.CgroupRoot == "" {
+		o.CgroupRoot = "/sys/fs/cgroup"
+	}
+	if o.DrainTimeout <= 0 {
+		o.DrainTimeout = 2 * time.Second
+	}
+	if o.MaxWatchesPerUser <= 0 {
+		o.MaxWatchesPerUser = 1024
+	}
+	if o.OrphanTTL <= 0 {
+		o.OrphanTTL = 6 * time.Hour
+	}
+	if o.GoneTTL <= 0 {
+		o.GoneTTL = 10 * time.Minute
+	}
+	if src == nil && o.Unavailable == "" {
+		o.Unavailable = "no event source"
+	}
+	return &Server{src: src, o: o, watches: map[string]*watch{}, byCg: map[uint64]*watch{},
+		ahead: map[uint64]struct{}{}, tick: make(chan struct{})}
+}
+
+// Mode is the service's mode.
+func (s *Server) Mode() string {
+	if s.src == nil {
+		return ModeUnavailable
+	}
+	return s.src.Mode()
+}
+
+// Run reads events until ctx ends or the source closes, and drops
+// abandoned watches.
+func (s *Server) Run(ctx context.Context) {
+	if s.src == nil {
+		<-ctx.Done()
+		return
+	}
+	go s.janitor(ctx)
+	go func() {
+		<-ctx.Done()
+		_ = s.src.Close()
+	}()
+	for {
+		e, err := s.src.Read()
+		if err != nil {
+			if !errors.Is(err, ErrClosed) {
+				slog.Error("Reading file events failed", "error", err)
+			}
+			return
+		}
+		s.handle(e)
+	}
+}
+
+func (s *Server) handle(e Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events++
+	if e.Seq == s.low+1 {
+		s.low++
+		for {
+			if _, ok := s.ahead[s.low+1]; !ok {
+				break
+			}
+			delete(s.ahead, s.low+1)
+			s.low++
+		}
+	} else if e.Seq > s.low {
+		s.ahead[e.Seq] = struct{}{}
+	}
+	if c, ok := s.pair.Add(e); ok {
+		if w := s.byCg[c.Cgroup]; w != nil {
+			w.tree.Apply(c)
+		}
+	}
+	if s.events%4096 == 0 && s.low > 1<<16 {
+		s.pair.Sweep(s.low - 1<<16)
+	}
+	if s.waiters > 0 {
+		close(s.tick)
+		s.tick = make(chan struct{})
+	}
+}
+
+// drain waits until every event up to the source's current sequence
+// number is read. It returns false when it timed out.
+func (s *Server) drain(ctx context.Context) bool {
+	target, err := s.src.Seq()
+	if err != nil {
+		slog.Warn("Reading the event fence failed", "error", err)
+		return false
+	}
+	deadline := time.NewTimer(s.o.DrainTimeout)
+	defer deadline.Stop()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for s.low < target {
+		s.waiters++
+		tick := s.tick
+		s.mu.Unlock()
+		select {
+		case <-tick:
+		case <-deadline.C:
+			s.mu.Lock()
+			s.waiters--
+			return false
+		case <-ctx.Done():
+			s.mu.Lock()
+			s.waiters--
+			return false
+		}
+		s.mu.Lock()
+		s.waiters--
+	}
+	return true
+}
+
+func (s *Server) janitor(ctx context.Context) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.sweepOrphans(time.Now())
+		}
+	}
+}
+
+func (s *Server) sweepOrphans(now time.Time) {
+	s.mu.Lock()
+	var drop []*watch
+	for _, w := range s.watches {
+		if w.owner != 0 || w.orphaned.IsZero() {
+			continue
+		}
+		age := now.Sub(w.orphaned)
+		_, err := os.Lstat(filepath.Join(s.o.CgroupRoot, w.cgroup))
+		if age > s.o.OrphanTTL || err != nil && age > s.o.GoneTTL {
+			drop = append(drop, w)
+		}
+	}
+	s.mu.Unlock()
+	for _, w := range drop {
+		slog.Info("Dropping an abandoned watch", "uid", w.uid, "cgroup", w.cgroup)
+		s.remove(w)
+	}
+}
+
+func (s *Server) remove(w *watch) uint64 {
+	s.mu.Lock()
+	if s.watches[w.id] != w {
+		s.mu.Unlock()
+		return 0
+	}
+	delete(s.watches, w.id)
+	delete(s.byCg, w.cgid)
+	s.mu.Unlock()
+	lost, err := s.src.Unwatch(w.cgid)
+	if err != nil {
+		slog.Warn("Removing a cgroup from the watch map failed", "cgroup", w.cgroup, "error", err)
+	}
+	return lost
+}
+
+// resolve checks that uid may watch the cgroup at cg and returns its id.
+// A user may watch only cgroups under its own systemd user manager; root
+// may watch any.
+func (s *Server) resolve(uid uint32, cg string) (uint64, error) {
+	if cg == "" || cg[0] != '/' || path.Clean(cg) != cg || cg == "/" {
+		return 0, fmt.Errorf("%w: %q is not a clean absolute cgroup path", ErrRefused, cg)
+	}
+	if uid != 0 {
+		prefix := fmt.Sprintf("/user.slice/user-%d.slice/user@%d.service/", uid, uid)
+		if !strings.HasPrefix(cg, prefix) {
+			return 0, fmt.Errorf("%w: %s is not under your user manager (%s)", ErrRefused, cg, prefix)
+		}
+	}
+	full := filepath.Join(s.o.CgroupRoot, cg)
+	fi, err := os.Lstat(full)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", ErrRefused, err)
+	}
+	if !fi.IsDir() {
+		return 0, fmt.Errorf("%w: %s is not a cgroup", ErrRefused, cg)
+	}
+	if !s.o.SkipFSCheck {
+		var st unix.Statfs_t
+		if err := unix.Statfs(full, &st); err != nil {
+			return 0, fmt.Errorf("%w: %w", ErrRefused, err)
+		}
+		if st.Type != unix.CGROUP2_SUPER_MAGIC {
+			return 0, fmt.Errorf("%w: %s is not on cgroup2", ErrRefused, cg)
+		}
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, fmt.Errorf("%w: no inode for %s", ErrRefused, cg)
+	}
+	return st.Ino, nil
+}
+
+func newID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+func (s *Server) startWatch(conn uint64, uid uint32, cg string) (string, error) {
+	if s.src == nil {
+		return "", fmt.Errorf("%w: %s", ErrUnavailable, s.o.Unavailable)
+	}
+	cgid, err := s.resolve(uid, cg)
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	n := 0
+	for _, w := range s.watches {
+		if w.uid == uid {
+			n++
+		}
+	}
+	if n >= s.o.MaxWatchesPerUser {
+		s.mu.Unlock()
+		return "", fmt.Errorf("%w: %d watches already", ErrRefused, n)
+	}
+	if s.byCg[cgid] != nil {
+		s.mu.Unlock()
+		return "", fmt.Errorf("%w: %s is already watched", ErrRefused, cg)
+	}
+	w := &watch{id: newID(), uid: uid, cgroup: cg, cgid: cgid, tree: NewTree(s.o.TreeLimit), owner: conn}
+	s.watches[w.id] = w
+	s.byCg[cgid] = w
+	s.mu.Unlock()
+	if err := s.src.Watch(cgid); err != nil {
+		s.mu.Lock()
+		delete(s.watches, w.id)
+		delete(s.byCg, cgid)
+		s.mu.Unlock()
+		return "", err
+	}
+	return w.id, nil
+}
+
+func (s *Server) endWatch(ctx context.Context, uid uint32, id string) (*Report, error) {
+	s.mu.Lock()
+	w := s.watches[id]
+	s.mu.Unlock()
+	if w == nil || w.uid != uid {
+		return nil, fmt.Errorf("%w: no watch %q of yours", ErrRefused, id)
+	}
+	drained := s.drain(ctx)
+	lost := s.remove(w)
+	s.mu.Lock()
+	r := w.tree.Result()
+	s.mu.Unlock()
+	return &Report{Result: r, Lost: lost, Incomplete: lost > 0 || r.Overflow || !drained}, nil
+}
+
+// Serve accepts connections on ln until ctx ends, and then returns ctx's
+// error. The peer's user comes from SO_PEERCRED.
+func (s *Server) Serve(ctx context.Context, ln *net.UnixListener) error {
+	go func() {
+		<-ctx.Done()
+		_ = ln.Close()
+	}()
+	for {
+		conn, err := ln.AcceptUnix()
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return err
+		}
+		uid, err := peerUID(conn)
+		if err != nil {
+			slog.Warn("Refusing a connection without peer credentials", "error", err)
+			_ = conn.Close()
+			continue
+		}
+		go s.ServeConn(ctx, conn, uid)
+	}
+}
+
+func peerUID(conn *net.UnixConn) (uint32, error) {
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	var cred *unix.Ucred
+	var cerr error
+	if err := raw.Control(func(fd uintptr) {
+		cred, cerr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+	}); err != nil {
+		return 0, err
+	}
+	if cerr != nil {
+		return 0, cerr
+	}
+	return cred.Uid, nil
+}
+
+// ServeConn serves one client whose user is uid until it hangs up. Its
+// watches then stay for OrphanTTL.
+func (s *Server) ServeConn(ctx context.Context, conn net.Conn, uid uint32) {
+	s.mu.Lock()
+	s.conns++
+	id := s.conns
+	s.mu.Unlock()
+	defer func() {
+		_ = conn.Close()
+		now := time.Now()
+		s.mu.Lock()
+		for _, w := range s.watches {
+			if w.owner == id {
+				w.owner, w.orphaned = 0, now
+			}
+		}
+		s.mu.Unlock()
+	}()
+	rd := bufio.NewReaderSize(conn, 4096)
+	for {
+		line, err := readLine(rd)
+		if err != nil {
+			return
+		}
+		var req Request
+		var resp Response
+		if err := json.Unmarshal(line, &req); err != nil {
+			resp = Response{Error: "bad request: " + err.Error()}
+		} else {
+			resp = s.answer(ctx, id, uid, req)
+		}
+		b, err := json.Marshal(resp)
+		if err != nil {
+			return
+		}
+		if _, err := conn.Write(append(b, '\n')); err != nil {
+			return
+		}
+	}
+}
+
+func (s *Server) answer(ctx context.Context, conn uint64, uid uint32, req Request) Response {
+	fail := func(err error) Response {
+		r := Response{Error: err.Error()}
+		switch {
+		case errors.Is(err, ErrRefused):
+			r.Code = codeRefused
+		case errors.Is(err, ErrUnavailable):
+			r.Code = codeUnavailable
+		}
+		return r
+	}
+	switch req.Op {
+	case "hello":
+		return Response{OK: true, Version: ProtocolVersion, Server: s.o.Version, Mode: s.Mode(), Reason: s.o.Unavailable}
+	case "watch":
+		id, err := s.startWatch(conn, uid, req.Cgroup)
+		if err != nil {
+			return fail(err)
+		}
+		return Response{OK: true, ID: id}
+	case "unwatch":
+		r, err := s.endWatch(ctx, uid, req.ID)
+		if err != nil {
+			return fail(err)
+		}
+		return Response{OK: true, Report: r}
+	case "stats":
+		s.mu.Lock()
+		n := 0
+		for _, w := range s.watches {
+			if w.uid == uid {
+				n++
+			}
+		}
+		s.mu.Unlock()
+		return Response{OK: true, Mode: s.Mode(), Watches: n}
+	}
+	return fail(fmt.Errorf("unknown op %q", req.Op))
+}
