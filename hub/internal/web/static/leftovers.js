@@ -15,9 +15,6 @@ window.HubLeftovers = (() => {
   const KB = 1024, MB = KB * 1024, GB = MB * 1024;
   const byLen = 28;
   let ctx = null;
-  // choices are the user's picks on cards not applied yet, by item key, so
-  // a card drawn again keeps them.
-  const choices = new Map();
   // gone are the items applied on some card: other cards drop them.
   const gone = new Set();
   const cards = new Set();
@@ -125,18 +122,18 @@ window.HubLeftovers = (() => {
     if (page) page.refresh();
   }
 
-  // card is the end-of-task card of items (pending ones). o.onEmpty runs
-  // when another card applied all of them.
+  // card is the end-of-task card of items (pending ones). Every button acts
+  // at once; a delete asks first. o.onEmpty runs when another card or the
+  // Leftovers list settled all of them.
   function card(items, o) {
     const el = (o && o.el) || ctx.el;
     const box = el("div", "approval leftovers");
     box.setAttribute("role", "group");
     let list = items.slice();
-    for (const it of list) if (!choices.has(key(it))) choices.set(key(it), "keep");
-    let confirming = false;
+    let confirm = null;
     let busy = false;
-    let errors = new Map();
-    let done = "";
+    const errors = new Map();
+    let deleted = 0, freed = 0, kept = 0;
 
     function draw() {
       box.replaceChildren();
@@ -149,6 +146,14 @@ window.HubLeftovers = (() => {
       head.append(t);
       box.append(head);
       const rows = el("div", "lo-items");
+      const btn = (cls, label, fn, aria) => {
+        const b = el("button", cls, label);
+        b.type = "button";
+        b.disabled = busy;
+        if (aria) b.setAttribute("aria-label", aria);
+        b.onclick = fn;
+        return b;
+      };
       for (const it of list) {
         const k = key(it);
         const r = el("div", "lo-it");
@@ -158,90 +163,69 @@ window.HubLeftovers = (() => {
         r.append(el("div", "lo-why" + (d.action === "hand_over" ? " ask" : ""), reasonText(d)));
         if (errors.has(k)) r.append(el("div", "lo-err", errors.get(k)));
         const pick = el("div", "lo-pick");
-        pick.setAttribute("role", "group");
-        pick.setAttribute("aria-label", "Choice for " + it.path);
-        for (const [v, label] of [["delete", "Delete"], ["keep", "Keep"]]) {
-          const b = el("button", v === "delete" ? "d" : "", label);
-          b.type = "button";
-          b.disabled = busy;
-          b.setAttribute("aria-pressed", String(choices.get(k) === v));
-          b.onclick = () => { choices.set(k, v); confirming = false; draw(); };
-          pick.append(b);
+        if (confirm && confirm.length === 1 && key(confirm[0]) === k && list.length > 1) {
+          pick.append(confirmBox(confirm, btn));
+        } else {
+          pick.append(btn("d", "Delete", () => { confirm = [it]; draw(); }, "Delete " + it.path),
+            btn("", "Keep", () => act([], [it]), "Keep " + it.path));
         }
         r.append(pick);
         rows.append(r);
       }
       box.append(rows);
-      const dels = list.filter((x) => choices.get(key(x)) === "delete");
-      box.append(el("div", "lo-sum", dels.length ? dels.length + " to delete (" + size(dels.reduce((a, x) => a + (x.size || 0), 0)) + "), " +
-        (list.length - dels.length) + " to keep." : (list.length === 1 ? "It stays" : "All " + list.length + " stay") + " on disk and in the Leftovers list."));
       const acts = el("div", "actions");
-      const btn = (cls, label, fn) => {
-        const b = el("button", cls, label);
-        b.type = "button";
-        b.disabled = busy;
-        b.onclick = fn;
-        return b;
-      };
-      if (confirming) {
-        const c = el("div", "lo-confirm");
-        c.append(el("span", "", "Delete " + (dels.length === 1 ? "1 item" : dels.length + " items") + " (" +
-          size(dels.reduce((a, x) => a + (x.size || 0), 0)) + ") from disk?"));
-        c.append(btn("danger", "Delete", () => apply()), btn("", "Cancel", () => { confirming = false; draw(); }));
-        acts.append(c);
-      } else {
-        acts.append(btn("danger", "Delete all", () => { for (const x of list) choices.set(key(x), "delete"); draw(); }),
-          btn("", "Keep all", () => { for (const x of list) choices.set(key(x), "keep"); draw(); }),
-          btn("primary", "Apply", () => { if (dels.length) { confirming = true; draw(); } else apply(); }));
+      if (confirm && (confirm.length > 1 || list.length === 1)) acts.append(confirmBox(confirm, btn));
+      else if (list.length > 1) {
+        acts.append(btn("danger", "Delete all", () => { confirm = list.slice(); draw(); }),
+          btn("", "Keep all", () => act([], list.slice())));
       }
       box.append(acts);
       box.append(el("p", "rule", "Delete removes the path from disk. Keep leaves it in the Leftovers list."));
     }
 
-    async function apply() {
+    function confirmBox(dels, btn) {
+      const c = el("div", "lo-confirm");
+      c.append(el("span", "", "Delete " + (dels.length === 1 ? "1 item" : dels.length + " items") + " (" +
+        size(dels.reduce((a, x) => a + (x.size || 0), 0)) + ") from disk?"));
+      c.append(btn("danger", "Delete", () => act(dels, [])), btn("", "Cancel", () => { confirm = null; draw(); }));
+      return c;
+    }
+
+    async function act(dels, keeps) {
       busy = true;
-      confirming = false;
+      confirm = null;
       draw();
-      const by = new Map();
-      for (const it of list) {
-        const g = it.backend_id + "\n" + it.chat;
-        if (!by.has(g)) by.set(g, []);
-        by.get(g).push(it);
-      }
-      errors = new Map();
-      let deleted = 0, freed = 0, kept = 0;
-      for (const group of by.values()) {
-        const b = encodeURIComponent(group[0].backend_id);
-        for (const it of group.filter((x) => choices.get(key(x)) === "delete")) {
-          try {
-            await post("/api/leftovers/" + b + "/delete", { chat: it.chat, path: it.path });
-            deleted++;
-            freed += it.size || 0;
-            gone.add(key(it));
-          } catch (e) {
-            errors.set(key(it), "Not deleted: " + e.message);
-          }
+      for (const it of dels) {
+        try {
+          await post("/api/leftovers/" + encodeURIComponent(it.backend_id) + "/delete", { chat: it.chat, path: it.path });
+          deleted++;
+          freed += it.size || 0;
+          gone.add(key(it));
+          errors.delete(key(it));
+        } catch (e) {
+          errors.set(key(it), "Not deleted: " + e.message);
         }
-        const keep = group.filter((x) => choices.get(key(x)) === "keep");
-        if (keep.length) {
-          try {
-            const r = await post("/api/leftovers/" + b + "/keep", { chat: group[0].chat, paths: keep.map((x) => x.path) });
-            const ok = new Set((r && r.kept) || []);
-            for (const it of keep) {
-              if (ok.has(it.path)) { kept++; gone.add(key(it)); } else errors.set(key(it), "Not kept: it is gone or not this chat's");
-            }
-          } catch (e) {
-            for (const it of keep) errors.set(key(it), "Not kept: " + e.message);
+      }
+      const groups = new Map();
+      for (const it of keeps) {
+        const g = it.backend_id + "\n" + it.chat;
+        if (!groups.has(g)) groups.set(g, []);
+        groups.get(g).push(it);
+      }
+      for (const group of groups.values()) {
+        try {
+          const r = await post("/api/leftovers/" + encodeURIComponent(group[0].backend_id) + "/keep",
+            { chat: group[0].chat, paths: group.map((x) => x.path) });
+          const ok = new Set((r && r.kept) || []);
+          for (const it of group) {
+            if (ok.has(it.path)) { kept++; gone.add(key(it)); errors.delete(key(it)); } else errors.set(key(it), "Not kept: it is gone or not this chat's");
           }
+        } catch (e) {
+          for (const it of group) errors.set(key(it), "Not kept: " + e.message);
         }
       }
       busy = false;
-      list = list.filter((x) => errors.has(key(x)));
-      for (const k of [...choices.keys()]) if (gone.has(k)) choices.delete(k);
-      const words = [];
-      if (deleted) words.push("deleted " + deleted + " (" + size(freed) + ")");
-      if (kept) words.push("kept " + kept);
-      done = words.length ? "Leftovers: " + words.join(", ") + "." : "";
+      list = list.filter((x) => !gone.has(key(x)));
       if (list.length) draw();
       else collapse();
       changed();
@@ -249,8 +233,11 @@ window.HubLeftovers = (() => {
 
     function collapse() {
       cards.delete(view);
+      const words = [];
+      if (deleted) words.push("deleted " + deleted + " (" + size(freed) + ")");
+      if (kept) words.push("kept " + kept);
       box.className = "approval leftovers settled-lo";
-      box.replaceChildren(icon("checkcircle"), el("span", "", done || "Leftovers: nothing left to decide."));
+      box.replaceChildren(icon("checkcircle"), el("span", "", words.length ? "Leftovers: " + words.join(", ") + "." : "Leftovers: nothing left to decide."));
     }
 
     const view = {
@@ -276,7 +263,7 @@ window.HubLeftovers = (() => {
   // check reads a chat's leftovers and has the view v draw the card;
   // sub limits it to what subagent sub made.
   async function check(v, backend, session, sub) {
-    if (!ctx || !ctx.enabled() || !backend || !session) return;
+    if (!ctx || !ctx.enabled() || (ctx.cards && !ctx.cards()) || !backend || !session) return;
     let r;
     try {
       r = await ctx.api("GET", "/api/leftovers/" + encodeURIComponent(backend) + "?session=" + encodeURIComponent(session));
@@ -355,6 +342,22 @@ window.HubLeftovers = (() => {
       await refresh();
     }
 
+    async function keep(it) {
+      const k = key(it);
+      errs.delete(k);
+      try {
+        const r = await post("/api/leftovers/" + encodeURIComponent(it.backend_id) + "/keep", { chat: it.chat, paths: [it.path] });
+        if (((r && r.kept) || []).includes(it.path)) {
+          it.user = "keep";
+          gone.add(k);
+        } else errs.set(k, "Not kept: it is gone or not this chat's");
+      } catch (e) {
+        errs.set(k, "Not kept: " + e.message);
+      }
+      draw();
+      for (const c of cards) c.prune();
+    }
+
     function draw() {
       const el = ctx.el;
       const scroll = root.querySelector(".sched-scroll");
@@ -404,6 +407,14 @@ window.HubLeftovers = (() => {
             d.type = "button";
             d.setAttribute("aria-label", "Delete " + it.path);
             d.onclick = () => { confirmFor = k; draw(); };
+            if (it.user === "keep") side.append(el("span", "lo-kept", "Kept"));
+            else {
+              const kb = el("button", "", "Keep");
+              kb.type = "button";
+              kb.setAttribute("aria-label", "Keep " + it.path);
+              kb.onclick = () => { kb.disabled = true; keep(it); };
+              side.append(kb);
+            }
             side.append(d);
           }
           r.append(side);

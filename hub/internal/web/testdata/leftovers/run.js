@@ -76,33 +76,43 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
   const rows = box.querySelectorAll(".lo-it");
   assert.strictEqual(rows.length, 3);
   assert.strictEqual(rows.filter((r) => r.textContent.includes("by:")).length, 1, "only a subagent with a task name has by:");
-  // Undecided by the user: every item defaults to Keep.
-  for (const r of rows) assert.strictEqual(buttons(r, "Keep")[0].getAttribute("aria-pressed"), "true");
+  // Nothing is selected: every button acts. No Apply.
+  assert.strictEqual(buttons(box, "Apply").length, 0);
+  assert.ok(!box.querySelectorAll("button").some((x) => x.getAttribute("aria-pressed")));
 
-  // Delete on one row, then Apply asks first and deletes nothing yet.
-  buttons(rows[1], "Delete")[0].onclick();
-  buttons(box, "Apply")[0].onclick();
-  assert.ok(box.textContent.includes("Delete 1 item (1 MB) from disk?"), box.textContent);
-  assert.strictEqual(calls.length, 0);
-  buttons(box, "Cancel")[0].onclick();
-  assert.strictEqual(buttons(box, "Apply").length, 1);
+  // Keep on one row keeps it at once.
+  buttons(rows[2], "Keep")[0].onclick();
+  await flush(); await flush();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(calls)), [["POST", "/api/leftovers/pc/keep", { chat: "root", paths: ["/w/scratch"] }]]);
+  assert.strictEqual(box.querySelectorAll(".lo-it").length, 2);
 
-  // Delete all, then Keep all, set every row.
-  buttons(box, "Delete all")[0].onclick();
-  for (const r of box.querySelectorAll(".lo-it")) assert.strictEqual(buttons(r, "Delete")[0].getAttribute("aria-pressed"), "true");
-  buttons(box, "Keep all")[0].onclick();
+  // Delete on a row asks first, Cancel deletes nothing, Delete deletes it.
   buttons(box.querySelectorAll(".lo-it")[1], "Delete")[0].onclick();
-  buttons(box, "Apply")[0].onclick();
+  assert.ok(box.textContent.includes("Delete 1 item (1 MB) from disk?"), box.textContent);
+  buttons(box.querySelector(".lo-confirm"), "Cancel")[0].onclick();
+  assert.strictEqual(calls.length, 1);
+  buttons(box.querySelectorAll(".lo-it")[1], "Delete")[0].onclick();
   buttons(box.querySelector(".lo-confirm"), "Delete")[0].onclick();
-  await flush();
-  await flush();
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(calls)), [
-    ["POST", "/api/leftovers/pc/delete", { chat: "root", path: "/w/out.bin" }],
-    ["POST", "/api/leftovers/pc/keep", { chat: "root", paths: ["/w/worktree", "/w/scratch"] }],
-  ]);
-  assert.ok(box.classList.contains("settled-lo"));
-  assert.strictEqual(box.textContent, "Leftovers: deleted 1 (1 MB), kept 2.");
+  await flush(); await flush();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(calls[1])), ["POST", "/api/leftovers/pc/delete", { chat: "root", path: "/w/out.bin" }]);
+  assert.strictEqual(box.querySelectorAll(".lo-it").length, 1);
+
+  // Keep all keeps the rest at once; the card settles.
+  const two = L.card([item("/w/a"), item("/w/b")], { el }).node;
+  buttons(two, "Keep all")[0].onclick();
+  await flush(); await flush();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(calls[2])), ["POST", "/api/leftovers/pc/keep", { chat: "root", paths: ["/w/a", "/w/b"] }]);
+  assert.strictEqual(two.textContent, "Leftovers: kept 2.");
+  // Delete all asks first, then deletes everything.
+  const three = L.card([item("/w/c"), item("/w/d")], { el }).node;
+  buttons(three, "Delete all")[0].onclick();
+  assert.ok(three.textContent.includes("Delete 2 items (2 MB) from disk?"), three.textContent);
+  assert.strictEqual(calls.length, 3);
+  buttons(three.querySelector(".lo-confirm"), "Delete")[0].onclick();
+  await flush(); await flush(); await flush();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(calls.slice(3).map((c) => c[2].path))), ["/w/c", "/w/d"]);
+  assert.strictEqual(three.textContent, "Leftovers: deleted 2 (2 MB).");
   // Applied items are no longer asked about.
-  assert.deepStrictEqual(L.forChat(items), []);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(L.forChat(items).map((x) => x.path))), ["/w/worktree"]);
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });

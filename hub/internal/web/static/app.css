@@ -1923,6 +1923,7 @@ pre.diff.tool-box { tab-size: 4; }
 .lo-row { display: grid; gap: .35rem; padding: .65rem .8rem; border-top: 1px solid var(--line); min-width: 0; }
 .lo-ph + .lo-row { border-top: 0; }
 .lo-side { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.lo-kept { color: var(--muted); font-size: .85rem; }
 @container (min-width: 36rem) {
   .lo-row { grid-template-columns: minmax(0, 1fr) auto; column-gap: 1rem; align-items: center; }
   .lo-row > :not(.lo-side) { grid-column: 1; }

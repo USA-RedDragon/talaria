@@ -3079,7 +3079,8 @@
   } });
 
   const scheduled = window.HubScheduled({ api, el, chatHash, defaultBackend: () => me.default_backend || "" });
-  const leftPage = window.HubLeftovers.setup({ api, el, chatHash, enabled: () => !!(me && me.leftovers) });
+  const leftPage = window.HubLeftovers.setup({ api, el, chatHash, enabled: () => !!(me && me.leftovers),
+    cards: () => !!(me && me.leftover_cards) });
   const memory = window.HubMemory({ api, el, sessions: () => lastList, chatHash, closeSide: () => openSide(false),
     defaultBackend: () => me.default_backend || "" });
   const notices = window.HubNotify({ api, el, csrf: () => csrf,

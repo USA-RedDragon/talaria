@@ -70,18 +70,29 @@ const { connect } = require("../cdp.js").launch(bin, dir);
     }
   }
 
-  // Apply: the out.bin row to Delete, which asks first.
+  // Every button acts at once. Keep in the subagent panel's card keeps its
+  // item; the chat's card drops it too.
   await look(1280, 900, "light");
-  if (await isOpen()) await click("#actclose");
+  if (!(await isOpen())) await click("#actbtn");
+  const subRow = `.row[data-act="sa-0-32c7822c"]`;
+  await ev(`[...document.querySelectorAll('${subRow} .mc .approval.leftovers button')].find((b) => b.textContent === "Keep").click(); 1`);
+  await c.until(`document.querySelector('${subRow} .mc .approval.settled-lo')`, "the subagent's settled card");
+  const subDone = await ev(`document.querySelector('${subRow} .mc .approval.settled-lo').innerText`);
+  if (!/kept 1/.test(subDone)) throw new Error("the subagent's summary: " + subDone);
+  await click("#actclose");
+  await c.until(`document.querySelectorAll("#log .approval.leftovers .lo-it").length === 2`, "the chat's card without the kept item");
+  if (await ev(`[...document.querySelectorAll("#log button")].some((b) => b.textContent === "Apply")`)) throw new Error("the card still has Apply");
+  // Delete on the out.bin row asks first, then deletes at once.
   const outRow = `[...document.querySelectorAll("#log .lo-it")].find((r) => r.innerText.includes("out.bin"))`;
   await ev(`[...${outRow}.querySelectorAll("button")].find((b) => b.textContent === "Delete").click(); 1`);
-  await click("#log .approval.leftovers button", "Apply");
   await c.until(`/Delete 1 item \\(18 MB\\) from disk\\?/.test(document.querySelector("#log .lo-confirm").innerText)`, "the confirm");
   await shot("card-confirm-1280-light");
   await click("#log .lo-confirm button", "Delete");
-  await c.until(`document.querySelector("#log .approval.settled-lo")`, "the applied card");
+  await c.until(`document.querySelectorAll("#log .approval.leftovers .lo-it").length === 1`, "the deleted row gone");
+  await ev(`[...document.querySelectorAll("#log .approval.leftovers .lo-it button")].find((b) => b.textContent === "Keep").click(); 1`);
+  await c.until(`document.querySelector("#log .approval.settled-lo")`, "the settled card");
   const done = await ev(`document.querySelector("#log .approval.settled-lo").innerText`);
-  if (!/deleted 1 \(18 MB\), kept 2/.test(done)) throw new Error("the summary: " + done);
+  if (!/deleted 1 \(18 MB\), kept 1/.test(done)) throw new Error("the summary: " + done);
   await shot("card-applied-1280-light");
 
   // The page: what is left, biggest first.
