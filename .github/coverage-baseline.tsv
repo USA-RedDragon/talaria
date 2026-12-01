@@ -26,7 +26,7 @@ extension/firefox/embed.go	63	54
 internal/acpbridge/acpbridge.go	489	427
 internal/acpbridge/inline.go	38	35
 internal/acpbridge/place.go	160	146
-internal/acphost/acphost.go	291	232
+internal/acphost/acphost.go	291	231
 internal/acphost/proc_unix.go	3	1
 internal/acphost/rewrite.go	260	237
 internal/acphost/sweep.go	30	28
@@ -69,7 +69,7 @@ internal/config/load.go	18	17
 internal/created/created.go	49	44
 internal/created/tracker_linux.go	186	155
 internal/daemonstate/daemonstate.go	17	13
-internal/device/device.go	820	730
+internal/device/device.go	820	731
 internal/device/files.go	156	118
 internal/device/files_unix.go	5	4
 internal/device/mcp.go	69	60
