@@ -215,7 +215,7 @@ func (s *Service) SetModel(ctx context.Context, user, backendID, sessionID, prov
 			return refusal(err)
 		}
 		switch res.Status {
-		case "confirmation_required":
+		case gateway.StatusConfirmationRequired:
 			ls.mu.Lock()
 			ls.noteModelAsk(provider, model, res)
 			ls.mu.Unlock()
@@ -227,7 +227,7 @@ func (s *Service) SetModel(ctx context.Context, user, backendID, sessionID, prov
 		default:
 			out = hub.ModelChange{Status: hub.ModelChanged}
 		}
-		if res.Status != "confirmation_required" {
+		if res.Status != gateway.StatusConfirmationRequired {
 			// The pick was answered, or replaced by this one.
 			ls.mu.Lock()
 			ls.clearModelAsk()

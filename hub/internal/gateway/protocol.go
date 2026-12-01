@@ -350,6 +350,10 @@ type MutateParams struct {
 	ExpectedGeneration *int64 `json:"expected_generation,omitempty"`
 }
 
+// StatusConfirmationRequired is the Status of a model pick that waits for a
+// confirmation.
+const StatusConfirmationRequired = "confirmation_required"
+
 // MutateResult is the part of a session.mutate result the hub reads.
 // Status is set only by a model pick that did not commit: "deferred" while
 // a turn runs, "confirmation_required", or "noop".

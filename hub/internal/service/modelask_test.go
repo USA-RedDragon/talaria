@@ -11,9 +11,13 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/service"
 )
 
-var askPayload = map[string]any{"operation": "model", "status": "confirmation_required", "confirm": "tok-big",
-	"target_model": modelBig, "target_provider": provLocal, "confirm_message": "big costs more per message.",
-	"payload": map[string]any{"model": modelBig, "provider": provLocal}}
+const kModelKey = "model"
+
+func askPayload() map[string]any {
+	return map[string]any{"operation": kModelKey, "status": gateway.StatusConfirmationRequired, "confirm": "tok-big",
+		"target_model": modelBig, "target_provider": provLocal, "confirm_message": "big costs more per message.",
+		"payload": map[string]any{kModelKey: modelBig, kProvider: provLocal}}
+}
 
 // confirmQuestions counts the confirmation questions among what a viewer receives in
 // the next moment.
@@ -31,7 +35,7 @@ func confirmQuestions(t *testing.T, e *env, since int64) int {
 			if !ok {
 				return n
 			}
-			if ev.Kind == gateway.UpdatedEvent && strings.Contains(string(ev.Data), "confirmation_required") {
+			if ev.Kind == gateway.UpdatedEvent && strings.Contains(string(ev.Data), gateway.StatusConfirmationRequired) {
 				n++
 			}
 		case <-time.After(400 * time.Millisecond):
@@ -53,14 +57,14 @@ func TestModelAskIsOneRecordForEveryViewer(t *testing.T) {
 	}
 	defer stop()
 	next(t, ch)
-	e.gw.Publish(sLive, gateway.UpdatedEvent, askPayload)
+	e.gw.Publish(sLive, gateway.UpdatedEvent, askPayload())
 	until(t, ch, gateway.UpdatedEvent)
 	for _, since := range []int64{0, hub.SinceNow} {
 		if n := confirmQuestions(t, e, since); n != 1 {
 			t.Fatalf("since %d: a viewer that opens later got the question %d times, want 1", since, n)
 		}
 	}
-	e.gw.Publish(sLive, gateway.UpdatedEvent, map[string]any{"operation": "model", "model": modelBig, "provider": provLocal})
+	e.gw.Publish(sLive, gateway.UpdatedEvent, map[string]any{"operation": kModelKey, kModelKey: modelBig, kProvider: provLocal})
 	until(t, ch, gateway.UpdatedEvent)
 	for _, since := range []int64{0, hub.SinceNow} {
 		if n := confirmQuestions(t, e, since); n != 0 {
