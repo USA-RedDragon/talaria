@@ -7,10 +7,10 @@ Subject: [PATCH] hermes: 0209 a restart resumes no subagent that already gave
 A subagent's stop wrote its own subagents and watched jobs onto its handoff record only when it had some, and the next handoff merged into the old record. A nested child that finished long ago kept its stale unit record, so every restart resumed it, the child repeated its final answer, and its unit stayed open for hours. A handoff now replaces those records, and the next gateway no longer rebuilds a child whose stored turn ended with its final answer and that holds no handed-off job, subagent or message.
 ---
  .../gateway/test_restart_carry_helper_wake.py |   5 +-
- .../test_restart_resume_skips_answered.py     | 103 ++++++++++++++++++
+ .../test_restart_resume_skips_answered.py     | 112 ++++++++++++++++++
  tools/async_delegation.py                     |   4 +
- tools/delegate_tool_handoff.py                |  28 +++++
- 4 files changed, 138 insertions(+), 2 deletions(-)
+ tools/delegate_tool_handoff.py                |  30 +++++
+ 4 files changed, 149 insertions(+), 2 deletions(-)
  create mode 100644 tests/tools/test_restart_resume_skips_answered.py
 
 diff --git a/tests/gateway/test_restart_carry_helper_wake.py b/tests/gateway/test_restart_carry_helper_wake.py
@@ -31,10 +31,10 @@ index ed2e2b95..b83413ea 100644
  # --- the hand-over after the carry (0156) -------------------------------------------------------------------------
 diff --git a/tests/tools/test_restart_resume_skips_answered.py b/tests/tools/test_restart_resume_skips_answered.py
 new file mode 100644
-index 00000000..dba3f3a9
+index 00000000..23a3ccb3
 --- /dev/null
 +++ b/tests/tools/test_restart_resume_skips_answered.py
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,112 @@
 +"""A restart never re-wakes a subagent whose stored turn already ended with its final answer."""
 +
 +import json
@@ -138,6 +138,15 @@ index 00000000..dba3f3a9
 +    child = json.loads(_row(delegation_id)["task_json"])["handoff"]["children"]["1"]
 +    assert child["cwd"] == "/work/one"
 +    assert not child.get("units") and not child.get("waiting") and not child.get("waits")
++
++
++def test_a_child_whose_turn_a_restart_closed_with_a_notice_still_resumes(resume_seams, monkeypatch):
++    from agent.turn_failure_copy import FAILED_TURN_NOTICE
++    db = _session_db()
++    _answered(db, FAILED_TURN_NOTICE)
++    built = _built_children(monkeypatch)
++    handoff._ResumedUnit(_resume_unit()).run()
++    assert built == [1]
 diff --git a/tools/async_delegation.py b/tools/async_delegation.py
 index bbe8532f..17c77fef 100644
 --- a/tools/async_delegation.py
@@ -161,7 +170,7 @@ index bbe8532f..17c77fef 100644
          task["handoff"] = {**spec, "children": children, "resume": list(resume), "handed_off_at": now,
                             "queued": bool(queued)}
 diff --git a/tools/delegate_tool_handoff.py b/tools/delegate_tool_handoff.py
-index aa0501d4..152f8d6b 100644
+index aa0501d4..d8981635 100644
 --- a/tools/delegate_tool_handoff.py
 +++ b/tools/delegate_tool_handoff.py
 @@ -497,6 +497,9 @@ class _ResumedUnit:
@@ -174,7 +183,7 @@ index aa0501d4..152f8d6b 100644
                      child = self._build(i, child_spec, parent, db)
                  except Exception as exc:
                      logger.warning("Async delegation %s: task %d cannot be resumed: %s", self.delegation_id, i, exc)
-@@ -557,6 +560,31 @@ class _ResumedUnit:
+@@ -557,6 +560,33 @@ class _ResumedUnit:
              _detach_child(parent, child)
          return combined
  
@@ -196,7 +205,9 @@ index aa0501d4..152f8d6b 100644
 +            return None
 +        from agent.message_content import flatten_message_text
 +        text = flatten_message_text(tail.get("content")).strip()
-+        if not text or text == "Operation interrupted.":
++        from agent.turn_failure_copy import AUTOMATION_INTERRUPTED_NOTICE, _STORED_BOUNDARY_NOTICES
++        if not text or text == "Operation interrupted." or text in _STORED_BOUNDARY_NOTICES | {
++                AUTOMATION_INTERRUPTED_NOTICE}:
 +            return None
 +        started = spec.get("started_at")
 +        duration = round(time.time() - started, 2) if isinstance(started, (int, float)) and started > 0 else 0
