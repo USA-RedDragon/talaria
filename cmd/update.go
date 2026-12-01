@@ -57,12 +57,14 @@ func newUpdateCommand(b *base) *cobra.Command {
 			}
 			if errors.Is(err, setup.ErrUpToDate) {
 				_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s is %s, the latest release.\n%s", target, tag, pathHint(sys, target))
+				updateFstrack(cmd, target, tag)
 				return err
 			}
 			if err != nil {
 				return err
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Installed %s at %s.\n%s", tag, target, pathHint(sys, target))
+			updateFstrack(cmd, target, tag)
 			return err
 		},
 	}

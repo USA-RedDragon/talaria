@@ -23,6 +23,7 @@ import (
 	"github.com/USA-RedDragon/talaria/internal/daemonstate"
 	"github.com/USA-RedDragon/talaria/internal/device"
 	"github.com/USA-RedDragon/talaria/internal/executor"
+	"github.com/USA-RedDragon/talaria/internal/fstrack"
 	"github.com/USA-RedDragon/talaria/internal/hubapi"
 	"github.com/USA-RedDragon/talaria/internal/mcp"
 	"github.com/USA-RedDragon/talaria/internal/setup"
@@ -218,6 +219,7 @@ func runDaemon(ctx context.Context, cfg *config.Config, version, userAgent strin
 	opts.Scope = commandScope(ctx, cfg, opts.Env)
 	spool, releaseSpool := commandSpool(stateDir, opts.Scope)
 	defer releaseSpool()
+	traceCommands(cfg, version, spool, opts.Scope)
 	opts.Spool = spool
 	br, stopBrowser, err := setupBrowser(ctx, cfg, version, hub, &opts)
 	if err != nil {
@@ -473,6 +475,16 @@ func runArgs(args []string) []string {
 		return append([]string{}, args[1:]...)
 	}
 	return []string{runCommand}
+}
+
+// traceCommands asks the optional file tracking service which files each
+// spooled command creates. Commands are traced only with a scope of their
+// own, and only when the user installed the service; without it every
+// command runs as before.
+func traceCommands(cfg *config.Config, version string, spool *executor.Spool, scope *executor.Scope) {
+	if spool != nil && scope != nil && cfg.Fstrack.Enabled && runtime.GOOS == goosLinux {
+		spool.Tracer = &fstrack.Tracer{Socket: cfg.Fstrack.Socket, Version: version}
+	}
 }
 
 // commandScope returns the systemd scope that each command runs in, with

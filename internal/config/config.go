@@ -125,6 +125,15 @@ type Usage struct {
 	StateFile         string   `name:"state-file" description:"File that keeps what was counted across restarts. Defaults to claude-usage.gob in the state directory for run, and device/claude-usage.gob in $HERMES_HOME for acp-host"`
 }
 
+// Fstrack is file tracking: which files each agent command creates, from
+// the optional root service that talaria fstrack install sets up.
+type Fstrack struct {
+	Enabled     bool   `name:"enabled" default:"true" description:"Ask the file tracking service which files each agent command created, when you installed it with talaria fstrack install. Without the service, or with false, talaria counts only what the file tools wrote and the paths a command names (mkdir, -o, > and the like)"`
+	Socket      string `name:"socket" default:"/run/talaria-fstrack/fstrack.sock" description:"Socket of the file tracking service"`
+	Mode        string `name:"mode" default:"auto" description:"Service only: how the service hooks the kernel. auto uses BPF LSM when the kernel runs it (bpf in /sys/kernel/security/lsm), else fentry on the same security functions; lsm or fentry force one"`
+	RingSizeMiB uint32 `name:"ring-size-mib" default:"64" description:"Service only: size of the kernel buffer for events not read yet, in MiB, a power of two from 1 to 1024. Events that do not fit are lost and the command's report says it is incomplete"`
+}
+
 // Config is the configuration of every subcommand.
 type Config struct {
 	LogLevel     string        `name:"log-level" default:"info" description:"Log level: debug, info, warn or error"`
@@ -140,6 +149,7 @@ type Config struct {
 	MCP          MCP           `name:"mcp"`
 	Update       Update        `name:"update"`
 	Usage        Usage         `name:"usage"`
+	Fstrack      Fstrack       `name:"fstrack"`
 }
 
 // Validation errors.
@@ -158,6 +168,8 @@ var (
 	ErrUpdateInterval  = errors.New("update.interval must be at least 1h")
 	ErrMemorySize      = errors.New("device.command-memory-max must be off, 0, auto, or a size such as 4G")
 	ErrTasksMax        = errors.New("device.command-tasks-max must be off, 0, or a number of tasks of at least 64")
+	ErrFstrackMode     = errors.New("fstrack.mode must be auto, lsm or fentry")
+	ErrFstrackRing     = errors.New("fstrack.ring-size-mib must be a power of two from 1 to 1024")
 )
 
 // Validate checks what the tags can't. Settings only some subcommands need
@@ -196,6 +208,17 @@ func (c Config) Validate() error {
 		if !filepath.IsAbs(d) {
 			return fmt.Errorf("usage.claude-dirs[%d] %q: %w", i, d, ErrRelativePath)
 		}
+	}
+	switch c.Fstrack.Mode {
+	case autoValue, "lsm", "fentry":
+	default:
+		return ErrFstrackMode
+	}
+	if r := c.Fstrack.RingSizeMiB; r == 0 || r > 1024 || r&(r-1) != 0 {
+		return ErrFstrackRing
+	}
+	if !filepath.IsAbs(c.Fstrack.Socket) {
+		return fmt.Errorf("fstrack.socket %q: %w", c.Fstrack.Socket, ErrRelativePath)
 	}
 	if c.Reconnect.MinBackoff <= 0 || c.Reconnect.MinBackoff > c.Reconnect.MaxBackoff {
 		return ErrBackoff
@@ -363,7 +386,7 @@ const MinCommandMemory = 16 << 20
 func (d Device) CommandMemory() (int64, error) {
 	v := strings.TrimSpace(strings.ToLower(d.CommandMemoryMax))
 	switch v {
-	case offValue, "0", "auto":
+	case offValue, "0", autoValue:
 		return 0, nil
 	}
 	shift := 0
@@ -383,6 +406,9 @@ func (d Device) CommandMemory() (int64, error) {
 
 // offValue is the setting that turns a command limit off.
 const offValue = "off"
+
+// autoValue is the value of settings that pick for themselves.
+const autoValue = "auto"
 
 // MinCommandTasks is the smallest task limit that device.command-tasks-max
 // accepts. Below it a shell could not run a pipeline.

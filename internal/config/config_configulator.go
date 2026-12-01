@@ -109,6 +109,13 @@ type usageShadow struct {
 	StateFile         *string   `json:"state-file"          toml:"state-file"          yaml:"state-file"`
 }
 
+type fstrackShadow struct {
+	Enabled     *bool   `json:"enabled"       toml:"enabled"       yaml:"enabled"`
+	Socket      *string `json:"socket"        toml:"socket"        yaml:"socket"`
+	Mode        *string `json:"mode"          toml:"mode"          yaml:"mode"`
+	RingSizeMiB *uint32 `json:"ring-size-mib" toml:"ring-size-mib" yaml:"ring-size-mib"`
+}
+
 type configShadow struct {
 	LogLevel     *string          `json:"log-level"     toml:"log-level"     yaml:"log-level"`
 	PingInterval *impl.Duration   `json:"ping-interval" toml:"ping-interval" yaml:"ping-interval"`
@@ -123,6 +130,7 @@ type configShadow struct {
 	MCP          *mCPShadow       `json:"mcp"           toml:"mcp"           yaml:"mcp"`
 	Update       *updateShadow    `json:"update"        toml:"update"        yaml:"update"`
 	Usage        *usageShadow     `json:"usage"         toml:"usage"         yaml:"usage"`
+	Fstrack      *fstrackShadow   `json:"fstrack"       toml:"fstrack"       yaml:"fstrack"`
 }
 
 // ConfigSchema returns the generated schema for Config.
@@ -185,6 +193,14 @@ func configApplyDefaults(cfg *Config, _ string, set configulator.SetOrigin) erro
 	set("update.auto", configulator.LayerDefault, "default tag")
 	cfg.Update.Interval = time.Duration(int64(21600000000000))
 	set("update.interval", configulator.LayerDefault, "default tag")
+	cfg.Fstrack.Enabled = true
+	set("fstrack.enabled", configulator.LayerDefault, "default tag")
+	cfg.Fstrack.Socket = "/run/talaria-fstrack/fstrack.sock"
+	set("fstrack.socket", configulator.LayerDefault, "default tag")
+	cfg.Fstrack.Mode = "auto"
+	set("fstrack.mode", configulator.LayerDefault, "default tag")
+	cfg.Fstrack.RingSizeMiB = uint32(64)
+	set("fstrack.ring-size-mib", configulator.LayerDefault, "default tag")
 	return nil
 }
 
@@ -493,6 +509,24 @@ func (s *configShadow) applyTo(cfg *Config, _ string, set configulator.SetOrigin
 		if s.Usage.StateFile != nil {
 			cfg.Usage.StateFile = *s.Usage.StateFile
 			set("usage.state-file", configulator.LayerFile, file)
+		}
+	}
+	if s.Fstrack != nil {
+		if s.Fstrack.Enabled != nil {
+			cfg.Fstrack.Enabled = *s.Fstrack.Enabled
+			set("fstrack.enabled", configulator.LayerFile, file)
+		}
+		if s.Fstrack.Socket != nil {
+			cfg.Fstrack.Socket = *s.Fstrack.Socket
+			set("fstrack.socket", configulator.LayerFile, file)
+		}
+		if s.Fstrack.Mode != nil {
+			cfg.Fstrack.Mode = *s.Fstrack.Mode
+			set("fstrack.mode", configulator.LayerFile, file)
+		}
+		if s.Fstrack.RingSizeMiB != nil {
+			cfg.Fstrack.RingSizeMiB = *s.Fstrack.RingSizeMiB
+			set("fstrack.ring-size-mib", configulator.LayerFile, file)
 		}
 	}
 	return nil
@@ -837,6 +871,40 @@ func configApplyEnv(cfg *Config, ec configulator.EnvContext, set configulator.Se
 		cfg.Usage.StateFile = v
 		set("usage.state-file", configulator.LayerEnv, n)
 	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "fstrack", "enabled"); ok {
+		p, err := strconv.ParseBool(v)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "fstrack.enabled",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Fstrack.Enabled = p
+		set("fstrack.enabled", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "fstrack", "socket"); ok {
+		cfg.Fstrack.Socket = v
+		set("fstrack.socket", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "fstrack", "mode"); ok {
+		cfg.Fstrack.Mode = v
+		set("fstrack.mode", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "fstrack", "ring-size-mib"); ok {
+		p, err := strconv.ParseUint(v, 10, 32)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "fstrack.ring-size-mib",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Fstrack.RingSizeMiB = uint32(p)
+		set("fstrack.ring-size-mib", configulator.LayerEnv, n)
+	}
 	return nil
 }
 
@@ -897,6 +965,10 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"usage" + o.Separator + "claude-dirs",
 		"usage" + o.Separator + "hermes-accounts-dir",
 		"usage" + o.Separator + "state-file",
+		"fstrack" + o.Separator + "enabled",
+		"fstrack" + o.Separator + "socket",
+		"fstrack" + o.Separator + "mode",
+		"fstrack" + o.Separator + "ring-size-mib",
 	}
 	for i, name := range names {
 		if f := fs.Lookup(name); f != nil {
@@ -959,6 +1031,10 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.StringSlice(names[44], nil, "More Claude Code config directories (CLAUDE_CONFIG_DIR values) to count, besides $CLAUDE_CONFIG_DIR or ~/.claude")
 	fs.String(names[45], "", "acp-host: directory of the per-account Claude Code directories. Defaults to $CLAUDE_ACCOUNTS_ROOT, else claude in $HERMES_HOME")
 	fs.String(names[46], "", "File that keeps what was counted across restarts. Defaults to claude-usage.gob in the state directory for run, and device/claude-usage.gob in $HERMES_HOME for acp-host")
+	fs.Bool(names[47], true, "Ask the file tracking service which files each agent command created, when you installed it with talaria fstrack install. Without the service, or with false, talaria counts only what the file tools wrote and the paths a command names (mkdir, -o, > and the like)")
+	fs.String(names[48], "/run/talaria-fstrack/fstrack.sock", "Socket of the file tracking service")
+	fs.String(names[49], "auto", "Service only: how the service hooks the kernel. auto uses BPF LSM when the kernel runs it (bpf in /sys/kernel/security/lsm), else fentry on the same security functions; lsm or fentry force one")
+	fs.Uint32(names[50], 64, "Service only: size of the kernel buffer for events not read yet, in MiB, a power of two from 1 to 1024. Events that do not fit are lost and the command's report says it is incomplete")
 	return nil
 }
 
@@ -1528,6 +1604,54 @@ func configApplyPFlags(cfg *Config, fs *pflag.FlagSet, o *cpflag.Options, _ stri
 		cfg.Usage.StateFile = v
 		set("usage.state-file", configulator.LayerCLI, "--"+n)
 	}
+	if n := "fstrack" + o.Separator + "enabled"; fs.Changed(n) {
+		v, err := fs.GetBool(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "fstrack.enabled",
+				Source: "--" + n,
+			}
+		}
+		cfg.Fstrack.Enabled = v
+		set("fstrack.enabled", configulator.LayerCLI, "--"+n)
+	}
+	if n := "fstrack" + o.Separator + "socket"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "fstrack.socket",
+				Source: "--" + n,
+			}
+		}
+		cfg.Fstrack.Socket = v
+		set("fstrack.socket", configulator.LayerCLI, "--"+n)
+	}
+	if n := "fstrack" + o.Separator + "mode"; fs.Changed(n) {
+		v, err := fs.GetString(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "fstrack.mode",
+				Source: "--" + n,
+			}
+		}
+		cfg.Fstrack.Mode = v
+		set("fstrack.mode", configulator.LayerCLI, "--"+n)
+	}
+	if n := "fstrack" + o.Separator + "ring-size-mib"; fs.Changed(n) {
+		v, err := fs.GetUint32(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "fstrack.ring-size-mib",
+				Source: "--" + n,
+			}
+		}
+		cfg.Fstrack.RingSizeMiB = v
+		set("fstrack.ring-size-mib", configulator.LayerCLI, "--"+n)
+	}
 	return nil
 }
 
@@ -1785,6 +1909,25 @@ func (s *configShadow) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 					return err
 				}
 				s.Usage = &sub
+			}
+		case "fstrack":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError("fstrack", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				var sub fstrackShadow
+				if err := sub.decodeJSON(dec, "fstrack"); err != nil {
+					return err
+				}
+				s.Fstrack = &sub
 			}
 		default:
 			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
@@ -2973,6 +3116,88 @@ func (s *usageShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 	}
 }
 
+// decodeJSON decodes the members of an object whose opening brace has
+// been read. path is the object's dotted path.
+func (s *fstrackShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() == jsontext.KindEndObject {
+			return nil
+		}
+		switch key := tok.String(); key {
+		case "enabled":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindTrue, jsontext.KindFalse:
+				b := v.Bool()
+				s.Enabled = &b
+			default:
+				return configJSONError(path+".enabled", v, fmt.Errorf("expected a bool, got %v", v.Kind()))
+			}
+		case "socket":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Socket = &str
+			default:
+				return configJSONError(path+".socket", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "mode":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindString:
+				str := v.String()
+				s.Mode = &str
+			default:
+				return configJSONError(path+".mode", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+			}
+		case "ring-size-mib":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindNumber:
+				raw, err := v.Uint()
+				if err != nil {
+					return configJSONError(path+".ring-size-mib", v, err)
+				}
+				if raw > math.MaxUint32 {
+					return configJSONError(path+".ring-size-mib", v, fmt.Errorf("%d overflows uint32", raw))
+				}
+				num := uint32(raw)
+				s.RingSizeMiB = &num
+			default:
+				return configJSONError(path+".ring-size-mib", v, fmt.Errorf("expected a number, got %v", v.Kind()))
+			}
+		default:
+			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
+				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
+			}
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
 // configJSONError returns a ParseError for the JSON token v at path.
 func configJSONError(path string, v jsontext.Token, err error) error {
 	return &configulator.ParseError{
@@ -3040,6 +3265,10 @@ func (c Config) PrintConfig() string {
 	fmt.Fprintf(&b, "usage.claude-dirs = %v\n", c.Usage.ClaudeDirs)
 	fmt.Fprintf(&b, "usage.hermes-accounts-dir = %v\n", c.Usage.HermesAccountsDir)
 	fmt.Fprintf(&b, "usage.state-file = %v\n", c.Usage.StateFile)
+	fmt.Fprintf(&b, "fstrack.enabled = %v\n", c.Fstrack.Enabled)
+	fmt.Fprintf(&b, "fstrack.socket = %v\n", c.Fstrack.Socket)
+	fmt.Fprintf(&b, "fstrack.mode = %v\n", c.Fstrack.Mode)
+	fmt.Fprintf(&b, "fstrack.ring-size-mib = %v\n", c.Fstrack.RingSizeMiB)
 	return b.String()
 }
 

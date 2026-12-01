@@ -116,3 +116,12 @@ usage:
   # hermes-accounts-dir: ""
   # File that keeps what was counted across restarts. Defaults to claude-usage.gob in the state directory for run, and device/claude-usage.gob in $HERMES_HOME for acp-host
   # state-file: ""
+fstrack:
+  # Ask the file tracking service which files each agent command created, when you installed it with talaria fstrack install. Without the service, or with false, talaria counts only what the file tools wrote and the paths a command names (mkdir, -o, > and the like)
+  enabled: true
+  # Socket of the file tracking service
+  socket: "/run/talaria-fstrack/fstrack.sock"
+  # Service only: how the service hooks the kernel. auto uses BPF LSM when the kernel runs it (bpf in /sys/kernel/security/lsm), else fentry on the same security functions; lsm or fentry force one
+  mode: "auto"
+  # Service only: size of the kernel buffer for events not read yet, in MiB, a power of two from 1 to 1024. Events that do not fit are lost and the command's report says it is incomplete
+  ring-size-mib: 64

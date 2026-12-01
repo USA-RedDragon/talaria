@@ -80,6 +80,8 @@ func NewCommand(version, commit string, opts ...Option) *cobra.Command {
 		browserCommand(b),
 		b.interactive(newSetupCommand(b)),
 		newUpdateCommand(b),
+		newFstrackCommand(b),
+		newStatusCommand(b),
 	)
 	return root
 }
