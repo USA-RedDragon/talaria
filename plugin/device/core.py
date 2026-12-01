@@ -1160,6 +1160,9 @@ class Hub:
                         "extension_build", "extension_shipped"):
                 if isinstance(msg.get(key), str) and msg[key]:
                     status[key] = msg[key][:64]
+            features = msg.get("extension_features")
+            if isinstance(features, list):
+                status["extension_features"] = sorted({f[:48] for f in features if isinstance(f, str) and f})[:64]
             conn.browser = status
             logger.info("device: %s browser %s", conn.device_id, "connected" if status["connected"] else "not connected")
             return

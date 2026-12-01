@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -1431,9 +1432,10 @@ func (s *session) browserStatus(ctx context.Context) {
 			st.Connected, st.Browser, st.ExtensionVersion = true, h.Browser, h.Version
 			st.ExtensionUpdate, st.ExtensionUpdateVersion = h.Update, h.UpdateVersion
 			st.ExtensionBuild, st.ExtensionShipped = h.Build, firefox.Build()
+			st.ExtensionFeatures = h.Features
 		}
 		st.CanStart = s.c.opts.StartBrowser != nil
-		if st != last {
+		if !reflect.DeepEqual(st, last) {
 			if err := s.send(ctx, st); err != nil {
 				return
 			}

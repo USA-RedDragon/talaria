@@ -161,6 +161,7 @@ async function connect() {
       type: "hello",
       version: browser.runtime.getManifest().version,
       build: await ownBuild(),
+      features: FEATURES,
       browser: info.name + " " + info.version,
       update: updateState,
       update_version: updateVersion,
@@ -170,6 +171,11 @@ async function connect() {
     // The port went away before the hello; onDisconnect retries.
   }
 }
+
+// FEATURES names what this extension can do. A tool call that needs one the
+// extension lacks stops with the name; keep the plugin's FEATURES_SINCE
+// (plugin/device/browser.py) in step.
+const FEATURES = ["script_ref_own_hosts", "upload", "download", "trusted_contenteditable_type"];
 
 // ownBuild is the digest of this extension's files that the daemon's build
 // wrote to build.txt (extension/firefox/embed.go), or "" without one. The
@@ -2081,6 +2087,9 @@ function installHelpers() {
       target = { kind: "link", host: host(link.href), url: link.href };
     } else if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable) {
       target = { kind: "field", host: host(form ? form.action || location.href : location.href), form: Boolean(form) };
+      if (el.isContentEditable) {
+        target.rich = true;
+      }
       if (el.type === "password" || /current-password|new-password/.test((el.getAttribute("autocomplete") || "").toLowerCase())) {
         target.field = "password";
       }

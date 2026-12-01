@@ -322,65 +322,106 @@ class ToolTests(BrowserBase):
         browser_conn["extension_version"] = "0.28.1"
         self.assertIn("older than the daemon 0.31.1", self.run_tool("browser_check")["extension_update_note"])
 
-    def test_scheduled_run_stops_on_a_stale_extension(self):
+    def _old_extension(self, version, features=None):
         conn = self.device.conn
-        conn.client_version = "0.32.12"
-        conn.browser.update(extension_version="0.32.8", extension_shipped="aaaaaaaaaaaaaaaa")
+        conn.client_version = "0.32.22"
+        conn.browser.update(extension_version=version, extension_shipped="aaaaaaaaaaaaaaaa", extension_build="bbbbbbbbbbbbbbbb")
+        if features is not None:
+            conn.browser["extension_features"] = features
+        return conn
+
+    def test_scheduled_run_on_an_older_extension_runs_what_it_does_not_miss(self):
+        self._old_extension("0.32.17")
         with mock.patch.object(browser, "no_user", lambda: True), mock.patch.object(browser, "approved", lambda k: True):
             status = self.run_tool("browser_status")
-            self.assertFalse(status["available"])
-            self.assertEqual(status["code"], "extension_outdated")
-            self.assertIn("(0.32.8) is older than the one talaria", status["reason"])
-            self.assertIn("Check for Updates", status["reason"])
-            self.assertIn("stops before any browser work", status["reason"])
-            before = len(self.fake.requests)
-            out = self.run_tool("browser_navigate", url="https://example.com/")
-            self.assertIn("browser_navigate was not run: The Talaria Firefox extension", out["error"])
-            self.assertEqual([r["op"] for r in self.fake.requests[before:]], [], "nothing reaches the browser")
-            out = json.loads(self.registry.dispatch("browser_snapshot", {"tab_id": 7}, task_id="t", session_id=self.session))
-            self.assertEqual(out["code"], "extension_outdated")
-            self.assertEqual([r["op"] for r in self.fake.requests[before:]], [])
-            conn.browser.update(extension_build="aaaaaaaaaaaaaaaa")
-            self.assertTrue(self.run_tool("browser_status")["available"], "a carried extension with the same build is current")
-        conn.browser.pop("extension_build")
-        status = self.run_tool("browser_status")
-        self.assertTrue(status["available"], "a chat with a user keeps working")
-        self.assertIn("Check for Updates", status["extension_update_note"])
-        self.assertNotIn("extension_shipped", status)
+            self.assertTrue(status["available"])
+            self.assertIn("Check for Updates", status["extension_update_note"])
+            self.assertNotIn("error", self.run_tool("browser_navigate", url="https://example.com/"))
+            self.assertNotIn("error", self.run_tool("browser_snapshot", tab_id=7))
+            self.assertNotIn("error", self.run_tool("browser_eval", tab_id=7, script="return 1"))
+            self.assertNotIn("error", self.run_tool("browser_tabs", action="list"))
 
-    def test_stale_extension_shows_one_card_with_the_clicks_when_a_user_is_present(self):
-        conn = self.device.conn
-        conn.client_version = "0.32.18"
-        conn.browser.update(extension_version="0.3.0", extension_shipped="aaaaaaaaaaaaaaaa", extension_build="bbbbbbbbbbbbbbbb")
+    def test_scheduled_run_stops_only_for_the_missing_feature_and_names_it(self):
+        self._old_extension("0.32.17")
+        self.fake.inspect = {"url": "https://example.com/", "host": "example.com", "sensitive": [],
+                             "target": {"kind": "field", "rich": True}}
+        with mock.patch.object(browser, "no_user", lambda: True), mock.patch.object(browser, "approved", lambda k: True):
+            before = len(self.fake.requests)
+            out = self.run_tool("browser_upload", tab_id=7, ref="e4", paths=["/home/u/a.txt"])
+            self.assertIn("browser_upload was not run", out["error"])
+            self.assertIn("upload", out["error"])
+            for words in ("older", "(0.32.17)", "about:addons", "gear", "Check for Updates", "Do not retry"):
+                self.assertIn(words, out["error"])
+            self.assertEqual([r["op"] for r in self.fake.requests[before:]], [], "nothing reaches the browser")
+            out = self.registry.dispatch("browser_download", {"tab_id": 7, "url": "https://example.com/a"}, task_id="t",
+                                         session_id=self.session)
+            self.assertEqual(json.loads(out)["code"], "extension_outdated")
+        self.device.conn.browser["extension_version"] = "0.32.19"
+        with mock.patch.object(browser, "no_user", lambda: True), mock.patch.object(browser, "approved", lambda k: True):
+            out = self.run_tool("browser_type", tab_id=7, ref="e2", text="hi")
+            self.assertIn("trusted_contenteditable_type", out["error"])
+            self.assertIn("(0.32.19)", out["error"])
+            self.assertNotIn("error", self.run_tool("browser_upload", tab_id=7, ref="e4", paths=["/home/u/a.txt"]))
+            self.fake.inspect["target"] = {"kind": "field"}
+            self.assertNotIn("error", self.run_tool("browser_type", tab_id=7, ref="e2", text="hi"))
+
+    def test_script_ref_needs_its_feature(self):
+        self._old_extension("0.32.10")
+        with mock.patch.object(browser, "no_user", lambda: True), mock.patch.object(browser, "approved", lambda k: True):
+            out = self.run_tool("browser_eval", tab_id=7, script_ref={"skill": "s", "file": "scripts/x.js"})
+            self.assertIn("script_ref_own_hosts", out["error"])
+            self.assertNotIn("error", self.run_tool("browser_eval", tab_id=7, script="return 1"))
+
+    def test_the_extension_feature_list_beats_its_version(self):
+        self._old_extension("0.32.5", features=["upload", "download"])
+        self.assertEqual(browser.missing_features(self.device.conn, {"upload"}), [])
+        self.assertEqual(browser.missing_features(self.device.conn, {"script_ref_own_hosts", "upload"}),
+                         ["script_ref_own_hosts"])
+        self._old_extension("0.32.5", features=[])
+        self.assertEqual(browser.missing_features(self.device.conn, {"upload"}), ["upload"])
+        self.device.conn.browser.pop("extension_features")
+        self.assertEqual(browser.missing_features(self.device.conn, {"upload"}), ["upload"])
+        self.device.conn.browser["extension_version"] = "0.32.19"
+        self.assertEqual(browser.missing_features(self.device.conn, {"upload", "trusted_contenteditable_type"}),
+                         ["trusted_contenteditable_type"])
+        self.device.conn.browser["extension_version"] = "unknown"
+        self.assertEqual(browser.missing_features(self.device.conn, {"upload"}), [])
+
+    def test_older_extension_shows_its_card_only_for_a_call_that_needs_the_feature(self):
+        conn = self._old_extension("0.32.17")
         cards = lambda: [c for c in self.confirmed.call_args_list  # noqa: E731
                          if c.kwargs.get("rules", [""])[0].startswith("browser:extension-update:")]
         self.run_tool("browser_tabs", action="list")
+        self.run_tool("browser_snapshot", tab_id=7)
+        self.run_tool("browser_eval", tab_id=7, script="return 1")
+        self.assertEqual(len(cards()), 0)
+        self.fake.inspect = {"url": "https://example.com/", "host": "example.com", "sensitive": []}
+        self.run_tool("browser_upload", tab_id=7, ref="e4", paths=["/home/u/a.txt"])
         self.assertEqual(len(cards()), 1)
         text, rules = cards()[0].args[0], cards()[0].kwargs["rules"]
         self.assertEqual(rules, ["browser:extension-update:aaaaaaaaaaaaaaaa"])
-        for words in ("about:addons", "gear button", "Check for Updates", "shown once"):
+        for words in ("about:addons", "gear button", "Check for Updates", "upload", "shown once"):
             self.assertIn(words, text)
-        self.run_tool("browser_tabs", action="list")
+        self.run_tool("browser_upload", tab_id=7, ref="e4", paths=["/home/u/a.txt"])
         self.assertEqual(len(cards()), 1, "the card is shown once per shipped extension")
         conn.browser.update(extension_shipped="cccccccccccccccc")
-        self.run_tool("browser_tabs", action="list")
+        self.run_tool("browser_upload", tab_id=7, ref="e4", paths=["/home/u/a.txt"])
         self.assertEqual(len(cards()), 2, "a newer shipped extension asks again")
         self.confirmed.return_value = False
         conn.browser.update(extension_shipped="dddddddddddddddd")
-        out = self.run_tool("browser_tabs", action="list")
+        out = self.run_tool("browser_upload", tab_id=7, ref="e4", paths=["/home/u/a.txt"])
         self.assertEqual(out["code"], "extension_outdated")
-        self.assertNotIn("chose", out["error"])
         for words in ("older", "about:addons", "gear", "Check for Updates", "no one allowed"):
             self.assertIn(words, out["error"])
 
-    def test_stale_extension_in_a_scheduled_run_tells_the_jobs_chat_once(self):
-        conn = self.device.conn
-        conn.client_version = "0.32.18"
-        conn.browser.update(extension_version="0.3.0", extension_shipped="aaaaaaaaaaaaaaaa")
+    def test_missing_feature_in_a_scheduled_run_tells_the_jobs_chat_once(self):
+        self._old_extension("0.32.17")
         with mock.patch.object(browser, "no_user", lambda: True), \
                 mock.patch.object(browser._jobs(), "tell_chat", return_value=True) as tell:
             self.run_tool("browser_navigate", url="https://example.com/")
-            self.run_tool("browser_navigate", url="https://example.com/")
+            self.assertEqual(tell.call_count, 0)
+            self.run_tool("browser_upload", tab_id=7, ref="e4", paths=["/home/u/a.txt"])
+            self.run_tool("browser_upload", tab_id=7, ref="e4", paths=["/home/u/a.txt"])
         self.assertEqual(tell.call_count, 1)
         self.assertIn("Check for Updates", tell.call_args.args[1])
 
@@ -425,7 +466,7 @@ class ToolTests(BrowserBase):
         self.assertNotIn("Check for Updates", note)
         self.assertNotIn("is older than", note)
         with mock.patch.object(browser, "no_user", lambda: True), mock.patch.object(browser, "approved", lambda k: True):
-            self.assertEqual(browser._stale_stop(conn), "")
+            self.assertEqual(browser.missing_features(conn, {"script_ref_own_hosts"}), [])
             self.assertTrue(self.run_tool("browser_status")["available"])
 
     def test_same_version_with_another_digest_keeps_a_neutral_message(self):

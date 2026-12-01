@@ -84,6 +84,10 @@ type Message struct {
 	// Build is the digest of the extension's files (extension/firefox
 	// Build), in the hello. Empty from an extension older than 0.32.11.
 	Build string `json:"build,omitempty"`
+	// Features are the named capabilities the extension has (extension
+	// background.js FEATURES). Empty from an extension older than 0.32.22,
+	// which the plugin maps by its version.
+	Features []string `json:"features,omitempty"`
 	// DaemonVersion and PluginVersion are in the config message: the
 	// release versions of the daemon and of the plugin it talks to. An
 	// extension older than either asks Firefox for an update.
@@ -122,6 +126,7 @@ type Hello struct {
 	Update        string
 	UpdateVersion string
 	Build         string
+	Features      []string
 }
 
 // Options configure a Broker.
@@ -268,7 +273,7 @@ func (b *Broker) handshake(c net.Conn) {
 	cn := &conn{
 		c: c,
 		hello: Hello{ExtensionID: hh.ExtensionID, Version: eh.Version, Browser: eh.Browser, HostPID: hh.HostPID,
-			Update: eh.Update, UpdateVersion: eh.UpdateVersion, Build: eh.Build},
+			Update: eh.Update, UpdateVersion: eh.UpdateVersion, Build: eh.Build, Features: eh.Features},
 		pending: map[string]chan Message{},
 		done:    make(chan struct{}),
 	}

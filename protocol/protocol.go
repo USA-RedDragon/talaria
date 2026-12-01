@@ -429,6 +429,10 @@ type BrowserStatus struct {
 	// differ when Firefox runs an older extension than the daemon's.
 	ExtensionBuild   string `json:"extension_build,omitempty"`
 	ExtensionShipped string `json:"extension_shipped,omitempty"`
+	// ExtensionFeatures are the named capabilities the extension reports in
+	// its hello. Empty from an older extension, which the plugin maps by its
+	// version.
+	ExtensionFeatures []string `json:"extension_features,omitempty"`
 	// CanStart: the device can start Firefox on a TypeBrowserStart.
 	CanStart bool `json:"can_start,omitempty"`
 }
