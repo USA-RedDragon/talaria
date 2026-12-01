@@ -73,12 +73,13 @@ func contract() map[string][]string {
 			"if set(params) - {'end_reason'} != {'session_id', 'subscription_id'}:",
 			"if ref.session_id not in self.subscriptions:\n            raise RuntimeStoreError('permission_denied')",
 			"request_id = params.get('submission_id') or params.get('input_id')",
+			"'voice_turn', 'display_kind', 'title_preview', 'injected_kind',",
 		},
 		"gateway/session_automation.py": {
 			"identity = json.dumps([producer, key, uuid.uuid4().hex], separators=(',', ':'))",
 			"session_id=ref.session_id, request_id=identity, payload=deepcopy(payload),",
 		},
-		"gateway/session_authority.py":        {"input_id=row['request_id'], text=text,"},
+		"gateway/session_authority.py":        {"input_id=row['request_id'], text=text,", "'voice_turn', 'display_kind', 'title_preview', 'injected_kind', 'turn_author'"},
 		"gateway/session_completion_notes.py": {"_ALWAYS_NOTED = frozenset({'cron'})"},
 		"gateway/session_events.py": {
 			"'type': event_type, 'session_id': self._key,", "'payload': deepcopy(payload), 'replay_epoch': self.epoch}}",

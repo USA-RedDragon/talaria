@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: USA-RedDragon <USA-RedDragon@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 09:30:00 -0600
+Subject: [PATCH] hermes: 0207 admit injected_kind on a prompt.submit, so agent
+ messages reach idle chats
+
+
+diff --git a/gateway/session_authority.py b/gateway/session_authority.py
+index d87d0bf6..09a42d59 100644
+--- a/gateway/session_authority.py
++++ b/gateway/session_authority.py
+@@ -737,7 +737,7 @@ class SessionAuthority:
+         self._require_admission_open(queue_only=queue_only)
+         if (request.intent != 'queue' or not {'text'} <= set(request.payload) <= {
+                 'text', 'attachments', 'finite', 'unattended', 'surface', 'voice_context', 'interrupted',
+-                'voice_turn', 'display_kind', 'title_preview', 'turn_author', 'api_text', 'model_override', 'clarify_batch'}
++                'voice_turn', 'display_kind', 'title_preview', 'injected_kind', 'turn_author', 'api_text', 'model_override', 'clarify_batch'}
+                 or not isinstance(request.payload['text'], str)):
+             raise RuntimeStoreError('invalid_params')
+         from gateway.session_ingress_media import admit_attachments
+diff --git a/gateway/session_controls.py b/gateway/session_controls.py
+index 21b25502..ba44b786 100644
+--- a/gateway/session_controls.py
++++ b/gateway/session_controls.py
+@@ -892,7 +892,7 @@ class AuthorityConnection:
+         if ref.session_id not in self.subscriptions:
+             raise RuntimeStoreError('permission_denied')
+         forbidden = set(params) - {'session_id', 'text', 'submission_id', 'input_id', 'queued', 'attachments', 'finite', 'unattended',
+-                                   'surface', 'voice_context', 'interrupted', 'voice_turn', 'display_kind', 'title_preview',
++                                   'surface', 'voice_context', 'interrupted', 'voice_turn', 'display_kind', 'title_preview', 'injected_kind',
+                                    'turn_author', 'api_text', 'model_override', 'clarify_batch'}
+         if forbidden:
+             raise RuntimeStoreError('invalid_params')
+diff --git a/tests/gateway/test_agent_message_submit.py b/tests/gateway/test_agent_message_submit.py
+new file mode 100644
+index 00000000..a32c44de
+--- /dev/null
++++ b/tests/gateway/test_agent_message_submit.py
+@@ -0,0 +1,29 @@
++"""The hub's delivery of another agent's message (``injected_kind``) is admitted as the chat's next input."""
++import pytest
++
++from tests.gateway.test_surface_admission import _authority
++
++
++@pytest.mark.asyncio
++async def test_an_agent_message_is_admitted_to_an_idle_session(tmp_path, monkeypatch):
++    from gateway.session_controls import AuthorityConnection
++    from hermes_state_runtime import list_session_admissions
++
++    async def answer(event):
++        return 'ok'
++    authority = await _authority(tmp_path, monkeypatch, answer)
++    connection = AuthorityConnection(authority, object(), {'user_id': 'owner'})
++    try:
++        await connection.dispatch({'id': 1, 'method': 'session.resume', 'params': {'session_id': 's'}})
++        reply = await connection.dispatch({'id': 2, 'method': 'prompt.submit', 'params': {
++            'session_id': 's', 'submission_id': 'am_1', 'text': 'hello', 'injected_kind': 'agent_message'}})
++        assert reply.get('result', {}).get('status') in ('started', 'queued'), reply
++        await authority.sessions['s'].task
++        refused = await connection.dispatch({'id': 3, 'method': 'prompt.submit', 'params': {
++            'session_id': 's', 'submission_id': 'am_2', 'text': 'x', 'injected_kind': 'unattributed'}})
++        assert refused['error']['message'] == 'invalid_params', refused
++    finally:
++        await connection.close()
++    rows = {row['request_id']: row for row in list_session_admissions(authority.db, session_id='s', pending_only=False)}
++    assert rows['am_1']['payload']['display_v1'] == {'injected': 'agent_message'}
++    assert 'am_2' not in rows
