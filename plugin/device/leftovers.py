@@ -269,3 +269,20 @@ def keep(chat: str, paths: Any) -> dict:
         raise Refused(400, "bad_request", "chat and paths are required")
     return {"kept": store.user_mark(chat, paths, kept=True)}
 
+
+
+def tidy(chat: str) -> dict:
+    """What the hub's "Tidy up" button submits to the chat as an injected message of ``kind``: ``{"kind", "text"}``,
+    the text of a short turn in which the chat's agent only reviews its leftovers with the ``leftovers`` tool and
+    reports what it deleted and kept (Talaria Hermes patch 0210). The hub sends it as an injected kind, so it
+    never shows as the user's message. Nothing is deleted here."""
+    store = _store()
+    if store is None or not hasattr(store, "review_request"):
+        raise Refused(404, "unknown_path", "this Hermes cannot review leftovers (needs Talaria Hermes patch 0210)")
+    if not isinstance(chat, str) or not chat:
+        raise Refused(400, "bad_request", "chat is required")
+    _refresh(store, chat, _live(store, store.load(chat)))
+    req = store.review_request(chat)
+    if req is None:
+        raise Refused(404, "nothing_to_review", "this chat has no leftovers")
+    return {"chat": chat, "session_id": _chat_facts(_db(), chat)[0], **req}

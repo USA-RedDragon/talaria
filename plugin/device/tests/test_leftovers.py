@@ -98,6 +98,20 @@ class LeftoversTests(unittest.TestCase):
         r = self.client.post("/api/plugins/device/leftovers/delete", json={"chat": "chat-1", "path": made})
         self.assertEqual(r.status_code, 404)
 
+    def test_tidy_asks_for_a_review_turn_of_an_injected_kind(self):
+        r = self.client.post("/api/plugins/device/leftovers/tidy", json={"chat": "chat-1"})
+        self.assertEqual((r.status_code, r.json()["error"]), (404, "nothing_to_review"))
+        made = self.make("review", 10, "sa-0-abc", "Write the report")
+        cp.decide(_agent("sa-0-abc", "Write the report"), [made], "keep", "the report")
+        r = self.client.post("/api/plugins/device/leftovers/tidy", json={"chat": "chat-1"})
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual((body["chat"], body["kind"]), ("chat-1", "leftovers_review"))
+        self.assertIn(made, body["text"])
+        self.assertIn("Write the report", body["text"])
+        self.assertTrue(Path(made).exists())
+        self.assertEqual(self.client.post("/api/plugins/device/leftovers/tidy", json={}).status_code, 400)
+
     def test_keep_marks_the_user_choice(self):
         made = self.make("kept", 10)
         r = self.client.post("/api/plugins/device/leftovers/keep", json={"chat": "chat-1", "paths": [made, "/nope"]})

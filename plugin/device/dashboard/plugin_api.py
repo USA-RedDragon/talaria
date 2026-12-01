@@ -561,6 +561,14 @@ async def leftovers_keep(request: Request):
     return await _leftovers_call(_leftovers().keep, body.get("chat"), body.get("paths"))
 
 
+@router.post("/leftovers/tidy")
+async def leftovers_tidy(request: Request):
+    body = await _json_body(request)
+    if body is None:
+        return _error(400, "bad_request", "body must be a JSON object")
+    return await _leftovers_call(_leftovers().tidy, body.get("chat"))
+
+
 @router.get("/search")
 async def search(q: str = "", limit: int = 20):
     return await _insights_call(_insights().search, q, limit)

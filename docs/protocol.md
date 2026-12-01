@@ -991,6 +991,7 @@ Mounted by the dashboard under `/api/plugins/device/` on the gateway listener (9
 | `GET /leftovers?session=` | What the agents of each chat (or of the chat of `session`) created that still exists, section 9.4 |
 | `POST /leftovers/delete` | Body `{"chat", "path"}`: deletes one recorded path on the chat's machine, section 9.4 |
 | `POST /leftovers/keep` | Body `{"chat", "paths"}`: the user keeps these paths, section 9.4 |
+| `POST /leftovers/tidy` | Body `{"chat"}`: the text and injected kind of a turn that makes the chat's agent review its leftovers, section 9.4 |
 | `GET /sessions/{session_id}/rewound` | The messages a rewind hid from the chat, section 9.2 |
 | `GET /search?q=&limit=` | Full-text search across chats, section 9.2 |
 | `GET /usage?days=` | Token counters per session and model, section 9.2 |
@@ -1119,6 +1120,8 @@ Routes. The session resolves as above; errors are `{"error", "message"}`.
 The record of the paths each chat's agents created (Talaria Hermes patch 0201, section 8.4), for the hub's Leftovers page. `GET /leftovers` answers `{"items": [Item], "total_size"}`, biggest first, at most 2000. Item: `{"chat", "session_id", "chat_title", "path", "dir", "size", "time", "by", "by_name", "tool", "command", "decision", "user", "machine"}`. `chat` is the chat's key (the root of its compression chain), `session_id` its live session, `by_name` the task of the subagent that created the path (empty for the chat's own agent; the hub never shows `by`), `decision` the agent's `{"action": "keep" or "hand_over", "reason"}` or null, `user` `keep` once the user kept it. Before answering, the plugin checks each chat's paths on its machine at most once a minute (an offline device keeps the last answer); paths that are gone are left out. A path is `docker-volume:<name>` for a Docker volume.
 
 `POST /leftovers/delete` deletes one path: it must be on the chat's record and still exist (`404` `unknown_path`), the chat's machine must be connected (`409` `device_offline`), and the path must pass the write rules of section 8.6 and must not be or hold the chat's folder (`422` `delete_refused`). The device runs `rm -rf -- <path>` (`docker volume rm` for a volume) in one `/bin/sh` script; a chat that runs on the Hermes server is deleted there. `200` `{"deleted": true}`. `POST /leftovers/keep` marks paths kept: `200` `{"kept": [<path>]}`. Nothing is deleted without such a request.
+
+`POST /leftovers/tidy` (Talaria Hermes patch 0210) answers `{"chat", "session_id", "kind": "leftovers_review", "text"}`: the text of a short turn that lists the chat's existing leftovers, decided or not, and asks its agent to review only them with the `leftovers` tool and report in a line or two what it deleted and kept. The hub submits `text` to `session_id` with `injected_kind` `leftovers_review`, so the row is Hermes' (Talaria Hermes patch 0200), never the user's message; the plugin deletes nothing itself. `404` `nothing_to_review` when the chat has no leftovers. An agent manages the leftovers of its own lane (its own and its subagents', never a sibling's, a parent's or another chat's) with `leftovers(action=list|keep|hand_over|delete)`; what a subagent kept passes to its parent's end-of-task review when it finishes, and a keep a day old is asked about again at the next real final answer.
 
 ## 10. Security notes
 
