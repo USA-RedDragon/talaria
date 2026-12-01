@@ -202,12 +202,62 @@ def _write(session_id: str, choice: Optional[str]) -> None:
 
 # --- session lineage ---
 
+class _StoreReads:
+    """The session reads this plugin needs, through the storage interface (Hermes with ``persistence_assembly``)."""
+
+    def __init__(self, store):
+        self._store = store
+
+    def get_session(self, session_id: str) -> Optional[dict]:
+        record = self._store.sessions.get(session_id)
+        return record.as_session_row() if record is not None else None
+
+    def continues_parent(self, row: Mapping[str, Any]) -> bool:
+        record = self._store.sessions.get(row.get("id") or "")
+        return record is not None and bool(self._store.lineage.is_compression_child(record))
+
+    def compression_tip(self, session_id: str) -> str:
+        return self._store.lineage.tip(session_id) or session_id
+
+
+class _LegacyReads:
+    """The same reads through ``hermes_state.SessionDB`` (Hermes before the storage interface)."""
+
+    def __init__(self, db):
+        self._db = db
+
+    def get_session(self, session_id: str) -> Optional[dict]:
+        return self._db.get_session(session_id)
+
+    def continues_parent(self, row: Mapping[str, Any]) -> bool:
+        return bool(self._db._is_compression_child_row(row))
+
+    def compression_tip(self, session_id: str) -> str:
+        return self._db.get_compression_tip(session_id) or session_id
+
+
+def _storage_interface():
+    """``persistence_assembly`` when this Hermes has the storage interface, else None."""
+    try:
+        import persistence_assembly
+    except ImportError:
+        return None
+    return persistence_assembly if hasattr(persistence_assembly, "open_persistence_reader") else None
+
+
 @contextlib.contextmanager
 def _db():
+    """A read-only view of the session store: ``get_session(id)`` (the row dict or None), ``continues_parent(row)``
+    (whether the row is its parent's compression continuation) and ``compression_tip(id)``."""
+    assembly = _storage_interface()
+    if assembly is not None:
+        with assembly.open_persistence_reader(assembly.profile_scope().profile_dir) as store:
+            yield _StoreReads(store)
+        return
     from hermes_state import SessionDB
     db = SessionDB(read_only=True)
     try:
-        yield db
+        yield _LegacyReads(db)
     finally:
         with contextlib.suppress(Exception):
             db.close()
@@ -221,7 +271,7 @@ def lineage(session_id: str) -> list[str]:
     try:
         with _db() as db:
             row = db.get_session(session_id)
-            while row and len(ids) < _LINEAGE_CAP and db._is_compression_child_row(row):
+            while row and len(ids) < _LINEAGE_CAP and db.continues_parent(row):
                 parent = row.get("parent_session_id")
                 if not parent or parent in ids:
                     break
@@ -235,7 +285,7 @@ def lineage(session_id: str) -> list[str]:
 def tip(session_id: str) -> str:
     try:
         with _db() as db:
-            return db.get_compression_tip(session_id) or session_id
+            return db.compression_tip(session_id)
     except Exception as exc:
         logger.warning("subagent-routes: could not find the compression tip of %s: %s", session_id, exc)
         return session_id

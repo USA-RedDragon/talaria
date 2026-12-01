@@ -1,6 +1,6 @@
 name: subagent-routes
 kind: standalone
-version: 0.3.0
+version: 0.3.1
 description: The model routes a chat's subagents may use (delegation.backend model_map, in place of advanced-delegation's), chosen per chat in the Talaria hub
 author: Talaria contributors
 requires_hermes: ">=0.22.5"
