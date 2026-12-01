@@ -868,6 +868,9 @@
         settings.askConfirm(ask.message, ask.token, ask.provider, ask.model);
         return;
       }
+      // Any other word on a model pick (applied, deferred, refused) ends
+      // the question: the pick it was about is answered or replaced.
+      if (p && p.operation === "model") settings.askEnded();
       const text = window.HubModelPick.refusal(p);
       if (text) {
         settings.note(text, true);
@@ -1886,6 +1889,8 @@
   function drawInfo(info) {
     const u = info.usage || {};
     const model = info.model || u.model;
+    // A pick whose target is the model in use is answered.
+    if (settings.ask && model && model === settings.ask.model) settings.ask = null;
     const line = $("infoline");
     line.replaceChildren();
     const lim = limitParts(info);
@@ -1929,7 +1934,7 @@
     line.append(...lim.parts);
     line.append(el("span", "grow"));
     const asking = el("span", "asking", "Model switch needs your OK");
-    asking.hidden = !settings.asking;
+    asking.hidden = !settings.ask;
     line.append(asking);
     line.append(el("span", "who2", me.display || me.user || ""));
     $("qpbtn").hidden = !(view && me.agent);
@@ -2121,11 +2126,26 @@
     info: {},
     note(text, bad) {
       const n = $("settings-note");
-      this.asking = false;
-      const ask = $("infoline").querySelector(".asking");
-      if (ask) ask.hidden = true;
       n.replaceChildren(text || "");
       n.classList.toggle("bad", !!bad);
+      // The question stays under the picker until it is answered: closing
+      // the panel or a note about something else does not end it.
+      if (!text && this.ask) n.append(this.askBox());
+    },
+    // ask is the model pick's pending confirmation, the one record the
+    // "needs your OK" tag and the question under the picker both draw
+    // from. The hub keeps it and says when it ends (modelask.go).
+    ask: null,
+    setAsk(ask) {
+      this.ask = ask;
+      const tag = $("infoline").querySelector(".asking");
+      if (tag) tag.hidden = !ask;
+      this.note("");
+    },
+    // askEnded ends the pending confirmation when the model changed or a
+    // later pick settled it.
+    askEnded() {
+      if (this.ask) this.setAsk(null);
     },
     reset() {
       this.busy = false;
@@ -2135,7 +2155,7 @@
       $("subagents-row").hidden = true;
       $("subagents-line").hidden = true;
       this.info = {};
-      this.asking = false;
+      this.ask = null;
       $("info").open = this.wantOpen();
       this.note("");
     },
@@ -2341,16 +2361,16 @@
     // askConfirm shows the question Hermes put to a model pick, with the
     // buttons that answer it, in the settings note.
     askConfirm(message, token, provider, model) {
+      this.setAsk({ message, token, provider, model });
+    },
+    askBox() {
+      const { message, token, provider, model } = this.ask;
       const box = el("span", "confirm");
       box.append(message || "This model needs a confirmation.", " ");
       const yes = button("primary", "Use it anyway", () => this.pickModel(token, [provider, model]));
-      const no = button("", "Cancel", () => { this.note(""); this.fill(); });
+      const no = button("", "Cancel", () => { this.setAsk(null); this.fill(); });
       box.append(yes, " ", no);
-      this.note("");
-      this.asking = true;
-      const ask = $("infoline").querySelector(".asking");
-      if (ask) ask.hidden = false;
-      $("settings-note").append(box);
+      return box;
     },
     async pickModel(confirm, picked) {
       const chat = view;
@@ -2377,6 +2397,7 @@
           this.askConfirm(r.message, r.confirm, provider, model);
           return;
         }
+        this.setAsk(null);
         if (r.status === "deferred") this.note("The new model starts when the current reply is done.");
         else if (r.status === "unchanged") this.note("That model is already in use.");
         else {

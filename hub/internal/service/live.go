@@ -98,9 +98,14 @@ type live struct {
 	seq            int64
 	snapshot       hub.Event
 	ring           []hub.Event
-	truncated      bool
-	viewers        map[*viewer]struct{}
-	idleTimer      *time.Timer
+	// modelAsk is the confirmation a model pick waits for, as the
+	// session.updated payload that asked it, nil when none is pending
+	// (modelask.go).
+	modelAsk   json.RawMessage
+	modelAskAt time.Time
+	truncated  bool
+	viewers    map[*viewer]struct{}
+	idleTimer  *time.Timer
 	// vision says whether the session's tools can read images, from the
 	// latest info that listed them; nil when none did.
 	vision *bool
@@ -620,6 +625,7 @@ func (ls *live) apply(ev gateway.Event) {
 	ev.Payload = ls.trackSettled(ev)
 	ev.Payload = ls.trackTurn(ev)
 	ls.trackProvider(ev)
+	ls.trackModelAsk(ev)
 	ls.turnNotices(ev)
 	if text, ok := failedTurnText(ev); ok {
 		ls.turnFailed(text)
@@ -685,6 +691,12 @@ func (ls *live) emit(kind string, data json.RawMessage) {
 func (ls *live) emitAt(kind string, data json.RawMessage, at int64) {
 	ls.seq++
 	e := hub.Event{Seq: ls.seq, Kind: kind, Data: data, At: at, Cursor: ls.nextCursor()}
+	if ask, _ := modelAskEvent(kind, data); ask {
+		// Viewers present now get the question; one that attaches later
+		// gets the pending record (askEvent), never a replay of it.
+		ls.broadcast(e)
+		return
+	}
 	ls.ring = append(ls.ring, e)
 	if n := ls.b.svc.opts.RingSize; len(ls.ring) > n {
 		ls.ring = append([]hub.Event(nil), ls.ring[len(ls.ring)-n/2:]...)
@@ -817,6 +829,9 @@ func (ls *live) attach(sinceSeq int64) (<-chan hub.Event, func()) {
 	default:
 		v.ch <- ls.snapshotWithPrompts()
 		ls.send(v, 0)
+	}
+	if ask, ok := ls.askEvent(); ok {
+		v.ch <- ask
 	}
 	ls.viewers[v] = struct{}{}
 	if ls.idleTimer != nil {
