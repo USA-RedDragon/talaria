@@ -51,8 +51,11 @@ COPY compose/files/init.sh compose/files/hermes-init.py compose/files/demo-llm.p
 COPY aio/rootfs/ /
 # Licenses and the "built on Hermes Agent" notice
 COPY aio/licenses/ /usr/share/doc/talaria-aio/
+# HERMES_WRITE_SAFE_ROOT is the folders Hermes lets file tools write in. The base image sets /opt/data only, so
+# without /talaria/work the sandbox's files (and the attachments of every chat) were refused.
 ENV TALARIA_PORT=8080 \
-    TALARIA_PLUGIN_SRC=/run/talaria/plugin-src
+    TALARIA_PLUGIN_SRC=/run/talaria/plugin-src \
+    HERMES_WRITE_SAFE_ROOT=/opt/data:/talaria/work
 VOLUME ["/opt/data", "/talaria"]
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=10s --start-period=3m \

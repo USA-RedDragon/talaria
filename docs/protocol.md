@@ -909,6 +909,8 @@ Hermes refuses file writes outside `HERMES_WRITE_SAFE_ROOT` (an `os.pathsep` lis
 
 Windows devices send POSIX paths too (section 14).
 
+The plugin keeps the roots of every connected device in `HERMES_WRITE_SAFE_ROOT` itself (when the variable is set; unset means no limit), written in wire form (`C:\Users\x` as `/c/Users/x`) and left out when they overlap a pod-writable path, so file tools of a bound session can write in the device's roots with no `device_write_roots` entry. They leave it again when the device disconnects. A variable that would become empty is set to a path nothing matches, since an empty one means no limit.
+
 ### 8.8 /device command
 
 `/device` shows the session's binding; `/device <device name or id> <dir>` binds; `/device off` unbinds (the session then fails closed, section 8.3); `/device list` lists connected devices.
@@ -1037,7 +1039,7 @@ Upload rules:
 - The plugin resolves the session through its lineage (8.3). A session that is never bound goes to the sandbox with `fallback: device` (8.10). With `fallback: local` the answer is `409` `runs_on_pod`: the session's commands run on the pod, so the hub hands the file to Hermes (`file.attach`) instead. Every other session that no device serves is refused with `409` `fail_closed` and the reason. A device that is not connected gives `409` `device_offline`.
 - The file goes into `<dir>/.hermes/attachments/`, where `<dir>` is the binding's directory, the folder Hermes uses for workspace attachments (tui_gateway/prompt_attachments.py `_session_home_dir`). The plugin creates `.hermes` and `attachments` with mode `0700` and refuses (`422` `write_refused`) when either one is a symbolic link or not a folder, or when the device's `pwd -P` of the folder is not exactly `<pwd -P of dir>/.hermes/attachments`.
 - The name is the last part of `name` without control characters, slashes, backslashes and leading dots, cut to 120 bytes, else `attachment`. The plugin never overwrites a file: when the name is taken it tries `<stem>-2<ext>` up to `<stem>-999<ext>`, and it opens the file once, with `O_EXCL` (the shell's `set -C`), so it does not follow a symbolic link put there meanwhile. The file gets mode `0600`.
-- The target must pass the write rules of file tools (8.6 and 8.7): inside the device's roots, not on the credential denylist rebuilt for the device's `home`, and inside `HERMES_WRITE_SAFE_ROOT` when that is set. Otherwise `422` `write_refused`.
+- The target must pass the write rules of file tools (8.6 and 8.7): inside the device's roots (compared in wire form, and case-folded for a Windows device), and not on the credential denylist rebuilt for the device's `home`. Otherwise `422` `write_refused`. `HERMES_WRITE_SAFE_ROOT` does not apply: a script on the device writes the file, not a file tool of the server.
 - The file is at most 32 MiB (`413` `too_large`). The plugin sends it to the device as base64 on the stdin of one `exec`, and the device decodes it with `base64 -d`, `base64 -D` or `openssl base64 -d -A`, whichever it has. `400` `bad_request` for a malformed body or base64. Each upload holds the file several times in the gateway's memory, so at most 2 run at once; another one gets `429` `busy`.
 
 Read rules:

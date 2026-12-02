@@ -97,6 +97,28 @@ def main():
                 return
             time.sleep(3)
         sys.exit("no reply from the model: " + json.dumps(t)[:600])
+    # An attached file must be saved into the sandbox (no setting needed) and be readable by the agent.
+    step("attach a file to a message")
+    boundary = "----smoke" + str(int(time.time()))
+    parts = [("text", None, b"run: cat .hermes/attachments/smoke-attach.txt"), ("file", "smoke-attach.txt", b"attached-smoke-7")]
+    body = b""
+    for field, filename, data in parts:
+        disp = f'form-data; name="{field}"' + (f'; filename="{filename}"' if filename else "")
+        body += f"--{boundary}\r\nContent-Disposition: {disp}\r\n\r\n".encode() + data + b"\r\n"
+    body += f"--{boundary}--\r\n".encode()
+    req = urllib.request.Request(base + f"/api/sessions/main/{sess}/prompt", data=body, method="POST")
+    req.add_header("Content-Type", "multipart/form-data; boundary=" + boundary)
+    req.add_header("Origin", base)
+    req.add_header("X-CSRF-Token", csrf)
+    try:
+        with op.open(req) as resp:
+            resp.read()
+    except urllib.error.HTTPError as e:
+        sys.exit(f"the attachment was refused: {e.code} {e.read().decode()[:400]}")
+    if not wait_for(sess, "attached-smoke-7", 120):
+        t = api("GET", f"/api/sessions/main/{sess}/transcript")
+        sys.exit("the attached file did not reach the sandbox: " + json.dumps(t)[:800])
+    step("the attachment was saved and read in the sandbox")
     step(f"chat {sess}: say hello")
     api("POST", f"/api/sessions/main/{sess}/prompt", {"text": "hello from the smoke test"})
     if not wait_for(sess, "Talaria demo model"):
