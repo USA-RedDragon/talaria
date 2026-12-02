@@ -95,6 +95,9 @@ want the stronger sandbox, separate upgrades, or optional parts in the same file
 
 A tag `aio/vX.Y.Z` runs `.github/workflows/aio.yaml`. It builds `deploy/aio/Dockerfile` for amd64 and arm64 from
 the pinned digests of its parts, pushes `ghcr.io/usa-reddragon/talaria-aio:vX.Y.Z` and `:latest`, signs the image
-keyless with cosign ([how to verify it](images.md)), and makes the GitHub release `aio/vX.Y.Z`. The image is
-released on its own schedule, apart from the hub and `talaria` releases; a pull request that changes `deploy/aio`
-only builds it.
+keyless with cosign ([how to verify it](images.md)), and makes the GitHub release `aio/vX.Y.Z`. A pull request that
+changes `deploy/aio` builds it for both platforms and runs the amd64 image once (`deploy/hack/aio-smoke.sh`: the
+agent's health check, the hub's `/healthz`, the setup page, the container's health check), so an image that builds
+but does not start fails CI. Renovate moves the image's pins as each part releases; `.github/workflows/aio-release.yaml`
+runs daily and, when the image's files differ from the newest `aio/v*` tag, tags the newest real commit of `main`
+with the next patch version, so `:latest` is never more than a day behind the parts it carries.
