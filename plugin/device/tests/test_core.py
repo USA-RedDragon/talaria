@@ -94,13 +94,22 @@ class FakeDevice:
         if msg.get("stdin") is not None:
             p.stdin.write(msg["stdin"].encode())
             p.stdin.close()
-        while True:
-            chunk = p.stdout.read1(65536)
-            if not chunk:
-                break
-            self._reply({"type": "output", "id": msg["id"], "data": chunk.decode("utf-8", "replace")})
-        p.stdout.close()
+
+        def forward():
+            while True:
+                chunk = p.stdout.read1(65536)
+                if not chunk:
+                    return
+                self._reply({"type": "output", "id": msg["id"], "data": chunk.decode("utf-8", "replace")})
+
+        reader = threading.Thread(target=forward, daemon=True)
+        reader.start()
         code = p.wait()
+        # The command is done when its shell exits, even while a job it left in the background still
+        # holds the output pipe (the real device does not wait for that job).
+        reader.join(0.2)
+        if not reader.is_alive():
+            p.stdout.close()
         self._reply({"type": "exit", "id": msg["id"], "code": 128 - code if code < 0 else code,
                      **({"killed": True} if code < 0 else {})})
 
@@ -230,6 +239,18 @@ class EnvironmentTests(Base):
         self.assertIn(f"the folder {self.outside} is outside this computer's allowed folders", r["output"])
         self.assertIn(f"back in {self.root}", r["output"])
         self.assertNotIn("126", r["output"])
+        self.assertEqual(env.cwd, str(self.root))
+
+    def test_housekeeping_from_filesystem_root_runs_in_the_session_folder(self):
+        """Hermes polls background jobs with cwd="/" (absolute paths only). The device refuses a
+        folder outside its roots, so the probe must run in the session's folder: a refused poll
+        reads as an unreachable job and, half an hour later, as a lost one."""
+        env = self.env()
+        self.bind()
+        r = env.execute("echo probe-ok", cwd="/")
+        self.assertEqual(r["returncode"], 0, r["output"])
+        self.assertIn("probe-ok", r["output"])
+        self.assertEqual(self.device.execs[-1]["cwd"], str(self.root))
         self.assertEqual(env.cwd, str(self.root))
 
     def test_removed_cwd_runs_in_the_binding_dir_with_a_note(self):

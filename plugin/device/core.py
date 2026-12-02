@@ -2977,8 +2977,18 @@ class DeviceShell(BaseEnvironment):
         cwd = self.cwd or ""
         return self._binding.dir if is_pod_path(cwd, [self._pod_cwd]) else cwd
 
+    def _is_unreachable_root(self, cwd: str) -> bool:
+        """The filesystem root, when the device's roots do not hold it. Hermes runs its job probes
+        (log reads, liveness, exit codes, the stop-time kill) there because they use absolute
+        paths only; the device would refuse the folder and every probe would read as a job it
+        cannot reach."""
+        if posixpath.normpath(cwd) != "/":
+            return False
+        conn = hub().device(self._binding.device_id)
+        return conn is None or not conn.within_roots("/")
+
     def map_cwd(self, cwd: str) -> str:
-        if not cwd or is_pod_path(cwd, [self._pod_cwd]):
+        if not cwd or is_pod_path(cwd, [self._pod_cwd]) or self._is_unreachable_root(cwd):
             return self._safe_cwd()
         return posixpath.normpath(cwd)
 
