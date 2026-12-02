@@ -81,6 +81,13 @@ jobs:
         working-directory: hub
         run: go generate ./...
 
+      # The hub that v0.26.164 shipped crash-looped at startup on the data
+      # of a real install; no hub is published before this one has started
+      # on such data and served for 30 s.
+      - name: Startup test
+        working-directory: hub
+        run: go test ./cmd -run TestHubStartsWithJacobShapedData -count=1 -v -timeout 10m
+
       - name: Release
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
