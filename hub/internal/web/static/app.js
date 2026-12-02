@@ -30,6 +30,10 @@
     const opts = { method, headers: { "X-CSRF-Token": csrf }, credentials: "same-origin" };
     if (body instanceof FormData) {
       opts.body = body;
+    } else if (body instanceof Blob) {
+      // A file sent as it is, such as a skill to import.
+      opts.headers["Content-Type"] = "application/octet-stream";
+      opts.body = body;
     } else if (body !== undefined) {
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(body);
