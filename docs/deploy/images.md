@@ -2,7 +2,9 @@
 
 Every install uses these images, pinned by digest. The compose file, the Helm chart and the all-in-one
 Dockerfile pin the same versions (`deploy/hack/check-sync.sh` checks it in CI, and `deploy/hack/pin.sh` moves a
-pin in all of them), and the chart's `appVersion` is the hub release it pins.
+pin in all of them), and the chart's `appVersion` is the hub release it pins. Each release of the hub, talaria, the
+sandbox or the agent image moves these pins on `main` by itself and publishes a new all-in-one image
+([how](all-in-one.md#releases-update-the-install-kit-and-the-image)).
 
 <!-- docgen:output exec="grep -oE '(ghcr\.io|docker\.io)/[a-z0-9./_-]+:[A-Za-z0-9._-]+' deploy/compose/compose.yaml | sort -u" -->
 ```text

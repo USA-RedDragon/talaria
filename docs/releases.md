@@ -93,6 +93,10 @@ Use `hermes-device_<version>_...` and `oci://ghcr.io/usa-reddragon/hermes-device
 
 The first check comes 1 to 5 minutes after `run` starts, and the next ones every `update.interval` (default 6h, at least 1h) with up to 10% jitter. So each daemon makes about 4 conditional API requests a day, plus the attestation request of section 2 when it installs a release.
 
+## 6.1 The install kit follows a release
+
+After the images are published, the `image-digests` and `deploy-bump` jobs of `release.yaml` read the digests of the `talaria` and `talaria-sandbox` images and call `.github/workflows/deploy-bump.yaml`, which pins them in `deploy/` on `main` and tags the next all-in-one image `aio/vX.Y.Z`. The hub's `hub-release.yaml` and talaria-agent's release do the same for their images. A pre-release tag is not pinned, and a pin never goes down. See [All-in-one image](deploy/all-in-one.md#releases-update-the-install-kit-and-the-image).
+
 ## 7. macOS signing and notarization
 
 The `macos-sign` job of the release workflow signs the `talaria` and `hermes-device` binaries in the four darwin archives with a Developer ID Application certificate (hardened runtime, secure timestamp), has Apple notarize them, and uploads the archives again under the same names. It runs before the checksum file is rewritten and before `attest-files`, so `talaria_<version>_checksums.txt`, its `hermes-device_` copy and the attestations cover the signed files, and `update` verifies them as before. A bare command-line binary cannot be stapled, so on its first run Gatekeeper asks Apple online whether the binary is notarized.

@@ -11,7 +11,7 @@ The hub and the plugin live in the talaria repository; the agent image (`talaria
 2. The workflows run on that PR:
    - "Hub Hermes compatibility", check "Hermes contract": clones talaria-agent at that tag and runs `TestContractAgainstSource` and `TestClientMethodsAgainstSource` with `HERMES_AGENT_SRC` and `HERMES_AGENT_VERSION` set.
    - "Hermes compatibility", check "Hermes plugin": runs `scripts/test-plugin.sh` (all plugin tests, contract tests included) inside `ghcr.io/usa-reddragon/talaria-hermes` at that tag.
-3. The same Renovate rules propose the image pins of the install kit in `deploy/`; check them with `deploy/hack/check-sync.sh` and move them with `deploy/hack/pin.sh hermes <tag>`.
+3. The install kit in `deploy/` is not Renovate's: talaria-agent's release sends the new tag to this repository, and `deploy-bump.yaml` pins it on `main` and tags the next all-in-one image at once, before the compatibility PR above is merged. Check the pins with `deploy/hack/check-sync.sh`; `deploy/hack/pin.sh hermes <tag>` moves one by hand and refuses a lower tag.
 4. Renovate then opens the upgrade PR in home-cluster-flux. It changes every Hermes image in `apps/hermes` and `apps/hermes-kittykat`. It never merges on its own.
 
 To check any release by hand, run the workflow from the Actions tab with the `version` input, or run the tests locally from the repository root:

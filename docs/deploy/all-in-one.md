@@ -98,6 +98,31 @@ the pinned digests of its parts, pushes `ghcr.io/usa-reddragon/talaria-aio:vX.Y.
 keyless with cosign ([how to verify it](images.md)), and makes the GitHub release `aio/vX.Y.Z`. A pull request that
 changes `deploy/aio` builds it for both platforms and runs the amd64 image once (`deploy/hack/aio-smoke.sh`: the
 agent's health check, the hub's `/healthz`, the setup page, the container's health check), so an image that builds
-but does not start fails CI. Renovate moves the image's pins as each part releases; `.github/workflows/aio-release.yaml`
-runs daily and, when the image's files differ from the newest `aio/v*` tag, tags the newest real commit of `main`
-with the next patch version, so `:latest` is never more than a day behind the parts it carries.
+but does not start fails CI. Every release of a part updates the image at once: see
+[Releases update the install kit](#releases-update-the-install-kit-and-the-image).
+
+### Releases update the install kit and the image
+
+No schedule and no pull request is involved. When a release has published its image, its workflow calls
+`.github/workflows/deploy-bump.yaml` with the release as `component=tag@digest`:
+
+- `release.yaml` (a `v*` tag, the talaria daemon with its plugin, and the sandbox) passes `device` and `sandbox`.
+- `hub-release.yaml` (a `hub/v*` tag) passes `hub`.
+- The release workflow of [talaria-agent](https://github.com/USA-RedDragon/talaria-agent) (a `v<upstream>-t<n>` tag)
+  sends a `repository_dispatch` of type `deploy-bump` to this repository, with the pin in `client_payload.pins`,
+  using the auto-commit app's token.
+
+`deploy-bump` runs `deploy/hack/pin.sh` for each release (it checks the digest against the registry, changes the
+compose file, the chart with its `appVersion`, `.env.example` and the all-in-one Dockerfile, and never moves an image
+to a lower version: `v0.26.163` is never pinned over `v0.26.165`, nor `-t7` over `-t11`), runs docgen so the image
+listings in `docs/` follow, commits straight to `main` as the auto-commit app, and tags the next `aio/v*` patch on
+that commit, which starts the build above. Runs go one at a time (the `deploy-bump` concurrency group) and each starts
+from the tip of `main`, so a later run carries every earlier pin; if `main` moves during a run, it rebases and pushes
+again. GitHub keeps one waiting run per group, so when a third release arrives while two runs are queued, the older
+waiting run is cancelled and its pin is missing until you re-run it.
+
+Renovate no longer touches our own images. It keeps the third-party ones (SearXNG, Caddy, Ollama) current in its
+weekly group; when such a change reaches `main`, the next release's image carries it.
+
+To pin by hand, run the workflow from the Actions tab with the `pins` input (one `component=tag@digest` per line), or
+run `deploy/hack/pin.sh <component> <tag>` and push the result; tag `aio/vX.Y.Z` yourself to build an image.
