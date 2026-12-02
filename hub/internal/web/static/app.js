@@ -166,12 +166,31 @@
   let listSoon = 0;
   function refreshListSoon() {
     if (listSoon || document.hidden) return;
-    listSoon = setTimeout(() => { listSoon = 0; refreshList(); }, 1000);
+    const at = Date.now();
+    // (showChat sets current before view.)
+    const want = current && !page ? current.b + "/" + current.s : "";
+    // A list asked for since, with the same open chat in it, already has
+    // what this one would bring.
+    listSoon = setTimeout(() => { listSoon = 0; if (listStart < at || listAsk !== want) refreshList(); }, 1000);
   }
 
+  // listAsk is the chat the list in flight was asked to include; listAgain
+  // says a refresh came while it was out for a different one.
+  const alsoNow = () => (view && !page && view.backend && view.session ? view.backend + "/" + view.session : "");
+  let listAsk = "";
+  let listStart = 0;
+  let listAgain = false;
   async function refreshList() {
-    if (listing) return;
+    // One list at a time. A refresh that comes while one is out asks for
+    // nothing new unless the open chat changed since: that one waits for
+    // the answer and then asks again for the new chat.
+    if (listing) {
+      if (alsoNow() !== listAsk) listAgain = true;
+      return;
+    }
     listing = true;
+    listAsk = alsoNow();
+    listStart = Date.now();
     const asked = Date.now();
     clearTimeout(listRetry);
     listRetry = 0;
@@ -235,6 +254,10 @@
       }
     } finally {
       listing = false;
+      if (listAgain) {
+        listAgain = false;
+        refreshList();
+      }
     }
   }
 
