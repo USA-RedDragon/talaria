@@ -112,17 +112,20 @@ No schedule and no pull request is involved. When a release has published its im
   sends a `repository_dispatch` of type `deploy-bump` to this repository, with the pin in `client_payload.pins`,
   using the auto-commit app's token.
 
-`deploy-bump` runs `deploy/hack/pin.sh` for each release (it checks the digest against the registry, changes the
-compose file, the chart with its `appVersion`, `.env.example` and the all-in-one Dockerfile, and never moves an image
-to a lower version: `v0.26.163` is never pinned over `v0.26.165`, nor `-t7` over `-t11`), runs docgen so the image
-listings in `docs/` follow, commits straight to `main` as the auto-commit app, and tags the next `aio/v*` patch on
-that commit, which starts the build above. Runs go one at a time (the `deploy-bump` concurrency group) and each starts
-from the tip of `main`, so a later run carries every earlier pin; if `main` moves during a run, it rebases and pushes
-again. GitHub keeps one waiting run per group, so when a third release arrives while two runs are queued, the older
-waiting run is cancelled and its pin is missing until you re-run it.
+`deploy-bump` first pins the release it was given, then resolves the newest published final release of every one of
+the four images (`deploy/hack/resolve-pins.sh` reads the tags and digests from ghcr.io; pre-release tags and the
+floating `vX`, `vX.Y` and `latest` tags are ignored) and pins all of them. It uses `deploy/hack/pin.sh` for each
+(it checks the digest against the registry, changes the compose file, the chart with its `appVersion`, `.env.example`
+and the all-in-one Dockerfile, and never moves an image to a lower version: `v0.26.163` is never pinned over
+`v0.26.165`, nor `-t7` over `-t11`), runs docgen so the image listings in `docs/` follow, commits straight to `main`
+as the auto-commit app, and tags the next `aio/v*` patch on that commit, which starts the build above. Runs go one at
+a time (the `deploy-bump` concurrency group); if `main` moves during a run, it rebases and pushes again. GitHub keeps
+one waiting run per group, so a third release that arrives while two runs are queued cancels the older waiting run.
+Nothing is lost: the newest run pins every component itself, so it covers the cancelled one and nothing needs to be
+re-run. A run that finds every pin current commits and tags nothing.
 
 Renovate no longer touches our own images. It keeps the third-party ones (SearXNG, Caddy, Ollama) current in its
 weekly group; when such a change reaches `main`, the next release's image carries it.
 
-To pin by hand, run the workflow from the Actions tab with the `pins` input (one `component=tag@digest` per line), or
+To pin by hand, run the workflow from the Actions tab with the `pins` input (one `component=tag@digest` per line, or empty to pin the newest of all four), or
 run `deploy/hack/pin.sh <component> <tag>` and push the result; tag `aio/vX.Y.Z` yourself to build an image.
