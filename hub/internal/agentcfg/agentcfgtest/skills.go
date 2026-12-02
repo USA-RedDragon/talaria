@@ -67,6 +67,10 @@ const (
 	scopeProject   = "project"
 	scopeGlobal    = "global"
 	kPath          = "path"
+	kCategory      = "category"
+	kLines         = "lines"
+	kUsage         = "usage"
+	kChanged       = "last_changed"
 	kProvenance    = "provenance"
 	kContent       = "content"
 	kProject       = "project"
@@ -87,32 +91,46 @@ const (
 	unknownSkill   = "Skill not found."
 )
 
-var allowedDirs = []string{"references/", "templates/", "scripts/", "assets/"}
+func allowedDirs() []string { return []string{"references/", "templates/", "scripts/", "assets/"} }
+
+type refusal string
+
+func (r refusal) Error() string { return string(r) }
+
+func refuse(format string, a ...any) error { return refusal(fmt.Sprintf(format, a...)) }
 
 func seedSkills(a *Agent) {
-	a.Skills = []map[string]any{
-		{kName: "github", kDesc: "Work with GitHub", kEnabled: true, kProvenance: provBundled, kPath: "github", "category": "", "usage": 41, "last_changed": "2026-10-01T08:00:00Z"},
-		{kName: "weather-brief", kDesc: "Short forecasts", kEnabled: false, kProvenance: provHub, kPath: "weather-brief", "category": "", "usage": 0, "last_changed": "2026-11-02T10:15:00Z"},
-		{kName: "release-notes", kDesc: "Write release notes from merged changes", kEnabled: true, kProvenance: provAgent, kPath: "writing/release-notes", "category": "writing", "usage": 12, "last_changed": "2026-11-28T09:30:00Z"},
-		{kName: "meeting-recap", kDesc: "Turn meeting notes into a recap", kEnabled: false, kProvenance: provImported, kPath: "meeting-recap", "category": "", "usage": 2,
-			"last_changed": "2026-11-30T17:45:00Z", kSource: "recap.skill.zip", kSourceKind: "file"},
-		{kName: "team-handbook", kDesc: "The team's handbook", kEnabled: true, kProvenance: provExternal, kPath: "team-handbook", "category": "", "usage": 5, "last_changed": "2026-09-14T12:00:00Z"},
-	}
 	a.SkillBodies = map[string]*SkillBody{
 		"github":        {Content: skillMD("github", "Work with GitHub", "Use the gh CLI.")},
 		"weather-brief": {Content: skillMD("weather-brief", "Short forecasts", "Give a two sentence forecast.")},
-		"release-notes": {Content: skillMD("release-notes", "Write release notes from merged changes", "Group changes as in references/format.md."),
-			Files: []SkillFile{
-				{Path: "references/format.md", Content: "# Format\n\n- Added\n- Fixed\n"},
-				{Path: "scripts/check.sh", Content: "#!/bin/sh\necho checking\n", Exec: true},
-			}},
-		"meeting-recap": {Content: skillMD("meeting-recap", "Turn meeting notes into a recap", "List decisions and owners.")},
-		"team-handbook": {Content: skillMD("team-handbook", "The team's handbook", "Read the handbook first.")},
 		projectKey("demo-app", "demo-app-release"): {Content: skillMD("demo-app-release", "Release the demo app", "Run the release checklist.")},
 	}
 	a.Projects = map[string]bool{"demo-app": true}
 	a.Quarantine = map[string]*Quarantined{}
 	a.Draft = DraftSkillMD
+	for _, r := range a.Skills {
+		r[kPath], r[kCategory], r[kUsage] = r[kName], "", 0
+		r[kChanged] = "2026-10-01T08:00:00Z"
+	}
+}
+
+// SeedSkillSamples adds skills of every origin to the list, with linked files
+// (call it with the agent's lock held, or before sharing the agent): an
+// agent-made one in a category with a reference file and a script, an
+// imported one, and a read-only one from a shared folder.
+func (a *Agent) SeedSkillSamples() {
+	a.Skills = append(a.Skills,
+		map[string]any{kName: "release-notes", kDesc: "Write release notes from merged changes", kEnabled: true, kProvenance: provAgent, kPath: "writing/release-notes", kCategory: "writing", kUsage: 12, kChanged: "2026-11-28T09:30:00Z"},
+		map[string]any{kName: "meeting-recap", kDesc: "Turn meeting notes into a recap", kEnabled: false, kProvenance: provImported, kPath: "meeting-recap", kCategory: "", kUsage: 2,
+			kChanged: "2026-11-30T17:45:00Z", kSource: "recap.skill.zip", kSourceKind: "file"},
+		map[string]any{kName: "team-handbook", kDesc: "The team's handbook", kEnabled: true, kProvenance: provExternal, kPath: "team-handbook", kCategory: "", kUsage: 5, kChanged: "2026-09-14T12:00:00Z"})
+	a.SkillBodies["release-notes"] = &SkillBody{Content: skillMD("release-notes", "Write release notes from merged changes", "Group changes as in references/format.md."),
+		Files: []SkillFile{
+			{Path: "references/format.md", Content: "# Format\n\n- Added\n- Fixed\n"},
+			{Path: "scripts/check.sh", Content: "#!/bin/sh\necho checking\n", Exec: true},
+		}}
+	a.SkillBodies["meeting-recap"] = &SkillBody{Content: skillMD("meeting-recap", "Turn meeting notes into a recap", "List decisions and owners.")}
+	a.SkillBodies["team-handbook"] = &SkillBody{Content: skillMD("team-handbook", "The team's handbook", "Read the handbook first.")}
 }
 
 func skillMD(name, desc, body string) string {
@@ -147,7 +165,7 @@ func (a *Agent) lookup(name, project string) (row map[string]any, body *SkillBod
 			return nil, nil, false
 		}
 		return map[string]any{kName: name, kDesc: frontMatter(b.Content).desc, kEnabled: true, kProvenance: provAgent, kPath: name,
-			"category": "", "usage": 0, "last_changed": FixedNow}, b, true
+			kCategory: "", kUsage: 0, kChanged: FixedNow}, b, true
 	}
 	row = a.row(name)
 	if row == nil {
@@ -338,8 +356,8 @@ func (a *Agent) skillDetail(w http.ResponseWriter, r *http.Request) {
 		scope, project = scopeProject, q.Get(kProject)
 	}
 	p := str(row[kPath]) + "/SKILL.md"
-	out := map[string]any{kName: row[kName], kDesc: row[kDesc], "category": row["category"], kPath: p, kProvenance: prov,
-		kSource: row[kSource], kSourceKind: row[kSourceKind], kEnabled: row[kEnabled], "usage": row["usage"], "last_changed": row["last_changed"],
+	out := map[string]any{kName: row[kName], kDesc: row[kDesc], kCategory: row[kCategory], kPath: p, kProvenance: prov,
+		kSource: row[kSource], kSourceKind: row[kSourceKind], kEnabled: row[kEnabled], kUsage: row[kUsage], kChanged: row[kChanged],
 		"scope": scope, kProject: project, "deletable": prov == provAgent || prov == provImported || prov == provHub,
 		"editable": prov != provExternal, kContent: body.Content, kFiles: fileInfos(body.Files)}
 	for _, k := range []string{kSource, kSourceKind} {
@@ -428,7 +446,7 @@ func (a *Agent) skillCreate(w http.ResponseWriter, r *http.Request) {
 			p = b.Category + "/" + b.Name
 		}
 		a.Skills = append(a.Skills, map[string]any{kName: b.Name, kDesc: frontMatter(b.Content).desc, kEnabled: true, kProvenance: provAgent, kPath: p,
-			"category": b.Category, "usage": 0, "last_changed": FixedNow})
+			kCategory: b.Category, kUsage: 0, kChanged: FixedNow})
 		a.SkillBodies[b.Name] = &SkillBody{Content: b.Content}
 	}
 	write(w, a.live(map[string]any{"success": true, kName: b.Name, "message": "Skill '" + b.Name + "' created."}))
@@ -459,7 +477,7 @@ func (a *Agent) skillSave(w http.ResponseWriter, r *http.Request) {
 	}
 	body.Content = b.Content
 	if b.Project == "" {
-		row["last_changed"] = FixedNow
+		row[kChanged] = FixedNow
 		row[kDesc] = frontMatter(b.Content).desc
 	}
 	write(w, a.live(map[string]any{"success": true, kName: b.Name}))
@@ -540,7 +558,7 @@ func Export(name string, body SkillBody, format string) (exported, error) {
 	case fmtSkillMD:
 		data, e.Filename, e.Mime = []byte(SkillMarkdown(body)), name+".skill.md", "text/markdown"
 	default:
-		return e, fmt.Errorf("unknown format %q", format)
+		return e, refuse("unknown format %q", format)
 	}
 	e.Size, e.Data = len(data), base64.StdEncoding.EncodeToString(data)
 	return e, nil
@@ -612,7 +630,7 @@ func ParseSkillMarkdown(text string) (SkillBody, error) {
 	for i < len(lines) {
 		m := blockStart.FindStringSubmatch(lines[i])
 		if m == nil {
-			return body, fmt.Errorf("unexpected text between file blocks")
+			return body, refuse("unexpected text between file blocks")
 		}
 		p, err := strconv.Unquote(`"` + m[1] + `"`)
 		if err != nil {
@@ -620,7 +638,7 @@ func ParseSkillMarkdown(text string) (SkillBody, error) {
 		}
 		i++
 		if i >= len(lines) || !strings.HasPrefix(lines[i], "```") {
-			return body, fmt.Errorf("file block without a fence")
+			return body, refuse("file block without a fence")
 		}
 		fence := lines[i][:len(lines[i])-len(strings.TrimLeft(lines[i], "`"))]
 		i++
@@ -629,11 +647,11 @@ func ParseSkillMarkdown(text string) (SkillBody, error) {
 			content = append(content, lines[i])
 		}
 		if i >= len(lines) {
-			return body, fmt.Errorf("file block without a closing fence")
+			return body, refuse("file block without a closing fence")
 		}
 		i++
 		if i >= len(lines) || lines[i] != "<!-- /talaria:file -->" {
-			return body, fmt.Errorf("file block without a closing marker")
+			return body, refuse("file block without a closing marker")
 		}
 		i++
 		for i < len(lines) && lines[i] == "" {
@@ -662,7 +680,7 @@ func safeLinked(p string) bool {
 			return false
 		}
 	}
-	return slices.ContainsFunc(allowedDirs, func(d string) bool { return strings.HasPrefix(p, d) })
+	return slices.ContainsFunc(allowedDirs(), func(d string) bool { return strings.HasPrefix(p, d) })
 }
 
 func (a *Agent) unpack(filename string, raw []byte) (SkillBody, error) {
@@ -671,14 +689,14 @@ func (a *Agent) unpack(filename string, raw []byte) (SkillBody, error) {
 		return unzipSkill(raw)
 	}
 	if !strings.HasSuffix(lower, ".md") {
-		return SkillBody{}, fmt.Errorf("Choose a .zip or .skill.md file.")
+		return SkillBody{}, refuse("Choose a .zip or .skill.md file.")
 	}
 	if !utf8.Valid(raw) {
-		return SkillBody{}, fmt.Errorf("That file is not a skill.")
+		return SkillBody{}, refuse("That file is not a skill.")
 	}
 	body, err := ParseSkillMarkdown(string(raw))
 	if err != nil {
-		return SkillBody{}, fmt.Errorf("That file is not a skill: %v.", err)
+		return SkillBody{}, refuse("That file is not a skill: %v.", err)
 	}
 	return body, nil
 }
@@ -686,10 +704,10 @@ func (a *Agent) unpack(filename string, raw []byte) (SkillBody, error) {
 func unzipSkill(raw []byte) (SkillBody, error) {
 	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
-		return SkillBody{}, fmt.Errorf("That file is not a zip archive.")
+		return SkillBody{}, refuse("That file is not a zip archive.")
 	}
 	if len(zr.File) > maxZipFiles {
-		return SkillBody{}, fmt.Errorf("The archive has more than %d files.", maxZipFiles)
+		return SkillBody{}, refuse("The archive has more than %d files.", maxZipFiles)
 	}
 	var total uint64
 	names := make([]string, 0, len(zr.File))
@@ -699,16 +717,16 @@ func unzipSkill(raw []byte) (SkillBody, error) {
 		}
 		n := f.Name
 		if f.Mode()&0o170000 == 0o120000 {
-			return SkillBody{}, fmt.Errorf("The archive holds a symlink.")
+			return SkillBody{}, refuse("The archive holds a symlink.")
 		}
 		if strings.HasPrefix(n, "/") || slices.Contains(strings.Split(n, "/"), "..") || strings.Contains(n, "\\") {
-			return SkillBody{}, fmt.Errorf("The archive holds an unsafe path.")
+			return SkillBody{}, refuse("The archive holds an unsafe path.")
 		}
 		total += f.UncompressedSize64
 		names = append(names, n)
 	}
 	if total > maxUnpacked {
-		return SkillBody{}, fmt.Errorf("The archive is larger than 50 MB unpacked.")
+		return SkillBody{}, refuse("The archive is larger than 50 MB unpacked.")
 	}
 	prefix := ""
 	if !slices.Contains(names, "SKILL.md") {
@@ -747,12 +765,12 @@ func unzipSkill(raw []byte) (SkillBody, error) {
 			continue
 		}
 		if !safeLinked(rel) {
-			return body, fmt.Errorf("The archive holds a file a skill may not have: %s.", f.Name)
+			return body, refuse("The archive holds a file a skill may not have: %s.", f.Name)
 		}
 		body.Files = append(body.Files, SkillFile{Path: rel, Content: string(data), Binary: !utf8.Valid(data), Exec: f.Mode()&0o111 != 0})
 	}
 	if !found {
-		return body, fmt.Errorf("There is no SKILL.md in this file.")
+		return body, refuse("There is no SKILL.md in this file.")
 	}
 	return body, nil
 }
@@ -831,7 +849,7 @@ func (a *Agent) importPreview(w http.ResponseWriter, r *http.Request) {
 		if len(content) > maxPreviewText {
 			content = content[:maxPreviewText]
 		}
-		scripts = append(scripts, map[string]any{kPath: file.Path, "lines": countLines(file.Content), kContent: content})
+		scripts = append(scripts, map[string]any{kPath: file.Path, kLines: countLines(file.Content), kContent: content})
 	}
 	write(w, map[string]any{kToken: token, "filename": b.Filename, kName: f.name, kDesc: f.desc, "skill_md": body.Content, "exists": a.row(f.name) != nil,
 		kFiles: fileInfos(body.Files), "scripts": scripts, "scan": report})
@@ -872,7 +890,7 @@ func (a *Agent) importInstall(w http.ResponseWriter, r *http.Request) {
 		a.SkillBodies[projectKey(b.Project, q.Name)] = &body
 	} else {
 		a.Skills = append(a.Skills, map[string]any{kName: q.Name, kDesc: frontMatter(body.Content).desc, kEnabled: b.Enabled, kProvenance: provImported, kPath: q.Name,
-			"category": "", "usage": 0, "last_changed": FixedNow, kSource: b.Source, kSourceKind: b.SourceKind})
+			kCategory: "", kUsage: 0, kChanged: FixedNow, kSource: b.Source, kSourceKind: b.SourceKind})
 		a.SkillBodies[q.Name] = &body
 	}
 	delete(a.Quarantine, b.Token)

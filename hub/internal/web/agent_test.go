@@ -36,6 +36,7 @@ type agentEnv struct {
 	*hubEnv
 	pc, home *agentcfgtest.Agent
 	tg       *fakeTelegram
+	sink     *skillNotifier
 }
 
 type fakeTelegram struct {
@@ -74,8 +75,15 @@ func (f fixedUpdates) Status(context.Context) hub.UpdateStatus { return f.st }
 
 func setupAgent(t *testing.T, locked ...string) *agentEnv {
 	t.Helper()
+	return setupAgentAdmins(t, nil, locked...)
+}
+
+// setupAgentAdmins is setupAgent with agent.admins set: user=backend pairs.
+func setupAgentAdmins(t *testing.T, admins []string, locked ...string) *agentEnv {
+	t.Helper()
 	pc, home := agentcfgtest.New(), agentcfgtest.New()
 	tg := &fakeTelegram{}
+	sink := &skillNotifier{}
 	var e *hubEnv
 	// The hub serves from the moment setupWith returns, and a browser that
 	// a test starts later reaches it through sockets the race detector
@@ -84,6 +92,9 @@ func setupAgent(t *testing.T, locked ...string) *agentEnv {
 	mu.Lock()
 	e = setupWith(t, func(cfg *config.Config, opts *web.Options, st *store.Store) {
 		cfg.Agent.LockedKeys = locked
+		cfg.Agent.Admins = admins
+		opts.SkillShares = st
+		opts.Notifier = sink
 		opts.Agent = agentcfg.New(agentcfg.Options{Access: lockedAccess{&mu, lateAccess{&e}}, Locked: locked,
 			Requesters: map[string]device.Requester{"pc": pc, backendHome: home}})
 		opts.Telegram = tg
@@ -92,7 +103,7 @@ func setupAgent(t *testing.T, locked ...string) *agentEnv {
 		opts.Updates = fixedUpdates{hub.UpdateStatus{Current: "0.26.70", Latest: &hub.Release{Version: "0.27.0"}}}
 	})
 	mu.Unlock()
-	return &agentEnv{hubEnv: e, pc: pc, home: home, tg: tg}
+	return &agentEnv{hubEnv: e, pc: pc, home: home, tg: tg, sink: sink}
 }
 
 // lockedAccess is lateAccess that waits until the hub env is assigned.

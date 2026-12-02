@@ -20,6 +20,7 @@ import (
 )
 
 const (
+	chicago  = "America/Chicago"
 	alice    = "alice"
 	bob      = "bob"
 	backend  = "desk"
@@ -208,7 +209,7 @@ func TestSettingsQuietHoursAndPresence(t *testing.T) {
 	_ = e.st.SetNotifySettings(context.Background(), alice, set)
 	e.n.HandleNow(context.Background(), approval("k1"))
 	set = hub.DefaultNotifySettings()
-	set.QuietStart, set.QuietEnd, set.TimeZone = "08:00", "10:00", "America/Chicago"
+	set.QuietStart, set.QuietEnd, set.TimeZone = "08:00", "10:00", chicago
 	_ = e.st.SetNotifySettings(context.Background(), alice, set)
 	e.n.HandleNow(context.Background(), approval("k2"))
 	_ = e.st.SetNotifySettings(context.Background(), alice, hub.DefaultNotifySettings())
@@ -450,7 +451,7 @@ func TestScheduledJobResultsChoice(t *testing.T) {
 
 func TestQuietHours(t *testing.T) {
 	t.Parallel()
-	s := hub.NotifySettings{QuietStart: "22:00", QuietEnd: "07:00", TimeZone: "America/Chicago"}
+	s := hub.NotifySettings{QuietStart: "22:00", QuietEnd: "07:00", TimeZone: chicago}
 	for _, c := range []struct {
 		utc  string
 		want bool
@@ -621,7 +622,7 @@ func TestSkillShareKeepsQuietHours(t *testing.T) {
 	t.Parallel()
 	e := setup(t, nil)
 	set := hub.DefaultNotifySettings()
-	set.QuietStart, set.QuietEnd, set.TimeZone = "08:00", "10:00", "America/Chicago"
+	set.QuietStart, set.QuietEnd, set.TimeZone = "08:00", "10:00", chicago
 	_ = e.st.SetNotifySettings(context.Background(), bob, set)
 	e.n.HandleNow(context.Background(), skillShare("skill_share:2", bob))
 	if e.tg.count() != 0 || e.push.count() != 0 {

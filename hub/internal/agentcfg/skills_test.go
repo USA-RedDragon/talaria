@@ -16,6 +16,13 @@ import (
 )
 
 const (
+	kFile     = "file"
+	kWriting  = "writing"
+	kGlobal   = "global"
+	kCheckSh  = "scripts/check.sh"
+	kProject  = "project"
+	kTidy     = "tidy-notes"
+	kInvoice  = "invoice-check.skill.md"
 	user      = "alice"
 	backend   = "pc"
 	relNotes  = "release-notes"
@@ -26,6 +33,7 @@ const (
 func newSvc(t *testing.T) (*agentcfg.Service, *agentcfgtest.Agent) {
 	t.Helper()
 	a := agentcfgtest.New()
+	a.SeedSkillSamples()
 	return agentcfg.New(agentcfg.Options{Requesters: map[string]device.Requester{backend: a}}), a
 }
 
@@ -49,10 +57,10 @@ func TestSkillsListCarriesOriginAndChangeTime(t *testing.T) {
 		by[r.Name] = r
 	}
 	rn, mr := by[relNotes], by["meeting-recap"]
-	if rn.LastChanged == "" || rn.Path != "writing/release-notes" || rn.Category != "writing" || rn.Usage != 12 || rn.Label != "Release notes" {
+	if rn.LastChanged == "" || rn.Path != "writing/release-notes" || rn.Category != kWriting || rn.Usage != 12 || rn.Label != "Release notes" {
 		t.Fatalf("release-notes = %+v", rn)
 	}
-	if mr.Provenance != "imported" || mr.Source != "recap.skill.zip" || mr.SourceKind != "file" {
+	if mr.Provenance != "imported" || mr.Source != "recap.skill.zip" || mr.SourceKind != kFile {
 		t.Fatalf("meeting-recap = %+v", mr)
 	}
 }
@@ -65,8 +73,8 @@ func TestSkillDetailAndFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Name != relNotes || d.Path != "writing/release-notes/SKILL.md" || !d.Deletable || !d.Editable || d.Scope != "global" || !strings.Contains(d.Content, "name: release-notes") ||
-		len(d.Files) != 2 || d.Files[0].Path != "references/format.md" || d.Files[0].Script || d.Files[1].Path != "scripts/check.sh" || !d.Files[1].Script {
+	if d.Name != relNotes || d.Path != "writing/release-notes/SKILL.md" || !d.Deletable || !d.Editable || d.Scope != kGlobal || !strings.Contains(d.Content, "name: release-notes") ||
+		len(d.Files) != 2 || d.Files[0].Path != "references/format.md" || d.Files[0].Script || d.Files[1].Path != kCheckSh || !d.Files[1].Script {
 		t.Fatalf("detail = %+v", d)
 	}
 	for name, want := range map[string]bool{"github": false, "team-handbook": false, "meeting-recap": true} {
@@ -79,7 +87,7 @@ func TestSkillDetailAndFile(t *testing.T) {
 		t.Fatal("an external skill is editable")
 	}
 	pd, err := s.SkillDetail(ctx, user, backend, "demo-app-release", "demo-app")
-	if err != nil || pd.Scope != "project" || pd.Project != "demo-app" {
+	if err != nil || pd.Scope != kProject || pd.Project != "demo-app" {
 		t.Fatalf("project skill = %+v %v", pd, err)
 	}
 	_, err = s.SkillDetail(ctx, user, backend, "nope", "")
@@ -89,7 +97,7 @@ func TestSkillDetailAndFile(t *testing.T) {
 	_, err = s.SkillDetail(ctx, user, backend, relNotes, "bad project!")
 	wantStatus(t, err, http.StatusBadRequest)
 
-	f, err := s.SkillFile(ctx, user, backend, relNotes, "scripts/check.sh", "")
+	f, err := s.SkillFile(ctx, user, backend, relNotes, kCheckSh, "")
 	if err != nil || !f.Script || f.Lang != "sh" || !strings.HasPrefix(f.Content, "#!/bin/sh") || f.Binary {
 		t.Fatalf("file = %+v %v", f, err)
 	}
@@ -106,11 +114,11 @@ func TestValidateChecksInOrder(t *testing.T) {
 	s, _ := newSvc(t)
 	ctx := context.Background()
 	good := "---\nname: tidy-notes\ndescription: Tidy my notes.\n---\n\nDo it.\n"
-	v, err := s.ValidateSkill(ctx, user, backend, agentcfg.ValidateRequest{Name: "tidy-notes", Content: good})
-	if err != nil || !v.OK || v.Name != "tidy-notes" || v.Description != "Tidy my notes." {
+	v, err := s.ValidateSkill(ctx, user, backend, agentcfg.ValidateRequest{Name: kTidy, Content: good})
+	if err != nil || !v.OK || v.Name != kTidy || v.Description != "Tidy my notes." {
 		t.Fatalf("good = %+v %v", v, err)
 	}
-	ids := []string{}
+	ids := make([]string, 0, len(v.Checks))
 	for _, c := range v.Checks {
 		ids = append(ids, c.ID)
 	}
@@ -140,42 +148,42 @@ func TestCreateEditDelete(t *testing.T) {
 	s, a := newSvc(t)
 	ctx := context.Background()
 	md := "---\nname: tidy-notes\ndescription: Tidy my notes.\n---\n\nDo it.\n"
-	live, err := s.CreateSkill(ctx, user, backend, agentcfg.CreateRequest{Name: "tidy-notes", Content: md, Category: "writing", Scope: "global"})
+	live, err := s.CreateSkill(ctx, user, backend, agentcfg.CreateRequest{Name: kTidy, Content: md, Category: kWriting, Scope: kGlobal})
 	if err != nil || !live {
 		t.Fatalf("create = %v %v", live, err)
 	}
-	d, err := s.SkillDetail(ctx, user, backend, "tidy-notes", "")
-	if err != nil || d.Provenance != "agent" || d.Category != "writing" || d.Content != md {
+	d, err := s.SkillDetail(ctx, user, backend, kTidy, "")
+	if err != nil || d.Provenance != "agent" || d.Category != kWriting || d.Content != md {
 		t.Fatalf("created = %+v %v", d, err)
 	}
-	_, err = s.CreateSkill(ctx, user, backend, agentcfg.CreateRequest{Name: "tidy-notes", Content: md})
+	_, err = s.CreateSkill(ctx, user, backend, agentcfg.CreateRequest{Name: kTidy, Content: md})
 	wantStatus(t, err, http.StatusBadRequest)
-	_, err = s.CreateSkill(ctx, user, backend, agentcfg.CreateRequest{Name: "p", Content: md, Scope: "project"})
+	_, err = s.CreateSkill(ctx, user, backend, agentcfg.CreateRequest{Name: "p", Content: md, Scope: kProject})
 	wantStatus(t, err, http.StatusBadRequest)
-	_, err = s.CreateSkill(ctx, user, backend, agentcfg.CreateRequest{Name: "tidy-notes", Content: md, Scope: "elsewhere"})
+	_, err = s.CreateSkill(ctx, user, backend, agentcfg.CreateRequest{Name: kTidy, Content: md, Scope: "elsewhere"})
 	wantStatus(t, err, http.StatusBadRequest)
-	if _, err := s.CreateSkill(ctx, user, backend, agentcfg.CreateRequest{Name: "tidy-notes", Content: strings.Replace(md, "tidy-notes", "tidy-notes2", 1), Scope: "project", Project: "demo-app"}); err == nil {
+	if _, err := s.CreateSkill(ctx, user, backend, agentcfg.CreateRequest{Name: kTidy, Content: strings.Replace(md, kTidy, "tidy-notes2", 1), Scope: kProject, Project: "demo-app"}); err == nil {
 		t.Fatal("name mismatch passed")
 	}
 
 	md2 := strings.Replace(md, "Do it.", "Do it twice.", 1)
-	if live, err := s.SaveSkillContent(ctx, user, backend, "tidy-notes", md2, ""); err != nil || !live {
+	if live, err := s.SaveSkillContent(ctx, user, backend, kTidy, md2, ""); err != nil || !live {
 		t.Fatalf("save = %v %v", live, err)
 	}
-	if d, _ := s.SkillDetail(ctx, user, backend, "tidy-notes", ""); d.Content != md2 || d.LastChanged != agentcfgtest.FixedNow {
+	if d, _ := s.SkillDetail(ctx, user, backend, kTidy, ""); d.Content != md2 || d.LastChanged != agentcfgtest.FixedNow {
 		t.Fatalf("saved = %+v", d)
 	}
 	_, err = s.SaveSkillContent(ctx, user, backend, "team-handbook", md2, "")
 	wantStatus(t, err, http.StatusConflict)
 
-	res, err := s.RemoveSkill(ctx, user, backend, "tidy-notes")
+	res, err := s.RemoveSkill(ctx, user, backend, kTidy)
 	if err != nil || !res.OK || !res.Live || res.Lines == nil {
 		t.Fatalf("delete = %+v %v", res, err)
 	}
 	if !a.Seen("POST /api/skills/delete") || a.Seen("POST /api/skills/hub/uninstall") {
 		t.Fatalf("paths = %v", a.Paths)
 	}
-	_, err = s.SkillDetail(ctx, user, backend, "tidy-notes", "")
+	_, err = s.SkillDetail(ctx, user, backend, kTidy, "")
 	wantStatus(t, err, http.StatusNotFound)
 	_, err = s.RemoveSkill(ctx, user, backend, "github")
 	wantStatus(t, err, http.StatusConflict)
@@ -237,11 +245,11 @@ func TestImportPreviewInstallDiscard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Token == "" || p.Name != relNotes || !p.Exists || len(p.Files) != 2 || len(p.Scripts) != 1 || p.Scripts[0].Path != "scripts/check.sh" ||
-		p.Scan.Policy != "allow" || len(p.Scan.Findings) != 1 || p.Scan.Findings[0].File != "scripts/check.sh" {
+	if p.Token == "" || p.Name != relNotes || !p.Exists || len(p.Files) != 2 || len(p.Scripts) != 1 || p.Scripts[0].Path != kCheckSh ||
+		p.Scan.Policy != "allow" || len(p.Scan.Findings) != 1 || p.Scan.Findings[0].File != kCheckSh {
 		t.Fatalf("preview = %+v", p)
 	}
-	_, err = s.InstallImport(ctx, user, backend, agentcfg.InstallRequest{Token: p.Token, Source: "release-notes.zip", SourceKind: "file"})
+	_, err = s.InstallImport(ctx, user, backend, agentcfg.InstallRequest{Token: p.Token, Source: "release-notes.zip", SourceKind: kFile})
 	wantStatus(t, err, http.StatusConflict)
 	if err := s.DiscardImport(ctx, user, backend, p.Token); err != nil || len(a.Quarantine) != 0 {
 		t.Fatalf("discard = %v, quarantine %d", err, len(a.Quarantine))
@@ -249,19 +257,19 @@ func TestImportPreviewInstallDiscard(t *testing.T) {
 
 	// A plain .skill.md of a new name installs, off, with its origin.
 	text := "---\nname: invoice-check\ndescription: Check invoices.\n---\n\nCheck them.\n"
-	p, err = s.PreviewImport(ctx, user, backend, "invoice-check.skill.md", []byte(text))
+	p, err = s.PreviewImport(ctx, user, backend, kInvoice, []byte(text))
 	if err != nil || p.Exists || p.Scan.Policy != "allow" || len(p.Files) != 0 || p.SkillMD != text {
 		t.Fatalf("plain preview = %+v %v", p, err)
 	}
-	out, err := s.InstallImport(ctx, user, backend, agentcfg.InstallRequest{Token: p.Token, Scope: "global", Source: "invoice-check.skill.md", SourceKind: "file", Enabled: false})
+	out, err := s.InstallImport(ctx, user, backend, agentcfg.InstallRequest{Token: p.Token, Scope: kGlobal, Source: kInvoice, SourceKind: kFile, Enabled: false})
 	if err != nil || !out.OK || out.Name != "invoice-check" || out.Enabled {
 		t.Fatalf("install = %+v %v", out, err)
 	}
 	d, _ := s.SkillDetail(ctx, user, backend, "invoice-check", "")
-	if d.Provenance != "imported" || d.Source != "invoice-check.skill.md" || d.SourceKind != "file" || d.Enabled {
+	if d.Provenance != "imported" || d.Source != kInvoice || d.SourceKind != kFile || d.Enabled {
 		t.Fatalf("installed = %+v", d)
 	}
-	_, err = s.InstallImport(ctx, user, backend, agentcfg.InstallRequest{Token: p.Token, Source: "x", SourceKind: "file"})
+	_, err = s.InstallImport(ctx, user, backend, agentcfg.InstallRequest{Token: p.Token, Source: "x", SourceKind: kFile})
 	wantStatus(t, err, http.StatusNotFound)
 }
 
@@ -270,11 +278,11 @@ func TestImportInstallUsesThePreviewedFilename(t *testing.T) {
 	s, _ := newSvc(t)
 	ctx := context.Background()
 	text := "---\nname: invoice-check\ndescription: Check invoices.\n---\n\nCheck them.\n"
-	p, _ := s.PreviewImport(ctx, user, backend, "invoice-check.skill.md", []byte(text))
-	if _, err := s.InstallImport(ctx, user, backend, agentcfg.InstallRequest{Token: p.Token, SourceKind: "file"}); err != nil {
+	p, _ := s.PreviewImport(ctx, user, backend, kInvoice, []byte(text))
+	if _, err := s.InstallImport(ctx, user, backend, agentcfg.InstallRequest{Token: p.Token, SourceKind: kFile}); err != nil {
 		t.Fatal(err)
 	}
-	if d, _ := s.SkillDetail(ctx, user, backend, "invoice-check", ""); d.Source != "invoice-check.skill.md" || d.SourceKind != "file" {
+	if d, _ := s.SkillDetail(ctx, user, backend, "invoice-check", ""); d.Source != kInvoice || d.SourceKind != kFile {
 		t.Fatalf("source = %q %q", d.Source, d.SourceKind)
 	}
 }
@@ -309,9 +317,9 @@ func TestImportRefusals(t *testing.T) {
 	if err != nil || p.Scan.Policy != "block" {
 		t.Fatalf("block preview = %+v %v", p, err)
 	}
-	_, err = s.InstallImport(ctx, user, backend, agentcfg.InstallRequest{Token: p.Token, Source: "x", SourceKind: "file"})
+	_, err = s.InstallImport(ctx, user, backend, agentcfg.InstallRequest{Token: p.Token, Source: "x", SourceKind: kFile})
 	wantStatus(t, err, http.StatusConflict)
-	_, err = s.InstallImport(ctx, user, backend, agentcfg.InstallRequest{Token: "bad token!", Source: "x", SourceKind: "file"})
+	_, err = s.InstallImport(ctx, user, backend, agentcfg.InstallRequest{Token: "bad token!", Source: "x", SourceKind: kFile})
 	wantStatus(t, err, http.StatusBadRequest)
 	_, err = s.InstallImport(ctx, user, backend, agentcfg.InstallRequest{Token: p.Token, Source: "x", SourceKind: "other"})
 	wantStatus(t, err, http.StatusBadRequest)

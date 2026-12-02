@@ -12,6 +12,7 @@ import (
 
 // Limits of a skill bundle the hub reads itself (a share it stored).
 const (
+	skillFile         = "SKILL.md"
 	maxBundleFiles    = 200
 	maxBundleUnpacked = 50 << 20
 	maxScriptShown    = 64 << 10
@@ -64,7 +65,7 @@ func ReadBundle(data []byte) (BundleInfo, error) {
 	}
 	skillPath := ""
 	for _, f := range zr.File {
-		if p := f.Name; !f.FileInfo().IsDir() && (p == "SKILL.md" || (path.Base(p) == "SKILL.md" && strings.Count(p, "/") == 1)) {
+		if p := f.Name; !f.FileInfo().IsDir() && (p == skillFile || (path.Base(p) == skillFile && strings.Count(p, "/") == 1)) {
 			skillPath = p
 			break
 		}
@@ -72,7 +73,7 @@ func ReadBundle(data []byte) (BundleInfo, error) {
 	if skillPath == "" {
 		return out, errors.New("no SKILL.md")
 	}
-	prefix := strings.TrimSuffix(skillPath, "SKILL.md")
+	prefix := strings.TrimSuffix(skillPath, skillFile)
 	for _, f := range zr.File {
 		rel, ok := strings.CutPrefix(f.Name, prefix)
 		if !ok || f.FileInfo().IsDir() || !safeRel(rel) || f.Mode()&0o170000 == 0o120000 {
@@ -87,7 +88,7 @@ func ReadBundle(data []byte) (BundleInfo, error) {
 		if err != nil {
 			return out, err
 		}
-		if rel == "SKILL.md" {
+		if rel == skillFile {
 			out.Name, out.Description = frontMatterNameAndDescription(string(b))
 			continue
 		}
@@ -139,7 +140,7 @@ func frontMatterNameAndDescription(content string) (name, desc string) {
 		}
 		v = strings.Trim(strings.TrimSpace(v), `"'`)
 		switch strings.TrimSpace(k) {
-		case "name":
+		case fieldName:
 			name = v
 		case "description":
 			desc = v

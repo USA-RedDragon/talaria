@@ -12,6 +12,12 @@ import (
 	"unicode/utf8"
 )
 
+// Where an imported skill came from (Skill.SourceKind).
+const (
+	SourceFile = "file"
+	SourceUser = "user"
+)
+
 // Limits the hub holds the skill routes to, before the agent's own.
 const (
 	MaxSkillUpload   = 10 << 20
@@ -24,8 +30,8 @@ const (
 	uploadNameCap    = 1000
 	scopeGlobal      = "global"
 	scopeProject     = "project"
-	kindFile         = "file"
-	kindUser         = "user"
+	kindFile         = SourceFile
+	kindUser         = SourceUser
 )
 
 var (
@@ -115,7 +121,7 @@ func (s *Service) SkillDetail(ctx context.Context, user, backendID, name, projec
 	if err != nil {
 		return SkillDetail{}, err
 	}
-	d, err := decode[SkillDetail](Call(ctx, r, false, http.MethodGet, "/api/skills/detail?"+scoped(url.Values{"name": {name}}, project), nil))
+	d, err := decode[SkillDetail](Call(ctx, r, false, http.MethodGet, "/api/skills/detail?"+scoped(url.Values{fieldName: {name}}, project), nil))
 	if err != nil {
 		return d, err
 	}
@@ -151,7 +157,7 @@ func (s *Service) SkillFile(ctx context.Context, user, backendID, name, filePath
 	if err != nil {
 		return SkillFileContent{}, err
 	}
-	return decode[SkillFileContent](Call(ctx, r, false, http.MethodGet, "/api/skills/file?"+scoped(url.Values{"name": {name}, "path": {filePath}}, project), nil))
+	return decode[SkillFileContent](Call(ctx, r, false, http.MethodGet, "/api/skills/file?"+scoped(url.Values{fieldName: {name}, "path": {filePath}}, project), nil))
 }
 
 // ValidateRequest is a skill the writer asks the agent to check.
@@ -262,7 +268,7 @@ func (s *Service) SaveSkillContent(ctx context.Context, user, backendID, name, c
 	if err != nil {
 		return false, err
 	}
-	body := map[string]string{"name": name, "content": content}
+	body := map[string]string{fieldName: name, "content": content}
 	if project != "" {
 		body["project"] = project
 	}
@@ -287,7 +293,7 @@ func (s *Service) RemoveSkill(ctx context.Context, user, backendID, name string)
 	ans, err := decode[struct {
 		OK   bool `json:"ok"`
 		Live bool `json:"applied_live"`
-	}](Call(ctx, r, true, http.MethodPost, "/api/skills/delete", map[string]string{"name": name}))
+	}](Call(ctx, r, true, http.MethodPost, "/api/skills/delete", map[string]string{fieldName: name}))
 	if err != nil {
 		return ActionResult{}, err
 	}
@@ -331,7 +337,7 @@ func (s *Service) ExportSkill(ctx context.Context, user, backendID, name, format
 		Data    string `json:"data"`
 		Files   int    `json:"files"`
 		Scripts int    `json:"scripts"`
-	}](Call(ctx, r, true, http.MethodGet, "/api/skills/export?"+scoped(url.Values{"name": {name}, "format": {format}}, project), nil))
+	}](Call(ctx, r, true, http.MethodGet, "/api/skills/export?"+scoped(url.Values{fieldName: {name}, "format": {format}}, project), nil))
 	if err != nil {
 		return Export{}, err
 	}
@@ -487,9 +493,12 @@ func (s *Service) InstallImport(ctx context.Context, user, backendID string, req
 	}
 	req.Scope = scope
 	if req.Source == "" {
-		req.Source = s.uploads.take(req.Token)
+		// A preview another replica made has no name here.
+		if req.Source = s.uploads.take(req.Token); req.Source == "" {
+			req.Source = "an uploaded file"
+		}
 	}
-	if req.Source == "" || len(req.Source) > maxSourceLen || !utf8.ValidString(req.Source) {
+	if len(req.Source) > maxSourceLen || !utf8.ValidString(req.Source) {
 		return Installed{}, bad("Say where the skill came from.")
 	}
 	r, err := s.Requester(ctx, user, backendID)

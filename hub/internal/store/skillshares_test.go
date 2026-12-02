@@ -11,6 +11,12 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/store"
 )
 
+const (
+	nameInvoice = "invoice-check"
+	zipS        = "s.zip"
+	nameMore    = "one-more"
+)
+
 func TestSkillShares(t *testing.T) {
 	t.Parallel()
 	backends(t, func(t *testing.T, s *store.Store) {
@@ -18,7 +24,7 @@ func TestSkillShares(t *testing.T) {
 		now := time.UnixMilli(1_700_000_000_000)
 		s.SetClock(func() time.Time { return now })
 		bundle := []byte("PK\x00\x01zip bytes")
-		id, err := s.AddSkillShare(ctx, store.SkillShare{From: userAlice, To: userBob, Name: "invoice-check", Description: "Check invoices",
+		id, err := s.AddSkillShare(ctx, store.SkillShare{From: userAlice, To: userBob, Name: nameInvoice, Description: "Check invoices",
 			Note: "try this", Filename: "invoice-check.zip", Bundle: bundle})
 		if err != nil || id == "" {
 			t.Fatalf("add = %q %v", id, err)
@@ -33,7 +39,7 @@ func TestSkillShares(t *testing.T) {
 			t.Fatalf("bob's list = %+v %v", list, err)
 		}
 		got := list[1]
-		if got.From != userAlice || got.To != userBob || got.Name != "invoice-check" || got.Note != "try this" || got.Description != "Check invoices" ||
+		if got.From != userAlice || got.To != userBob || got.Name != nameInvoice || got.Note != "try this" || got.Description != "Check invoices" ||
 			got.Filename != "invoice-check.zip" || !bytes.Equal(got.Bundle, bundle) || !got.CreatedAt.Equal(time.UnixMilli(1_700_000_000_000)) {
 			t.Fatalf("share = %+v", got)
 		}
@@ -43,7 +49,7 @@ func TestSkillShares(t *testing.T) {
 		if _, ok, err := s.SkillShare(ctx, id, userAlice); ok || err != nil {
 			t.Fatalf("the sender reads the share as recipient: %v %v", ok, err)
 		}
-		if sh, ok, err := s.SkillShare(ctx, id, userBob); !ok || err != nil || sh.Name != "invoice-check" {
+		if sh, ok, err := s.SkillShare(ctx, id, userBob); !ok || err != nil || sh.Name != nameInvoice {
 			t.Fatalf("recipient read = %+v %v %v", sh, ok, err)
 		}
 		if ok, err := s.DeleteSkillShare(ctx, id, userAlice); ok || err != nil {
@@ -63,15 +69,15 @@ func TestSkillSharesLimit(t *testing.T) {
 	backends(t, func(t *testing.T, s *store.Store) {
 		ctx := context.Background()
 		for i := range store.MaxPendingSkillShares {
-			if _, err := s.AddSkillShare(ctx, store.SkillShare{From: userAlice, To: userBob, Name: fmt.Sprintf("s%d", i), Filename: "s.zip", Bundle: []byte("x")}); err != nil {
+			if _, err := s.AddSkillShare(ctx, store.SkillShare{From: userAlice, To: userBob, Name: fmt.Sprintf("s%d", i), Filename: zipS, Bundle: []byte("x")}); err != nil {
 				t.Fatalf("add %d = %v", i, err)
 			}
 		}
-		if _, err := s.AddSkillShare(ctx, store.SkillShare{From: userAlice, To: userBob, Name: "one-more", Filename: "s.zip", Bundle: []byte("x")}); !errors.Is(err, store.ErrTooManySkillShares) {
+		if _, err := s.AddSkillShare(ctx, store.SkillShare{From: userAlice, To: userBob, Name: nameMore, Filename: zipS, Bundle: []byte("x")}); !errors.Is(err, store.ErrTooManySkillShares) {
 			t.Fatalf("over the limit = %v", err)
 		}
 		// Another recipient has a limit of their own.
-		if _, err := s.AddSkillShare(ctx, store.SkillShare{From: userAlice, To: userCarol, Name: "ok", Filename: "s.zip", Bundle: []byte("x")}); err != nil {
+		if _, err := s.AddSkillShare(ctx, store.SkillShare{From: userAlice, To: userCarol, Name: "ok", Filename: zipS, Bundle: []byte("x")}); err != nil {
 			t.Fatalf("carol = %v", err)
 		}
 	})

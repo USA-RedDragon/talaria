@@ -116,7 +116,7 @@ func run(cmd *cobra.Command, cfg *config.Config) error {
 		return err
 	}
 	svc.SetNotify(notifier.Notify)
-	webOpts := web.Options{Service: svc, Links: st, Tokens: st, Groups: st, Notices: st, Notifier: notifier, Chats: st, Prompts: st, Partners: st, AgentMessages: st, Accounts: st,
+	webOpts := web.Options{Service: svc, Links: st, Tokens: st, Groups: st, Notices: st, Notifier: notifier, Chats: st, Prompts: st, Partners: st, AgentMessages: st, Accounts: st, SkillShares: st,
 		Version: cmd.Annotations["version"], Started: time.Now(), Agent: newAgent(cfg, svc, dialers), Snapshot: st.Snapshot, Scratch: cfg.Store.ScratchDir()}
 	var devices *device.Server
 	if cfg.Device.Enabled {

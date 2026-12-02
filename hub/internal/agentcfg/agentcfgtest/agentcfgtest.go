@@ -246,7 +246,7 @@ func (a *Agent) routes() {
 		if r.URL.Query().Get("level") == "WARNING" {
 			lines = lines[1:]
 		}
-		write(w, map[string]any{"file": "agent", "lines": lines})
+		write(w, map[string]any{"file": "agent", kLines: lines})
 	}))
 	m.HandleFunc("POST /api/ops/doctor", lock(func(w http.ResponseWriter, _ *http.Request) { write(w, map[string]any{"ok": true, kName: "doctor"}) }))
 	m.HandleFunc("POST /api/ops/backup", lock(func(w http.ResponseWriter, _ *http.Request) {
@@ -254,7 +254,7 @@ func (a *Agent) routes() {
 	}))
 	m.HandleFunc("GET /api/actions/{name}/status", lock(func(w http.ResponseWriter, r *http.Request) {
 		lines := []string{"Checking...", "✓ config ok", "✓ model reachable", "⚠ data folder 91% full"}
-		write(w, map[string]any{kName: r.PathValue(kName), "running": false, "exit_code": 0, "lines": lines})
+		write(w, map[string]any{kName: r.PathValue(kName), "running": false, "exit_code": 0, kLines: lines})
 	}))
 	m.HandleFunc("GET /api/ops/backup/download", lock(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/zip")

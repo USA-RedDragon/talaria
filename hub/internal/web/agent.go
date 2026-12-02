@@ -34,6 +34,7 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 	mux.Handle("GET "+base+"/skills", admin(s.handleSkills))
 	mux.Handle("PUT "+base+"/skills/{name}", admin(s.handleSetSkill))
 	mux.Handle("DELETE "+base+"/skills/{name}", admin(s.handleRemoveSkill))
+	s.skillRoutes(mux, base, admin)
 	mux.Handle("GET "+base+"/catalog", admin(s.handleSearchSkills))
 	mux.Handle("GET "+base+"/catalog/check", admin(s.handleCheckSkill))
 	mux.Handle("POST "+base+"/catalog/install", admin(s.handleInstallSkill))

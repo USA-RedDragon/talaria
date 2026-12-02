@@ -108,6 +108,9 @@ type Options struct {
 	// Agent drives the agent's own settings from Settings and the chat's
 	// quick panel. Nil: none.
 	Agent *agentcfg.Service
+	// SkillShares keeps the skills one user shares with another until the
+	// recipient accepts or declines. Nil: no sharing.
+	SkillShares SkillShareStore
 	// Telegram sets the bot token from Settings > Telegram. Nil: none.
 	Telegram hub.TelegramAdmin
 	// Updates says which parts are behind, for the admin banner. Nil: no
@@ -193,6 +196,7 @@ type Server struct {
 	instance         string
 	agent            *agentcfg.Service
 	agentAdmins      map[string][]string
+	skillShares      SkillShareStore
 	telegram         hub.TelegramAdmin
 	updates          UpdateChecker
 	snapshot         func(ctx context.Context, path string) error
@@ -250,7 +254,7 @@ func New(cfg *config.Config, opts Options) (*Server, error) {
 		return nil, err
 	}
 	return &Server{
-		agent: opts.Agent, agentAdmins: agentAdmins, telegram: opts.Telegram, updates: opts.Updates,
+		agent: opts.Agent, agentAdmins: agentAdmins, skillShares: opts.SkillShares, telegram: opts.Telegram, updates: opts.Updates,
 		snapshot: opts.Snapshot, scratch: opts.Scratch, hubKeys: hubKeys(cfg), started: opts.Started,
 		authState: st,
 		devices:   opts.Devices, deviceAPI: opts.DeviceAPI, onRevoke: opts.OnRevoke, sandboxes: opts.Sandboxes, computers: opts.Computers, loginGrants: opts.LoginGrants, memory: opts.Memory, models: opts.Models,

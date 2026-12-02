@@ -287,7 +287,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"scheduled": s.scheduled != nil, "prompts": s.prompts != nil, "partners": s.partners != nil,
 		"auth": s.mode, "admin": s.accounts != nil && s.isAdmin(r.Context(), sess.User), "password": s.mode == config.AuthLocal && sess.Account,
 		"models_admin": len(modelBackends) > 0, "models_admin_backends": modelBackends,
-		"agent": s.agent != nil, "agent_admin": len(agentBackends) > 0, "agent_admin_backends": agentBackends,
+		"agent": s.agent != nil, "skill_shares": s.agent != nil && s.skillShares != nil, "agent_admin": len(agentBackends) > 0, "agent_admin_backends": agentBackends,
 		"telegram_admin": s.telegram != nil && s.isAdmin(r.Context(), sess.User),
 		"logout_url":     s.logoutURL, "identity": sess.Identity, "issuer": s.issuer})
 }
