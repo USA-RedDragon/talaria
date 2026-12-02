@@ -298,15 +298,19 @@ window.HubAgent = (() => {
     return "This skill contains " + plural(n, "script", "scripts");
   }
 
+  // counted fixes a count the scan wrote as plural for one ("1 scripts to
+  // read" says "1 script"); every other count stays as it is.
+  const counted = (t) => String(t || "").replace(/\b1 (scripts|findings|files|issues|warnings)\b/g, (_, w) => "1 " + w.slice(0, -1));
+
   // safetyNote is the import scan's result as a tone, a title and a line.
   function safetyNote(scan, scripts) {
     if (!scan || !scan.policy) return { tone: "warn", title: "No safety result", text: "The check gave no answer. Do not install it." };
-    if (scan.policy === "block") return { tone: "bad", title: "Not installable: the check found a problem", text: scan.policy_reason || scan.summary || "" };
+    if (scan.policy === "block") return { tone: "bad", title: "Not installable: the check found a problem", text: counted(scan.policy_reason || scan.summary) };
     const n = (scan.findings || []).length;
     if (scan.policy === "ask") {
-      return { tone: "warn", title: "Safety check: look at this before installing", text: [scan.summary, scan.policy_reason].filter(Boolean).map((t) => t.replace(/\.$/, "")).join(". ") };
+      return { tone: "warn", title: "Safety check: look at this before installing", text: [scan.summary, scan.policy_reason].filter(Boolean).map((t) => counted(t).replace(/\.$/, "")).join(". ") };
     }
-    if (n) return { tone: "good", title: "Safety check: " + plural(n, "finding", "findings"), text: (scan.summary ? scan.summary.replace(/\.$/, "") + ". " : "") + "Result: allowed." };
+    if (n) return { tone: "good", title: "Safety check: " + plural(n, "finding", "findings"), text: (scan.summary ? counted(scan.summary).replace(/\.$/, "") + ". " : "") + "Result: allowed." };
     return { tone: "good", title: "Safety check: no findings",
       text: "Same scan as a catalog skill. Result: allowed" + (scripts ? ", with the " + (scripts === 1 ? "script" : "scripts") + " flagged." : ".") };
   }

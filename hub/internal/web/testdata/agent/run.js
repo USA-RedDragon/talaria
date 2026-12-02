@@ -188,6 +188,12 @@ eq(A.safetyNote({ policy: "allow", summary: "2 low findings", findings: [{ sever
   { tone: "good", title: "Safety check: 2 findings", text: "2 low findings. Result: allowed." });
 eq(A.safetyNote({ policy: "block", policy_reason: "Sends your keys away" }, 0),
   { tone: "bad", title: "Not installable: the check found a problem", text: "Sends your keys away" });
+// A count of one reads in the singular wherever the scan's words are shown.
+eq(A.safetyNote({ policy: "ask", policy_reason: "1 scripts to read before you install.", summary: "1 scripts to read before you install.", findings: [{}] }, 1).text, "1 script to read before you install. 1 script to read before you install");
+eq(A.safetyNote({ policy: "allow", summary: "1 scripts to read before you install.", findings: [{}] }, 1).text, "1 script to read before you install. Result: allowed.");
+eq(A.safetyNote({ policy: "allow", summary: "2 scripts to read before you install.", findings: [{}, {}] }, 2).text, "2 scripts to read before you install. Result: allowed.");
+eq(A.safetyNote({ policy: "allow", summary: "11 scripts and 21 files", findings: [{}] }, 1).text, "11 scripts and 21 files. Result: allowed.");
+eq(A.safetyNote({ policy: "block", summary: "1 findings" }, 0).text, "1 finding");
 eq(A.safetyNote(undefined, 0), { tone: "warn", title: "No safety result", text: "The check gave no answer. Do not install it." });
 // The file API's lang as a highlighter language; unknown stays plain.
 assert.strictEqual(A.codeLang("sh"), "bash");
