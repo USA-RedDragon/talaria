@@ -176,3 +176,53 @@ func TestIDLookupFailureKeepsTheLastFound(t *testing.T) {
 		t.Fatalf("restarted replica: found = %+v, %v; want the stored copy and an error", got, err)
 	}
 }
+
+// A caller that gives up (the page's request is canceled) must not leave a
+// failed read behind: the next caller finds the chat with no error, and the
+// read that the canceled one started went on and was kept.
+func TestCanceledFindDoesNotPoisonTheNextOne(t *testing.T) {
+	t.Parallel()
+	for _, byID := range []bool{true, false} {
+		e := deepEnv(t, service.Options{DeepFor: 20 * time.Millisecond, DeepRetry: time.Hour})
+		e.gw.SetNoSessionIDs(!byID)
+		release := e.gw.Silence()
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+		got, err := find(ctx, e.svc)
+		cancel()
+		if len(got) != 0 || err == nil {
+			t.Fatalf("byID %v: a canceled find = %+v, %v; want nothing and an error", byID, got, err)
+		}
+		release()
+		var last error
+		for range 100 {
+			if got, last = find(context.Background(), e.svc); last == nil && len(got) == 1 {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if last != nil || len(got) != 1 || got[0].ID != oldChat {
+			t.Fatalf("byID %v: the find after a canceled one = %+v, %v; want the chat and no error", byID, got, last)
+		}
+	}
+}
+
+// With the last good lookup in hand, a find never waits long on a Hermes
+// that stopped answering: it gets the chats at once.
+func TestFindServesTheLastLookupWhileHermesIsSilent(t *testing.T) {
+	t.Parallel()
+	e := deepEnv(t, service.Options{DeepFor: 20 * time.Millisecond, DeepRetry: 20 * time.Millisecond, ListFast: 50 * time.Millisecond})
+	e.gw.SetNoSessionIDs(false)
+	if got, err := find(context.Background(), e.svc); err != nil || len(got) != 1 {
+		t.Fatalf("lookup = %+v, %v", got, err)
+	}
+	release := e.gw.Silence()
+	defer release()
+	for range 3 {
+		time.Sleep(30 * time.Millisecond)
+		start := time.Now()
+		got, _ := find(context.Background(), e.svc)
+		if len(got) != 1 || got[0].ID != oldChat || time.Since(start) > 2*time.Second {
+			t.Fatalf("silent Hermes: found = %+v after %v; want the last found quickly", got, time.Since(start))
+		}
+	}
+}

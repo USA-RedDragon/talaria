@@ -1107,6 +1107,12 @@ type backend struct {
 	olderErr   error
 	olderErrAt time.Time
 	olderSaved []byte
+	// olderRead is the lookup in flight and olderStored says the store's
+	// copy was merged in, both guarded by olderMu; deepBusy is a deep read
+	// in flight (closed when it ends), guarded by deepMu.
+	olderRead   *olderCall
+	olderStored bool
+	deepRead    chan struct{}
 	// listTouched is when a chat's turn started or ended or its title
 	// changed: a list from before it is out of date.
 	listTouched time.Time
