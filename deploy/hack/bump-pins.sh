@@ -1,5 +1,6 @@
 #!/bin/bash
-# bump-pins.sh: the pin step of .github/workflows/deploy-bump.yaml. PINS holds one release per line:
+# bump-pins.sh: the pin step of .github/workflows/deploy-bump.yaml (deploy/hack/resolve-pins.sh prints the lines
+# for the newest published releases). PINS holds one release per line:
 #   hub=v0.26.165@sha256:f817...
 #   hermes=v0.23.5-t11@sha256:0c79...
 # (component hub, hermes, device or sandbox; the tag is vX.Y.Z or vX.Y.Z-tN). Each line goes through hack/pin.sh,

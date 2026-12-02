@@ -1,19 +1,20 @@
 name: Deploy bump
 
-# Every release of a part of Talaria lands in the install kit and in a new all-in-one image at once. Given
-# releases as component=tag@digest lines (hub, hermes, device, sandbox), this pins them in the compose file, the
-# chart (with its appVersion), .env.example and the all-in-one Dockerfile with deploy/hack/pin.sh, refreshes the
-# docgen listings, commits the result straight to main as the auto-commit app (no pull request), and tags the
-# next aio/v* patch on that commit, which starts aio.yaml.
+# Every release of a part of Talaria lands in the install kit and in a new all-in-one image at once. Every run
+# pins the newest published final release of ALL four images (hub, hermes, device, sandbox: the tags and digests
+# that ghcr.io lists, deploy/hack/resolve-pins.sh) in the compose file, the chart (with its appVersion),
+# .env.example and the all-in-one Dockerfile with deploy/hack/pin.sh, refreshes the docgen listings, commits the
+# result straight to main as the auto-commit app (no pull request), and tags the next aio/v* patch on that
+# commit, which starts aio.yaml. The pins input (component=tag@digest lines) is what the caller just
+# published; it is pinned first, so a registry listing that lags cannot hold it back.
 #
 # Callers: release.yaml (device and sandbox) and hub-release.yaml (hub) after their images are published, and
 # talaria-agent's release (hermes) through a repository_dispatch of type deploy-bump with
 # client_payload.pins. Run it by hand with the pins input for anything else.
 #
-# One run at a time (the concurrency group), and each run starts from the tip of main, so a later run carries
-# the pins of the earlier ones. GitHub keeps one waiting run per group: a third release that arrives while two
-# runs are queued cancels the older waiting one, and its pin is lost until it is run again (re-run it).
-# Never lowers a pin (deploy/hack/pin.sh).
+# One run at a time (the concurrency group). GitHub keeps one waiting run per group, so a third release that
+# arrives while two runs are queued cancels the older waiting one; nothing is lost, because the newest run
+# resolves and pins every component itself and covers the cancelled one. Never lowers a pin (deploy/hack/pin.sh).
 #
 # The repository's own code (pin.sh, docgen) runs first, with a read-only token. The app token is made after
 # that, and the steps that hold it only run git and the GitHub API.
@@ -22,18 +23,20 @@ on:
   workflow_call:
     inputs:
       pins:
-        description: "One component=tag@sha256:digest per line"
+        description: "One component=tag@sha256:digest per line, pinned first (optional: every run pins the newest of all four)"
         type: string
-        required: true
+        required: false
+        default: ""
     secrets:
       AUTO_COMMIT_APP_KEY:
         required: true
   workflow_dispatch:
     inputs:
       pins:
-        description: "One component=tag@sha256:digest per line"
+        description: "One component=tag@sha256:digest per line, pinned first (optional: every run pins the newest of all four)"
         type: string
-        required: true
+        required: false
+        default: ""
   repository_dispatch:
     types:
       - deploy-bump
@@ -65,8 +68,16 @@ jobs:
           go-version-file: src/go.mod
           cache: false
 
+      # The release that started this run first, then the newest published release of every component
       - name: Pin
-        run: src/deploy/hack/bump-pins.sh
+        run: |
+          set -euo pipefail
+          if [ -n "${PINS//[[:space:]]/}" ]; then
+            src/deploy/hack/bump-pins.sh
+          fi
+          resolved=$(src/deploy/hack/resolve-pins.sh)
+          printf 'Newest published:\n%s\n' "$resolved"
+          PINS=$resolved src/deploy/hack/bump-pins.sh
 
       - name: Refresh the generated docs
         id: stage

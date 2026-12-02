@@ -41,7 +41,7 @@ jobs:
         run: |
           shellcheck -s sh compose/files/init.sh aio/rootfs/etc/cont-init.d/10-talaria hack/check-sync.sh hack/pin.sh hack/aio-smoke.sh \
             aio/rootfs/etc/s6-overlay/s6-rc.d/talaria-searxng/run aio/rootfs/etc/s6-overlay/s6-rc.d/talaria-searxng/finish
-          shellcheck -s bash hack/bump-pins.sh
+          shellcheck -s bash hack/bump-pins.sh hack/resolve-pins.sh
       - name: Compose file
         run: |
           cp compose/.env.example compose/.env

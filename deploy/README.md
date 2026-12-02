@@ -49,7 +49,7 @@ All guides: https://usa-reddragon.github.io/talaria/
   moves the chart's `appVersion`), and never to a lower version. `.github/workflows/deploy-bump.yaml` runs it after
   every release of the hub, talaria, the sandbox and talaria-agent, commits the result to `main` and tags the next
   all-in-one image (see [All-in-one image](../docs/deploy/all-in-one.md)); Renovate keeps only third-party images.
-- `hack/bump-pins.sh`: the pin step of that workflow, for lines `component=tag@digest`.
+- `hack/bump-pins.sh`: the pin step of that workflow, for lines `component=tag@digest`; `hack/resolve-pins.sh` prints the lines for the newest published release of each image.
 - `aio/`: the all-in-one image (`aio/Dockerfile`, build context `deploy/`), with the Unraid template and the
   TrueNAS app file. A tag `aio/vX.Y.Z` publishes `ghcr.io/usa-reddragon/talaria-aio:vX.Y.Z`.
 - `searxng/`: the SearXNG settings for the agent's web search (the source of the copies in `compose/files` and the chart).
