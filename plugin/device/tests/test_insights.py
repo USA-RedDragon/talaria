@@ -271,6 +271,32 @@ class InsightsTests(unittest.TestCase):
         out = insights.rewound("s1", db=self.db)
         self.assertEqual([[r["text"] for r in g["rows"]] for g in out["groups"]], [["two", "a2"]])
 
+    @unittest.skipUnless(STORAGE_INTERFACE, "the storage interface reads rows by handoff")
+    def test_rewound_reads_no_row_before_the_newest_handoff(self):
+        """A chat of Jacob's holds 44,000 archived rows; the view needs only the rows after the last handoff."""
+        from persistence.conversation.messages import NewMessage
+        self.chat("s1", "Big")
+        if not hasattr(self.db.messages, "latest_compression_handoff_id"):
+            self.skipTest("this Hermes has no latest_compression_handoff_id")
+        old = [self.seed.append("s1", ("user", "assistant")[i % 2], f"old {i}") for i in range(400)]
+        self.seed.compaction_handoff("s1", "[CONTEXT COMPACTION — REFERENCE ONLY] summary", old)
+        ids = [self.seed.append("s1", role, text) for role, text in (
+            ("user", "two"), ("assistant", "a2"), ("user", "three"), ("assistant", "a3"))]
+        self.seed.rewind_to("s1", ids[2])
+        seen = []
+        store = insights._sessionstore()
+        real = store.StoreReads._transcript
+
+        def counting(reads, session_id, **kw):
+            rows = real(reads, session_id, **kw)
+            seen.append(len(rows))
+            return rows
+
+        with mock.patch.object(store.StoreReads, "_transcript", counting):
+            out = insights.rewound("s1", db=self.db)
+        self.assertEqual([[r["text"] for r in g["rows"]] for g in out["groups"]], [["three", "a3"]])
+        self.assertLess(sum(seen), 20, f"the view read {sum(seen)} rows of a chat with 400 archived ones")
+
     def test_rewound_splits_groups_at_a_live_row(self):
         self.chat("s1", "Split")
         ids = [self.seed.append("s1", role, text) for role, text in (

@@ -184,10 +184,10 @@ class StoreReads:
     #: Rows read per page when a read walks every row of a session.
     PAGE = 1000
 
-    def _all_rows(self, session_id: str):
-        """Every row of the session, rewound and compaction-archived ones included, oldest first, read in pages."""
+    def _all_rows(self, session_id: str, after=None):
+        """Every row of the session after row id ``after`` (all of them by default), rewound and compaction-archived
+        ones included, oldest first, read in pages."""
         from persistence.conversation.messages import TranscriptView
-        after = None
         while True:
             page = self._transcript(session_id, view=TranscriptView.ALL, limit=self.PAGE, after_id=after)
             yield from page
@@ -230,10 +230,14 @@ class StoreReads:
                 for r in self._all_rows(session_id) if r.role == "assistant" and r.tool_calls]
 
     def rewound_rows(self, session_id: str) -> tuple[list[dict], list[int]]:
+        """As :meth:`LegacyReads.rewound_rows`. Every row before the newest compaction handoff is that compaction's,
+        so the read starts after it: a chat with 44,000 archived rows reads its live tail, not 43 MB of archive."""
         from persistence.core.conventions import RowVisibility
-        rows = [r for r in self._all_rows(session_id)
+        handoff_of = getattr(self.store.messages, "latest_compression_handoff_id", None)
+        handoff = int(handoff_of(session_id) or 0) if handoff_of is not None else 0
+        rows = [r for r in self._all_rows(session_id, after=handoff or None)
                 if r.compressed_summary or r.visibility in (RowVisibility.REWOUND, RowVisibility.ACTIVE)]
-        handoff = max((r.id for r in rows if r.compressed_summary), default=0)
+        handoff = max([handoff, *(r.id for r in rows if r.compressed_summary)])
         hidden = [r for r in rows if r.visibility is RowVisibility.REWOUND and r.id > handoff]
         live = [r.id for r in rows if r.visibility is RowVisibility.ACTIVE and r.id > hidden[0].id] if hidden else []
         return [{"id": r.id, "role": r.role, "content": r.content, "timestamp": r.timestamp,
