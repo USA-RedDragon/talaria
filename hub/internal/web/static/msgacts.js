@@ -377,7 +377,7 @@ window.HubMsgActions = (ctx) => {
       box.dispatchEvent(new Event("input", { bubbles: true }));
       box.focus();
       ctx.toast("Rewound " + plural(count, "message", "messages") + ". Your message is in the box");
-      loadRewound(chat);
+      loadRewound(chat, true);
       return true;
     } catch (e) {
       err.textContent = "Could not rewind: " + e.message;
@@ -411,14 +411,39 @@ window.HubMsgActions = (ctx) => {
     return p ? p.value : "";
   };
 
-  async function loadRewound(chat) {
-    try {
-      const got = await api("GET", chat.base + "/rewound");
-      if (ctx.chat() !== chat || rw.chat !== chat) return;
-      rw.groups = (got && got.groups) || [];
-      for (const d of log.querySelectorAll(":scope .rewound")) d.remove();
-      soon();
-    } catch (_) { /* a server that cannot list them shows no line */ }
+  // One read of a chat's groups at a time (by its path, not its object: a
+  // chat drawn again is the same chat). A read asked for while one is out is
+  // not sent again, as a retry or a redraw; only one that must see a change
+  // (after a rewind) waits for the one out and then reads once more.
+  const reading = new Map();
+  function loadRewound(chat, fresh) {
+    const key = chat.base;
+    const out = reading.get(key);
+    if (out) {
+      if (fresh) out.again = true;
+      return out.done.then(() => apply(chat, out));
+    }
+    const r = { again: false, got: null, done: null };
+    reading.set(key, r);
+    r.done = (async () => {
+      try {
+        do {
+          r.again = false;
+          r.got = await api("GET", chat.base + "/rewound");
+        } while (r.again);
+      } catch (_) {
+        r.got = undefined; /* a server that cannot list them shows no line */
+      } finally {
+        reading.delete(key);
+      }
+    })();
+    return r.done.then(() => apply(chat, r));
+  }
+  function apply(chat, r) {
+    if (r.got === undefined || ctx.chat() !== chat || rw.chat !== chat) return;
+    rw.groups = (r.got && r.got.groups) || [];
+    for (const d of log.querySelectorAll(":scope .rewound")) d.remove();
+    soon();
   }
 
   function dividerFor(chat, g) {
@@ -673,5 +698,5 @@ window.HubMsgActions = (ctx) => {
     retrying = null;
   }
 
-  return { decorate: soon, editLast, exportChat, reset, markdown };
+  return { decorate: soon, editLast, exportChat, reset, markdown, reload: (chat) => loadRewound(chat, true) };
 };
