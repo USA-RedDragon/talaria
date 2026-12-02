@@ -59,7 +59,7 @@ images:
   device: ghcr.io/usa-reddragon/talaria:v0.32.31@sha256:0c79bd776e518185851bf574777f54e61b10946925a0cec7065abf176ae81c91
   # -- The binary's file name at the root of the device image, for the image volume; "hermes-device" before v0.26.0
   deviceBinary: talaria
-  sandbox: ghcr.io/usa-reddragon/talaria-sandbox:v0.32.31@sha256:2305b2d10fcfbe77fc2f88b627db456572b7ec49cb105e7ffceecdfbe6534ffc
+  sandbox: ghcr.io/usa-reddragon/talaria-sandbox:v0.32.32@sha256:7a5489889e23e99aeb9936d88d23a3c76a41b226325cc551149f8206c8e65833
   # -- SearXNG, the agent's web search (searxng below)
   searxng: docker.io/searxng/searxng:2026.11.13-8a53a6aa5@sha256:82b222dd1854c43241874874fbc985006556230804dc819ef2a639eeb574d0e2
   pullPolicy: IfNotPresent
