@@ -14,17 +14,17 @@ terminal.stall_quiet_wake_minutes (default 120, 0 = off) wakes its owner
 once whatever its CPU, with the command and how long it has run; only
 output re-arms that wake. Local jobs keep the CPU rule.
 ---
- tests/tools/test_process_stall_device.py | 227 +++++++++++++++++++++++
- tools/process_registry_stall.py          | 132 +++++++++----
- 2 files changed, 325 insertions(+), 34 deletions(-)
+ tests/tools/test_process_stall_device.py | 245 +++++++++++++++++++++++
+ tools/process_registry_stall.py          | 132 ++++++++----
+ 2 files changed, 343 insertions(+), 34 deletions(-)
  create mode 100644 tests/tools/test_process_stall_device.py
 
 diff --git a/tests/tools/test_process_stall_device.py b/tests/tools/test_process_stall_device.py
 new file mode 100644
-index 0000000000..ecdf550a61
+index 0000000000..69ed59be15
 --- /dev/null
 +++ b/tests/tools/test_process_stall_device.py
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,245 @@
 +"""A quiet job on a device (or any non-local backend) wakes its owner, and so does a long-quiet job of any kind (patch 0221).
 +
 +The first stall check read CPU time from the pod's ``/proc``, so a job the pod does not run could never be called
@@ -43,7 +43,25 @@ index 0000000000..ecdf550a61
 +
 +import pytest
 +
-+from tests.tools.test_delegate_child_wait import _clean_state, _completions, _fake_child, _Parent, _call, _sid, seams
++try:
++    from tests.tools.test_delegate_child_wait import (
++        _clean_state, _completions, _fake_child, _Parent, _call, _sid, seams,
++    )
++
++    def _dispatch():
++        return _call(_Parent(), "go")["delegation_id"]
++except ImportError:  # the Hermes this patch also builds on keeps these seams in test_delegate_resume_action
++    from tests.tools.test_delegate_resume_action import (
++        SID, _Parent, _call, _clean_state, _completions, _db, _fake_child, _finished_child, seams,
++    )
++
++    def _sid():
++        return SID
++
++    def _dispatch():
++        db = _db()
++        _finished_child(db)
++        return _call(_Parent(db), subagent_id=SID, message="go")["run_id"]
 +from tests.waiting import wait_until
 +from tools import process_registry_stall as stall
 +from tools.delegate_tool_registry import _active_subagents
@@ -111,9 +129,9 @@ index 0000000000..ecdf550a61
 +def _start(seams, start):
 +    child = _waiting_child(start)
 +    seams(child)
-+    handle = _call(_Parent(), "go")
++    run_id = _dispatch()
 +    wait_until(lambda: any(r.get("status") == "waiting" for r in _active_subagents.values()), what="waiting")
-+    return child, handle["delegation_id"]
++    return child, run_id
 +
 +
 +def _finish(child):
