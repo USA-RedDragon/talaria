@@ -43,7 +43,10 @@ type Agent struct {
 	Quarantine  map[string]*Quarantined
 	Draft       string
 	DraftDown   bool
-	nextToken   int
+	// Catalog is what a catalog search finds: rows of name, description,
+	// identifier and trust_level, matched on name and description.
+	Catalog   []map[string]any
+	nextToken int
 	mux         *http.ServeMux
 }
 
@@ -195,6 +198,18 @@ func (a *Agent) routes() {
 		write(w, map[string]any{"detail": "Unknown toolset: " + r.PathValue(kName)})
 	}))
 	m.HandleFunc("GET /api/skills", lock(func(w http.ResponseWriter, _ *http.Request) { write(w, a.Skills) }))
+	m.HandleFunc("GET /api/skills/hub/search", lock(func(w http.ResponseWriter, r *http.Request) {
+		q := strings.ToLower(r.URL.Query().Get("q"))
+		out := []map[string]any{}
+		for _, c := range a.Catalog {
+			name, _ := c[kName].(string)
+			desc, _ := c[kDesc].(string)
+			if strings.Contains(strings.ToLower(name+" "+desc), q) {
+				out = append(out, c)
+			}
+		}
+		write(w, map[string]any{"results": out})
+	}))
 	m.HandleFunc("PUT /api/skills/toggle", lock(func(w http.ResponseWriter, r *http.Request) {
 		var b struct {
 			Name    string `json:"name"`
