@@ -34,6 +34,7 @@ const (
 	keyTokenID  = "token"
 	keyError    = "error"
 	keyLive     = "applied_live"
+	provImport  = "imported"
 )
 
 // skillNotifier is a Notifier that records the notices the hub sends.
@@ -264,7 +265,7 @@ func TestSkillImportFlow(t *testing.T) {
 		t.Fatalf("install = %d %s", code, text)
 	}
 	_, d, _ := call(t, c, http.MethodGet, e.url+"/api/agent/pc"+sk+"/"+invoice, "", nil)
-	if d["provenance"] != "imported" || d["source"] != "invoice-check.skill.md" || d["source_kind"] != "file" || d[keyEnabled] != false {
+	if d["provenance"] != provImport || d["source"] != "invoice-check.skill.md" || d["source_kind"] != "file" || d[keyEnabled] != false {
 		t.Fatalf("installed = %v", d)
 	}
 	// A second preview of the same name says it exists, and discard drops it.
@@ -459,7 +460,7 @@ func acceptFlow(t *testing.T, e *skillEnv, id string) {
 		t.Fatalf("accept = %d %s", code, text)
 	}
 	_, d, _ := call(t, e.bob, http.MethodGet, e.url+"/api/agent/home"+sk+"/"+invoice, "", nil)
-	if d["provenance"] != "imported" || d["source"] != userAlice || d["source_kind"] != "user" || d[keyEnabled] != false {
+	if d["provenance"] != provImport || d["source"] != userAlice || d["source_kind"] != roleUser || d[keyEnabled] != false {
 		t.Fatalf("installed = %v", d)
 	}
 	_ = apiJSON(t, e.bob, http.MethodGet, e.url+"/api/skill-shares", "", nil, &in)

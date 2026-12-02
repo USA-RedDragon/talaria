@@ -47,7 +47,7 @@ type Agent struct {
 	// identifier and trust_level, matched on name and description.
 	Catalog   []map[string]any
 	nextToken int
-	mux         *http.ServeMux
+	mux       *http.ServeMux
 }
 
 // New returns an agent with a few toolsets, skills and one connection.

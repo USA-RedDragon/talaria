@@ -46,8 +46,8 @@ func skillPages(t *testing.T, bin string) {
 	e.pc.Edit(func(a *agentcfgtest.Agent) {
 		a.SkillBodies[relNotes].Content = releaseNotesMD
 		a.Catalog = []map[string]any{
-			{"name": "weather", "description": "Forecasts from a public API", "identifier": "official/weather", "trust_level": "builtin"},
-			{"name": "open-meteo", "description": "Hourly weather forecast and history", "identifier": "skills-sh/open-meteo", "trust_level": "community"},
+			{fieldName: "weather", "description": "Forecasts from a public API", "identifier": "official/weather", "trust_level": "builtin"},
+			{fieldName: "open-meteo", "description": "Hourly weather forecast and history", "identifier": "skills-sh/open-meteo", "trust_level": "community"},
 		}
 	})
 	files := t.TempDir()
@@ -87,12 +87,12 @@ func skillPages(t *testing.T, bin string) {
 	var got map[string]any
 	e.home.Edit(func(a *agentcfgtest.Agent) {
 		for _, s := range a.Skills {
-			if s["name"] == relNotes {
+			if s[fieldName] == relNotes {
 				got = s
 			}
 		}
 	})
-	if got == nil || got["provenance"] != "imported" || got["source"] != userAlice || got["source_kind"] != "user" || got["enabled"] != false {
+	if got == nil || got["provenance"] != provImport || got["source"] != userAlice || got["source_kind"] != roleUser || got["enabled"] != false {
 		t.Fatalf("bob's accepted skill = %v", got)
 	}
 }
