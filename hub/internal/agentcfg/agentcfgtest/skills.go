@@ -803,7 +803,7 @@ func scan(body SkillBody) (map[string]any, bool) {
 		counts["critical"]++
 		verdict, policy, reason, summary = "dangerous", "block", "The scan found a critical problem.", "One critical finding."
 	case len(findings) > 0:
-		verdict, reason, summary = "caution", "Community skills without critical findings are allowed.", fmt.Sprintf("%d %s to read before you install.", len(findings), map[bool]string{true: "script", false: "scripts"}[len(findings) == 1])
+		verdict, reason, summary = "caution", "Community skills without critical findings are allowed.", readSummary(len(findings))
 	}
 	return map[string]any{"verdict": verdict, "summary": summary, "policy": policy, "policy_reason": reason, "findings": findings, "severity_counts": counts}, block
 }
@@ -932,4 +932,13 @@ func countLines(s string) int {
 		n++
 	}
 	return n
+}
+
+// readSummary is the scan's words for the scripts to read; the real scan
+// says "1 script" for one.
+func readSummary(n int) string {
+	if n == 1 {
+		return "1 script to read before you install."
+	}
+	return fmt.Sprintf("%d scripts to read before you install.", n)
 }
