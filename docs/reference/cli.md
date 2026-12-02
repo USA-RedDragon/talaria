@@ -129,7 +129,7 @@ The version, whether the background service (systemd user service, launchd agent
 
 <!-- docgen:output exec="scripts/cli-usage.sh status" -->
 ```text
-Show this talaria's version and what is turned on
+Show this talaria's version, its background service and what is turned on
 
 Usage:
   talaria status [flags]
