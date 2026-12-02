@@ -13,8 +13,9 @@ const feed = `[
  {"tag_name":"hub/v0.27.0","html_url":"https://example.com/hub","published_at":"2026-11-14T00:00:00Z"},
  {"tag_name":"hub/v0.28.0-rc1","prerelease":true},
  {"tag_name":"hub/v0.26.70"},
- {"tag_name":"hermes/v0.24.0-p1"},
- {"tag_name":"hermes/v0.23.1-p40"},
+ {"tag_name":"v0.24.0-t1"},
+ {"tag_name":"v0.23.5-t5"},
+ {"tag_name":"hermes/v0.25.0-p1"},
  {"tag_name":"v0.27.3"},
  {"tag_name":"v0.26.0"},
  {"tag_name":"aio/v1.2.0"}
@@ -46,7 +47,7 @@ func TestStatus(t *testing.T) {
 	if st.Latest == nil || st.Latest.Version != "0.27.0" || st.Latest.URL != "https://example.com/hub" {
 		t.Fatalf("latest = %+v", st.Latest)
 	}
-	if len(st.Agent) != 1 || st.Agent[0].Latest != "0.24.0-p1" || st.Agent[0].Running != running {
+	if len(st.Agent) != 1 || st.Agent[0].Latest != "0.24.0-t1" || st.Agent[0].Running != running {
 		t.Fatalf("agent = %+v", st.Agent)
 	}
 	if len(st.Computers) != 1 || st.Computers[0].Name != "laptop" || st.Computers[0].Latest != "0.27.3" {
@@ -64,7 +65,7 @@ func TestParse(t *testing.T) {
 	for _, c := range []struct {
 		a, b string
 		less bool
-	}{{"0.26.70", "0.27.0", true}, {"v0.27.0", "0.26.99", false}, {"0.23.1-p33", "0.23.1-p34", true}, {"0.23.1", "0.23.1-p1", true}, {"1.0", "1.0.0", false}} {
+	}{{"0.26.70", "0.27.0", true}, {"v0.27.0", "0.26.99", false}, {"0.23.1-p33", "0.23.1-p34", true}, {"0.23.1", "0.23.1-p1", true}, {"v0.23.5-t5", "v0.23.5-t6", true}, {"v0.23.5-t9", "v0.23.6-t1", true}, {"1.0", "1.0.0", false}} {
 		a, ok1 := updates.Parse(c.a)
 		b, ok2 := updates.Parse(c.b)
 		if !ok1 || !ok2 || updates.Less(a, b) != c.less {

@@ -21,6 +21,10 @@ import (
 // DefaultFeed is the GitHub releases list of Talaria's repository.
 const DefaultFeed = "https://api.github.com/repos/USA-RedDragon/talaria/releases?per_page=100"
 
+// DefaultAgentFeed is the GitHub releases list of the agent, talaria-agent. Its
+// tags are v<upstream release>-t<n>, such as v0.23.5-t5.
+const DefaultAgentFeed = "https://api.github.com/repos/USA-RedDragon/talaria-agent/releases?per_page=100"
+
 // Sources tell the checker what this install runs.
 type Sources struct {
 	// Agents returns the agent release (upstream version) each backend
@@ -33,6 +37,7 @@ type Sources struct {
 // Checker caches the newest releases.
 type Checker struct {
 	feed    string
+	agent   string
 	client  *http.Client
 	current string
 	install string
@@ -41,6 +46,7 @@ type Checker struct {
 
 	mu      sync.Mutex
 	rels    []release
+	agents  []release
 	checked time.Time
 	log     *slog.Logger
 }
@@ -53,15 +59,18 @@ type release struct {
 	Published  time.Time `json:"published_at"`
 }
 
-// New returns a Checker. feed "" means DefaultFeed.
+// New returns a Checker. feed "" means DefaultFeed, and then the agent's
+// releases come from DefaultAgentFeed; with another feed, that feed lists the
+// agent's releases too.
 func New(feed, current, install string, src Sources, client *http.Client) *Checker {
+	agent := feed
 	if feed == "" {
-		feed = DefaultFeed
+		feed, agent = DefaultFeed, DefaultAgentFeed
 	}
 	if client == nil {
 		client = &http.Client{Timeout: 20 * time.Second}
 	}
-	return &Checker{feed: feed, client: client, current: current, install: install, src: src, every: 24 * time.Hour, log: slog.Default()}
+	return &Checker{feed: feed, agent: agent, client: client, current: current, install: install, src: src, every: 24 * time.Hour, log: slog.Default()}
 }
 
 // Run checks at start and then once a day until ctx ends.
@@ -78,39 +87,61 @@ func (c *Checker) Run(ctx context.Context) {
 	}
 }
 
-// Refresh reads the releases feed now.
+// Refresh reads the releases feeds now.
 func (c *Checker) Refresh(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.feed, nil)
+	rels, err := c.fetch(ctx, c.feed)
 	if err != nil {
 		return err
+	}
+	agents := rels
+	var agentErr error
+	if c.agent != c.feed {
+		agents, agentErr = c.fetch(ctx, c.agent)
+	}
+	c.mu.Lock()
+	c.rels, c.checked = rels, time.Now()
+	if agentErr == nil {
+		c.agents = agents
+	}
+	c.mu.Unlock()
+	return agentErr
+}
+
+func (c *Checker) fetch(ctx context.Context, url string) ([]release, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("releases feed answered %d", resp.StatusCode)
+		return nil, fmt.Errorf("releases feed answered %d", resp.StatusCode)
 	}
 	var rels []release
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&rels); err != nil {
-		return err
+		return nil, err
 	}
-	c.mu.Lock()
-	c.rels, c.checked = rels, time.Now()
-	c.mu.Unlock()
-	return nil
+	return rels, nil
 }
 
 // newest is the newest release whose tag starts with prefix (and is not a
 // tag of another part, for the bare daemon "v").
 func newest(rels []release, prefix string) (release, []int, bool) {
+	return pick(rels, prefix, false)
+}
+
+// pick is newest, for agent tags (v<release>-t<n>) when agent is set and for
+// every other tag otherwise.
+func pick(rels []release, prefix string, agent bool) (release, []int, bool) {
 	var best release
 	var bestV []int
 	found := false
 	for _, r := range rels {
-		if r.Draft || r.Prerelease || !strings.HasPrefix(r.Tag, prefix) {
+		if r.Draft || r.Prerelease || !strings.HasPrefix(r.Tag, prefix) || isAgentTag(r.Tag) != agent {
 			continue
 		}
 		v, ok := Parse(strings.TrimPrefix(r.Tag, prefix))
@@ -124,14 +155,32 @@ func newest(rels []release, prefix string) (release, []int, bool) {
 	return best, bestV, found
 }
 
-// Parse reads a version such as 0.26.70, v0.26.70 or 0.23.1-p34 into
-// numbers; a -pN suffix is the last number.
+// isAgentTag reports whether tag is an agent release, v<release>-t<n>.
+func isAgentTag(tag string) bool {
+	_, n, ok := strings.Cut(tag, "-t")
+	if !ok {
+		return false
+	}
+	_, err := strconv.Atoi(n)
+	return err == nil
+}
+
+// newestAgent is the newest agent release, v<release>-t<n>.
+func newestAgent(rels []release) (release, []int, bool) {
+	return pick(rels, "v", true)
+}
+
+// Parse reads a version such as 0.26.70, v0.26.70, 0.23.1-p34 or v0.23.5-t5
+// into numbers; a -pN or -tN suffix is the last number.
 func Parse(s string) ([]int, bool) {
 	s = strings.TrimPrefix(strings.TrimSpace(s), "v")
 	if s == "" {
 		return nil, false
 	}
 	main, patch, hasPatch := strings.Cut(s, "-p")
+	if !hasPatch {
+		main, patch, hasPatch = strings.Cut(s, "-t")
+	}
 	if i := strings.IndexAny(main, "-+"); i >= 0 {
 		main = main[:i]
 	}
@@ -173,7 +222,7 @@ func Less(a, b []int) bool {
 // Status says what is behind, from the last check.
 func (c *Checker) Status(ctx context.Context) hub.UpdateStatus {
 	c.mu.Lock()
-	rels, checked := c.rels, c.checked
+	rels, agents, checked := c.rels, c.agents, c.checked
 	c.mu.Unlock()
 	st := hub.UpdateStatus{Current: c.current, Install: c.install, CheckedAt: checked}
 	if len(rels) == 0 {
@@ -184,12 +233,9 @@ func (c *Checker) Status(ctx context.Context) hub.UpdateStatus {
 			st.Latest = &hub.Release{Version: strings.TrimPrefix(r.Tag, "hub/v"), URL: r.URL, At: r.Published}
 		}
 	}
-	if r, v, ok := newest(rels, "hermes/v"); ok && c.src.Agents != nil {
-		latest := strings.TrimPrefix(r.Tag, "hermes/v")
-		base := v
-		if strings.Contains(latest, "-p") {
-			base = v[:len(v)-1]
-		}
+	if r, v, ok := newestAgent(agents); ok && c.src.Agents != nil {
+		latest := strings.TrimPrefix(r.Tag, "v")
+		base := v[:len(v)-1]
 		for name, running := range c.src.Agents(ctx) {
 			cur, ok := Parse(running)
 			if ok && Less(cur, base) {
