@@ -156,6 +156,10 @@ const (
 	titleModel     = "Model changed"
 	titleResumed   = "Picked up after an interrupted turn"
 	titleCronInput = "Scheduled job prompt"
+	// titleGoal and titleLeftoversGate name the cards of the goal
+	// continuation prompt and the end-of-task leftovers notice.
+	titleGoal          = "Goal continues"
+	titleLeftoversGate = "Files to decide before finishing"
 )
 
 // Why values.
@@ -225,6 +229,10 @@ func authorTitle(kind string) string {
 		return "Imported conversation"
 	case "goal":
 		return "Goal continues"
+	case "leftovers_gate":
+		return titleLeftoversGate
+	case "leftovers_review":
+		return "Files to review"
 	case "kanban":
 		return "Kanban task"
 	}
@@ -265,7 +273,13 @@ func byAuthor(r Row) (View, bool) {
 			return View{Show: ShowCard, Notice: agentNotice(r.Text), Why: whyAuthor}, true
 		}
 		if kind != "" && !typedKind(kind) {
-			return View{Show: ShowCard, Notice: kindNotice(kind, r), Why: whyAuthor}, true
+			n := kindNotice(kind, r)
+			// The same row without its display kind is titled by its authorship kind; a plain
+			// notice keeps that title here too.
+			if title := authorTitle(a.Kind); title != "" && n.Kind == notice.KindNotice && kindTitle(kind) == "" {
+				n.Title = title
+			}
+			return View{Show: ShowCard, Notice: n, Why: whyAuthor}, true
 		}
 		text, _ := UnwrapSteer(r.Text)
 		// A batch of notices (folded background results) is a card for its

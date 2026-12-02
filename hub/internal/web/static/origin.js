@@ -94,6 +94,8 @@ window.HubOrigin = (() => {
     failed_turn: "Turn failed",
     imported: "Imported conversation",
     goal: "Goal continues",
+    leftovers_gate: "Files to decide before finishing",
+    leftovers_review: "Files to review",
     kanban: "Kanban task",
   };
 
@@ -129,7 +131,12 @@ window.HubOrigin = (() => {
       const n = parse(inner);
       return { show: "card", notice: n && n.kind === "agent" ? n : card("Message from another agent", inner, "agent"), why: "authorship" };
     }
-    if (kind && !typedKinds.has(kind)) return { show: "card", notice: kindNotice(kind, r), why: "authorship" };
+    if (kind && !typedKinds.has(kind)) {
+      const n = kindNotice(kind, r);
+      // The same row without its display kind is titled by its authorship kind; a plain notice keeps that title here too.
+      if (authorTitles[a.kind] && n.kind === "notice" && !kindTitles[kind]) n.title = authorTitles[a.kind];
+      return { show: "card", notice: n, why: "authorship" };
+    }
     // A batch of notices (folded background results) is a card for its lead and the notices' own cards after it.
     const j = joined(unwrapSteer(r.text), "authorship");
     if (j) {
@@ -327,6 +334,8 @@ window.HubOrigin = (() => {
   // The exact formats of fallback.go, for rows without marks.
   const wholeCards = [
     ["[System note: Your previous turn was interrupted mid-run", "Picked up after an interrupted turn"],
+    ["[Continuing toward your standing goal", "Goal continues"],
+    ["Files this agent created that still exist\n\n", "Files to decide before finishing"],
     ["[System note: The previous turn was interrupted by ", "Picked up after a restart"],
     ["[IMPORTANT: You are running as a scheduled cron job.", "Scheduled job prompt"],
     ["[IMPORTANT: The user has invoked the \"", "Scheduled job prompt"],

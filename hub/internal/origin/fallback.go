@@ -28,6 +28,11 @@ func wholeCards() []prefixCard {
 		{"[IMPORTANT: You are running as a scheduled cron job.", titleCronInput},
 		{"[IMPORTANT: The user has invoked the \"", titleCronInput},
 		{"[IMPORTANT: The following skill(s) were listed for this job but could not be found", titleCronInput},
+		// hermes_cli/goals.py CONTINUATION_PROMPT_* (every variant opens so; the
+		// quality-gate one continues the line with a dash).
+		{"[Continuing toward your standing goal", titleGoal},
+		// tools/created_paths.py notice_text (the first request and every re-prompt).
+		{"Files this agent created that still exist\n\n", titleLeftoversGate},
 		// Claude Code's compaction summary (both variants of its bundle's
 		// text start so), as hermes sessions import keeps it.
 		{"This session is being continued from a previous conversation that ran out of context.", "Earlier conversation summarized"},
