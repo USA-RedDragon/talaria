@@ -19,7 +19,7 @@ Talaria's container), and then pick them in the chat's model menu. Every install
 step right after you make your account.
 
 Every install runs the hub (web app and Telegram bot, with its own accounts), the agent (Hermes Agent with the
-Talaria patches), and a sandbox for the agent's commands. Secrets are made for you on the first start, and the
+Talaria changes, built by talaria-agent), and a sandbox for the agent's commands. Secrets are made for you on the first start, and the
 first person who opens Talaria makes the admin account.
 
 | You have | Use | Guide |
@@ -63,7 +63,7 @@ program on each one and [pair it](docs/start/add-a-computer.md). To use Talaria 
 | [`extension/`](extension) | The Firefox extension that lets the agent use your browser | with `talaria`, signed `.xpi` on the release |
 | [`protocol/`](protocol), [`assertion/`](assertion) | The wire protocol between `talaria`, the plugin and the hub, and the hub's signed connection assertion | with `talaria` and the hub |
 | [`hub/`](hub) | The hub: web app, Telegram bot, accounts, API | tags `hub/vX.Y.Z`, image `ghcr.io/usa-reddragon/talaria-hub` |
-| [`hermes/`](hermes) | Talaria Hermes: Hermes Agent with the Talaria patches | tags `hermes/v<release>-p<n>`, image `ghcr.io/usa-reddragon/talaria-hermes` |
+| [`hermes/`](hermes) | A pointer to [talaria-agent](https://github.com/USA-RedDragon/talaria-agent), where Talaria Hermes is built | image `ghcr.io/usa-reddragon/talaria-hermes`, tags `v<release>-t<n>` |
 | [`plugins/`](plugins) | Hermes plugins Talaria uses: subagent routes, project memory | tags `plugins/vX.Y.Z`, tarball on the release |
 | [`deploy/`](deploy) | The install kit: Docker Compose, Helm chart, all-in-one image for Unraid and TrueNAS, SearXNG settings for web search | tags `aio/vX.Y.Z`, image `ghcr.io/usa-reddragon/talaria-aio`; Compose and the Helm chart are used from `main` |
 | [`docs/`](docs) | The docs site (with the pages in `hub/docs`) | https://usa-reddragon.github.io/talaria/ |
@@ -425,7 +425,7 @@ The client and `acp-host` read `talaria/config.yaml` under the user config direc
 ### Tests
 
 - Go: `go test -race ./...`. `protocol/contract_test.go` checks that the Go and Python wire constants agree.
-- Plugin: `scripts/test-plugin.sh`, which runs the plugin tests in the local Hermes install's Python runtime, including contract tests against `HERMES_AGENT_SRC`. The workflow "Hermes compatibility" runs it inside the Hermes image of the release in its `HERMES_VERSION`; Renovate opens a PR for each new release. The upgrade steps are in the hub's [hub/docs/hermes-upgrade.md](hub/docs/hermes-upgrade.md).
+- Plugin: `scripts/test-plugin.sh`, which runs the plugin tests in the local Hermes install's Python runtime, including contract tests against `HERMES_AGENT_SRC`. The workflow "Hermes compatibility" runs it inside the talaria-agent image of the tag in its `HERMES_VERSION`; Renovate opens a PR for each new tag. The upgrade steps are in the hub's [hub/docs/hermes-upgrade.md](hub/docs/hermes-upgrade.md).
 - Restarts: `TALARIA_RESTART_E2E=1 go test -count=1 -v ./internal/device/restarte2e/` runs a real `talaria run` under a systemd user unit of its own (`talaria-e2e-<random>.service`, linked for this login only, with its own config and state directory; it never touches `talaria.service`) against the plugin's exec route on uvicorn in the local Hermes runtime. The plugin starts a command that prints for 30 seconds, one that reads its stdin later, and one it kills later; the test restarts the unit and then installs another build and restarts it again, and the plugin checks every byte, in order, and each exit code. `TALARIA_E2E_BIN_A` and `TALARIA_E2E_BIN_B` pick the two builds.
 - MCP: `HERMES_MCP_E2E=1 go test -count=1 -v ./internal/mcp/mcpe2e/` runs the device client and a fake MCP server against the plugin's exec route on uvicorn in the local Hermes runtime, and drives the server through the plugin's `device-mcp` tools.
 - Firefox: `HERMES_BROWSER_E2E=1 go test -count=1 -v -run TestFirefoxEndToEnd ./internal/browser/firefoxtest/` drives a throwaway headless Firefox on a fresh profile and `HOME`, through the extension and, when `hermes` is on `PATH`, through the plugin's browser tools (docs/browser.md section 10).

@@ -2,7 +2,7 @@
 
 A chat can hand work to subagents, message other chats, and keep working on a goal for hours. This page covers what the hub shows and enforces for each: the subagent rows in Activity, subagents that wait on a background job, resuming a finished subagent, subagent questions that go to the parent chat, the model routes of subagents, messages between agents, running several lanes at once, and goals.
 
-Where this page says "Talaria Hermes", it means the patched Hermes image (see [Talaria Hermes patches](../../hermes/README.md)); the patch numbers are the ones in that table. Approvals that subagents raise are in [Approvals and trust](approvals-and-trust.md).
+Where this page says "Talaria Hermes", it means the patched Hermes image (see [Talaria Hermes (now talaria-agent)](../../hermes/README.md)); the patch numbers are the ones in that table. Approvals that subagents raise are in [Approvals and trust](approvals-and-trust.md).
 
 ## Subagents in Activity
 

@@ -44,7 +44,7 @@ This page lists the pages of the docs site in reading order, by section; the sit
   - [talaria command line](reference/cli.md)
   - [File tracking settings](reference/file-tracking.md)
   - [Container images](deploy/images.md)
-  - [Talaria Hermes patches](../hermes/README.md)
+  - [Talaria Hermes (now talaria-agent)](../hermes/README.md)
   - [Talaria Hermes plugins](../plugins/README.md)
   - [Wire protocol](protocol.md)
   - [Browser control design](browser.md)

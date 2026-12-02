@@ -2,7 +2,7 @@
 
 Risky actions need your approval before the agent runs them, and a message from a file, a web page or another agent never answers for you. This page covers how a question reaches you, what you can answer, how smart approval picks when approval is needed, and the settings for which sources are trusted.
 
-The chat, the notices and Telegram are described in the [hub guide](../../hub/README.md). The patches behind smart approval are in [Talaria Hermes patches](../../hermes/README.md).
+The chat, the notices and Telegram are described in the [hub guide](../../hub/README.md). The patches behind smart approval are in [Talaria Hermes (now talaria-agent)](../../hermes/README.md).
 
 ## How an approval reaches you
 

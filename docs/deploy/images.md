@@ -9,7 +9,7 @@ pin in all of them), and the chart's `appVersion` is the hub release it pins.
 docker.io/library/caddy:2.10-alpine
 docker.io/ollama/ollama:0.40.16
 docker.io/searxng/searxng:2026.11.13-8a53a6aa5
-ghcr.io/usa-reddragon/talaria-hermes:v0.23.1-p54
+ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t5
 ghcr.io/usa-reddragon/talaria-hub:v0.26.86
 ghcr.io/usa-reddragon/talaria-sandbox:v0.26.0
 ghcr.io/usa-reddragon/talaria:v0.26.0
@@ -19,7 +19,7 @@ ghcr.io/usa-reddragon/talaria:v0.26.0
 | Image | What it is | Public |
 | ----- | ---------- | ------ |
 | `ghcr.io/usa-reddragon/talaria-hub` | The hub | Yes |
-| `ghcr.io/usa-reddragon/talaria-hermes` | Talaria Hermes: Hermes Agent with the Talaria patches | Yes |
+| `ghcr.io/usa-reddragon/talaria-hermes` | Talaria Hermes: Hermes Agent as built by [talaria-agent](https://github.com/USA-RedDragon/talaria-agent) | Yes |
 | `ghcr.io/usa-reddragon/talaria` | The `talaria` binary; the chart and compose copy the device plugin out of it | Yes |
 | `ghcr.io/usa-reddragon/talaria-sandbox` | The sandbox | Yes |
 | `docker.io/library/caddy` | The web front of compose (HTTPS, and holding requests while the agent starts); the all-in-one image carries its binary. The Helm chart does not use it | Yes |

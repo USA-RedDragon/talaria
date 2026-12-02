@@ -2,24 +2,24 @@
 
 The Talaria hub and the talaria device plugin depend on Hermes internals: gateway protocol lines, client method names and the Python functions the plugin wraps. A Hermes release can break them. This page tells how to know before the upgrade, and in which order to roll it out.
 
-The hub, the plugin and the patched Hermes image (`talaria-hermes`, built from `hermes/`) all live in the talaria repository, so one Hermes release touches all of them.
+The hub and the plugin live in the talaria repository; the agent image (`talaria-hermes`) is built from [talaria-agent](https://github.com/USA-RedDragon/talaria-agent), which carries the Talaria changes on top of upstream Hermes. A new agent tag (`v<upstream release>-t<n>`) is checked against the hub and the plugin here.
 
 ## How the check works
 
-1. Renovate opens a PR in the talaria repository for each new Hermes release, as soon as it is out. The PRs never merge on their own, except the image PR in step 3:
+1. Renovate opens a PR in the talaria repository for each new talaria-agent tag, as soon as it is out. The PRs never merge on their own:
    - It changes `HERMES_VERSION` in `.github/workflows/hub-hermes-compat.yaml` and in `.github/workflows/hermes-compat.yaml`.
 2. The workflows run on that PR:
-   - "Hub Hermes compatibility", check "Hermes contract": clones the Hermes source at that tag and runs `TestContractAgainstSource` and `TestClientMethodsAgainstSource` with `HERMES_AGENT_SRC` and `HERMES_AGENT_VERSION` set.
-   - "Hermes compatibility", check "Hermes plugin": runs `scripts/test-plugin.sh` (all plugin tests, contract tests included) inside `nousresearch/hermes-agent` at that tag.
-3. Renovate also bumps `HERMES_BASE` in `hermes/Dockerfile`. The "Hermes test" workflow applies the patches in `hermes/patches` to that release and runs their tests, the hub contract tests and the plugin tests in the built image. A green PR merges, and the Hermes release workflow publishes `ghcr.io/usa-reddragon/talaria-hermes:v<release>-p1`.
+   - "Hub Hermes compatibility", check "Hermes contract": clones talaria-agent at that tag and runs `TestContractAgainstSource` and `TestClientMethodsAgainstSource` with `HERMES_AGENT_SRC` and `HERMES_AGENT_VERSION` set.
+   - "Hermes compatibility", check "Hermes plugin": runs `scripts/test-plugin.sh` (all plugin tests, contract tests included) inside `ghcr.io/usa-reddragon/talaria-hermes` at that tag.
+3. The same Renovate rules propose the image pins of the install kit in `deploy/`; check them with `deploy/hack/check-sync.sh` and move them with `deploy/hack/pin.sh hermes <tag>`.
 4. Renovate then opens the upgrade PR in home-cluster-flux. It changes every Hermes image in `apps/hermes` and `apps/hermes-kittykat`. It never merges on its own.
 
 To check any release by hand, run the workflow from the Actions tab with the `version` input, or run the tests locally from the repository root:
 
 ```sh
-git clone --depth 1 --branch v0.23.1 https://github.com/NousResearch/hermes-agent <dir>
+git clone --depth 1 --branch v0.23.5-t5 https://github.com/USA-RedDragon/talaria-agent <dir>
 cd hub
-HERMES_AGENT_SRC=<dir> HERMES_AGENT_VERSION=v0.23.1 go test -count=1 -v -run 'AgainstSource$' ./internal/gateway/ ./internal/device/
+HERMES_AGENT_SRC=<dir> HERMES_AGENT_VERSION=v0.23.5-t5 go test -count=1 -v -run 'AgainstSource$' ./internal/gateway/ ./internal/device/
 ```
 
 ## Before you merge the Flux PR
