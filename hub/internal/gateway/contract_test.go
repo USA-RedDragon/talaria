@@ -63,7 +63,7 @@ func contract() map[string][]string {
 			"class CanonicalAuthorship(Result):\n    \"\"\"Who wrote a user-role row or an admitted input (agent/authorship.py).\"\"\"\n\n" +
 				"    by: Literal['user', 'hermes']\n    kind: str | None = None\n    typed_text: str | None = None",
 		},
-		"agent/authorship.py": {
+		"session_rules/authorship.py": {
 			`AUTHORSHIP = "authorship"`, `BY_USER = "user"`, `BY_HERMES = "hermes"`, `TYPED_TEXT = "typed_text"`,
 			`BATCH_HEADER = "batch_header"`, `AGENT_MESSAGE = "agent_message"`,
 		},
@@ -71,16 +71,16 @@ func contract() map[string][]string {
 			`if set(params) != {"session_id", "execution_generation", "prompt_id", "choice"}:`,
 			`if set(params) - {"via"} != {"session_id", "execution_generation", "prompt_id", "answer"}:`,
 			"if set(params) - {'end_reason'} != {'session_id', 'subscription_id'}:",
-			"if ref.session_id not in self.subscriptions:\n            raise RuntimeStoreError('permission_denied')",
+			"if ref.session_id not in self.subscriptions:\n            raise AuthorityRefusal('permission_denied')",
 			"request_id = params.get('submission_id') or params.get('input_id')",
 			"'voice_turn', 'display_kind', 'title_preview', 'injected_kind',",
 		},
 		"gateway/session_automation.py": {
-			"identity = json.dumps([producer, key, uuid.uuid4().hex], separators=(',', ':'))",
-			"session_id=ref.session_id, request_id=identity, payload=deepcopy(payload),",
+			"identity = json.dumps([producer, key, request_id or uuid.uuid4().hex], separators=(',', ':'))",
+			"request_id=identity, payload=payload, gate=gate,",
 		},
 		"gateway/session_authority.py":        {"input_id=row['request_id'], text=text,", "'voice_turn', 'display_kind', 'title_preview', 'injected_kind', 'turn_author'"},
-		"gateway/session_completion_notes.py": {"_ALWAYS_NOTED = frozenset({'cron'})"},
+		"gateway/session_completion_notes.py": {"_ALWAYS_NOTED = frozenset({'cron', 'plugin-card'})"},
 		"gateway/session_events.py": {
 			"'type': event_type, 'session_id': self._key,", "'payload': deepcopy(payload), 'replay_epoch': self.epoch}}",
 			"frame['params']['carried_from'] = dict(self.origin)",
@@ -125,14 +125,14 @@ func contract() map[string][]string {
 			"_FIELDS = frozenset({'session_id', 'request_id', 'expected_revision', 'operation', 'payload'})",
 			"live.event_stream.publish(ref.session_id, result, event_type='" + gateway.UpdatedEvent + "')",
 		},
-		"hermes_state_mutations.py": {
-			"required = {'" + gateway.OpRename + "': {'title'}, '" + gateway.OpArchive + "': {'archived'}}",
-			"if operation in {'" + gateway.OpDelete + "', 'reset'} and not payload:",
-			"if (operation == '" + gateway.OpModel + "' and 'model' in payload and not set(payload) - {'model', 'provider', 'confirm', 'reasoning'}",
+		"persistence/authority/runtime.py": {
+			`required = {"` + gateway.OpRename + `": {"title"}, "` + gateway.OpArchive + `": {"archived"}}`,
+			`if operation in {"` + gateway.OpDelete + `", "reset"} and not payload:`,
+			`if "model" in payload and not set(payload) - {"model", "provider", "confirm", "reasoning"}`,
 		},
-		"hermes_state_runtime.py": {
+		"persistence/sqlite/authority/_mutation.py": {
 			"if operation in {'delete', 'rewind', 'reset', 'branch', 'model', 'compress'} and expected_generation is None:",
-			"raise RuntimeStoreError('" + gateway.ReasonRevisionConflict + "')",
+			"raise AuthorityRefusal('" + gateway.ReasonRevisionConflict + "')",
 		},
 		"gateway/session_controls.py#refusals": {
 			"'code': getattr(exc, 'wire_code', 4001), 'message': getattr(exc, 'wire_message', exc.reason),",
@@ -140,13 +140,13 @@ func contract() map[string][]string {
 			"for key in ('revision', 'execution_generation'):",
 			"not params.get('include_hidden') and (row.get('hidden') or row.get('archived'))):",
 		},
-		"hermes_state_mutation_guards.py": {
-			"raise RuntimeStoreError('" + gateway.ReasonUnknownExecution + "')",
-			"raise RuntimeStoreError('" + gateway.ReasonSessionBusy + "')",
+		"persistence/sqlite/authority/_runtime_guards.py": {
+			"raise AuthorityRefusal('" + gateway.ReasonUnknownExecution + "')",
+			"raise AuthorityRefusal('" + gateway.ReasonSessionBusy + "')",
 		},
-		"hermes_state_runtime.py#dedupe": {
+		"persistence/sqlite/authority/_admission_store.py#dedupe": {
 			"WHERE principal_id=? AND target_session_id=? AND request_id=?''', (principal_id, session_id, request_id)).fetchone()",
-			"raise RuntimeStoreError('admission_conflict', **ADMITTED_REQUEST_CONFLICT)",
+			"raise AuthorityRefusal('admission_conflict', **ADMITTED_REQUEST_CONFLICT)",
 		},
 		"gateway/owner_identity.py": {"return host_owner_subject() if _login_provider(provider) else subject"},
 		"gateway/run_api.py#restart": {
@@ -154,17 +154,17 @@ func contract() map[string][]string {
 			"await JSONResponse({'error': 'gateway_not_ready', 'state': descriptor['state']},",
 			"return {'type': 'websocket.disconnect', 'code': 1013}",
 		},
-		"gateway/session_controls.py#draining": {"exc = RuntimeStoreError('" + gateway.ReasonRuntimeDraining + "')"},
+		"gateway/session_controls.py#draining": {"exc = AuthorityRefusal('" + gateway.ReasonRuntimeDraining + "')"},
 		"gateway/drain_control.py":             {`"session.info", "session.list", "prompt.submit", "prompt.receipt", "session.interrupt",`},
-		"hermes_state.py":                      {"MAX_TITLE_LENGTH = 100"},
-		"hermes_state_titles.py":               {`raise ValueError(f"Title '{title}' is already in use by session {conflict_id}")`},
+		"persistence/sqlite/conversation/_store/core.py": {"MAX_TITLE_LENGTH = 100"},
+		"persistence/sqlite/conversation/_store/titles.py": {`raise ValueError(f"Title '{title}' is already in use by session {conflict_id}")`},
 		"tui_gateway/ws.py#internal":           {`await _reply(_error(-32603, "internal error", req_id),`},
 		"gateway/session_mutation_model.py": {
 			"return {'status': 'confirmation_required', 'confirm_required': True, 'confirm': token,",
 			"'confirm_message': combined_message(warnings),",
 		},
-		"gateway/session_mutation_model.py#resolve": {"raise RuntimeStoreError('" + gateway.ReasonModelResolution + "')"},
-		"gateway/session_deferred_pick.py":          {"'status': 'deferred', **picked,"},
+		"gateway/session_mutation_model.py#resolve": {"raise AuthorityRefusal('" + gateway.ReasonModelResolution + "')"},
+		"persistence/sqlite/authority/_runtime_picks.py": {"'status': 'deferred', **picked,"},
 		"gateway/session_config.py": {
 			"'" + gateway.MethodModelOptions + "': partial(model_options, connection)}",
 			"flags = {'explicit_only', 'include_unconfigured', 'refresh'}",
@@ -204,7 +204,7 @@ func contract() map[string][]string {
 		// The context readout's compaction note: a local viewer gets the raw status kinds.
 		"agent/conversation_compression.py": {`status_callback("compacted", COMPACTION_DONE_STATUS)`},
 		"gateway/run.py#compaction":         {`_GATEWAY_RAW_TEXT_PLATFORMS = frozenset({"local", "api_server", "webhook", "msgraph_webhook"})`},
-		"gateway/run_turn_progress.py#compaction": {
+		"agent/conversation_compression.py#compactkind": {
 			`return "compacting" if kind == "lifecycle" and is_compaction_progress_status(text) else str(kind)`,
 		},
 		"gateway/session_settlement_recovery.py": {"complete['usage'] = tui_usage(captured['session_usage'])"},
@@ -242,7 +242,7 @@ func contract() map[string][]string {
 		},
 		// Sessions the hub starts on a computer run in the plugin placeholder and record the device
 		// directory as the row's cwd.
-		"hermes_state_local.py#row_cwd": {
+		"persistence/sqlite/authority/_local.py#row_cwd": {
 			"value = request.get('row_cwd') if isinstance(request, dict) else None",
 			"return policy['cwd'] if not isinstance(value, str) else (value or None)",
 		},
@@ -278,7 +278,7 @@ func contract() map[string][]string {
 		"tui_gateway/contracts/canonical_sessions.py#list": {
 			"class CanonicalSessionListRow(Result):\n    session_id: str\n    id: str\n    title: str\n    source: str | None",
 		},
-		"hermes_state_sessions.py": {`INTERNAL_LISTING_SOURCES = ("kanban", "tool", "oneshot")`},
+		"persistence/sqlite/conversation/_store/sessions.py": {`INTERNAL_LISTING_SOURCES = ("kanban", "tool", "oneshot")`},
 		"gateway/session_controls.py#live": {
 			"if row.get('source') in INTERNAL_LISTING_SOURCES or entry.closed or (",
 			"'source': row.get('source'), 'started_at': row.get('started_at'),",
@@ -340,7 +340,7 @@ func contract() map[string][]string {
 		"gateway/session_mutations.py#device-ops": {
 			"_METADATA = frozenset({'rename', 'archive', 'sidebar'})",
 			"_POLICY = frozenset({'model', 'reasoning', 'workspace', 'editor_mcp', 'edit_policy'})",
-			"validate_action('import', params['payload'])",
+			"parse_mutation('import', params['payload'])",
 		},
 		// The device ACP leg (internal/device acpEditorRules and acpAgentRules): hermes acp runs the
 		// gateway ACP agent, whose handlers are these, on ACP SDK 0.9.0.
@@ -378,7 +378,7 @@ func contract() map[string][]string {
 			"found = child is not None and bool(request_hard_interrupt(child, f'Interrupted via Desktop ({sub})'))",
 			"return {'found': found, 'subagent_id': sub}",
 			"if (set(params) - {'session_id', 'process_id', 'profile'} or not ref.session_id",
-			"raise RuntimeStoreError('process_not_found')",
+			"raise AuthorityRefusal('process_not_found')",
 			"return {'subagents': [subagent_row(record) for record in records], 'delegations': []}",
 			"'started_at', 'status', 'tool_count', 'last_tool', 'accepting_steer',",
 			"return [{'session_id': p.id, 'command': p.command[:200],",
@@ -423,9 +423,9 @@ func contract() map[string][]string {
 		},
 		// Telegram topics: session.info refuses a deleted session with not_found, without a subscribe.
 		"gateway/session_controls.py#info": {
-			"        if set(params) != {'session_id'}:\n            raise RuntimeStoreError('invalid_params')\n        await self.authority.resolve(self.actor, ref)",
+			"        if set(params) != {'session_id'}:\n            raise AuthorityRefusal('invalid_params')\n        await self.authority.resolve(self.actor, ref)",
 		},
-		"gateway/session_authority.py#exists": {"            row = self.db.get_session(ref.session_id)\n            if row is None:\n                raise RuntimeStoreError('not_found')"},
+		"gateway/session_authority.py#exists": {"            row = store.sessions.get(ref.session_id)\n            if row is None:\n                raise AuthorityRefusal('not_found')"},
 		"gateway/run_turn_runner.py":          {`setattr(agent, TURN_BASE_ATTR, int(getattr(agent, "session_output_tokens", 0) or 0))`},
 		// The chat list's activity time: session.list with picker.
 		"tui_gateway/contracts/canonical_sessions.py#picker":       {"    picker: bool = False", "    last_active_at: float | None = None"},
@@ -437,7 +437,7 @@ func contract() map[string][]string {
 		"gateway/session_controls.py#picker": {
 			"if (set(params) - {'limit', 'title', 'include_hidden', 'scope', 'workspace', 'picker'",
 		},
-		"gateway/session_picker_fields.py": {"last_active_at=listed.get('_effective_last_active') or listed.get('last_active'),"},
+		"gateway/session_picker_fields.py": {"git_branch=branch or None, last_active_at=last_active, pinned=bool(pinned),"},
 		// Steer: prompt.submit's receipt, then prompt.steer_queued, a transfer that goes back to the queue
 		// when the turn ends before it reads the text.
 		"tui_gateway/contracts/canonical_sessions.py#steer": {
@@ -452,29 +452,31 @@ func contract() map[string][]string {
 		"gateway/session_queued_controls.py": {
 			"return {'" + gateway.MethodSteerQueued + "': partial(steer_queued, connection),",
 			"_INTERACTIVE_SOURCES = frozenset({'cli', 'tui', 'gui', 'desktop', 'acp'})",
-			"raise RuntimeStoreError('" + gateway.ReasonAdmissionStarted + "')",
-			"raise RuntimeStoreError('" + gateway.ReasonUnsupportedControl + "')",
-			"raise RuntimeStoreError('" + gateway.ReasonSessionIdle + "')",
-			"raise RuntimeStoreError('" + gateway.ReasonSteerUnavailable + "', field='admission_id',",
+			"raise AuthorityRefusal('" + gateway.ReasonAdmissionStarted + "')",
+			"raise AuthorityRefusal('" + gateway.ReasonUnsupportedControl + "')",
+			"raise AuthorityRefusal('" + gateway.ReasonSessionIdle + "')",
+			"raise AuthorityRefusal('" + gateway.ReasonSteerUnavailable + "', field='admission_id',",
 			"detail='the running turn has no agent to take a steer yet')",
 			"detail='the running turn ended before the steer reached it')",
 		},
-		"hermes_state_runtime.py#steer": {
+		"persistence/sqlite/authority/_runtime.py#steer": {
 			"_requeue_transfer(conn, admission_id=admission_id, epoch=epoch, generation=generation)",
 			"('steered' if outcome == 'completed' else 'interrupted', admission_id, STEERING, epoch, generation))",
 		},
 		// Rewind and branch (session.mutate), both fenced on the generation.
-		"hermes_state_mutations.py#history": {
-			"if (operation == '" + gateway.OpRewind + "' and 'target_message_id' in payload",
+		"persistence/authority/runtime.py#history": {
+			`if operation == "` + gateway.OpRewind + `" and "target_message_id" in payload`,
+			`if set(payload) - {"title", "through_message_id", "mcp_servers"}:`,
+		},
+		"persistence/sqlite/authority/_mutation.py#history": {
 			"return {session_id, physical}, {'rewound_count': len(ids), 'target_message': target,",
 			"target['content'] = typed_prompt_content(target.get('content'), target)",
-			"if set(payload) - {'title', 'through_message_id', 'mcp_servers'}:",
 		},
 		// A branch records its parent and copies the parent's policy, cwd included, so the device plugin
 		// resolves it through the parent's binding (hermes-device protocol.md section 8.3).
-		"hermes_state_mutation_branch.py": {
+		"persistence/sqlite/authority/_mutation_publish.py": {
 			"return {session_id}, {'branched_session_id': child, 'copied_messages': len(ids)}",
-			"db._publish_child_session_row(conn, parent, parent_session_id=target,",
+			"_publish_child_session_row(holder, conn, parent, parent_session_id=target,",
 			"cwd=policy['cwd'], profile_name=parent['profile_name'])",
 		},
 		"gateway/session_mutations.py#branch": {"if operation == '" + gateway.OpBranch + "' and 'session:create' not in actor.capabilities:"},
@@ -515,7 +517,7 @@ func contract() map[string][]string {
 				"                               'yolo', 'fast', 'personality'})",
 			"_INFO_READS = frozenset({'toolsets', 'platforms'})", "_OWNER_COMMANDS = frozenset({'cron'})",
 			"allowed = {'session_id', 'profile', 'name', 'arg'} if dispatch else {'session_id', 'profile', 'command'}",
-			"raise RuntimeStoreError('" + gateway.ReasonUnsupportedCommand + "', detail=REFUSAL_HINTS.get(canonical))",
+			"raise AuthorityRefusal('" + gateway.ReasonUnsupportedCommand + "', detail=REFUSAL_HINTS.get(canonical))",
 			"return {'type': '" + gateway.SlashOutput + "', 'output': '\\n'.join(filter(None, [*sink.notices, _text(output)]))}",
 			"return {'type': '" + gateway.SlashSend + "', 'message': prompt, 'display': sink.display or typed,",
 		},
