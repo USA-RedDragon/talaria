@@ -1405,7 +1405,7 @@ func (b *backend) list(ctx context.Context) ([]hub.Session, error) {
 // deepPage how many a look for chats outside that page reads.
 const (
 	listPage = 200
-	deepPage = 20000
+	deepPage = gateway.MaxListLimit
 )
 
 // listN reads the backend's n newest chats of each kind. It keeps nothing.

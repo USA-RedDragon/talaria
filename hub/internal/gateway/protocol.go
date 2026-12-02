@@ -151,6 +151,10 @@ type ListParams struct {
 	SessionIDs []string `json:"session_ids,omitempty"`
 }
 
+// MaxListLimit is the most rows one session.list asks for, the cap Hermes
+// patch 0216 raised from 200: a deep read of every chat.
+const MaxListLimit = 20000
+
 // MaxSessionIDs is the most ids one ListParams.SessionIDs may name.
 const MaxSessionIDs = 100
 
