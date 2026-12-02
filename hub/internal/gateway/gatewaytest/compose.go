@@ -480,3 +480,19 @@ func splitCommand(line string) (string, string) {
 	}
 	return line, ""
 }
+
+// MarkRead tells the hub, as a Hermes that publishes it does, that the
+// running turn read the pending input with this admission or submission
+// ID: its pending row now carries read.
+func (g *Gateway) MarkRead(sessionID, id string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s := g.sessions[sessionID]
+	for i := range s.Pending {
+		if s.Pending[i].AdmissionID == id || s.Pending[i].InputID == id {
+			s.Pending[i].Read = true
+		}
+	}
+	s.Revision++
+	g.publishLocked(s, gateway.InfoEvent, map[string]any{kPending: slices.Clone(s.Pending), kRevision: s.Revision, kExecGen: s.Generation})
+}

@@ -55,7 +55,10 @@ const (
 	// KindPromptLost is a hub-made event: Hermes no longer lists these
 	// pending prompts (data: prompt_ids) and the hub saw no answer to them.
 	KindPromptLost = "prompt.lost"
-	KindError      = "error"
+	// KindInputRead is a hub-made event: the running turn read an input
+	// Hermes handed to it as a steer (admission_id, submission_id).
+	KindInputRead = "input.read"
+	KindError     = "error"
 )
 
 // Event is one ordered event from an attached session. Data is the gateway
@@ -422,6 +425,8 @@ type Pending struct {
 	// Authorship is who wrote the input, as Hermes says; nil from an older
 	// Hermes.
 	Authorship *Authorship `json:"authorship,omitempty"`
+	// Read says the running turn already read a steering input.
+	Read bool `json:"read,omitempty"`
 	// Command marks a slash command the hub holds until the turn ends;
 	// Running says it runs now.
 	Command bool `json:"command,omitempty"`

@@ -314,6 +314,10 @@ type PendingAdmission struct {
 	ExecutionGeneration *int64 `json:"execution_generation"`
 	Text                string `json:"text"`
 	InputID             string `json:"input_id,omitempty"`
+	// Read is set from the moment the running turn took a steered input
+	// in (Talaria Hermes publishes it with a session.info); absent from an
+	// older Hermes, which says nothing until the turn ends.
+	Read bool `json:"read,omitempty"`
 	// Authorship is who wrote the input (Talaria Hermes agent/authorship.py),
 	// absent from an older Hermes.
 	Authorship json.RawMessage `json:"authorship,omitempty"`

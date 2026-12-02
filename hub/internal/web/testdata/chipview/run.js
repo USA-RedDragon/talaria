@@ -91,7 +91,7 @@ async function run(c, w, h, touch, dark) {
   await c.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
   await c.load(url + "/auth/login?next=/", `[...document.querySelectorAll("#sessions *")].some((x) => x.children.length < 4 && x.textContent.trim().startsWith("Work"))`, "the Work session is listed");
   await ev(`(() => { const e = [...document.querySelectorAll("#sessions *")].filter((x) => x.children.length < 4 && x.textContent.trim().startsWith("Work")).pop(); e.click(); })()`);
-  await until(ev, `/Waiting to run/.test(document.querySelector("#log").innerText) && !!document.querySelector(".msg.user.pending .att img")`, "the chat to open with its waiting message");
+  await until(ev, `/Queued for the end of the turn|Waiting to run/.test(document.querySelector("#log").innerText) && !!document.querySelector(".msg.user.pending .att img")`, "the chat to open with its waiting message");
   const press = async (sel) => {
     await c.steady(`document.querySelector(${JSON.stringify(sel)})`, sel + " to hold still");
     if (touch) return tap(c, sel);
@@ -106,7 +106,7 @@ async function run(c, w, h, touch, dark) {
   };
 
   // The image in a message that waits to run opens the viewer.
-  assert.ok(/Waiting to run/.test(await ev(`document.querySelector("#log").innerText`)), tag + ": a message waits to run");
+  assert.ok(/Queued for the end of the turn|Waiting to run/.test(await ev(`document.querySelector("#log").innerText`)), tag + ": a message waits to run");
   await ev(`document.querySelector(".msg.user.pending .att img").scrollIntoView()`);
   await press(".msg.user.pending .att img");
   assert.ok(await shown(ev), tag + ": the waiting message's image opens the viewer");

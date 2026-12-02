@@ -228,6 +228,32 @@ func (ls *live) flushEarly() {
 	ls.pending, ls.early = false, nil
 }
 
+// newlyRead lists the steering inputs of a pending list that the running
+// turn read since the last one: the hub learns of a read from the pending
+// row's read flag, and tells viewers once. ls.mu is held.
+func (ls *live) newlyRead(ps []gateway.PendingAdmission) []gateway.PendingAdmission {
+	var out []gateway.PendingAdmission
+	turn := runningAdmission(ps, ls.turnAdmission)
+	for _, p := range ps {
+		if p.Read && steering(p, turn) && !ls.inputs[p.AdmissionID].Read {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// emitRead tells viewers that the running turn read a steered input.
+// ls.mu is held.
+func (ls *live) emitRead(in gateway.PendingAdmission) {
+	d := map[string]string{"admission_id": in.AdmissionID}
+	if s := sub(in); s != "" {
+		d["submission_id"] = s
+	}
+	if raw, err := json.Marshal(d); err == nil {
+		ls.emit(hub.KindInputRead, raw)
+	}
+}
+
 func (ls *live) setInputs(ps []gateway.PendingAdmission) {
 	ls.inputs = map[string]gateway.PendingAdmission{}
 	if ls.texts == nil {
@@ -575,7 +601,11 @@ func (ls *live) apply(ev gateway.Event) {
 		var p gateway.InfoPayload
 		if json.Unmarshal(ev.Payload, &p) == nil {
 			if p.Pending != nil {
+				read := ls.newlyRead(p.Pending)
 				ls.setInputs(p.Pending)
+				for _, in := range read {
+					ls.emitRead(in)
+				}
 				ls.kickCommandsLocked()
 			}
 			ls.fences(p.Revision, nil)

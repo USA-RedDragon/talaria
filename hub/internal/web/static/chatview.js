@@ -362,20 +362,34 @@ window.HubChatView = (() => {
     // false when the user's bubble with v.text follows. A queued card shows
     // as waiting until its turn starts, and one Hermes handed to the running
     // turn (waiting is "steering") as sent to it.
-    originCard(v, text, waiting) {
-      const done = this.originCard1(v, text, waiting);
+    originCard(v, text, waiting, ids) {
+      const done = this.originCard1(v, text, waiting, ids);
       if (done) this.afterCards(v, waiting);
       return done;
+    }
+
+    // readCard ends the "sent to the running turn" state of a waiting card whose input the turn read
+    // (ids name the input: its submission or admission ID). The card stays; it returns whether one did.
+    readCard(ids) {
+      let any = false;
+      for (const box of (this.agentWaiting || new Map()).values()) {
+        if (!box.waitLabel || !box.waitIds || !box.waitIds.some((i) => ids.includes(i))) continue;
+        box.classList.remove("pending");
+        box.waitLabel.remove();
+        box.waitLabel = null;
+        any = true;
+      }
+      return any;
     }
 
     // afterCards shows the cards of the blocks Hermes joined after the user's words (an agent
     // message, a subagent result): their own cards, never inside the user's bubble. Call it after
     // the bubble; originCard does it for a row that is only cards.
-    afterCards(v, waiting) {
-      for (const a of v.after || []) this.originCard1({ show: "card", notice: a.notice }, a.text, waiting);
+    afterCards(v, waiting, ids) {
+      for (const a of v.after || []) this.originCard1({ show: "card", notice: a.notice }, a.text, waiting, ids);
     }
 
-    originCard1(v, text, waiting) {
+    originCard1(v, text, waiting, ids) {
       const { el, toast, t } = this.env;
       if (v.show === "hidden") return true;
       const n = v.notice;
@@ -404,7 +418,10 @@ window.HubChatView = (() => {
       this.add(box);
       if (waiting) {
         box.classList.add("pending");
-        box.waitLabel = el("div", "queued", t(waiting === "steering" ? "steered" : "waiting"));
+        // A card has no steer path of its own: while a turn runs, what Hermes did not hand to it waits
+        // for the turn's end.
+        box.waitLabel = el("div", "queued", t(waiting === "steering" ? "steered" : this.running ? "atend" : "waiting"));
+        box.waitIds = (ids || []).filter(Boolean);
         box.after(box.waitLabel);
         this.agentWaiting.set(key, box);
       }

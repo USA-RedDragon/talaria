@@ -277,7 +277,8 @@ window.HubChatSession = (() => {
           p.admitted = true;
           p.qid = id;
         }
-        const label = el("div", "queued", id ? t("waiting") : t("queued"));
+        // Behind a running turn it waits for that turn's end; with none it is next in line.
+        const label = el("div", "queued", id ? t(this.running ? "later" : "waiting") : t("queued"));
         if (id) {
           const c = el("button", "link", "Cancel");
           c.type = "button";
@@ -335,14 +336,29 @@ window.HubChatSession = (() => {
         const p = this.pending[i];
         if (this.recalled(p, d.outcome)) return;
         if (d.outcome === "steered") {
-          this.pending.splice(i, 1);
-          p.bubble.classList.remove("pending");
-          if (p.label) p.label.remove();
+          this.settleRead(i);
           return;
         }
         // Stop and send now sends it again; a cancelled queued message is not a steer.
         if (p.now || !p.steered) return;
         this.unread(p);
+      }
+
+      // settleRead ends the wait of a steer the turn read: its bubble stays, its label goes.
+      settleRead(i) {
+        const p = this.pending.splice(i, 1)[0];
+        p.bubble.classList.remove("pending");
+        if (p.label) p.label.remove();
+      }
+
+      // inputRead handles input.read: the running turn took in an input Hermes handed to it, a steer
+      // of the user's or a card (an agent message, a notice), before the turn ends.
+      inputRead(d) {
+        const ids = [d.submission_id, d.admission_id].filter(Boolean);
+        if (!ids.length) return;
+        const i = this.pending.findIndex((x) => x.steered && ((x.id && ids.includes(x.id)) || (x.adm && ids.includes(x.adm))));
+        if (i >= 0) this.settleRead(i);
+        else this.readCard(ids);
       }
 
       // unread marks a steer that no turn read, with Send again.
@@ -688,19 +704,19 @@ window.HubChatSession = (() => {
               // sender named in the input ID decides if it is the user's bubble or a card.
               const v = window.HubOrigin.classify(p);
               // A steer the turn read shows in its row, where the turn read it.
-              if (read(v.text != null ? v.text : p.text, window.HubReconcile.idOf(p))) return;
-              if (this.originCard(v, p.text, "steering")) return;
+              if (p.read || read(v.text != null ? v.text : p.text, window.HubReconcile.idOf(p))) return;
+              if (this.originCard(v, p.text, "steering", [window.HubReconcile.idOf(p), p.id])) return;
               const bubble = this.userText(v.text, true);
-              this.afterCards(v, "steering");
+              this.afterCards(v, "steering", [window.HubReconcile.idOf(p), p.id]);
               const x = this.pending.find((y) => y.bubble === bubble);
               if (!x) return;
               x.id = window.HubReconcile.idOf(p);
               x.adm = p.id;
               this.adopt(x, mine.get(i));
               this.steered(x);
-            } else if (!this.originCard(window.HubOrigin.classify(p), p.text, true)) {
+            } else if (!this.originCard(window.HubOrigin.classify(p), p.text, true, [window.HubReconcile.idOf(p), p.id])) {
               const bubble = this.userText(window.HubOrigin.classify(p).text, true);
-              this.afterCards(window.HubOrigin.classify(p), true);
+              this.afterCards(window.HubOrigin.classify(p), true, [window.HubReconcile.idOf(p), p.id]);
               this.queued(bubble, p.id);
               const x = this.pending.find((y) => y.bubble === bubble);
               if (x) {
@@ -956,6 +972,7 @@ window.HubChatSession = (() => {
             this.host.turnDone(this);
             break;
           }
+          case "input.read": this.inputRead(p); break;
           case "session.info": this.showInfo(p); break;
           case "session.usage": this.showInfo({ usage: p.usage }); break;
           case "session.updated":

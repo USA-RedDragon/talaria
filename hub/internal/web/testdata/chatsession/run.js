@@ -248,5 +248,105 @@ const bubbles = (log) => log.querySelectorAll(".msg.user").map((n) => (n.classLi
       pending: [{ id: "hermes-hub-agent-am_2", status: "queued", text: agentText }] });
     assert.strictEqual(waiting(w.log).length, 0, "an input the transcript has shows no label: " + JSON.stringify(waiting(w.log)));
   }
+
+  // An input Hermes handed to the running turn reads as sent to it until
+  // the turn takes it in: the read event (session.info, then input.read),
+  // or a snapshot whose pending row says read, ends that at once, not at
+  // the end of the turn. A Hermes that says nothing keeps the label.
+  {
+    const labels = (log) => log.querySelectorAll(".queued").map((n) => n.textContent);
+    const dimmed = (log) => log.querySelectorAll(".pending").length;
+    const user = { text: "fix it", sub: "hub:x-1", adm: "adm-u", kind: "user" };
+    const agentText = "[Message from another chat, the agent: sa-0-1] The fix is in.";
+    const agent = { text: agentText, sub: "hermes-hub-agent-am_1", adm: "adm-a", kind: "agent" };
+    const procText = "[IMPORTANT: Background process proc_1 completed normally (exit code 0).\nCommand: make all\nOutput:\nok]";
+    const proc = { text: procText, sub: "hermes-hub-agent-am_2", adm: "adm-p", kind: "process" };
+    const base = [{ role: "user", text: "go", timestamp: 1796090000 }];
+    const row = (x, read) => {
+      const r = { id: x.adm, status: "steering", text: x.text, submission_id: x.sub };
+      if (read) r.read = true;
+      return r;
+    };
+    for (const x of [user, agent, proc]) {
+      const open = (read) => {
+        const w = make([]);
+        w.c.loaded = false;
+        w.c.event("snapshot", { messages: base, running: true, pending: [row(x, read)] });
+        return w;
+      };
+      // (i) unread: labelled as sent to the running turn.
+      let w = open(false);
+      assert.ok(labels(w.log).some((l) => /^steered/.test(l)), x.kind + ": labelled while unread: " + JSON.stringify(labels(w.log)));
+      // (ii) the read event clears it; the user's bubble stays.
+      const shown = w.log.querySelectorAll(".msg.user").length;
+      w.c.event("input.read", { submission_id: x.sub, admission_id: x.adm });
+      assert.deepStrictEqual(labels(w.log), [], x.kind + ": no label after the read event");
+      assert.strictEqual(dimmed(w.log), 0, x.kind + ": nothing dimmed after the read event");
+      assert.strictEqual(w.log.querySelectorAll(".msg.user").length, shown, x.kind + ": the bubble stays");
+      assert.strictEqual(w.c.pending.length, 0, x.kind + ": no pending entry after the read event");
+      // The same event with only the admission ID (a Hermes input without a page's submission).
+      w = open(false);
+      w.c.event("input.read", { admission_id: x.adm });
+      assert.deepStrictEqual(labels(w.log), [], x.kind + ": cleared by the admission ID alone");
+      // An event for another input leaves it.
+      w = open(false);
+      w.c.event("input.read", { submission_id: "other", admission_id: "adm-other" });
+      assert.ok(labels(w.log).some((l) => /^steered/.test(l)), x.kind + ": another input's read leaves the label");
+      // (iii) a snapshot whose row says read draws no steer.
+      w = open(true);
+      assert.deepStrictEqual(labels(w.log), [], x.kind + ": a read row draws no label");
+      assert.strictEqual(dimmed(w.log), 0, x.kind + ": a read row draws nothing dimmed");
+      // (iv) an old Hermes: no read field, and the end of the turn still settles it.
+      w = open(false);
+      assert.ok(labels(w.log).some((l) => /^steered/.test(l)), x.kind + ": no read field, still labelled");
+      w.c.event("message.complete", { admission_id: x.adm, submission_id: x.sub, outcome: "steered" });
+      if (x.kind === "user") assert.deepStrictEqual(labels(w.log), [], x.kind + ": the end of the turn settles it as before");
+    }
+    // A user's steer sent from this page, still shown from the send.
+    {
+      const { c, log } = make([]);
+      c.running = true;
+      const p = sent(c, "fix it", "hub:x-9");
+      c.steered(p);
+      assert.ok(labels(log).some((l) => /^steered/.test(l)));
+      c.event("input.read", { submission_id: "hub:x-9", admission_id: "adm-9" });
+      assert.deepStrictEqual(labels(log), []);
+      assert.deepStrictEqual(bubbles(log), ["fix it"], "the bubble stays, no longer dimmed");
+      assert.strictEqual(c.pending.length, 0);
+    }
+  }
+  // What Hermes holds until the running turn ends says so: no steer path,
+  // no "Stop and send now" for a card, and a user's own queued message
+  // says it waits for the end of the turn while one runs.
+  {
+    const labels = (log) => log.querySelectorAll(".queued").map((n) => n.textContent);
+    const base = [{ role: "user", text: "go", timestamp: 1796090000 }];
+    const agentText = "[Message from another chat, the agent: sa-0-1] The fix is in.";
+    const procText = "[IMPORTANT: Background process proc_1 completed normally (exit code 0).\nCommand: make all\nOutput:\nok]";
+    for (const [what, text, id] of [["agent message", agentText, "hermes-hub-agent-am_3"], ["process notice", procText, "hermes-hub-agent-am_4"]]) {
+      const w = make([]);
+      w.c.loaded = false;
+      w.c.event("snapshot", { messages: base, running: true, pending: [{ id: "adm-" + id, submission_id: id, status: "queued", text }] });
+      const l = labels(w.log);
+      assert.ok(l.length === 1 && /^atend/.test(l[0]), what + " held for the turn's end: " + JSON.stringify(l));
+      assert.ok(!/now/.test(l[0]), what + " has no Stop and send now");
+    }
+    let w = make([]);
+    w.c.loaded = false;
+    w.c.event("snapshot", { messages: base, running: true, pending: [{ id: "adm-q", status: "queued", text: "later one", submission_id: "hub:q-1" }] });
+    let l = labels(w.log);
+    assert.ok(l.length === 1 && /^later/.test(l[0]) && /now/.test(l[0]), "a user's queued message mid-turn: " + JSON.stringify(l));
+    w = make([]);
+    w.c.loaded = false;
+    w.c.event("snapshot", { messages: base, running: false, pending: [{ id: "adm-q", status: "queued", text: "next one", submission_id: "hub:q-2" }] });
+    l = labels(w.log);
+    assert.ok(l.length === 1 && /^Waiting/.test(l[0]), "a queued message with no turn running waits to run: " + JSON.stringify(l));
+    // An agent message that waits and no turn runs is next in line.
+    w = make([]);
+    w.c.loaded = false;
+    w.c.event("snapshot", { messages: base, running: false, pending: [{ id: "hermes-hub-agent-am_5", status: "queued", text: agentText }] });
+    l = labels(w.log);
+    assert.ok(l.length === 1 && /^Waiting/.test(l[0]), "an agent message with no turn running waits to run: " + JSON.stringify(l));
+  }
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -18,7 +18,7 @@
   let current = null;
   const words = { approval: "Approval needed: run this command", allow: "Allow", deny: "Deny",
     args: "Input", result: "Output", running: "Running", done: "Done", failed: "Failed",
-    working: "Working", queued: "Queued: sent when the current turn ends", waiting: "Waiting to run", newchat: "New chat", loading: "Loading\u2026",
+    working: "Working", queued: "Queued: sent when the current turn ends", waiting: "Waiting to run", later: "Queued for the end of the turn", atend: "Arrives when this turn ends", newchat: "New chat", loading: "Loading\u2026",
     lost: "The agent restarted before it finished replying to this message. Messages sent after it wait until you dismiss it.",
     held: "The agent is restarting. Your message will send when it is back.", notsent: "Not sent.", again: "Send again",
     steered: "Sent to the running turn", now: "Stop and send now",
