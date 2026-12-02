@@ -863,6 +863,7 @@ window.HubAgent = (() => {
 
     // ---- Skills other people on this hub shared with me ----
     async function sharesPart(p, box) {
+      if (!ctx.me().skill_shares) return;
       let list;
       try {
         list = await api("GET", "/api/skill-shares");
@@ -883,6 +884,13 @@ window.HubAgent = (() => {
       h.append(el("b", "", "Shared with you"), el("span", "badge", list.length + " pending"));
       box.append(h);
       for (const sh of list) box.append(shareCard(p, box, list, sh));
+      const after = el("span", "");
+      if (list.length === 1) {
+        after.append("It appears in your Global list as ", el("b", "", (list[0].label || list[0].name) + " \u00b7 Imported from " + list[0].from), ", off until you turn it on.");
+      } else {
+        after.append("Each appears in your Global list as Imported from its sender, off until you turn it on.");
+      }
+      box.append(say("good", "After Accept", [after]));
     }
 
     function shareCard(p, box, list, sh) {
@@ -903,7 +911,10 @@ window.HubAgent = (() => {
         busy(true);
         out.replaceChildren(waitLine("Installing"));
         try {
-          await api("POST", "/api/skill-shares/" + enc(sh.id) + "/accept", { backend: backend(), token, scope: "global", project: "" });
+          // The hub previews and scans the stored share again itself; a
+          // preview shown here is only for reading.
+          await api("POST", "/api/skill-shares/" + enc(sh.id) + "/accept", { backend: backend(), scope: "global", project: "" });
+          if (token) api("POST", base() + "/skills/import/discard", { token }).catch(() => {});
           await toList(p, say("good", label + " is installed. It is off until you turn it on.", []));
         } catch (e) { out.replaceChildren(say("bad", label + " was not installed.", [e.message])); busy(false); }
       });
@@ -928,9 +939,7 @@ window.HubAgent = (() => {
         } catch (e) { out.replaceChildren(say("bad", "Not declined.", [e.message])); busy(false); }
       });
       acts.append(accept, preview, decline);
-      const after = el("p", "hint", "After Accept it shows in your Global list as ");
-      after.append(el("b", "", label + " \u00b7 Imported from " + sh.from), ", off until you turn it on.");
-      c.append(out, acts, after);
+      c.append(out, acts);
       return c;
     }
 
@@ -948,7 +957,7 @@ window.HubAgent = (() => {
         return;
       }
       wait.remove();
-      const label = ref.label || d.name;
+      const label = ref.label || d.label || d.name;
       const proj = d.scope === "project";
       const projRef = { ...ref, project: ref.project || d.project };
       const t = el("div", "title");
@@ -988,12 +997,13 @@ window.HubAgent = (() => {
       });
       expBtn.setAttribute("aria-expanded", "false");
       bar.append(copy, expBtn);
-      if (!proj) bar.append(btn("", "Share with a user", () => sharePage(p, d, ref)));
-      if (d.editable) bar.append(btn("", "Edit", () => editPage(p, d, projRef)));
+      if (!proj && ctx.me().skill_shares) bar.append(btn("", "Share with a user", () => sharePage(p, d, { ...ref, label })));
+      if (d.editable) bar.append(btn("", "Edit", () => editPage(p, d, { ...projRef, label })));
       const conf = el("div", "");
       if (d.deletable || proj) {
         bar.append(btn("ghost del", "Delete", () => {
           if (conf.firstChild) return;
+          exp.replaceChildren();
           const yes = btn("danger", "Delete", async () => {
             yes.disabled = true;
             no.disabled = true;
@@ -1140,10 +1150,13 @@ window.HubAgent = (() => {
           save.disabled = !r.ok;
         } catch (e) {
           if (my !== seq) return;
+          // A refusal (such as a name the hub does not take) is a failed
+          // check; when the check itself could not run, Save stays open.
+          const refused = e.status >= 400 && e.status < 500;
           const li = el("li", "");
-          li.append(el("span", "wn", "!"), el("span", "", "Could not check it: " + e.message));
+          li.append(el("span", refused ? "no" : "wn", refused ? "\u2715" : "!"), el("span", "", refused ? e.message : "Could not check it: " + e.message));
           checks.replaceChildren(li);
-          save.disabled = false;
+          save.disabled = refused;
         }
       };
       const later = () => { clearTimeout(timer); timer = setTimeout(check, 400); };
@@ -1358,7 +1371,7 @@ window.HubAgent = (() => {
           res.replaceChildren(waitLine("Installing"));
           const sv = scope.val();
           try {
-            const a = await api("POST", base() + "/skills/import/install", { token, scope: sv.scope, project: sv.project, enabled: true });
+            const a = await api("POST", base() + "/skills/import/install", { token, filename: file.name, scope: sv.scope, project: sv.project, enabled: true });
             token = "";
             const nm = a.name || r.name;
             await skillPage(p, { name: nm, project: sv.project, projectName: sv.projectName }, say("good", nm + " is installed." + (a.applied_live ? " Open chats can use it from their next message." : " New chats can use it."), []));

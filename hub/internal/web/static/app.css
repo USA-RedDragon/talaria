@@ -1625,7 +1625,7 @@ select.f { font: inherit; padding: .4rem .55rem; border: 1px solid var(--line); 
 .set-pane .skv .files button { font-size: .8rem; min-height: 2rem; padding: .1rem .6rem; border-radius: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .skv .files button[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .skv .files .grp { flex: 1 1 100%; color: var(--muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; margin-top: .2rem; }
-.skv .tag { white-space: nowrap; font-size: .68rem; border: 1px solid var(--warn); color: var(--warn); border-radius: 4px; padding: 0 .3rem; margin-left: .3rem; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.skv .tag { white-space: nowrap; font-size: .68rem; border: 1px solid var(--warn); color: var(--warn); border-radius: 4px; padding: 0 .3rem; margin-left: .3rem; }
 .skv .doc { border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: .3rem 1rem 1rem; overflow-wrap: anywhere; }
 .skv .doc .path { display: flex; justify-content: space-between; gap: .5rem; color: var(--muted); font-size: .78rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; padding: .5rem 0; border-bottom: 1px solid var(--line); margin-bottom: .4rem; }
 .skv .doc .md h1 { font-size: 1.25rem; margin: .8rem 0 .3rem; }
@@ -1651,7 +1651,7 @@ select.f { font: inherit; padding: .4rem .55rem; border: 1px solid var(--line); 
 .skv .fld :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .skv .two { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
 .skv .two .fld { margin: .5rem 0 0; }
-.skv .checks { list-style: none; padding: 0; margin: .4rem 0; font-size: .86rem; }
+.skv .checks { display: block; list-style: none; padding: 0; margin: .4rem 0; font-size: .86rem; }
 .skv .checks li { display: flex; gap: .4rem; padding: .1rem 0; }
 .skv .checks .ok { color: var(--ok); } .skv .checks .no { color: var(--bad); } .skv .checks .wn { color: var(--warn); }
 .skv hr.sep { border: 0; border-top: 1px solid var(--line); margin: .8rem 0; }
@@ -1660,7 +1660,7 @@ select.f { font: inherit; padding: .4rem .55rem; border: 1px solid var(--line); 
 .skv .drop button { margin-top: .4rem; color: var(--fg); }
 .skv .card, .skinbox .card { border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: .6rem .8rem; margin: .6rem 0; }
 .skv .card h4, .skinbox .card h4 { margin: 0 0 .15rem; font-size: 1rem; }
-.skv .card > .hint, .skinbox .card > .hint { margin: 0; }
+.set-pane .skv .card > .hint, .set-pane .skinbox .card > .hint { margin: 0; color: var(--fg); font-size: 1rem; max-width: none; }
 .skv .card .meta { margin: .5rem 0 0; }
 .filetree { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .82rem; margin: .3rem 0; padding-left: 0; list-style: none; }
 .filetree li { padding: .08rem 0; }
@@ -1670,7 +1670,6 @@ select.f { font: inherit; padding: .4rem .55rem; border: 1px solid var(--line); 
 .skinbox .say ul { margin: .25rem 0 0; padding-left: 1.1rem; }
 .skinbox .say button.rd { min-height: 1.8rem; padding: 0 .4rem; }
 .skinbox .acts { margin: .6rem 0; }
-.skinbox .card > .hint:last-child { margin: 0; }
 @media (max-width: 560px) { .skv .two { grid-template-columns: 1fr; } }
 .lst .dot, .switch .dot { width: .6rem; height: .6rem; }
 .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); } .dot.off { background: var(--line); }
