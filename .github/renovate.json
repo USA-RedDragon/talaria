@@ -34,11 +34,27 @@
     ],
     "packageRules": [
         {
+            "description": "Our own images in the install kit (hub, talaria, sandbox) follow every release: one PR each, at any time, merged when CI passes. The docs listings of the pins are regenerated on the PR by the Docs workflow. Third-party images (SearXNG, Caddy, Ollama) stay in the weekly group.",
+            "matchDatasources": [
+                "docker"
+            ],
+            "matchPackageNames": [
+                "/(^|\\/)usa-reddragon\\/talaria(-hub|-sandbox)?$/"
+            ],
+            "groupName": null,
+            "schedule": [
+                "at any time"
+            ],
+            "minimumReleaseAge": "0 days",
+            "dependencyDashboardApproval": false,
+            "automerge": true
+        },
+        {
             "description": "Each talaria-agent tag gets its own PR at once, so the Hermes compatibility checks run on it before the Flux upgrade PR is merged. Tags are v<upstream release>-t<n>: -t5 to -t6 is an update, v0.23.6-t1 is newer than v0.23.5-t9, and the old v<release>-p<n> tags never match. Merge it by hand: see hub/docs/hermes-upgrade.md.",
             "matchPackageNames": [
                 "USA-RedDragon/talaria-agent"
             ],
-            "groupName": null,
+            "groupName": "talaria-hermes",
             "schedule": [
                 "at any time"
             ],
@@ -56,7 +72,7 @@
                 "/(^|\\/)usa-reddragon\\/talaria-hermes$/"
             ],
             "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-t(?<build>\\d+)$",
-            "groupName": null,
+            "groupName": "talaria-hermes",
             "schedule": [
                 "at any time"
             ],
