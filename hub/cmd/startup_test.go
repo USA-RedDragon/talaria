@@ -39,12 +39,14 @@ const (
 )
 
 type startupHub struct {
-	cmd    *exec.Cmd
-	url    string
-	logs   *syncBuffer
-	exited chan error
-	client *http.Client
-	csrf   string
+	cmd  *exec.Cmd
+	url  string
+	logs *syncBuffer
+	// exited is closed when the hub ends, exitErr then says how.
+	exited  chan struct{}
+	exitErr error
+	client  *http.Client
+	csrf    string
 }
 
 type syncBuffer struct {
@@ -118,10 +120,10 @@ func startHub(t *testing.T, dir, bin string, port int, backends []string) *start
 		t.Fatal(err)
 	}
 	jar, _ := cookiejar.New(nil)
-	h := &startupHub{cmd: c, url: fmt.Sprintf("http://127.0.0.1:%d", port), logs: logs, exited: make(chan error, 1),
+	h := &startupHub{cmd: c, url: fmt.Sprintf("http://127.0.0.1:%d", port), logs: logs, exited: make(chan struct{}),
 		client: &http.Client{Timeout: 20 * time.Second, Jar: jar,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
-	go func() { h.exited <- c.Wait() }()
+	go func() { h.exitErr = c.Wait(); close(h.exited) }()
 	t.Cleanup(func() {
 		select {
 		case <-h.exited:
@@ -138,10 +140,9 @@ func (h *startupHub) stop(t *testing.T) {
 	t.Helper()
 	_ = h.cmd.Process.Signal(syscall.SIGTERM)
 	select {
-	case err := <-h.exited:
-		h.exited <- err
-		if err != nil {
-			t.Fatalf("the hub exited with %v after SIGTERM\n%s", err, h.logs)
+	case <-h.exited:
+		if h.exitErr != nil {
+			t.Fatalf("the hub exited with %v after SIGTERM\n%s", h.exitErr, h.logs)
 		}
 	case <-time.After(40 * time.Second):
 		t.Fatalf("the hub did not stop in 40 s\n%s", h.logs)
@@ -151,8 +152,8 @@ func (h *startupHub) stop(t *testing.T) {
 func (h *startupHub) check(t *testing.T) {
 	t.Helper()
 	select {
-	case err := <-h.exited:
-		t.Fatalf("the hub exited: %v\n%s", err, h.logs)
+	case <-h.exited:
+		t.Fatalf("the hub exited: %v\n%s", h.exitErr, h.logs)
 	default:
 	}
 	if s := h.logs.String(); strings.Contains(s, "panic:") || strings.Contains(s, "goroutine ") {
