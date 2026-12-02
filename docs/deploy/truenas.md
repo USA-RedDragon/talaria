@@ -1,7 +1,8 @@
 # Install on TrueNAS SCALE
 
 TrueNAS SCALE 24.10 (Electric Eel) and later run apps with Docker Compose. Talaria installs as a custom app from
-YAML, with the all-in-one image ([design](all-in-one.md)). Tested on TrueNAS SCALE 25.10.
+YAML, with the all-in-one image ([design](all-in-one.md)). Tested on TrueNAS SCALE 25.10.8 with all-in-one v0.1.8
+(hub v0.26.163, agent v0.23.5-t7), 2 December 2026.
 
 1. **Datasets**: add two datasets with the **Apps** preset, for example `tank/apps/talaria/hermes` and
    `tank/apps/talaria/talaria`.
@@ -33,7 +34,10 @@ YAML, with the all-in-one image ([design](all-in-one.md)). Tested on TrueNAS SCA
    in Settings, Models) and pick where the model runs: a server of your own (Ollama, LM Studio, vLLM, llama.cpp),
    a provider with an API key, or a subscription sign-in. Talaria checks the address or key through the agent, lets
    you pick the model new chats start with, and keeps nothing itself: the agent stores the provider and key.
-   [Choosing models and providers](models.md) walks through each kind.
+   [Choosing models and providers](models.md) walks through each kind. With `TALARIA_DEMO` on, the chat area also
+   has **Try it without a key**: one click makes the demo model the default and starts a chat.
+
+   ![The chat area of a new install: Talaria has no model yet, with the Connect a model and Try it without a key buttons](images/truenas/no-model.png)
 
    Or open a shell in the container: **Apps**, **Installed**, `talaria`,
    then under **Workloads**, **Containers**, the shell icon (the first icon next to `talaria – Running`). That
@@ -110,10 +114,16 @@ services:
 
    ![ollama pull llama3.2:3b in the Ollama container shell, then ollama show with a 131072 context length and the tools capability](images/truenas/ollama-pull.png)
 
-3. Point the agent at it: `runuser -u hermes -- hermes model` in the Talaria shell, **Custom endpoint** (right after
-   `talaria-demo` and **Local models**), API base URL `http://<TrueNAS address>:30068/v1`, then Enter for the rest:
-   no API key, auto-detect, the model it found, an empty context length (the agent asks Ollama for the window it
-   serves, 65536 here, not the model's maximum of 131072), the display name and the reasoning effort.
+3. Point Talaria at it: as the admin, Settings, **Models**, **Connect a model**, **On my own computer or network**.
+   Give it a name (`Ollama`) and the address `http://<TrueNAS address>:30068/v1`, leave the API key empty, click
+   **Test address**, then **Save and use**. The agent asks Ollama for the window it serves (65536 here, not the
+   model's maximum of 131072).
+
+   ![The On my own computer or network form: name Ollama, address http://10.0.2.15:30068/v1, Found 1 model, llama3.2:3b picked to start new chats with](images/truenas/ollama-connect.png)
+
+   Or in the Talaria shell: `runuser -u hermes -- hermes model`, **Custom endpoint** (right after `talaria-demo`
+   and **Local models**), API base URL `http://<TrueNAS address>:30068/v1`, then Enter for the rest: no API key,
+   auto-detect, the model it found, an empty context length, the display name and the reasoning effort.
 
    ![hermes model with the custom endpoint http://10.0.2.15:30068/v1: Verified endpoint, Detected model llama3.2:3b, Default model set to llama3.2:3b](images/truenas/hermes-model-ollama.png)
 
@@ -123,6 +133,17 @@ On 4 CPU cores, that first answer took about ten minutes (the agent sends about 
 tools). Use a GPU or a provider for daily use.
 
 More in [Choosing models and providers](models.md#ollama).
+
+## Update
+
+The file pulls `talaria-aio:latest`, so TrueNAS's own image check covers it. When a new image is out, **Apps**,
+**Installed** shows **Update available** in the `talaria` row's **Updates** column. Click **Update All** at the top,
+then **Update**. TrueNAS pulls the new image and starts the app again on the same datasets: accounts, chats and the
+connected models stay.
+
+![The Installed apps page: talaria is Running with Update available, and the Update All (1) button at the top](images/truenas/update-available.png)
+
+![TrueNAS asks: The following application will be updated, with talaria selected, and the Update and Cancel buttons](images/truenas/update-confirm.png)
 
 ## If something goes wrong
 
