@@ -1,7 +1,7 @@
 name: Hub Hermes compatibility
 
-# Runs the contract tests against the Hermes release in HERMES_VERSION. Renovate
-# opens a PR here for each new Hermes release, so the check on that PR says whether
+# Runs the contract tests against the talaria-agent tag in HERMES_VERSION. Renovate
+# opens a PR here for each new agent tag, so the check on that PR says whether
 # the hub still works with it. See hub/docs/hermes-upgrade.md.
 
 on:
@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Hermes release tag to check, such as v0.23.1. Empty means HERMES_VERSION.
+        description: talaria-agent tag to check, such as v0.23.5-t5. Empty means HERMES_VERSION.
         required: false
 
 permissions:
@@ -25,8 +25,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # renovate: datasource=github-releases depName=NousResearch/hermes-agent
-  HERMES_VERSION: v0.23.1
+  # renovate: datasource=github-tags versioning=regex:^v(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)-t(?<build>\d+)$ depName=USA-RedDragon/talaria-agent
+  HERMES_VERSION: v0.23.5-t5
 
 defaults:
   run:
@@ -46,16 +46,16 @@ jobs:
           go-version-file: hub/go.mod
           cache-dependency-path: hub/go.sum
 
-      - name: Check out Hermes
+      - name: Check out talaria-agent
         env:
           VERSION: ${{ inputs.version || env.HERMES_VERSION }}
         run: |
-          case "$VERSION" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "bad version: $VERSION" >&2; exit 1 ;; esac
+          case "$VERSION" in v[0-9]*.[0-9]*.[0-9]*-t[0-9]*) ;; *) echo "bad version: $VERSION" >&2; exit 1 ;; esac
           git clone --quiet --depth 1 --branch "$VERSION" -c advice.detachedHead=false \
-            https://github.com/NousResearch/hermes-agent "$RUNNER_TEMP/hermes-agent"
+            https://github.com/USA-RedDragon/talaria-agent "$RUNNER_TEMP/talaria-agent"
           echo "HERMES_AGENT_SRC=$RUNNER_TEMP/hermes-agent" >> "$GITHUB_ENV"
           echo "HERMES_AGENT_VERSION=$VERSION" >> "$GITHUB_ENV"
-          echo "Hermes $VERSION" >> "$GITHUB_STEP_SUMMARY"
+          echo "talaria-agent $VERSION" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Contract tests
         shell: bash

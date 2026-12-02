@@ -1,8 +1,8 @@
 name: Hermes compatibility
 
-# Runs the device plugin tests, contract tests included, inside the Hermes image of
-# the release in HERMES_VERSION. Renovate opens a PR here for each new Hermes
-# release, so the check on that PR says whether the plugin still works with it.
+# Runs the device plugin tests, contract tests included, inside the talaria-agent image
+# of the tag in HERMES_VERSION. Renovate opens a PR here for each new agent
+# tag, so the check on that PR says whether the plugin still works with it.
 # See hub/docs/hermes-upgrade.md.
 
 on:
@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Hermes release tag to check, such as v0.23.1. Empty means HERMES_VERSION.
+        description: talaria-agent tag to check, such as v0.23.5-t5. Empty means HERMES_VERSION.
         required: false
 
 permissions:
@@ -25,8 +25,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # renovate: datasource=github-releases depName=NousResearch/hermes-agent
-  HERMES_VERSION: v0.23.1
+  # renovate: datasource=github-tags versioning=regex:^v(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)-t(?<build>\d+)$ depName=USA-RedDragon/talaria-agent
+  HERMES_VERSION: v0.23.5-t5
 
 jobs:
   plugin:
@@ -41,7 +41,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version || env.HERMES_VERSION }}
         run: |
-          case "$VERSION" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "bad version: $VERSION" >&2; exit 1 ;; esac
-          echo "Hermes $VERSION" >> "$GITHUB_STEP_SUMMARY"
+          case "$VERSION" in v[0-9]*.[0-9]*.[0-9]*-t[0-9]*) ;; *) echo "bad version: $VERSION" >&2; exit 1 ;; esac
+          echo "talaria-agent $VERSION" >> "$GITHUB_STEP_SUMMARY"
           docker run --rm --entrypoint /bin/sh -v "$PWD:/src:ro" -e HERMES_AGENT_SRC=/opt/hermes \
-            "docker.io/nousresearch/hermes-agent:$VERSION" /src/scripts/test-plugin.sh
+            "ghcr.io/usa-reddragon/talaria-hermes:$VERSION" /src/scripts/test-plugin.sh

@@ -1,7 +1,7 @@
 name: Docs
 
 # One site for all of Talaria: docs/ with hub/docs, hub/README.md,
-# hermes/README.md and plugins/README.md (docs/nav.md lists the pages), published to GitHub Pages.
+# hermes/README.md (a pointer to talaria-agent) and plugins/README.md (docs/nav.md lists the pages), published to GitHub Pages.
 
 on:
   workflow_dispatch:
