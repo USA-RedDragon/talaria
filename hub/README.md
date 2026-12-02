@@ -24,7 +24,7 @@ Guides: [admin guide](docs/admin.md) (people, backends, computers, proxies), [lo
 - An optional Telegram bot (`telegram.*`) that uses the same backends and permissions.
 - Optional [talaria](https://github.com/USA-RedDragon/talaria/blob/main/docs/start/add-a-computer.md) computer support (`device.*`): users pair their own computers, start or move chats onto a computer and folder from the web page or Telegram, and Talaria runs commands, edits files and serves VS Code there.
 
-The hub speaks the canonical session protocol of Hermes <!-- docgen:const pkg=internal/gateway name=HermesVersion -->`v0.23.1`<!-- /docgen:const -->: JSON-RPC over the gateway's `/api/ws` WebSocket. A contract test (`internal/gateway/contract_test.go`) checks the protocol lines it depends on against a Hermes checkout (`HERMES_AGENT_SRC`, default `~/.hermes/hermes-agent`). Set `HERMES_AGENT_VERSION` to check a newer release. Before a Hermes upgrade, follow [docs/hermes-upgrade.md](docs/hermes-upgrade.md).
+The hub speaks the canonical session protocol of Hermes <!-- docgen:const pkg=internal/gateway name=HermesVersion -->`v0.23.5`<!-- /docgen:const -->: JSON-RPC over the gateway's `/api/ws` WebSocket. A contract test (`internal/gateway/contract_test.go`) checks the protocol lines it depends on against a Hermes checkout (`HERMES_AGENT_SRC`, default `~/.hermes/hermes-agent`). Set `HERMES_AGENT_VERSION` to check a newer release. Before a Hermes upgrade, follow [docs/hermes-upgrade.md](docs/hermes-upgrade.md).
 
 ## How it works
 

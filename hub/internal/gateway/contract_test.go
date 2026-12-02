@@ -14,7 +14,7 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
 )
 
-// contract lists source lines of Hermes v0.23.1 this client depends on, by
+// contract lists source lines of Hermes v0.23.5-t5 this client depends on, by
 // file. A "#name" suffix lets one file have more than one entry.
 // TestContractAgainstSource checks them in a checkout named by
 // gatewaytest.HermesSource.

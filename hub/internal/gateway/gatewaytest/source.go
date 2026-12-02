@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -14,7 +15,9 @@ import (
 // HermesSource returns the Hermes checkout named by HERMES_AGENT_SRC (default
 // ~/.hermes/hermes-agent) for the tests that check Hermes source lines. The
 // checkout must contain marker and be at HERMES_AGENT_VERSION, which defaults
-// to gateway.HermesVersion; set it to check a newer Hermes before an upgrade.
+// to gateway.HermesVersion, a release that also accepts its talaria-agent tags;
+// set it to a tag such as v0.23.5-t5 to check that build exactly, or to a newer
+// Hermes before an upgrade.
 // Without HERMES_AGENT_SRC, a missing checkout skips the test. With it, a
 // checkout that lacks marker fails, so a Hermes release that moves the file
 // cannot pass by skipping.
@@ -36,27 +39,41 @@ func HermesSource(t *testing.T, marker string) string {
 	if want == "" {
 		want = gateway.HermesVersion
 	}
-	if v := sourceVersion(t, src); v != want {
+	if v := sourceVersion(t, src); !versionMatches(v, want) {
 		t.Fatalf("Hermes checkout at %s is %q, want %s (gateway.HermesVersion is %s)", src, v, want, gateway.HermesVersion)
 	}
 	return src
 }
 
+// releaseSuffix is the talaria-agent tag suffix after the Hermes release it
+// is built on: v0.23.5-t5 is the fifth talaria build of v0.23.5.
+var releaseSuffix = regexp.MustCompile(`-t[0-9]+$`)
+
+// versionMatches reports whether a checkout at have is the version want names.
+// A release (v0.23.5) matches its talaria-agent tags (v0.23.5-t5); a tag matches
+// only itself.
+func versionMatches(have, want string) bool {
+	return have != "" && (have == want || releaseSuffix.ReplaceAllString(have, "") == want)
+}
+
+// sourceVersion is the exact tag the checkout is at, or, for a checkout without
+// git, the release its install-stamp.json names (a stamp has no talaria suffix).
 func sourceVersion(t *testing.T, src string) string {
 	t.Helper()
-	if b, err := os.ReadFile(filepath.Join(src, "install-stamp.json")); err == nil {
-		var stamp struct {
-			BaseVersion string `json:"baseVersion"`
-			Distance    int    `json:"distance"`
-			Dirty       bool   `json:"dirty"`
-		}
-		if json.Unmarshal(b, &stamp) == nil && stamp.BaseVersion != "" && stamp.Distance == 0 && !stamp.Dirty {
-			return "v" + stamp.BaseVersion
-		}
+	if out, err := exec.CommandContext(t.Context(), "git", "-C", src, "describe", "--tags", "--exact-match").Output(); err == nil {
+		return strings.TrimSpace(string(out))
 	}
-	out, err := exec.CommandContext(t.Context(), "git", "-C", src, "describe", "--tags", "--exact-match").Output()
+	b, err := os.ReadFile(filepath.Join(src, "install-stamp.json"))
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	var stamp struct {
+		BaseVersion string `json:"baseVersion"`
+		Distance    int    `json:"distance"`
+		Dirty       bool   `json:"dirty"`
+	}
+	if json.Unmarshal(b, &stamp) == nil && stamp.BaseVersion != "" && stamp.Distance == 0 && !stamp.Dirty {
+		return "v" + stamp.BaseVersion
+	}
+	return ""
 }

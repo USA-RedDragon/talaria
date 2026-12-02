@@ -9,7 +9,7 @@ import (
 )
 
 // HermesVersion is the Hermes Agent release this client was checked against.
-const HermesVersion = "v0.23.1"
+const HermesVersion = "v0.23.5"
 
 // Wire names from gateway/session_contract.py and hermes_cli/gateway_client.py.
 const (

@@ -14,7 +14,7 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 )
 
-// clientMethods is every gateway method name that the Hermes v0.23.1 Ink TUI
+// clientMethods is every gateway method name that the Hermes v0.23.5-t5 Ink TUI
 // (ui-tui/src, and the gateway.ping heartbeat and client.capabilities of
 // apps/shared), the classic
 // CLI (hermes_cli) and tui_gateway/owner_forward.py mention, with the rule
