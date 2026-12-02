@@ -117,7 +117,13 @@
       // job's run (a job deleted since) would ask on every list.
       if (Date.now() - at < 15000 && data) return Promise.resolve(false);
       if (loading) return loading;
-      loading = api("GET", "/api/scheduled/chats").then((d) => { data = d; at = Date.now(); return true; })
+      loading = api("GET", "/api/scheduled/chats").then((d) => {
+          at = Date.now();
+          // An answer that lacks a backend's jobs never replaces the one the page has.
+          if (data && d && d.errors && Object.keys(d.errors).length) return false;
+          data = d;
+          return true;
+        })
         .catch(() => { at = Date.now(); return false; })
         .finally(() => { loading = null; });
       return loading;

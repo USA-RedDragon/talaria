@@ -531,3 +531,32 @@ func TestRunChatsListMoreRunsThanThePage(t *testing.T) {
 		t.Fatalf("a user without access: %v", err)
 	}
 }
+
+// A jobs list that fails after it worked is the last good list with no error
+// to show; a request that is canceled neither empties it nor leaves a failure.
+func TestJobsKeepTheLastGoodListWhenHermesFails(t *testing.T) {
+	t.Parallel()
+	e := setup(t, alice)
+	e.dash.Add(map[string]any{"id": "k1", kName: "Keep one"})
+	e.dash.Add(map[string]any{"id": "k2", kName: "Keep two"})
+	ctx := context.Background()
+	first, err := e.svc.Jobs(ctx, alice)
+	if err != nil || len(first.Jobs) != 2 || len(first.Errors) != 0 {
+		t.Fatalf("jobs = %+v, %v", first, err)
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := e.svc.Jobs(cctx, alice); err == nil {
+		t.Fatal("a canceled read answered")
+	}
+	e.gw.Stop()
+	for i := range 3 {
+		got, err := e.svc.Jobs(ctx, alice)
+		if err != nil || len(got.Jobs) != 2 || len(got.Errors) != 0 {
+			t.Fatalf("read %d with Hermes down = %+v, %v; want the last good list and no error", i, got, err)
+		}
+	}
+	if got, err := e.svc.RunChats(ctx, alice); err != nil || len(got.Errors) == 0 {
+		t.Fatalf("a list never read has no last good one: %+v, %v", got, err)
+	}
+}

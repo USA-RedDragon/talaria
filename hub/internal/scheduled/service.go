@@ -100,6 +100,8 @@ type Service struct {
 	mu    sync.Mutex
 	zones map[string]cached
 	model map[string]cached
+	// kept is the last jobs list that worked, by user, backend and limit.
+	kept map[string][]hub.Job
 }
 
 var _ hub.Scheduled = (*Service)(nil)
@@ -225,26 +227,36 @@ func (s *Service) jobs(ctx context.Context, user string, limit int) (hub.Jobs, e
 	now := s.o.Now()
 	out := hub.Jobs{Zone: ZoneLabel(s.o.Location, now), Jobs: []hub.Job{}, Errors: map[string]string{}}
 	var mu sync.Mutex
-	g, gctx := errgroup.WithContext(ctx)
+	var wg sync.WaitGroup
 	for _, id := range s.order {
 		b := s.backends[id]
 		if s.o.Access.Allowed(ctx, user, id) != nil {
 			continue
 		}
-		g.Go(func() error {
-			jobs, err := s.backendJobs(gctx, user, b, limit)
+		wg.Go(func() {
+			jobs, err := s.readJobs(ctx, user, b, limit)
 			mu.Lock()
 			defer mu.Unlock()
-			if err != nil {
+			switch {
+			case ctx.Err() != nil:
+			case err != nil:
 				s.log.Warn("Failed to read scheduled jobs", "backend", id, "error", err.Error())
+				if kept, ok := s.keptJobs(user, id, limit); ok {
+					// The list from before, with no word of the failure: an
+					// error never empties the page.
+					out.Jobs = append(out.Jobs, kept...)
+					return
+				}
 				out.Errors[b.cfg.Name] = "Could not read the scheduled jobs of " + b.cfg.Name
-				return nil
+			default:
+				out.Jobs = append(out.Jobs, jobs...)
 			}
-			out.Jobs = append(out.Jobs, jobs...)
-			return nil
 		})
 	}
-	_ = g.Wait()
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return hub.Jobs{}, err
+	}
 	slices.SortStableFunc(out.Jobs, func(a, b hub.Job) int {
 		if (a.NextAt == "") != (b.NextAt == "") {
 			if a.NextAt == "" {
@@ -255,6 +267,51 @@ func (s *Service) jobs(ctx context.Context, user string, limit int) (hub.Jobs, e
 		return cmp.Or(strings.Compare(a.NextAt, b.NextAt), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)))
 	})
 	return out, nil
+}
+
+// readJobs is backendJobs on a context of its own (each call in it has the
+// hub's timeout), so a page that gives up does not cancel the read: it still
+// ends in the kept list. A caller that is canceled returns at once. Only a
+// read that worked is kept.
+func (s *Service) readJobs(ctx context.Context, user string, b *backend, limit int) ([]hub.Job, error) {
+	type result struct {
+		jobs []hub.Job
+		err  error
+	}
+	res := make(chan result, 1)
+	go func() {
+		jobs, err := s.backendJobs(context.WithoutCancel(ctx), user, b, limit)
+		if err == nil {
+			s.keepJobs(user, b.cfg.ID, limit, jobs)
+		}
+		res <- result{jobs, err}
+	}()
+	select {
+	case r := <-res:
+		return r.jobs, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func keptKey(user, backendID string, limit int) string {
+	return fmt.Sprintf("%s\x00%s\x00%d", user, backendID, limit)
+}
+
+func (s *Service) keepJobs(user, backendID string, limit int, jobs []hub.Job) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.kept == nil {
+		s.kept = map[string][]hub.Job{}
+	}
+	s.kept[keptKey(user, backendID, limit)] = slices.Clone(jobs)
+}
+
+func (s *Service) keptJobs(user, backendID string, limit int) ([]hub.Job, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	jobs, ok := s.kept[keptKey(user, backendID, limit)]
+	return slices.Clone(jobs), ok
 }
 
 func (s *Service) backendJobs(ctx context.Context, user string, b *backend, limit int) ([]hub.Job, error) {

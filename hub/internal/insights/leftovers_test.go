@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/device"
@@ -131,5 +133,48 @@ func TestLeftoverChanges(t *testing.T) {
 	}
 	if _, err := s.KeepLeftovers(ctx, alice, "pc", "root1", nil); !errors.Is(err, hub.ErrLeftoverRefused) {
 		t.Fatalf("keep nothing = %v", err)
+	}
+}
+
+// A leftovers list that fails after it worked is the last good list, with no
+// error to show: the page never empties because Hermes stalled. A caller that
+// gives up leaves the read going and nothing broken behind.
+func TestAllLeftoversKeepTheLastGoodListWhenAReadFails(t *testing.T) {
+	t.Parallel()
+	var calls []string
+	var broken atomic.Bool
+	good := leftoverPlugin(t, &calls)
+	var mu sync.Mutex
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if broken.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`{"error":"gateway unreachable"}`))
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		good.ServeHTTP(w, r)
+	})
+	s := insights.New(insights.Options{Access: access{}, Requesters: map[string]device.Requester{"pc": requester{h}}})
+	all, err := s.AllLeftovers(context.Background(), alice)
+	if err != nil || len(all.Items) != 2 {
+		t.Fatalf("all = %+v, %v", all, err)
+	}
+	broken.Store(true)
+	for i := range 3 {
+		got, err := s.AllLeftovers(context.Background(), alice)
+		if err != nil || len(got.Items) != 2 || got.TotalSize != 910 || len(got.Errors) != 0 {
+			t.Fatalf("read %d with the plugin failing = %+v, %v; want the last good list and no error", i, got, err)
+		}
+	}
+	// A canceled request neither empties the next answer nor hides the error of a backend never read.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got, err := s.AllLeftovers(ctx, alice); err == nil && len(got.Errors) != 0 {
+		t.Fatalf("a canceled read reported %+v", got.Errors)
+	}
+	broken.Store(false)
+	if got, err := s.AllLeftovers(context.Background(), alice); err != nil || len(got.Items) != 2 {
+		t.Fatalf("after the canceled read = %+v, %v", got, err)
 	}
 }

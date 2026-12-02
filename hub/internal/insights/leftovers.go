@@ -71,14 +71,19 @@ func (s *Service) AllLeftovers(ctx context.Context, user string) (hub.LeftoverRe
 			continue
 		}
 		wg.Go(func() {
-			cctx, cancel := context.WithTimeout(ctx, s.opts.Timeout)
-			defer cancel()
-			l, err := p.Leftovers(cctx, "")
+			l, err := s.readLeftovers(ctx, b.ID, p)
 			switch {
+			case ctx.Err() != nil:
 			case lacksRoute(err):
 			case err != nil:
 				s.opts.Logger.Info("list leftovers", "backend", b.ID, "error", err.Error())
-				errs[i] = pluginReason(err)
+				if kept, ok := s.keptLeftovers(b.ID); ok {
+					// The list from before, with no word of the failure: an
+					// error never empties the page.
+					items[i] = kept
+				} else {
+					errs[i] = pluginReason(err)
+				}
 			default:
 				items[i] = leftoverItems(b.ID, l)
 			}
@@ -99,6 +104,51 @@ func (s *Service) AllLeftovers(ctx context.Context, user string) (hub.LeftoverRe
 		}
 	}
 	return out, nil
+}
+
+// readLeftovers asks one backend's plugin for all its leftovers. The read
+// has a context of its own, with the hub's timeout, so a page that gives up
+// does not cancel it: it still ends in the kept list. A caller that is
+// canceled returns at once.
+func (s *Service) readLeftovers(ctx context.Context, backendID string, p *device.Plugin) (device.Leftovers, error) {
+	type result struct {
+		l   device.Leftovers
+		err error
+	}
+	res := make(chan result, 1)
+	go func() {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.opts.Timeout)
+		defer cancel()
+		l, err := p.Leftovers(cctx, "")
+		if err == nil {
+			s.keepLeftovers(backendID, leftoverItems(backendID, l))
+		}
+		res <- result{l, err}
+	}()
+	select {
+	case r := <-res:
+		return r.l, r.err
+	case <-ctx.Done():
+		return device.Leftovers{}, ctx.Err()
+	}
+}
+
+// keepLeftovers keeps the last list a backend answered, which stands in for
+// a list that fails later.
+func (s *Service) keepLeftovers(backendID string, items []hub.Leftover) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.kept == nil {
+		s.kept = map[string][]hub.Leftover{}
+	}
+	s.kept[backendID] = slices.Clone(items)
+}
+
+func (s *Service) keptLeftovers(backendID string) ([]hub.Leftover, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	items, ok := s.kept[backendID]
+	return slices.Clone(items), ok
 }
 
 func (s *Service) leftoverPlugin(ctx context.Context, user, backendID string) (*device.Plugin, error) {

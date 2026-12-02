@@ -54,6 +54,9 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 		s.scheduledFail(w, err)
 		return
 	}
+	if len(out.Errors) > 0 {
+		w.Header().Set(partialHeader, "1")
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 

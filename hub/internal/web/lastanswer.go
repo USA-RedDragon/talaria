@@ -54,6 +54,10 @@ func (c *lastAnswers) forget(user string) {
 	}
 }
 
+// partialHeader marks an answer that lacks what Hermes has because a read
+// failed: it is sent, never kept to stand in for a later one.
+const partialHeader = "X-Talaria-Partial"
+
 // capture is a ResponseWriter that holds one answer.
 type capture struct {
 	h    http.Header
@@ -78,7 +82,7 @@ func (s *Server) rememberRead(user string, r *http.Request, h http.HandlerFunc, 
 		return
 	}
 	a.reading = false
-	if cp.code == http.StatusOK && a.gen == gen {
+	if cp.code == http.StatusOK && cp.h.Get(partialHeader) == "" && a.gen == gen {
 		a.body, a.at = cp.buf.Bytes(), time.Now()
 	}
 }
@@ -119,7 +123,7 @@ func (s *Server) lastAnswer(h http.HandlerFunc) http.HandlerFunc {
 		c.mu.Unlock()
 		cp := &capture{h: http.Header{}, code: http.StatusOK}
 		h(cp, r)
-		if cp.code == http.StatusOK {
+		if cp.code == http.StatusOK && cp.h.Get(partialHeader) == "" {
 			c.mu.Lock()
 			if a2 := c.by[key]; a2 != nil && a2.gen == gen {
 				a2.body, a2.at = cp.buf.Bytes(), time.Now()

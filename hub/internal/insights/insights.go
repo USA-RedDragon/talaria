@@ -62,6 +62,8 @@ type Service struct {
 
 	mu        sync.Mutex
 	searching map[string]int
+	// kept is each backend's last answered leftovers list, guarded by mu.
+	kept map[string][]hub.Leftover
 }
 
 var _ hub.Insights = (*Service)(nil)
