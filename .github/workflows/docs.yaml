@@ -18,7 +18,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Fills the docgen markers and commits the result as the auto-commit app on
+  # pull requests from this repository (Renovate's image bumps included, so the
+  # image listings in docs/deploy follow a pin PR) and on main. When a page was
+  # stale, the commit starts a new run, and the check below runs there.
+  generate:
+    uses: USA-RedDragon/reusable-actions/.github/workflows/docgen.yaml@1e6b74c455cbbe8892acc7974fac5a1ac228ad47 # v2.0.38
+    permissions:
+      contents: read
+    with:
+      version: v0.1.0
+      app-id: ${{ vars.AUTO_COMMIT_APP_ID }}
+    secrets:
+      app-key: ${{ secrets.AUTO_COMMIT_APP_KEY }}
+
+  # hub/ is its own Go module with its own .docgen.yaml.
+  generate-hub:
+    uses: USA-RedDragon/reusable-actions/.github/workflows/docgen.yaml@1e6b74c455cbbe8892acc7974fac5a1ac228ad47 # v2.0.38
+    permissions:
+      contents: read
+    with:
+      version: v0.1.0
+      working-directory: hub
+      go-version-file: hub/go.mod
+      app-id: ${{ vars.AUTO_COMMIT_APP_ID }}
+    secrets:
+      app-key: ${{ secrets.AUTO_COMMIT_APP_KEY }}
+
   docgen:
+    needs: [generate, generate-hub]
+    if: needs.generate.outputs.stale != 'true' && needs.generate-hub.outputs.stale != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
