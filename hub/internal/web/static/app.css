@@ -1586,6 +1586,92 @@ select.f { font: inherit; padding: .4rem .55rem; border: 1px solid var(--line); 
 .skhead h3 { margin: 0; font-size: 1rem; }
 .skpill { font-size: .72rem; padding: .05rem .5rem; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
 .skpill.proj { color: var(--accent); border-color: var(--accent); }
+/* Skills: rows open the skill; shares waiting for me above Global. */
+.set-pane .skhead h3 { text-transform: none; letter-spacing: normal; color: var(--fg); }
+.set-pane .tpart > .hint { max-width: none; }
+.tpart .lst { background: var(--card); }
+.tpart .lst .go { cursor: pointer; border-radius: 6px; }
+.tpart .lst > div:has(.go) { cursor: pointer; }
+.tpart .lst > div:has(.go):hover { background: var(--hover); }
+.tpart .lst .chev, .skv .chev { color: var(--muted); width: 1.1rem; height: 1.1rem; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.pend { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.pend .badge { background: var(--accent); color: #fff; border-radius: 999px; font-size: .7rem; padding: 0 .45rem; }
+.skinbox .card.incoming { border: 2px solid var(--warn); }
+.skinbox .card .snote { margin: .4rem 0; font-size: .9rem; }
+/* Skills: the pages of one skill, Add a skill, Import and Share (.skv). */
+.skv { display: block; min-width: 0; }
+.skv h2.ph { font-size: 1.15rem; margin: 0 0 .5rem; }
+.set-pane .skv p.hint, .skv .hint { color: var(--muted); font-size: .88rem; margin: .3rem 0 .5rem; max-width: none; }
+.set-pane .skv .acts { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .6rem 0; }
+.skv .acts > span.hint { margin: 0; }
+.skv .seg.tabs { margin-bottom: .5rem; }
+.skv button.back { display: inline-flex; align-items: center; gap: .3rem; padding: .2rem .4rem; margin-left: -.4rem; }
+.skv .title { display: flex; flex-wrap: wrap; gap: .4rem .7rem; align-items: baseline; margin: .2rem 0 0; }
+.skv .title h2 { margin: 0; font-size: 1.3rem; }
+.skv .desc { color: var(--muted); margin: .2rem 0 .6rem; }
+.skv .meta { display: grid; grid-template-columns: max-content 1fr; gap: .25rem .9rem; font-size: .88rem; border: 1px solid var(--line); border-radius: 10px; padding: .55rem .75rem; background: var(--card); margin: 0 0 .6rem; }
+.skv .meta dt { color: var(--muted); }
+.skv .meta dd { margin: 0; overflow-wrap: anywhere; min-width: 0; }
+.skv .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.skv .skbar { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; align-items: center; }
+.set-pane .skv .skbar button { min-height: 2.2rem; font-size: .88rem; padding: .2rem .7rem; }
+.skv .skbar.exp .hint { margin: 0; }
+.skv button.del { color: var(--bad); }
+.skv .say { background: var(--card); margin: .5rem 0; }
+.skv .say ul { margin: .25rem 0 0; padding-left: 1.1rem; }
+.skv .say li .codeblock { margin: .3rem 0; }
+.set-pane .skv .say button.rd { min-height: 1.8rem; padding: 0 .4rem; }
+.skv .files { display: flex; flex-wrap: wrap; gap: .3rem; margin: .4rem 0; }
+.set-pane .skv .files button { font-size: .8rem; min-height: 2rem; padding: .1rem .6rem; border-radius: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.skv .files button[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.skv .files .grp { flex: 1 1 100%; color: var(--muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; margin-top: .2rem; }
+.skv .tag { white-space: nowrap; font-size: .68rem; border: 1px solid var(--warn); color: var(--warn); border-radius: 4px; padding: 0 .3rem; margin-left: .3rem; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.skv .doc { border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: .3rem 1rem 1rem; overflow-wrap: anywhere; }
+.skv .doc .path { display: flex; justify-content: space-between; gap: .5rem; color: var(--muted); font-size: .78rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; padding: .5rem 0; border-bottom: 1px solid var(--line); margin-bottom: .4rem; }
+.skv .doc .md h1 { font-size: 1.25rem; margin: .8rem 0 .3rem; }
+.skv .doc .md h2 { font-size: 1.05rem; margin: 1rem 0 .3rem; }
+.skv .doc .md h3 { font-size: .95rem; margin: .8rem 0 .2rem; }
+.skv .doc .md p { margin: .4rem 0; }
+.skv .doc .md ul, .skv .doc .md ol { margin: .3rem 0; padding-left: 1.3rem; }
+.skv .doc .md > :first-child { margin-top: .8rem; }
+.skv .doc code { background: var(--code); border-radius: 4px; padding: .05rem .3rem; font-size: .85em; }
+.skv .codeblock, .skinbox .codeblock { border: 0; border-radius: 8px; margin: .5rem 0; }
+.skv .codeblock .codehead, .skinbox .codeblock .codehead { display: none; }
+.skv .codeblock pre, .skinbox .codeblock pre { margin: 0; padding: .6rem .75rem; overflow-x: auto; font-size: .82rem; line-height: 1.45; background: none; }
+.skv .codeblock pre code, .skinbox .codeblock pre code { background: none; padding: 0; font-size: inherit; }
+.skv .codeblock.fm pre { white-space: pre-wrap; }
+.skv .codeblock.fm .hljs-attr { color: var(--hl-name); }
+.skv .codeblock.fm .hljs-string { color: inherit; }
+.skv .fld { display: flex; flex-direction: column; gap: .2rem; margin: .5rem 0; }
+.skv .fld > label { font-size: .82rem; color: var(--muted); }
+.skv .fld input, .skv .fld select, .skv .fld textarea, .skv .meta select { font: inherit; color: var(--fg); border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: .4rem .6rem; min-height: 2.5rem; width: 100%; min-width: 0; }
+.skv .meta select { min-height: 2rem; }
+.skv .fld textarea { resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85rem; line-height: 1.45; }
+.skv .fld textarea.words { font-family: inherit; font-size: 1rem; }
+.skv .fld :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.skv .two { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+.skv .two .fld { margin: .5rem 0 0; }
+.skv .checks { list-style: none; padding: 0; margin: .4rem 0; font-size: .86rem; }
+.skv .checks li { display: flex; gap: .4rem; padding: .1rem 0; }
+.skv .checks .ok { color: var(--ok); } .skv .checks .no { color: var(--bad); } .skv .checks .wn { color: var(--warn); }
+.skv hr.sep { border: 0; border-top: 1px solid var(--line); margin: .8rem 0; }
+.skv .drop { border: 2px dashed var(--line); border-radius: 10px; padding: 1.1rem; text-align: center; color: var(--muted); background: var(--card); }
+.skv .drop.over { border-color: var(--accent); }
+.skv .drop button { margin-top: .4rem; color: var(--fg); }
+.skv .card, .skinbox .card { border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: .6rem .8rem; margin: .6rem 0; }
+.skv .card h4, .skinbox .card h4 { margin: 0 0 .15rem; font-size: 1rem; }
+.skv .card > .hint, .skinbox .card > .hint { margin: 0; }
+.skv .card .meta { margin: .5rem 0 0; }
+.filetree { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .82rem; margin: .3rem 0; padding-left: 0; list-style: none; }
+.filetree li { padding: .08rem 0; }
+.filetree .sc { color: var(--warn); font-weight: 600; }
+.filetree .tag, .skinbox .tag { white-space: nowrap; font-size: .68rem; border: 1px solid var(--warn); color: var(--warn); border-radius: 4px; padding: 0 .3rem; margin-left: .3rem; font-weight: 400; }
+.skinbox .say { margin: .5rem 0; }
+.skinbox .say ul { margin: .25rem 0 0; padding-left: 1.1rem; }
+.skinbox .say button.rd { min-height: 1.8rem; padding: 0 .4rem; }
+.skinbox .acts { margin: .6rem 0; }
+.skinbox .card > .hint:last-child { margin: 0; }
+@media (max-width: 560px) { .skv .two { grid-template-columns: 1fr; } }
 .lst .dot, .switch .dot { width: .6rem; height: .6rem; }
 .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); } .dot.off { background: var(--line); }
 pre.logbox { min-height: 4rem; background: var(--code); border-radius: 8px; padding: .5rem; font: .76rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow-y: auto; margin: 0; }

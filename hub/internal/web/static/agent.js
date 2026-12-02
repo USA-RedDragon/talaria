@@ -603,17 +603,175 @@ window.HubAgent = (() => {
       if (el2) box.querySelector(":scope > .hint").after(el2);
     }
 
+    // ---- Settings > Skills and tools > Skills ----
+    // The Skills tab is a list. A skill, Add a skill, Import and Share each
+    // replace the pane with a page of their own (.skv) with a way back.
+    const projQ = (ref, sep) => (ref && ref.project ? sep + "project=" + enc(ref.project) : "");
+    const fileName = (path) => String(path).split("/").pop();
+    const doneLine = (name, live) => name + " is added." + (live ? " Open chats can use it from their next message." : " New chats can use it.");
+
+    function page(p) {
+      const v = el("div", "skv");
+      p.replaceChildren(v);
+      const sc = p.closest(".set-panes");
+      if (sc) sc.scrollTop = 0;
+      return v;
+    }
+
+    function backBtn(label, fn) {
+      return btn("ghost back", "\u2190 " + label, fn);
+    }
+
+    async function toList(p, note) {
+      toolsTab = "skills";
+      await toolsPane(p);
+      if (note) result(p.querySelector(".tpart"), note);
+    }
+
+    function fld(label, input) {
+      const f = el("div", "fld");
+      const l = el("label", "", label);
+      input.id = input.id || "sk-" + Math.random().toString(36).slice(2, 9);
+      l.htmlFor = input.id;
+      f.append(l, input);
+      return f;
+    }
+
+    function chev() {
+      const s = I.icon("chevright");
+      s.setAttribute("class", "chev");
+      return s;
+    }
+
+    // filetree lists what a skill holds, SKILL.md first, scripts flagged.
+    function filetree(files) {
+      const ul = el("ul", "filetree");
+      ul.append(el("li", "", "SKILL.md"));
+      for (const f of [...(files || [])].sort((a, b) => a.path.localeCompare(b.path))) {
+        const li = el("li", f.script ? "sc" : "", f.path);
+        if (f.script) li.append(" ", el("span", "tag", "runs commands"));
+        ul.append(li);
+      }
+      return ul;
+    }
+
+    // scriptWarn lists a skill's scripts, each with a Read switch that shows
+    // it; read(path) loads a script the list has no text of.
+    function scriptWarn(scripts, read, when) {
+      const ul = el("ul", "");
+      for (const s of scripts) {
+        const li = el("li", "");
+        li.append(el("code", "", s.path), s.lines ? " (" + s.lines + (s.lines === 1 ? " line)" : " lines)") : "", " ");
+        let shown = null;
+        const rb = btn("ghost rd", "Read", async () => {
+          if (shown) {
+            shown.remove();
+            shown = null;
+            rb.textContent = "Read";
+            rb.setAttribute("aria-expanded", "false");
+            return;
+          }
+          rb.textContent = "Hide";
+          rb.setAttribute("aria-expanded", "true");
+          shown = waitLine("Loading");
+          li.append(shown);
+          let text;
+          try {
+            text = typeof s.content === "string" ? s.content : await read(s.path);
+          } catch (e) {
+            const err = el("p", "err", e.message);
+            shown.replaceWith(err);
+            shown = err;
+            return;
+          }
+          const ext = (/\.([a-z]+)$/i.exec(s.path) || [])[1] || "";
+          const cb = window.hubMarkdown.codeBlock(codeLang(ext.toLowerCase()), text);
+          shown.replaceWith(cb);
+          shown = cb;
+        });
+        rb.setAttribute("aria-expanded", "false");
+        rb.setAttribute("aria-label", "Read " + s.path);
+        li.append(rb);
+        ul.append(li);
+      }
+      return say("warn", scriptTitle(scripts.length), ["A script can run commands on the agent's computer when the skill uses it. Read it " + when + ".", ul]);
+    }
+
+    // previewNotes are the lines under an import preview: a name already in
+    // use and the safety scan's result.
+    function previewNotes(r) {
+      const out = [];
+      if (r.exists) out.push(say("warn", "A skill named " + r.name + " is already installed.", ["Installing it again in the same place is refused. Delete the other one first, or pick a project."]));
+      const n = safetyNote(r.scan, (r.scripts || []).length);
+      const lines = [n.text];
+      const fs = (r.scan && r.scan.findings) || [];
+      if (fs.length) {
+        const ul = el("ul", "");
+        for (const f of fs.slice(0, 20)) ul.append(el("li", "", f.severity + ": " + f.description + (f.file ? " (" + f.file + (f.line ? ":" + f.line : "") + ")" : "")));
+        lines.push(ul);
+      }
+      out.push(say(n.tone, n.title, lines));
+      return out;
+    }
+
+    // scopeSelect picks Global or one of the backend's projects; fixed shows
+    // the one scope a skill being edited has.
+    function scopeSelect(fixed) {
+      const sel = el("select", "");
+      const names = {};
+      const add = (v, t) => {
+        const o = el("option", "", t);
+        o.value = v;
+        sel.append(o);
+      };
+      if (fixed) {
+        add(fixed.scope === "project" ? fixed.project : "", scopeText(fixed.scope, fixed.projectName || fixed.project));
+        sel.disabled = true;
+      } else {
+        add("", scopeText("global"));
+        api("GET", "/api/memory/" + enc(backend()) + "/projects").then((ps) => {
+          for (const x of ps || []) {
+            names[x.id] = x.name || x.identity;
+            add(x.id, scopeText("project", names[x.id]));
+          }
+        }, () => {});
+      }
+      return { sel, val: () => ({ scope: sel.value ? "project" : "global", project: sel.value, projectName: names[sel.value] || (fixed && fixed.projectName) || "" }) };
+    }
+
+    // download saves a file the hub answers with, under the name it gives.
+    async function download(path, fallback) {
+      const r = await fetch(path, { credentials: "same-origin" });
+      if (!r.ok) {
+        let msg = r.statusText;
+        try { msg = (await r.json()).error || msg; } catch (_) { /* not JSON */ }
+        throw new Error(msg);
+      }
+      const name = dispositionName(r.headers.get("Content-Disposition")) || fallback;
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      return name;
+    }
+
     async function skillsPart(box) {
-      box.append(el("p", "hint", "Skills are instructions the agent loads when a task needs them. Off: the agent does not see it."));
-      const add = btn("", "Add a skill", () => { add.hidden = true; box.insertBefore(addSkill(box), list); }, "plus");
+      const p = box.closest(".set-pane");
+      box.append(el("p", "hint", "Skills are instructions the agent loads when a task needs them. Off: the agent does not see it. Tap a skill to read it."));
       const filter = el("input");
       filter.type = "search";
       filter.placeholder = "Find a skill";
       filter.setAttribute("aria-label", "Find a skill");
       const acts = el("div", "acts");
-      acts.append(add, filter);
+      acts.append(btn("", "Add a skill", () => addPage(p, "write"), "plus"), btn("", "Import", () => importPage(p)), filter);
+      const inbox = el("section", "skinbox");
+      inbox.hidden = true;
       const list = el("div", "skgroups");
-      box.append(acts, list);
+      box.append(acts, inbox, list);
       let skills;
       try {
         skills = await api("GET", base() + "/skills");
@@ -623,7 +781,7 @@ window.HubAgent = (() => {
       }
       // Skills that live in a project come from the project-memory plugin. A server
       // without it has none, and says so with a 404; any other failure is shown.
-      const { groups, errs } = await projectSkillGroups(backend());
+      const [{ groups, errs }] = await Promise.all([projectSkillGroups(backend()), sharesPart(p, inbox)]);
       const toggleFor = (s, sn) => {
         const t = toggle(s.enabled, false, sn);
         t.onchange = async () => {
@@ -636,6 +794,20 @@ window.HubAgent = (() => {
           t.disabled = false;
         };
         return t;
+      };
+      // row opens the skill from anywhere but its switch.
+      const row = (s, sn, ref) => {
+        const r = el("div", "");
+        const tx = el("span", "tx go");
+        const o = originText(s);
+        tx.append(el("b", "", sn), el("span", "", (s.description || "") + (o ? (s.description ? " · " : "") + o : "")));
+        tx.setAttribute("role", "link");
+        tx.tabIndex = 0;
+        const open = () => skillPage(p, ref);
+        tx.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
+        r.onclick = (e) => { if (!e.target.closest("input, button")) open(); };
+        r.append(tx, toggleFor(s, sn), chev());
+        return r;
       };
       const group = (title, count, hint, cls) => {
         const g = el("section", "skgroup");
@@ -650,44 +822,19 @@ window.HubAgent = (() => {
       const draw = () => {
         list.replaceChildren();
         const mine = splitSkills(skills, filter.value);
-        const gl = group("Global", filter.value ? mine.length + " of " + skills.length : skills.length, "Apply in every chat. Written for generic use, with no project names, paths or hosts.", "");
-        for (const s of mine) {
-          const r = el("div", "");
-          const sn = s.label || s.name;
-          const tx = el("span", "tx");
-          tx.append(el("b", "", sn), el("span", "", (s.description || "") + (origin[s.provenance] ? " · " + origin[s.provenance] : "")));
-          const t = toggleFor(s, sn);
-          r.append(tx);
-          if (s.provenance === "hub") r.append(btn("ghost ib", "", async () => {
-            result(box, say("warn", "Removing " + sn + "...", []));
-            try {
-              const a = await api("DELETE", base() + "/skills/" + enc(s.name));
-              if (!a.ok) throw new Error((a.lines || []).slice(-1)[0] || "The agent could not remove it.");
-              skills = skills.filter((x) => x !== s);
-              draw();
-              result(box, say("good", sn + " is removed." + (a.applied_live ? " Open chats lose it from their next message." : "")));
-            } catch (e) { result(box, say("bad", sn + " was not removed.", [e.message])); }
-          }, "trash"));
-          r.lastChild.setAttribute?.("aria-label", "Remove " + sn);
-          r.append(t);
-          gl.rows.append(r);
-        }
+        const gl = group("Global", filter.value ? mine.length + " of " + skills.length : skills.length, "Apply in every chat.", "");
+        for (const s of mine) gl.rows.append(row(s, s.label || s.name, { name: s.name, label: s.label || s.name }));
         if (!mine.length) gl.rows.append(el("p", "none", filter.value ? "No global skill matches." : "No global skills yet."));
         list.append(gl.g);
         for (const pg of groups) {
           const ps = splitSkills(pg.skills, filter.value);
           if (filter.value && !ps.length && !pg.err) continue;
-          const p = pg.project;
-          const g = group("Project: " + (p.name || p.identity), filter.value ? ps.length + " of " + pg.skills.length : pg.skills.length, "Only in chats bound to " + p.identity + ".", "proj");
-          g.g.dataset.project = p.id;
+          const pr = pg.project;
+          const pn = pr.name || pr.identity;
+          const g = group("Project: " + pn, filter.value ? ps.length + " of " + pg.skills.length : pg.skills.length, "Only in chats bound to " + pr.identity + ".", "proj");
+          g.g.dataset.project = pr.id;
           if (pg.err) g.rows.append(say("bad", "Could not load the skills of this project.", [pg.err]));
-          for (const s of ps) {
-            const r = el("div", "");
-            r.append(el("span", "tx"));
-            r.firstChild.append(el("b", "", s.name), el("span", "", s.description || ""));
-            r.append(toggleFor(s, s.name));
-            g.rows.append(r);
-          }
+          for (const s of ps) g.rows.append(row(s, s.name, { name: s.name, label: s.name, project: pr.id, projectName: pn }));
           list.append(g.g);
         }
         for (const e of errs) list.append(say("bad", e));
@@ -714,23 +861,395 @@ window.HubAgent = (() => {
       return { groups, errs: [] };
     }
 
-    function addSkill(box) {
-      const f = el("form", "say");
+    // ---- Skills other people on this hub shared with me ----
+    async function sharesPart(p, box) {
+      let list;
+      try {
+        list = await api("GET", "/api/skill-shares");
+      } catch (e) {
+        if (e.status === 404) return;
+        box.hidden = false;
+        box.replaceChildren(say("bad", "Could not load the skills shared with you.", [e.message]));
+        return;
+      }
+      drawShares(p, box, list || []);
+    }
+
+    function drawShares(p, box, list) {
+      box.replaceChildren();
+      box.hidden = !list.length;
+      if (!list.length) return;
+      const h = el("div", "pend");
+      h.append(el("b", "", "Shared with you"), el("span", "badge", list.length + " pending"));
+      box.append(h);
+      for (const sh of list) box.append(shareCard(p, box, list, sh));
+    }
+
+    function shareCard(p, box, list, sh) {
+      const label = sh.label || sh.name;
+      const c = el("div", "card incoming");
+      const h4 = el("h4", "", label + " ");
+      h4.append(el("span", "skpill", "from " + sh.from));
+      c.append(h4);
+      if (sh.description) c.append(el("div", "hint", sh.description));
+      if (sh.note) c.append(el("p", "snote", "\u201c" + sh.note + "\u201d"));
+      c.append(filetree(sh.files));
+      if ((sh.scripts || []).length) c.append(scriptWarn(sh.scripts, null, "before installing"));
+      const out = el("div", "");
+      const acts = el("div", "acts");
+      let token = "";
+      const busy = (on) => acts.querySelectorAll("button").forEach((b) => { b.disabled = on; });
+      const accept = btn("primary", "Accept and install", async () => {
+        busy(true);
+        out.replaceChildren(waitLine("Installing"));
+        try {
+          await api("POST", "/api/skill-shares/" + enc(sh.id) + "/accept", { backend: backend(), token, scope: "global", project: "" });
+          await toList(p, say("good", label + " is installed. It is off until you turn it on.", []));
+        } catch (e) { out.replaceChildren(say("bad", label + " was not installed.", [e.message])); busy(false); }
+      });
+      const preview = btn("", "Preview", async () => {
+        busy(true);
+        out.replaceChildren(waitLine("Checking"));
+        try {
+          const r = await api("POST", "/api/skill-shares/" + enc(sh.id) + "/preview", { backend: backend() });
+          token = r.token || "";
+          out.replaceChildren(...previewNotes(r));
+          busy(false);
+          accept.disabled = (r.scan || {}).policy === "block";
+        } catch (e) { out.replaceChildren(say("bad", "Could not check it.", [e.message])); busy(false); }
+      });
+      const decline = btn("ghost", "Decline", async () => {
+        busy(true);
+        try {
+          await api("POST", "/api/skill-shares/" + enc(sh.id) + "/decline");
+          if (token) api("POST", base() + "/skills/import/discard", { token }).catch(() => {});
+          list.splice(list.indexOf(sh), 1);
+          drawShares(p, box, list);
+        } catch (e) { out.replaceChildren(say("bad", "Not declined.", [e.message])); busy(false); }
+      });
+      acts.append(accept, preview, decline);
+      const after = el("p", "hint", "After Accept it shows in your Global list as ");
+      after.append(el("b", "", label + " \u00b7 Imported from " + sh.from), ", off until you turn it on.");
+      c.append(out, acts, after);
+      return c;
+    }
+
+    // ---- One skill: its details, files and SKILL.md ----
+    async function skillPage(p, ref, note) {
+      const v = page(p);
+      v.append(backBtn("Skills", () => toList(p)));
+      const wait = waitLine("Loading");
+      v.append(wait);
+      let d;
+      try {
+        d = await api("GET", base() + "/skills/" + enc(ref.name) + projQ(ref, "?"));
+      } catch (e) {
+        wait.replaceWith(say("bad", "Could not load the skill.", [e.message]));
+        return;
+      }
+      wait.remove();
+      const label = ref.label || d.name;
+      const proj = d.scope === "project";
+      const projRef = { ...ref, project: ref.project || d.project };
+      const t = el("div", "title");
+      t.append(el("h2", "", label), el("span", proj ? "skpill proj" : "skpill", proj ? "Project" : "Global"), el("span", "skpill", d.enabled ? "on" : "off"));
+      v.append(t);
+      if (d.description) v.append(el("p", "desc", d.description));
+      const meta = el("dl", "meta");
+      for (const [k, val, cls] of [["Origin", originText(d)], ["Scope", scopeText(d.scope, ref.projectName || d.project)], ["Last changed", changedText(d.last_changed)],
+        ["Used", usedText(d.usage)], ["Category", d.category || ""], ["Path", d.path || "", "mono"]]) {
+        if (val) meta.append(el("dt", "", k), el("dd", cls || "", val));
+      }
+      v.append(meta);
+
+      let cur = { path: "SKILL.md", content: d.content || "" };
+      const bar = el("div", "skbar");
+      const copy = btn("", "Copy SKILL.md", async () => {
+        try { await navigator.clipboard.writeText(cur.content); copy.textContent = "Copied"; } catch (_) { copy.textContent = "Could not copy"; }
+        setTimeout(() => { copy.textContent = "Copy " + fileName(cur.path); }, 1500);
+      });
+      const expRow = el("div", "skbar exp");
+      expRow.hidden = true;
+      const exp = el("div", "");
+      if (note) exp.append(note);
+      const doExport = async (fmt) => {
+        exp.replaceChildren(waitLine("Exporting"));
+        try {
+          const name = await download(base() + "/skills/" + enc(d.name) + "/export?format=" + fmt + projQ(projRef, "&"), d.name + (fmt === "zip" ? ".zip" : ".skill.md"));
+          expRow.hidden = true;
+          expBtn.setAttribute("aria-expanded", "false");
+          exp.replaceChildren(say("good", "Exported " + name, [exportLine(d.files) + " Origin is not included; whoever imports it sees where it came from."]));
+        } catch (e) { exp.replaceChildren(say("bad", "Not exported.", [e.message])); }
+      };
+      expRow.append(el("span", "hint", "Export as"), btn("", ".zip", () => doExport("zip")), btn("", ".skill.md", () => doExport("skill.md")));
+      const expBtn = btn("", "Export", () => {
+        expRow.hidden = !expRow.hidden;
+        expBtn.setAttribute("aria-expanded", String(!expRow.hidden));
+      });
+      expBtn.setAttribute("aria-expanded", "false");
+      bar.append(copy, expBtn);
+      if (!proj) bar.append(btn("", "Share with a user", () => sharePage(p, d, ref)));
+      if (d.editable) bar.append(btn("", "Edit", () => editPage(p, d, projRef)));
+      const conf = el("div", "");
+      if (d.deletable || proj) {
+        bar.append(btn("ghost del", "Delete", () => {
+          if (conf.firstChild) return;
+          const yes = btn("danger", "Delete", async () => {
+            yes.disabled = true;
+            no.disabled = true;
+            try {
+              if (proj) {
+                await api("DELETE", "/api/memory/" + enc(backend()) + "/projects/" + enc(projRef.project) + "/skills/" + enc(d.name));
+              } else {
+                const a = await api("DELETE", base() + "/skills/" + enc(d.name));
+                if (a && a.ok === false) throw new Error((a.lines || []).slice(-1)[0] || "The agent could not delete it.");
+              }
+              await toList(p, say("good", label + " is deleted.", []));
+            } catch (e) { conf.replaceChildren(say("bad", label + " was not deleted.", [e.message])); }
+          });
+          const no = btn("", "Cancel", () => conf.replaceChildren());
+          const why = d.provenance === "hub" ? "Removes the skill the agent installed from the catalog. Open chats lose it from their next message."
+            : proj ? "Removes it from the project. Chats bound to the project lose it from their next message."
+              : "The agent will no longer have it. Open chats lose it from their next message. Export it first if unsure.";
+          conf.append(say("bad", "Delete " + label + "?", [why], [yes, no]));
+        }));
+      }
+      v.append(bar, expRow, conf, exp);
+
+      // The files: SKILL.md, then the linked files by folder.
+      const files = el("div", "files");
+      files.setAttribute("role", "group");
+      files.setAttribute("aria-label", "Files");
+      const doc = el("div", "doc");
+      const cache = { "SKILL.md": { path: "SKILL.md", content: d.content || "", lang: "md" } };
+      const chips = [];
+      let want = "SKILL.md";
+      const show = async (path) => {
+        want = path;
+        chips.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.path === path)));
+        copy.textContent = "Copy " + fileName(path);
+        let f = cache[path];
+        if (!f) {
+          drawDoc(doc, path, null);
+          copy.disabled = true;
+          try {
+            f = cache[path] = await api("GET", base() + "/skills/" + enc(d.name) + "/file?path=" + enc(path) + projQ(projRef, "&"));
+          } catch (e) {
+            if (want === path) doc.append(say("bad", "Could not load " + path + ".", [e.message]));
+            return;
+          }
+          if (want !== path) return;
+          doc.lastChild.remove();
+        }
+        cur = { path, content: f.content || "" };
+        copy.disabled = !!f.binary;
+        drawDoc(doc, path, f);
+      };
+      const chip = (path, text, script) => {
+        const b = btn("", text, () => show(path));
+        if (script) b.append(el("span", "tag", "script"));
+        b.dataset.path = path;
+        b.setAttribute("aria-pressed", String(path === "SKILL.md"));
+        if (text !== path) b.setAttribute("aria-label", path + (script ? ", script" : ""));
+        chips.push(b);
+        return b;
+      };
+      files.append(chip("SKILL.md", "SKILL.md"));
+      for (const g of groupFiles(d.files)) {
+        if (g.folder) files.append(el("span", "grp", g.folder));
+        for (const f of g.files) files.append(chip(f.path, f.name, f.script));
+      }
+      drawDoc(doc, "SKILL.md", cache["SKILL.md"]);
+      v.append(files, doc);
+    }
+
+    // drawDoc shows one file of a skill, read-only: Markdown rendered with
+    // its front matter as a block of its own, any other text highlighted.
+    function drawDoc(doc, path, f) {
+      const head = el("div", "path");
+      head.append(el("span", "", path), el("span", "", "read-only"));
+      doc.replaceChildren(head);
+      if (!f) { doc.append(waitLine("Loading")); return; }
+      if (f.binary) { doc.append(el("p", "hint", "This file is not text, or too large to show here.")); return; }
+      const M = window.hubMarkdown;
+      if (isMarkdown(f.lang, path)) {
+        const fm = readFrontMatter(f.content);
+        if (fm.found) {
+          const cb = M.codeBlock("yaml", fm.fm);
+          cb.classList.add("fm");
+          doc.append(cb);
+        }
+        const body = el("div", "md");
+        M.render(body, fm.found ? fm.body : f.content || "");
+        doc.append(body);
+      } else {
+        doc.append(M.codeBlock(codeLang(f.lang), f.content || ""));
+      }
+    }
+
+    // ---- The editor: Write it, Describe it and Edit ----
+    // o: content, name, editing (the name of the skill being edited), scope,
+    // project, projectName, banner, cancel(), saved(ref, note).
+    function editor(v, o) {
+      const name = el("input");
+      name.type = "text";
+      name.autocomplete = "off";
+      name.spellcheck = false;
+      const desc = el("input");
+      desc.type = "text";
+      const ta = el("textarea", "");
+      ta.rows = 11;
+      ta.spellcheck = false;
+      ta.value = o.content || "";
+      ta.placeholder = "---\nname: my-skill\ndescription: Use when ...\n---\n\n# My skill\n";
+      const fm0 = readFrontMatter(ta.value);
+      name.value = o.editing || o.name || fm0.name;
+      desc.value = fm0.description;
+      name.disabled = !!o.editing;
+      const scope = scopeSelect(o.editing ? { scope: o.scope, project: o.project, projectName: o.projectName } : null);
+      const two = el("div", "two");
+      two.append(fld("Name", name), fld("Scope", scope.sel));
+      const tf = fld("SKILL.md", ta);
+      const checks = el("ul", "checks");
+      checks.setAttribute("aria-live", "polite");
+      checks.setAttribute("aria-label", "Checks");
+      const out = el("div", "");
+      const save = btn("primary", "Save skill", null);
+      const acts = el("div", "acts");
+      acts.append(save, btn("ghost", "Cancel", o.cancel));
+      if (o.banner) v.append(o.banner);
+      v.append(two, fld("Description", desc), tf, checks, out, acts);
+
+      let seq = 0;
+      let timer = 0;
+      const check = async () => {
+        clearTimeout(timer);
+        const my = ++seq;
+        if (!ta.value.trim()) { checks.replaceChildren(); save.disabled = true; return; }
+        const sv = scope.val();
+        const body = { name: (o.editing || name.value).trim(), content: ta.value, scope: sv.scope, project: sv.project };
+        if (o.editing) body.editing = o.editing;
+        try {
+          const r = await api("POST", base() + "/skills/validate", body);
+          if (my !== seq) return;
+          checks.replaceChildren(...checkRows(r.checks).map((c) => {
+            const li = el("li", "");
+            li.append(el("span", c.cls, c.mark), el("span", "", c.text));
+            return li;
+          }));
+          save.disabled = !r.ok;
+        } catch (e) {
+          if (my !== seq) return;
+          const li = el("li", "");
+          li.append(el("span", "wn", "!"), el("span", "", "Could not check it: " + e.message));
+          checks.replaceChildren(li);
+          save.disabled = false;
+        }
+      };
+      const later = () => { clearTimeout(timer); timer = setTimeout(check, 400); };
+      name.oninput = () => { ta.value = setFrontMatter(ta.value, { name: name.value.trim() }); later(); };
+      desc.oninput = () => { ta.value = setFrontMatter(ta.value, { description: desc.value }); later(); };
+      ta.oninput = () => {
+        const f = readFrontMatter(ta.value);
+        if (!o.editing) name.value = f.name;
+        desc.value = f.description;
+        later();
+      };
+      scope.sel.onchange = later;
+      check();
+
+      save.onclick = async () => {
+        clearTimeout(timer);
+        save.disabled = true;
+        out.replaceChildren();
+        const sv = scope.val();
+        const nm = (o.editing || name.value).trim();
+        try {
+          const a = o.editing
+            ? await api("PUT", base() + "/skills/" + enc(nm) + "/content", { content: ta.value, project: sv.project })
+            : await api("POST", base() + "/skills", { name: nm, content: ta.value, category: "", scope: sv.scope, project: sv.project });
+          const live = !!(a && a.applied_live);
+          await o.saved({ name: nm, project: sv.project, projectName: sv.projectName },
+            say("good", o.editing ? "Saved. " + (live ? "Open chats use it from their next message." : "New chats use it.") : doneLine(nm, live), []));
+        } catch (e) { out.replaceChildren(say("bad", "Not saved.", [e.message])); save.disabled = false; }
+      };
+    }
+
+    function editPage(p, d, ref) {
+      const v = page(p);
+      const label = ref.label || d.name;
+      v.append(backBtn(label, () => skillPage(p, ref)), el("h2", "ph", "Edit " + label),
+        el("p", "hint", "Change the SKILL.md. The check updates as you type."));
+      editor(v, { content: d.content, editing: d.name, scope: d.scope, project: ref.project, projectName: ref.projectName,
+        cancel: () => skillPage(p, ref), saved: (_, note) => skillPage(p, ref, note) });
+    }
+
+    // ---- Add a skill: Write it, Describe it, Find in a registry ----
+    function addPage(p, tab) {
+      const v = page(p);
       const body = el("div", "");
+      const tabs = seg([["write", "Write it"], ["describe", "Describe it"], ["registry", "Find in a registry"]], tab, "How to add it", (t) => draw(t));
+      tabs.classList.add("tabs");
+      v.append(backBtn("Skills", () => toList(p)), el("h2", "ph", "Add a skill"), tabs, body);
+      const saved = (ref, note) => skillPage(p, ref, note);
+      const draw = (t) => {
+        body.replaceChildren();
+        if (t === "write") {
+          body.append(el("p", "hint", "Paste or write a SKILL.md. The check updates as you type."));
+          editor(body, { content: "", cancel: () => toList(p), saved });
+        } else if (t === "describe") {
+          describeTab(body, p, saved);
+        } else {
+          registryTab(body, p);
+        }
+      };
+      draw(tab);
+    }
+
+    function describeTab(body, p, saved) {
+      body.append(el("p", "hint", "Say what it should do; the agent writes the SKILL.md. You review it in the editor before anything is saved."));
+      const ta = el("textarea", "words");
+      ta.rows = 3;
+      ta.maxLength = 2000;
+      ta.setAttribute("aria-label", "Describe the skill");
+      const f = el("div", "fld");
+      f.append(ta);
+      const out = el("div", "");
+      const go = btn("primary", "Write it for me", async () => {
+        const req = ta.value.trim();
+        if (!req) { ta.focus(); return; }
+        go.disabled = true;
+        out.replaceChildren(waitLine("The agent is writing it"));
+        try {
+          const r = await api("POST", base() + "/skills/draft", { request: req });
+          const banner = say("warn", "Written by the agent. Review before saving.", ["It is not installed until you press Save skill."]);
+          banner.querySelector("svg").replaceWith(I.icon("edit"));
+          out.replaceChildren(el("hr", "sep"));
+          editor(out, { content: r.content, name: r.name, banner, cancel: () => toList(p), saved });
+        } catch (e) { out.replaceChildren(say("bad", "The agent did not write it.", [e.message])); }
+        go.disabled = false;
+      });
+      const acts = el("div", "acts");
+      acts.append(go, el("span", "hint", "Takes a minute. Nothing is saved yet."));
+      body.append(f, acts, out);
+    }
+
+    function registryTab(body, p) {
+      body.append(el("p", "hint", "Search the skill catalog. These are written by other people: each one is checked before install."));
+      const f = el("form", "acts");
       const q = el("input");
       q.type = "search";
       q.placeholder = "What should the skill do? For example: weather";
       q.setAttribute("aria-label", "Search the skill catalog");
-      const row = el("div", "row2");
-      row.append(q, btn("primary", "Search", null));
-      row.lastChild.type = "submit";
+      const sb = btn("", "Search", null);
+      sb.type = "submit";
+      f.append(q, sb);
       const out = el("div", "lst");
-      const head = el("p");
-      head.append(el("b", "", "Add a skill"));
-      body.append(head, row, out);
-      f.append(body);
+      out.hidden = true;
+      body.append(f, out);
       f.onsubmit = async (e) => {
         e.preventDefault();
+        out.hidden = false;
         out.replaceChildren(waitLine("Searching"));
         try {
           const r = await api("GET", base() + "/catalog?q=" + enc(q.value));
@@ -763,17 +1282,152 @@ window.HubAgent = (() => {
             try {
               const a = await api("POST", base() + "/catalog/install", { identifier: m.identifier });
               if (!a.ok) throw new Error((a.lines || []).slice(-1)[0] || "The agent could not add it.");
-              toolsTab = "skills";
-              const pane = box.closest(".set-pane");
-              await toolsPane(pane);
-              result(pane.querySelector(".tpart"), say("good", m.name + " is added." + (a.applied_live ? " Open chats can use it from their next message." : " New chats can use it.")));
+              await toList(p, say("good", doneLine(m.name, a.applied_live)));
             } catch (err) { d.append(say("bad", m.name + " was not added.", [err.message])); }
           });
           d.append(say(s.policy === "allow" ? "good" : "warn", s.policy === "allow" ? "Checked: nothing risky found." : "Checked: look at this before you add it.",
             [s.summary || "", s.policy === "ask" ? s.policy_reason || "" : ""], [addBtn]));
         } catch (err) { w.replaceWith(say("bad", "Could not check it.", [err.message])); }
       }
-      return f;
+    }
+
+    // ---- Import a skill from a file ----
+    function importPage(p) {
+      const v = page(p);
+      let token = "";
+      const discard = () => {
+        if (token) api("POST", base() + "/skills/import/discard", { token }).catch(() => {});
+        token = "";
+      };
+      v.append(backBtn("Skills", () => { discard(); toList(p); }), el("h2", "ph", "Import a skill"),
+        el("p", "hint", "A .zip or .skill.md exported from Talaria. Nothing is installed until you confirm."));
+      const input = el("input");
+      input.type = "file";
+      input.accept = ".zip,.md";
+      input.hidden = true;
+      const drop = el("div", "drop");
+      const choose = btn("", "Choose a file", () => input.click());
+      drop.append("Drop a file here", el("br"), choose, input);
+      const out = el("div", "");
+      v.append(drop, out);
+      drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+      drop.ondragleave = () => drop.classList.remove("over");
+      drop.ondrop = (e) => {
+        e.preventDefault();
+        drop.classList.remove("over");
+        const f = e.dataTransfer && e.dataTransfer.files[0];
+        if (f) load(f);
+      };
+      input.onchange = () => {
+        const f = input.files[0];
+        input.value = "";
+        if (f) load(f);
+      };
+      async function load(file) {
+        discard();
+        if (file.size > 10 * 1024 * 1024) { out.replaceChildren(say("bad", file.name + " is larger than 10 MB.", [])); return; }
+        out.replaceChildren(waitLine("Checking " + file.name));
+        let r;
+        try {
+          r = await api("POST", base() + "/skills/import/preview?filename=" + enc(file.name), file);
+        } catch (e) {
+          out.replaceChildren(say("bad", file.name + " cannot be imported.", [e.message]));
+          return;
+        }
+        token = r.token;
+        const card = el("div", "card");
+        card.append(el("h4", "", r.name));
+        if (r.description) card.append(el("div", "hint", r.description));
+        const scope = scopeSelect(null);
+        const meta = el("dl", "meta");
+        const dd = (k, node) => {
+          const x = el("dd", "");
+          x.append(node);
+          meta.append(el("dt", "", k), x);
+        };
+        dd("From", file.name);
+        dd("Scope", scope.sel);
+        dd("Files", filetree(r.files));
+        card.append(meta);
+        const nodes = [card];
+        if ((r.scripts || []).length) nodes.push(scriptWarn(r.scripts, null, "before installing"));
+        nodes.push(...previewNotes(r));
+        const res = el("div", "");
+        const install = btn("primary", "Install", async () => {
+          install.disabled = true;
+          res.replaceChildren(waitLine("Installing"));
+          const sv = scope.val();
+          try {
+            const a = await api("POST", base() + "/skills/import/install", { token, scope: sv.scope, project: sv.project, enabled: true });
+            token = "";
+            const nm = a.name || r.name;
+            await skillPage(p, { name: nm, project: sv.project, projectName: sv.projectName }, say("good", nm + " is installed." + (a.applied_live ? " Open chats can use it from their next message." : " New chats can use it."), []));
+          } catch (e) { res.replaceChildren(say("bad", "Not installed.", [e.message])); install.disabled = false; }
+        });
+        install.disabled = (r.scan || {}).policy === "block";
+        const acts = el("div", "acts");
+        acts.append(install, btn("ghost", "Cancel", () => { discard(); out.replaceChildren(); }));
+        const hint = el("p", "hint", "It will show as ");
+        hint.append(el("b", "", "Imported from " + file.name), ".");
+        nodes.push(res, acts, hint);
+        out.replaceChildren(...nodes);
+      }
+    }
+
+    // ---- Share a skill with another person on this hub ----
+    async function sharePage(p, d, ref) {
+      const v = page(p);
+      const label = ref.label || d.name;
+      v.append(backBtn(label, () => skillPage(p, ref)), el("h2", "ph", "Share " + label),
+        el("p", "hint", "Send a copy to another person on this hub. They get it as a pending import and decide whether to install it. You keep yours."));
+      const to = el("select", "");
+      const note = el("input");
+      note.type = "text";
+      note.maxLength = 500;
+      v.append(fld("Send to", to), fld("Note (optional)", note));
+      const fs = d.files || [];
+      const card = el("div", "card");
+      card.append(el("b", "", "Sends:"), " SKILL.md" + (fs.length ? " and " + fs.length + (fs.length === 1 ? " linked file" : " linked files") : ""), filetree(fs));
+      v.append(card);
+      const scripts = fs.filter((f) => f.script).map((f) => ({ path: f.path }));
+      const read = async (path) => {
+        const r = await api("GET", base() + "/skills/" + enc(d.name) + "/file?path=" + enc(path));
+        return r.binary ? "This file is not text, or too large to show here." : r.content;
+      };
+      if (scripts.length) v.append(scriptWarn(scripts, read, "before sending"));
+      v.append(el("p", "hint", "The recipient sees the script warning too. Your chats, memory and other skills are not shared."));
+      const out = el("div", "");
+      const send = btn("primary", "Send", null);
+      send.disabled = true;
+      const acts = el("div", "acts");
+      acts.append(send, btn("ghost", "Cancel", () => skillPage(p, ref)));
+      v.append(out, acts);
+      const who = () => (to.selectedOptions[0] ? to.selectedOptions[0].textContent : "");
+      const relabel = () => { send.textContent = who() ? "Send to " + who() : "Send"; };
+      to.onchange = relabel;
+      send.onclick = async () => {
+        send.disabled = true;
+        out.replaceChildren(waitLine("Sending"));
+        try {
+          await api("POST", base() + "/skills/" + enc(d.name) + "/share", { to: to.value, note: note.value.trim() });
+          await skillPage(p, ref, say("good", "Sent to " + who() + ".", ["They decide whether to install it."]));
+        } catch (e) { out.replaceChildren(say("bad", "Not sent.", [e.message])); send.disabled = false; }
+      };
+      let rs;
+      try {
+        rs = await api("GET", "/api/skill-shares/recipients");
+      } catch (e) {
+        out.append(say("bad", "Could not load the people on this hub.", [e.message]));
+        return;
+      }
+      for (const r of rs || []) {
+        const o = el("option", "", r.label || r.name);
+        o.value = r.name;
+        to.append(o);
+      }
+      relabel();
+      if (!to.options.length) out.append(say("warn", "Nobody else on this hub can take a skill.", ["Only people who manage an agent on this hub can install one."]));
+      else send.disabled = false;
     }
 
     async function toolsetsPart(box) {
