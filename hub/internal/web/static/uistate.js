@@ -12,7 +12,10 @@ window.HubUIState = (log) => {
   let applying = false;
   const sel = "summary, [aria-expanded], .notice-more";
 
-  const hash = (s) => {
+  // hash takes any text; a notice or a row that has none hashes as an empty
+  // one (a notice whose text is missing threw here and ended the drawing).
+  const hash = (text) => {
+    const s = text == null ? "" : String(text);
     let h = 5381;
     for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
     return h.toString(36);

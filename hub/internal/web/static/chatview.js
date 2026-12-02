@@ -84,20 +84,30 @@ window.HubChatView = (() => {
     mo.observe(log, { childList: true, subtree: true, characterData: true });
     log.addEventListener("scroll", () => s.scrollSoon(), { passive: true });
     let swiped = false;
+    let fingerY = 0;
     log.addEventListener("wheel", (e) => {
       // Firefox sends the rest of a wheel gesture where it began, also once
       // the pointer has left for the chat list: that is not the reader in
       // this log.
       const r = log.getBoundingClientRect();
       if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
-      s.heard(400);
-      if (e.deltaY < 0 && s.pinned()) s.release();
+      if (e.ctrlKey || e.deltaY === 0) return;
+      s.heard(400, e.deltaY);
+      if (e.deltaY < 0) { if (s.pinned()) s.release(); } else s.arrive();
     }, { passive: true });
-    log.addEventListener("touchstart", () => { swiped = false; s.drag(true); }, { passive: true });
-    // A touch only says the reader may scroll; whether the reader left the
-    // end is for the scroll events to tell (a tap or a long press that
-    // moves a pixel is not a scroll).
-    log.addEventListener("touchmove", () => { swiped = true; s.heard(8000); }, { passive: true });
+    log.addEventListener("touchstart", (e) => { swiped = false; s.drag(true); fingerY = e.touches && e.touches[0] ? e.touches[0].clientY : 0; }, { passive: true });
+    // A touch only says the reader may scroll, which way if it moved; the
+    // log leaves the end the moment a finger drags it up, however little
+    // (a tap or a long press that does not move is not a scroll).
+    log.addEventListener("touchmove", (e) => {
+      const y = e.touches && e.touches[0] ? e.touches[0].clientY : fingerY;
+      const dy = y - fingerY;
+      fingerY = y;
+      swiped = true;
+      // A finger that moves down the screen scrolls the log up.
+      s.heard(8000, dy > 0 ? -1 : dy < 0 ? 1 : 0);
+      if (dy > 0) { if (s.pinned()) s.release(); } else if (dy < 0) s.arrive();
+    }, { passive: true });
     const lifted = () => { s.heard(swiped ? 3000 : 1); s.drag(false); };
     log.addEventListener("touchend", lifted, { passive: true });
     log.addEventListener("touchcancel", lifted, { passive: true });
@@ -112,8 +122,9 @@ window.HubChatView = (() => {
       // A log in a panel moves only with the keys pressed in it.
       if (!o.page && !(e.target && log.contains(e.target))) return;
       if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "].includes(e.key)) {
-        s.heard(800);
-        if (["PageUp", "Home", "ArrowUp"].includes(e.key) && s.pinned()) s.release();
+        const upKey = ["PageUp", "Home", "ArrowUp"].includes(e.key) || (e.key === " " && e.shiftKey);
+        s.heard(800, upKey ? -1 : 1);
+        if (upKey) { if (s.pinned()) s.release(); } else s.arrive();
       }
     }, { capture: true, passive: true, signal: ac.signal });
     log.addEventListener("click", (e) => ui.record(e), true);

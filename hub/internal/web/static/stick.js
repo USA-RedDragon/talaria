@@ -5,6 +5,14 @@
 // the two: scrolling away from the end, or back to within gap pixels of it,
 // or pin() and release() for a click that means the same.
 //
+// Whether the log follows the end (pinned) is the reader's decision and
+// nothing else's: any scroll up that the reader makes (a wheel, a touch, a
+// key, a drag of the scrollbar), by however little, lets go of the end at
+// once and stays let go until the reader scrolls down to within gap pixels
+// of the end themselves, or calls pin() (the jump button, a message sent).
+// A scroll event that comes with no reader, and one whose scrollTop did not
+// change, never pins; a layout change never does either.
+//
 // A scroll event that the layout caused is not the reader. A composer that
 // grows lays the log out at an in-between height first; the browser clamps
 // scrollTop there and fires an event, after the layout has settled, for a
@@ -35,6 +43,9 @@ window.HubStick = (log, o) => {
   const now = o.now || Date.now;
   const hold = o.hold || 1200;
   let until = 0;
+  // way is the direction the reader's gesture heard until `until` goes in:
+  // -1 up, 1 down, 0 not known (a drag of the scrollbar, a press).
+  let way = 0;
   let pinned = true;
   let anchor = null;
   const settle = o.settle || 600;
@@ -102,7 +113,9 @@ window.HubStick = (log, o) => {
     // as the reader's sends the reader as far again into older rows (seen
     // in Firefox with a slow wheel: 3800 px).
     const clamped = top < r.top && log.scrollHeight < r.h && gap() < 1;
-    if (t < until && !clamped) until = Math.max(until, t + 300);
+    // said: the reader was heard when this scroll came.
+    const said = t < until && !clamped;
+    if (said) until = Math.max(until, t + 300);
     // A log at its end thrown to its very top while its content changed,
     // with no wheel, touch, key or press: the page redrew it (a snapshot
     // empties the log and fills it again, which drops scrollTop to 0), not
@@ -123,14 +136,20 @@ window.HubStick = (log, o) => {
       }
     }
     note();
-    // Only a real distance from the end leaves it: a tap's jitter, a
-    // sub-pixel scrollTop after layout, or a log that grows taller (a
-    // sidebar that opens, a keyboard that closes) lowering scrollTop at the
-    // end keep a reader at the end pinned. A reader above the end pins
-    // again by coming back within gapMax.
+    // The reader decides, by what they did and which way: a scroll up that
+    // the reader made lets go of the end however short it is, and a scroll
+    // down that the reader made takes the end again only within gapMax of
+    // it. A scroll up that nobody announced lets go only from a real
+    // distance from the end (find in page, a jump to an anchor): a tap's
+    // jitter or a sub-pixel scrollTop after layout keeps a reader at the end
+    // pinned. No scroll down that nobody announced pins.
     const g = gap();
     const was = pinned;
-    pinned = g < gapMax && (pinned || !up || g < 1);
+    // A scroll that leaves the log far from its end unpins whoever made
+    // it. A scroll up that leaves it at its end is a layout's clamp (a log
+    // that grew taller), not a reader leaving it.
+    if (pinned && (g >= gapMax || (up && g >= 1 && said && way <= 0))) pinned = false;
+    else if (!pinned && !up && said && way >= 0 && g < gapMax) pinned = true;
     if (was !== pinned) keep("scroll");
     take();
     changed();
@@ -175,9 +194,11 @@ window.HubStick = (log, o) => {
   }
   const held = () => now() < dragUntil;
 
-  // heard says the reader is scrolling, for ms (default hold) from now.
-  function heard(ms) {
+  // heard says the reader is scrolling, for ms (default hold) from now, up
+  // (way < 0), down (way > 0) or in a way not known (0).
+  function heard(ms, dir) {
     until = now() + (ms || hold);
+    way = dir < 0 ? -1 : dir > 0 ? 1 : 0;
     fresh = 0;
     acted = true;
   }
@@ -210,10 +231,22 @@ window.HubStick = (log, o) => {
   }
 
   function pin() {
+    // The reader asked for the end: a wheel or a fling still going on does
+    // not take it back.
+    until = 0;
+    way = 0;
     pinned = true;
     anchor = null;
     set(log.scrollHeight);
     changed();
+  }
+
+  // arrive is for a reader who scrolls down while the log is already at its
+  // end, or within gapMax of it, where no scroll event comes to say so.
+  function arrive() {
+    if (pinned || log.hidden || gap() >= gapMax) return;
+    keep("arrive");
+    pin();
   }
 
   function release() {
@@ -227,7 +260,10 @@ window.HubStick = (log, o) => {
   // look takes the place the log shows now, for a caller that moved it.
   function look() {
     note();
-    pinned = gap() < gapMax;
+    // Where the reader is now is theirs: it lets go of the end when it is
+    // away from it, and never takes the end (only the reader's own scroll
+    // down to it, or pin(), does).
+    if (gap() >= gapMax) pinned = false;
     keep("look");
     take();
     changed();
@@ -255,6 +291,6 @@ window.HubStick = (log, o) => {
   // change is recent, so a scroll now is the reader's.
   const settled = () => log.clientHeight === rec.c && now() - resized >= settle && now() >= fresh;
 
-  return { settled, sync, scrolled, scrollSoon, heard, drag, pin, pinSoon, release, look, reset, drawn, refresh: changed, pinned: () => pinned,
+  return { settled, sync, scrolled, scrollSoon, heard, drag, pin, pinSoon, release, arrive, look, reset, drawn, refresh: changed, pinned: () => pinned,
     acted: () => acted, hearing: () => now() < until, held, trail: () => trail.slice() };
 };
