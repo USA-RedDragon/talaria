@@ -18,6 +18,14 @@ type ViewCache interface {
 // ViewListKey is the ViewCache key of a backend's chat list.
 const ViewListKey = ""
 
+// ViewDeepKey is the ViewCache key of a backend's deep read: its chats as far
+// back as Hermes goes, which finds the pinned ones the newest page lacks.
+const ViewDeepKey = "deep"
+
+// ViewOlderKey is the ViewCache key of the chats the hub looked up by id
+// because the newest page lacked them (pinned chats).
+const ViewOlderKey = "older"
+
 // ViewSnapshotKey is the ViewCache key of a chat's snapshot.
 func ViewSnapshotKey(sessionID string) string { return "s:" + sessionID }
 

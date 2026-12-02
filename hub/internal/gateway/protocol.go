@@ -146,7 +146,13 @@ type ListParams struct {
 	IncludeHidden bool   `json:"include_hidden,omitempty"`
 	// Picker adds the picker fields to each row, LastActiveAt among them.
 	Picker bool `json:"picker,omitempty"`
+	// SessionIDs, with the stored scope, lists only these sessions, looked up by id with no walk of the
+	// history (1 to MaxSessionIDs ids). A Hermes from before it refuses the key as invalid_params.
+	SessionIDs []string `json:"session_ids,omitempty"`
 }
+
+// MaxSessionIDs is the most ids one ListParams.SessionIDs may name.
+const MaxSessionIDs = 100
 
 // ListRow is one session.list row.
 type ListRow struct {

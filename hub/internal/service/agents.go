@@ -1,9 +1,12 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -93,24 +96,169 @@ func (s *Service) submitAgent(ctx context.Context, b *backend, sessionID, id, te
 	return receipt, nil
 }
 
-// deepFor is how long a deep read of a backend's chats is reused.
-const deepFor = 30 * time.Second
+// defaultDeepFor is how long a deep read of a backend's chats is reused, and
+// defaultDeepRetry how long after a failed one the hub leaves Hermes alone.
+const (
+	defaultDeepFor   = 30 * time.Second
+	defaultDeepRetry = 15 * time.Second
+)
 
 // deepList is the backend's chats as far back as Hermes goes, for finding
-// chats that the newest page lacks. It is read at most once per deepFor,
-// by one caller at a time.
+// chats that the newest page lacks. It is read at most once per
+// Options.DeepFor, by one caller at a time. When the read fails, or failed
+// within Options.DeepRetry, the last good read (from memory, or the store
+// after a restart) comes back with the error, so a Hermes too busy to list
+// 20000 chats does not empty the sidebar of its pinned ones; the error tells
+// the caller the list may lack chats Hermes has.
 func (b *backend) deepList(ctx context.Context) ([]hub.Session, error) {
 	b.deepMu.Lock()
 	defer b.deepMu.Unlock()
-	if b.deep != nil && time.Since(b.deepAt) < deepFor {
+	if b.deep != nil && time.Since(b.deepAt) < b.svc.opts.DeepFor {
 		return b.deep, nil
+	}
+	if b.deepErr != nil && time.Since(b.deepErrAt) < b.svc.opts.DeepRetry {
+		return b.staleDeep(ctx), b.deepErr
 	}
 	list, err := b.listN(ctx, deepPage)
 	if err != nil {
-		return nil, err
+		b.deepErr, b.deepErrAt = err, time.Now()
+		return b.staleDeep(ctx), err
 	}
-	b.deep, b.deepAt = list, time.Now()
+	now := time.Now()
+	b.deep, b.deepAt, b.deepErr = list, now, nil
+	if data, err := json.Marshal(list); err == nil && !bytes.Equal(data, b.deepSaved) {
+		b.deepSaved = data
+		b.saveView(hub.ViewDeepKey, data, now)
+	}
 	return list, nil
+}
+
+// errNoIDLookup is a Hermes that refuses session.list's session_ids.
+var errNoIDLookup = errors.New("hermes has no lookup of chats by id")
+
+// idsOf is the session IDs of refs on one backend.
+func idsOf(refs []hub.SessionRef, backendID string) []string {
+	var ids []string
+	for _, r := range refs {
+		if r.BackendID == backendID && !slices.Contains(ids, r.SessionID) {
+			ids = append(ids, r.SessionID)
+		}
+	}
+	return ids
+}
+
+// older is the backend's chats that may include ids, whichever way Hermes
+// finds them: by id when it can, else by the deep read.
+func (b *backend) older(ctx context.Context, ids []string) ([]hub.Session, error) {
+	if !b.noIDLookup.Load() {
+		list, err := b.lookupByID(ctx, ids)
+		if !errors.Is(err, errNoIDLookup) {
+			return list, err
+		}
+	}
+	return b.deepList(ctx)
+}
+
+// lookupByID reads the chats named by ids with one cheap session.list each
+// 100, not the whole history: a Hermes listing 20000 chats for every sidebar
+// refresh stalls, and the hub gave up on it and lost the pins. It is read at
+// most once per Options.DeepFor for the same ids. When it fails, or failed
+// within Options.DeepRetry, the chats of the last good lookup (from memory,
+// or the store after a restart) come back with the error.
+func (b *backend) lookupByID(ctx context.Context, ids []string) ([]hub.Session, error) {
+	b.olderMu.Lock()
+	defer b.olderMu.Unlock()
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if time.Since(b.olderAt) < b.svc.opts.DeepFor && !slices.ContainsFunc(ids, func(id string) bool { return !b.olderAsked[id] }) {
+		return b.olderOf(ids), nil
+	}
+	if b.olderErr != nil && time.Since(b.olderErrAt) < b.svc.opts.DeepRetry {
+		return b.staleOlder(ctx, ids), b.olderErr
+	}
+	var lists []gateway.ListParams
+	for chunk := range slices.Chunk(ids, gateway.MaxSessionIDs) {
+		lists = append(lists, gateway.ListParams{Scope: gateway.ScopeStored, Limit: len(chunk), Picker: true, SessionIDs: chunk})
+	}
+	// A chat that is open is in the live list, not the stored one.
+	lists = append(lists, gateway.ListParams{Scope: gateway.ScopeLive, Limit: listPage * 5, IncludeHidden: true, Picker: true},
+		gateway.ListParams{Scope: gateway.ScopeLive, Limit: listPage * 5, Picker: true})
+	got, err := b.listWith(ctx, lists)
+	var rerr *gateway.RPCError
+	switch {
+	case errors.As(err, &rerr) && rerr.Message == gateway.ReasonInvalidParams:
+		b.noIDLookup.Store(true)
+		return nil, errNoIDLookup
+	case err != nil:
+		b.olderErr, b.olderErrAt = err, time.Now()
+		return b.staleOlder(ctx, ids), err
+	}
+	now := time.Now()
+	if b.olderFound == nil {
+		b.olderFound, b.olderAsked = map[string]hub.Session{}, map[string]bool{}
+	}
+	for _, id := range ids {
+		delete(b.olderFound, id)
+		b.olderAsked[id] = true
+	}
+	for _, x := range got {
+		if slices.Contains(ids, x.ID) {
+			b.olderFound[x.ID] = x
+		}
+	}
+	b.olderAt, b.olderErr = now, nil
+	all := slices.Collect(maps.Values(b.olderFound))
+	slices.SortFunc(all, func(x, y hub.Session) int { return strings.Compare(x.ID, y.ID) })
+	if data, err := json.Marshal(all); err == nil && !bytes.Equal(data, b.olderSaved) {
+		b.olderSaved = data
+		b.saveView(hub.ViewOlderKey, data, now)
+	}
+	return b.olderOf(ids), nil
+}
+
+// olderOf is the chats among ids that the last lookup found. Called with
+// olderMu held.
+func (b *backend) olderOf(ids []string) []hub.Session {
+	var out []hub.Session
+	for _, id := range ids {
+		if x, ok := b.olderFound[id]; ok {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// staleOlder is olderOf with the store's copy added for chats this replica
+// never looked up (after a restart). Called with olderMu held.
+func (b *backend) staleOlder(ctx context.Context, ids []string) []hub.Session {
+	if data, _, ok := b.storedView(ctx, hub.ViewOlderKey); ok {
+		var got []hub.Session
+		if json.Unmarshal(data, &got) == nil {
+			if b.olderFound == nil {
+				b.olderFound = map[string]hub.Session{}
+			}
+			for _, x := range got {
+				if _, have := b.olderFound[x.ID]; !have {
+					b.olderFound[x.ID] = x
+				}
+			}
+		}
+	}
+	return b.olderOf(ids)
+}
+
+// staleDeep is the last good deep read, however old: the one in memory, or
+// the newer of it and the store's copy. Called with deepMu held.
+func (b *backend) staleDeep(ctx context.Context) []hub.Session {
+	list, at := b.deep, b.deepAt
+	if data, sat, ok := b.storedView(ctx, hub.ViewDeepKey); ok && (list == nil || sat.After(at)) {
+		var got []hub.Session
+		if json.Unmarshal(data, &got) == nil {
+			list, b.deep, b.deepAt = got, got, sat
+		}
+	}
+	return list
 }
 
 // FindSessions returns the listed chats among refs that the user may see,
@@ -141,13 +289,12 @@ func (s *Service) FindSessions(ctx context.Context, user string, refs []hub.Sess
 			continue
 		}
 		wg.Go(func() {
-			list, err := b.deepList(ctx)
+			list, err := b.older(ctx, idsOf(refs, hb.ID))
 			if err != nil {
-				b.log.Warn("deep list", "error", err.Error())
+				b.log.Warn("older chats", "error", err.Error(), "from_last_read", len(list))
 				mu.Lock()
 				bad = append(bad, fmt.Errorf("backend %s: %w", hb.ID, err))
 				mu.Unlock()
-				return
 			}
 			mu.Lock()
 			defer mu.Unlock()

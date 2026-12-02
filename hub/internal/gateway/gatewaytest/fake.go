@@ -80,6 +80,7 @@ const (
 	kRevision        = "revision"
 	kOperation       = "operation"
 	kTitle           = "title"
+	kSessionIDs      = "session_ids"
 	jsonRPCVersion   = "2.0"
 	toolReadFile     = "read_file"
 )
@@ -190,6 +191,10 @@ type Gateway struct {
 
 	// maxList is the most rows one session.list may ask for: 20000 as on a Hermes with patch 0216, 200 before it.
 	maxList int
+	// noSessionIDs makes session.list refuse session_ids, as a Hermes from before it does; idLookupError
+	// makes a lookup by session_ids fail with that reason.
+	noSessionIDs  bool
+	idLookupError string
 
 	// noTodos makes session.todos an unknown method, as on a Hermes from before patch 0126.
 	noTodos bool
@@ -1233,16 +1238,33 @@ func (g *Gateway) agentHandler(method string) func(*conn, map[string]any) (any, 
 	return h
 }
 
+// idLookup reads a session.list's session_ids: the ids, whether it names any, and the reason this Hermes
+// refuses the lookup. Called with g.mu held.
+func (g *Gateway) idLookup(p map[string]any) (ids []any, asked bool, refused string) {
+	ids, asked = p[kSessionIDs].([]any)
+	switch {
+	case !asked:
+		return nil, false, ""
+	case g.noSessionIDs || str(p, kScope) != "stored" || len(ids) == 0 || len(ids) > 100:
+		return nil, true, errInvalidParams
+	}
+	return ids, true, g.idLookupError
+}
+
 func (g *Gateway) hSessionList(_ *conn, p map[string]any) (any, string, func()) {
 	audience, scoped := p["audience"].(string)
 	keep, judged := g.audiences[audience]
 	switch {
 	case scoped && !judged:
 		return nil, errInvalidParams, nil
-	case scoped && !onlyKeys(p, "limit", "title", "include_hidden", kScope, "audience", "picker", "workspace"):
+	case scoped && !onlyKeys(p, "limit", "title", "include_hidden", kScope, "audience", "picker", "workspace", kSessionIDs):
 		return nil, errInvalidParams, nil
-	case !scoped && !onlyKeys(p, "limit", "title", "include_hidden", kScope, "picker"):
+	case !scoped && !onlyKeys(p, "limit", "title", "include_hidden", kScope, "picker", kSessionIDs):
 		return nil, errInvalidParams, nil
+	}
+	ids, asked, refused := g.idLookup(p)
+	if refused != "" {
+		return nil, refused, nil
 	}
 	if lim, ok := p["limit"].(float64); ok && lim > float64(g.maxListLimit()) {
 		return nil, errInvalidParams, nil
@@ -1269,6 +1291,9 @@ func (g *Gateway) hSessionList(_ *conn, p map[string]any) (any, string, func()) 
 			break
 		}
 		if scope == "live" && !s.Live || s.Archived && (scope == "stored" || !hidden) || scoped && !slices.Contains(keep, s.ID) {
+			continue
+		}
+		if asked && !slices.Contains(ids, any(s.ID)) {
 			continue
 		}
 		source := s.Source
@@ -1887,6 +1912,20 @@ func (g *Gateway) SettleClarify(sessionID, promptID, outcome string, timeoutS in
 		s.Running = false
 		g.publishLocked(s, "message.complete", map[string]any{kText: "no answer", kStatus: kComplete})
 	}
+}
+
+// SetNoSessionIDs makes session.list refuse session_ids as invalid, as a Hermes from before the id lookup does.
+func (g *Gateway) SetNoSessionIDs(v bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.noSessionIDs = v
+}
+
+// FailIDLookup makes a session.list with session_ids answer with an error of this reason; "" stops it.
+func (g *Gateway) FailIDLookup(reason string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.idLookupError = reason
 }
 
 // SetMaxListLimit sets the most rows one session.list may ask for. A Hermes

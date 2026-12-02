@@ -104,6 +104,10 @@ type Options struct {
 	// slow backend before they answer with the hub's copy (with
 	// hub.WithCached). Defaults 800ms.
 	ListFast, AttachFast time.Duration
+	// DeepFor is how long a deep read of a backend's chats is reused, and
+	// DeepRetry how long after a failed one the hub does not try again,
+	// going on with the last good read. Defaults 30s and 15s.
+	DeepFor, DeepRetry time.Duration
 	// AwayNotice is how long a backend may not answer before a page is told
 	// it is away. Default 60s.
 	AwayNotice time.Duration
@@ -214,6 +218,12 @@ func New(cfgs []config.Backend, dir Directory, opts Options) *Service {
 	}
 	if opts.ListFast == 0 {
 		opts.ListFast = defaultListFast
+	}
+	if opts.DeepFor == 0 {
+		opts.DeepFor = defaultDeepFor
+	}
+	if opts.DeepRetry == 0 {
+		opts.DeepRetry = defaultDeepRetry
 	}
 	if opts.AttachFast == 0 {
 		opts.AttachFast = defaultAttachFast
@@ -1080,9 +1090,23 @@ type backend struct {
 	listed   []hub.Session
 	listedAt time.Time
 	// deep is the last deep read (see deepList), guarded by deepMu.
-	deepMu sync.Mutex
-	deep   []hub.Session
-	deepAt time.Time
+	deepMu    sync.Mutex
+	deep      []hub.Session
+	deepAt    time.Time
+	deepErr   error
+	deepErrAt time.Time
+	deepSaved []byte
+	// noIDLookup is set once Hermes refuses session.list's session_ids.
+	noIDLookup atomic.Bool
+	// olderFound holds the chats the last lookup by id found, olderAsked the ids it asked for (see
+	// lookupByID), guarded by olderMu.
+	olderMu    sync.Mutex
+	olderFound map[string]hub.Session
+	olderAsked map[string]bool
+	olderAt    time.Time
+	olderErr   error
+	olderErrAt time.Time
+	olderSaved []byte
 	// listTouched is when a chat's turn started or ended or its title
 	// changed: a list from before it is out of date.
 	listTouched time.Time
@@ -1386,6 +1410,15 @@ const (
 
 // listN reads the backend's n newest chats of each kind. It keeps nothing.
 func (b *backend) listN(ctx context.Context, n int) ([]hub.Session, error) {
+	// The live list with include_hidden adds archived (and hidden)
+	// sessions; the plain live list that follows clears the flag again.
+	return b.listWith(ctx, []gateway.ListParams{{Scope: gateway.ScopeStored, Limit: n, Picker: true},
+		{Scope: gateway.ScopeLive, Limit: n, IncludeHidden: true, Picker: true}, {Scope: gateway.ScopeLive, Limit: n, Picker: true}})
+}
+
+// listWith reads the session.list calls in lists, the later ones overriding
+// the earlier for a chat they share, and adds what each chat waits for.
+func (b *backend) listWith(ctx context.Context, lists []gateway.ListParams) ([]hub.Session, error) {
 	c, err := b.conn(ctx)
 	if err != nil {
 		return nil, err
@@ -1393,10 +1426,6 @@ func (b *backend) listN(ctx context.Context, n int) ([]hub.Session, error) {
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), min(b.svc.opts.CallTimeout, listWait))
 	defer cancel()
 	rows := map[string]hub.Session{}
-	// The live list with include_hidden adds archived (and hidden)
-	// sessions; the plain live list that follows clears the flag again.
-	lists := []gateway.ListParams{{Scope: gateway.ScopeStored, Limit: n, Picker: true},
-		{Scope: gateway.ScopeLive, Limit: n, IncludeHidden: true, Picker: true}, {Scope: gateway.ScopeLive, Limit: n, Picker: true}}
 	for _, lp := range lists {
 		var res gateway.ListResult
 		if err := c.Call(cctx, gateway.MethodSessionList, lp, &res); err != nil {
