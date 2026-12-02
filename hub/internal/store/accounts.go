@@ -321,7 +321,8 @@ func (s *Store) UpdateAccount(ctx context.Context, name string, u AccountUpdate)
 	})
 }
 
-// DeleteAccount removes the account and its backends.
+// DeleteAccount removes the account, its backends and the skills it
+// shared or was sent.
 func (s *Store) DeleteAccount(ctx context.Context, name string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, s.q(`DELETE FROM accounts WHERE name = ?`), name)
@@ -331,7 +332,10 @@ func (s *Store) DeleteAccount(ctx context.Context, name string) error {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrNoAccount
 		}
-		_, err = tx.ExecContext(ctx, s.q(`DELETE FROM account_backends WHERE name = ?`), name)
+		if _, err = tx.ExecContext(ctx, s.q(`DELETE FROM account_backends WHERE name = ?`), name); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, s.q(`DELETE FROM skill_shares WHERE from_user = ? OR to_user = ?`), name, name)
 		return err
 	})
 }

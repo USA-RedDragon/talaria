@@ -412,6 +412,19 @@ var migrations = []migration{
 		postgres: []string{
 			`CREATE TABLE command_queue (backend_id TEXT NOT NULL, session_id TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL, at BIGINT NOT NULL, PRIMARY KEY (backend_id, session_id, id))`},
 	},
+	{
+		version: 31,
+		sqlite: []string{
+			`CREATE TABLE skill_shares (id TEXT PRIMARY KEY, from_user TEXT NOT NULL, to_user TEXT NOT NULL, name TEXT NOT NULL,
+				description TEXT NOT NULL, note TEXT NOT NULL, filename TEXT NOT NULL, bundle BLOB NOT NULL, created_at INTEGER NOT NULL)`,
+			`CREATE INDEX skill_shares_to ON skill_shares (to_user, created_at)`,
+			`CREATE INDEX skill_shares_from ON skill_shares (from_user)`},
+		postgres: []string{
+			`CREATE TABLE skill_shares (id TEXT PRIMARY KEY, from_user TEXT NOT NULL, to_user TEXT NOT NULL, name TEXT NOT NULL,
+				description TEXT NOT NULL, note TEXT NOT NULL, filename TEXT NOT NULL, bundle BYTEA NOT NULL, created_at BIGINT NOT NULL)`,
+			`CREATE INDEX skill_shares_to ON skill_shares (to_user, created_at)`,
+			`CREATE INDEX skill_shares_from ON skill_shares (from_user)`},
+	},
 }
 
 // migrateLockKey is the PostgreSQL advisory lock that keeps two replicas
