@@ -1,6 +1,0 @@
-# Upstream tests of the iteration budget, its warning and the turn-limit spellings
-tests/tools/test_delegate.py
-tests/agent/test_iteration_budget_warning.py
-tests/hermes_cli/test_resolve_turn_limit.py
-tests/tools/test_async_delegation.py
-tests/agent/test_subagent_lifecycle.py

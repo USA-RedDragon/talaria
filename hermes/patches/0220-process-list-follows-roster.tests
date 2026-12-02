@@ -1,5 +1,0 @@
-# New: the process verbs follow the subagent roster (tests/gateway/test_waiting_job_activity.py)
-# The handlers it changes
-tests/gateway/test_desktop_process_verbs.py
-tests/gateway/test_session_subagent_live.py
-tests/gateway/test_session_subagent_controls.py

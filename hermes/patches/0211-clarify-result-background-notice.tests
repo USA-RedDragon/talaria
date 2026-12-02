@@ -1,8 +1,0 @@
-# New: a background result after a clarify answer hides nothing
-tests/tools/test_clarify_result_background_notice.py
-# The readers it changes
-tests/tools/test_smart_provenance_clarify.py
-tests/tools/test_smart_provenance_ledger.py
-tests/agent/test_decision_ledger.py
-tests/agent/test_background_notices_delivery.py
-tests/agent/test_context_compressor.py

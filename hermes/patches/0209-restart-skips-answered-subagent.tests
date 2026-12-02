@@ -1,8 +1,0 @@
-# Neighbors of the restart handoff and subagent resume paths
-tests/tools/test_delegation_restart_handoff.py
-tests/tools/test_delegate_resume_action.py
-tests/tools/test_restart_carry_subagent_relay.py
-tests/tools/test_restart_carry_subagent_wait.py
-tests/tools/test_delegate_child_wait.py
-tests/gateway/test_restart_carry_subagent_command.py
-tests/tools/test_subagent_children_background.py

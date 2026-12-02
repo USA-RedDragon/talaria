@@ -1,3 +1,0 @@
-# Upstream tests of the prompt.submit admission this patch widens
-tests/gateway/test_display_admission.py
-tests/gateway/test_prompt_queued_controls.py

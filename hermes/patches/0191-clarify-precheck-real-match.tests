@@ -1,7 +1,0 @@
-# New tests/tools/test_clarify_precheck_match.py (unrelated old answers never stop a question; a related one is a hint)
-# The clarify tool and the ledger search this changes
-tests/tools/test_clarify_tool.py
-tests/tools/test_clarify_gateway.py
-tests/agent/test_ledger_user_facts.py
-tests/agent/test_decision_ledger.py
-tests/tools/test_smart_provenance_clarify.py

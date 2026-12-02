@@ -1,3 +1,0 @@
-# New: a deletion is logged with its ids, reason and caller (tests/hermes_state/test_session_delete_log.py)
-# The delete paths it sits on
-tests/hermes_state/test_session_trash.py

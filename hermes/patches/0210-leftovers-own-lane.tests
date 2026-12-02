@@ -1,6 +1,0 @@
-# Upstream tests of the created-paths record, the end-of-task gate, row authorship and the tool catalog
-tests/tools/test_created_paths.py
-tests/agent/test_leftovers_stop_gate.py
-tests/agent/test_row_authorship.py
-tests/tools/test_tool_search.py
-tests/tools/test_registry.py

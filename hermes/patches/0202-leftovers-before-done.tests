@@ -1,3 +1,0 @@
-# Upstream tests of the final-answer gates and of row authorship
-tests/agent/lsp/test_write_never_waits_on_lsp.py
-tests/agent/test_row_authorship.py

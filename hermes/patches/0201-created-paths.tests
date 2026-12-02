@@ -1,9 +1,0 @@
-# Upstream tests of the file tools, the terminal tool, the tool catalog and the own-paths approval review
-tests/tools/test_file_tools.py
-tests/tools/test_terminal_tool.py
-tests/tools/test_write_file_rewrite_hint.py
-tests/tools/test_tool_search.py
-tests/tools/test_registry.py
-tests/tui_gateway/test_gui_surface_toolsets.py
-tests/tools/test_approval_own_provenance.py
-tests/tools/test_delegate.py

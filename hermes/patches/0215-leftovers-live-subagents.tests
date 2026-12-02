@@ -1,6 +1,0 @@
-# New: a running or carried subagent is never listed at its parent gate
-tests/agent/test_leftovers_live_subagents.py
-# What it touches
-tests/agent/test_leftovers_stop_gate.py
-tests/tools/test_created_paths.py
-tests/tools/test_leftovers_manage.py

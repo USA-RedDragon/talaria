@@ -1,6 +1,0 @@
-# Upstream tests of the created-paths record, the leftovers tool, the end-of-task gate and the own-paths review
-tests/tools/test_leftovers_manage.py
-tests/agent/test_leftovers_stop_gate.py
-tests/tools/test_approval_own_provenance.py
-tests/tools/test_tool_search.py
-tests/tools/test_registry.py

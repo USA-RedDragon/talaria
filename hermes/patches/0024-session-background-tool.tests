@@ -1,3 +1,0 @@
-tests/gateway/test_session_busy_controls.py
-tests/gateway/test_session_steer_before_adopt.py
-tests/tools/test_terminal_yield_to_background.py

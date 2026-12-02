@@ -1,4 +1,0 @@
-# New: the hub's process.kill reports the stop to the owner (tests/gateway/test_session_kill_notifies_owner.py)
-# The notice paths and the handler it changes
-tests/tools/test_hub_stop_notice.py
-tests/gateway/test_desktop_process_verbs.py

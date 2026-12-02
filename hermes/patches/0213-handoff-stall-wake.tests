@@ -1,7 +1,0 @@
-# New: stall detection of handed-off and watched background jobs
-tests/tools/test_process_stall.py
-# What it touches
-tests/tools/test_delegate_wait_wake.py
-tests/tools/test_delegate_child_wait.py
-tests/tools/test_process_heartbeat.py
-tests/gateway/test_background_process_notifications.py
