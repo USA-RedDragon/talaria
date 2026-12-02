@@ -203,20 +203,92 @@ const wheelTo = (x, top) => {
   assert.strictEqual(x.log.scrollTop, x.log.scrollHeight - x.log.client);
 }
 
-// A scroll up of less than the threshold (a tap's jitter, a sub-pixel
-// scrollTop) keeps the reader at the end; a real distance unpins, and
-// scrolling down to within the threshold pins again.
+// A scroll up that the reader makes lets go of the end however little it
+// is; one that nobody announced and is less than the threshold (a sub-pixel
+// scrollTop, a layout's jitter) keeps the reader at the end, and a real
+// distance unpins. Scrolling down to within the threshold pins again.
 {
   const x = make([500, 500, 500, 500], 600);
   x.s.pin();
-  for (const d of [0.5, 1, 3, 20]) {
-    wheelTo(x, 1400 - d);
-    assert.strictEqual(x.s.pinned(), true, "up by " + d);
+  for (const d of [0.5, 3, 20]) {
+    x.log.scrollTop = 1400 - d;
+    x.s.scrolled();
+    assert.strictEqual(x.s.pinned(), true, "up by " + d + " that nobody announced");
+    x.s.pin();
   }
-  wheelTo(x, 1400 - 80);
+  for (const d of [1, 3, 20]) {
+    x.s.pin();
+    x.tick(5000);
+    wheelTo(x, 1400 - d);
+    assert.strictEqual(x.s.pinned(), false, "up by " + d + " that the reader made");
+  }
+  x.s.pin();
+  x.tick(5000);
+  x.log.scrollTop = 1400 - 80;
+  x.s.scrolled();
   assert.strictEqual(x.s.pinned(), false);
   wheelTo(x, 1400 - 20);
   assert.strictEqual(x.s.pinned(), true);
+}
+
+// Only the reader pins again: a scroll down that nobody announced, a scroll
+// that did not move the log, a layout that puts the log at its end and
+// a place the page takes (look) do not, whatever the distance from the end.
+{
+  const x = make([500, 500, 500, 500], 600);
+  x.s.pin();
+  wheelTo(x, 800);
+  assert.strictEqual(x.s.pinned(), false);
+  x.tick(5000);
+  x.log.scrollTop = 1400;
+  x.s.scrolled();
+  assert.strictEqual(x.s.pinned(), false, "a scroll down to the end that nobody announced");
+  x.s.scrolled();
+  assert.strictEqual(x.s.pinned(), false, "a scroll event that did not move the log");
+  x.s.look();
+  assert.strictEqual(x.s.pinned(), false, "the page taking the place it has");
+  x.log.heights[3] -= 300;
+  x.log.clamp();
+  x.s.scrolled();
+  x.s.sync();
+  assert.strictEqual(x.s.pinned(), false, "the log shrinking under the reader");
+  // The reader's own wheel down to the end pins, and at the end a wheel
+  // that has nowhere to go is the reader at the end too.
+  x.s.heard(400, 1);
+  x.log.scrollTop = 500;
+  x.s.scrolled();
+  assert.strictEqual(x.s.pinned(), false, "a scroll down that is still far from the end");
+  wheelTo(x, 1100);
+  assert.strictEqual(x.s.pinned(), true, "the reader's scroll down to the end");
+  x.s.release();
+  x.log.scrollTop = 1090;
+  x.s.arrive();
+  assert.strictEqual(x.s.pinned(), true, "a wheel down within the threshold of the end");
+}
+
+// A scroll up in a gesture that goes down (the clamp of a shorter log while
+// the reader wheels down) is not the reader going up.
+{
+  const x = make([500, 500, 500, 500], 600);
+  x.s.pin();
+  x.s.heard(400, 1);
+  x.log.scrollTop = 1390;
+  x.s.scrolled();
+  assert.strictEqual(x.s.pinned(), true);
+}
+
+// A scroll that a gesture of unknown direction makes (a drag of the
+// scrollbar) up lets go at once, and down to the end pins.
+{
+  const x = make([500, 500, 500, 500], 600);
+  x.s.pin();
+  x.s.heard(8000);
+  x.log.scrollTop = 1395;
+  x.s.scrolled();
+  assert.strictEqual(x.s.pinned(), false, "a drag of the scrollbar up by 5");
+  x.log.scrollTop = 1400;
+  x.s.scrolled();
+  assert.strictEqual(x.s.pinned(), true, "the drag back to the end");
 }
 
 // pin and release are the page's own clicks and jumps.
@@ -408,27 +480,31 @@ const wheelTo = (x, top) => {
   t += 500;
   run();
   assert.strictEqual(log.scrollTop, last, "a log that left the end stays after the finger lifts");
-  // Back at the end, and a small drag that stays within reach of it.
+  // Back at the end, and a small drag that stays within reach of it: it is
+  // the reader's, so the log lets go of the end and stays where the finger
+  // left it, under the finger and after it.
   s.pin();
   s.drag(true);
+  s.heard(8000, -1);
   log.scrollTop -= 6;
   s.scrollSoon();
   log.heights[2] += 10;
   s.pinSoon();
   run();
-  assert.ok(log.scrollHeight - log.scrollTop - log.clientHeight >= 16, "no pin under the finger");
+  const left = log.scrollTop;
+  assert.ok(log.scrollHeight - log.scrollTop - log.clientHeight >= 6, "no pin under the finger");
+  assert.strictEqual(s.pinned(), false, "six pixels up with a finger leave the end");
   s.drag(false);
   t += 100;
   log.scrollTop -= 2; // the fling's last event
   s.scrollSoon();
   run();
-  assert.ok(log.scrollHeight - log.scrollTop - log.clientHeight > 1, "no pin during the fling");
   t += 200;
   s.pinSoon();
   run();
   run();
-  assert.strictEqual(log.scrollTop, log.scrollHeight - log.clientHeight, "the log is at its end once the fling is over");
-  assert.strictEqual(s.pinned(), true);
+  assert.ok(log.scrollTop <= left, "the log is not put back at its end once the fling is over");
+  assert.strictEqual(s.pinned(), false);
 }
 console.log("ok");
 })();

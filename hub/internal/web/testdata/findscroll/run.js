@@ -30,7 +30,9 @@ const { proc, connect } = require("../cdp.js").launch(bin, dir);
       await c.until(settled, name + " " + scheme + ": the layout to settle");
       const at = () => ev(`(() => { const l = document.getElementById("log"); return { top: Math.round(l.scrollTop), gap: Math.round(l.scrollHeight - l.scrollTop - l.clientHeight) }; })()`);
       const grow = (text) => ev(`(() => { const d = document.createElement("div"); d.className = "msg assistant"; d.textContent = ${JSON.stringify(text)}; document.getElementById("log").append(d); })()`);
-      await ev(`(() => { const l = document.getElementById("log"); l.scrollTop = l.scrollHeight; })()`);
+      // The reader's own wheel down to the end: only the reader takes the end again.
+      const at0 = await ev(`(() => { const r = document.getElementById("log").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: at0.x, y: at0.y, deltaX: 0, deltaY: 100000 });
       await c.until(`document.getElementById("log").scrollHeight - document.getElementById("log").scrollTop - document.getElementById("log").clientHeight < 2`, name + " " + scheme + ": the log at its end");
       // The page has taken the reader's scroll to the end in: it follows again (no pill).
       await c.until(`document.getElementById("tobottom").hidden`, name + " " + scheme + ": the page to follow the end again");

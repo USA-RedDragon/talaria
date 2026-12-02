@@ -180,4 +180,11 @@ function group(parent, firstID) {
 }
 assert.strictEqual(S.hash("a"), S.hash("a"));
 assert.notStrictEqual(S.hash("a"), S.hash("b"));
+// A notice or a row with no text hashes as an empty one: it threw "can't
+// access property length, s is undefined" and ended the drawing of the row.
+for (const none of [undefined, null]) {
+  assert.doesNotThrow(() => S.hash(none));
+  assert.strictEqual(S.hash(none), S.hash(""));
+}
+assert.strictEqual(S.hash(42), S.hash("42"));
 console.log("ok");
