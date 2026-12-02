@@ -302,10 +302,12 @@ var deniedWhy = map[string]string{
 	"subscription.upgrade": whyAccount,
 	"session.activate":     whyLegacy, "session.title": whyLegacy, "session.close": whyLegacy, "session.delete": whyLegacy,
 	"session.branch": whyLegacy, "session.compress": whyLegacy, "session.undo": whyLegacy, "session.status": whyLegacy,
-	"session.usage": whyLegacy, "session.archive": whyLegacy,
+	"session.usage": whyLegacy, "session.archive": whyLegacy, "session.account_usage": whyAccount,
 	"display.observe": whyHost, "free_tier.status": whyAccount, "onboarding.start": whyProfile, "onboarding.state": whyProfile,
-	"profiles.describe": whyProfiles, "profiles.list": whyProfiles, "projects.tree": whyProfile,
+	"profiles.create": whyProfiles, "profiles.describe": whyProfiles, "profiles.list": whyProfiles, "projects.tree": whyProfile,
 	"setup.runtime_check": whyNotChat, "shared_metrics.update_run": whyNotChat,
+	"shared_metrics.desktop_long_frames": whyNotChat, "handoff.request": whyNotChat, "handoff.state": whyNotChat,
+	"handoff.fail":      whyNotChat,
 	"delegation.status": whyOtherSess, "spawn_tree.list": whyOtherSess, "spawn_tree.load": whyOtherSess,
 }
 
