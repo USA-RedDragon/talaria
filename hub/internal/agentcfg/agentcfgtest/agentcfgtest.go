@@ -33,7 +33,18 @@ type Agent struct {
 	Down bool
 	// Archive is the backup archive's content.
 	Archive []byte
-	mux     *http.ServeMux
+	// SkillBodies hold each skill's SKILL.md and linked files by name (a
+	// project's skill is "project:<slug>/<name>"). Projects are the known
+	// project slugs. Quarantine holds the uploads between import preview
+	// and install. Draft is what the draft route writes; DraftDown makes
+	// it answer 502.
+	SkillBodies map[string]*SkillBody
+	Projects    map[string]bool
+	Quarantine  map[string]*Quarantined
+	Draft       string
+	DraftDown   bool
+	nextToken   int
+	mux         *http.ServeMux
 }
 
 // New returns an agent with a few toolsets, skills and one connection.
@@ -54,7 +65,9 @@ func New() *Agent {
 		Servers: []map[string]any{{kName: "home-calendar", "transport": "http", "url": "https://calendar.example/mcp", kEnabled: true, "source": "config"}},
 		Live:    true, Archive: []byte("PK-agent-archive"), mux: http.NewServeMux(),
 	}
+	seedSkills(a)
 	a.routes()
+	a.skillRoutes()
 	return a
 }
 

@@ -55,6 +55,8 @@ type Service struct {
 	profile string
 	wait    time.Duration
 	poll    time.Duration
+	// uploads remembers the file name of each import preview.
+	uploads uploads
 }
 
 // New returns a Service.
@@ -92,7 +94,7 @@ const (
 	fieldName     = "name"
 )
 
-const maxAnswer = 8 << 20
+const maxAnswer = 16 << 20
 
 func bad(msg string) error { return &Error{Status: http.StatusBadRequest, Message: msg} }
 
@@ -537,6 +539,15 @@ type Skill struct {
 	Category    string `json:"category,omitempty"`
 	Enabled     bool   `json:"enabled"`
 	Provenance  string `json:"provenance"`
+	// LastChanged is when a file of the skill last changed (ISO 8601, UTC).
+	LastChanged string `json:"last_changed,omitempty"`
+	// Source and SourceKind say where an imported skill came from: a file
+	// name (SourceKind file) or the sender's user name (SourceKind user).
+	Source     string `json:"source,omitempty"`
+	SourceKind string `json:"source_kind,omitempty"`
+	Usage      int    `json:"usage"`
+	// Path is the skill's folder under its skills root.
+	Path string `json:"path,omitempty"`
 }
 
 // Skills lists the agent's skills, on and off.
@@ -679,22 +690,6 @@ func (s *Service) InstallSkill(ctx context.Context, user, backendID, identifier 
 		return ActionResult{}, err
 	}
 	res, err := s.runAction(ctx, r, "/api/skills/hub/install", map[string]string{"identifier": identifier})
-	if err == nil && res.OK {
-		res.Live = applyPrompts(ctx, r)
-	}
-	return res, err
-}
-
-// RemoveSkill removes a skill added from the catalog.
-func (s *Service) RemoveSkill(ctx context.Context, user, backendID, name string) (ActionResult, error) {
-	if !namePattern.MatchString(name) {
-		return ActionResult{}, bad("Unknown skill.")
-	}
-	r, err := s.Requester(ctx, user, backendID)
-	if err != nil {
-		return ActionResult{}, err
-	}
-	res, err := s.runAction(ctx, r, "/api/skills/hub/uninstall", map[string]string{"name": name})
 	if err == nil && res.OK {
 		res.Live = applyPrompts(ctx, r)
 	}
