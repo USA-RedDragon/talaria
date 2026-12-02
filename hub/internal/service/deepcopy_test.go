@@ -64,10 +64,10 @@ func TestFindSessionsFallsBackToTheLastDeepRead(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].ID != oldChat {
 		t.Fatalf("deep read = %+v, %v", got, err)
 	}
-	for i := 0; i < 100 && !shared.has(backendPC, hub.ViewDeepKey); i++ {
+	for i := 0; i < 100 && !shared.has(hub.ViewDeepKey); i++ {
 		time.Sleep(20 * time.Millisecond)
 	}
-	if !shared.has(backendPC, hub.ViewDeepKey) {
+	if !shared.has(hub.ViewDeepKey) {
 		t.Fatal("the hub kept no copy of the deep read")
 	}
 
@@ -152,10 +152,10 @@ func TestIDLookupFailureKeepsTheLastFound(t *testing.T) {
 	if got, err := find(ctx, e.svc); err != nil || len(got) != 1 {
 		t.Fatalf("lookup = %+v, %v", got, err)
 	}
-	for i := 0; i < 100 && !shared.has(backendPC, hub.ViewOlderKey); i++ {
+	for i := 0; i < 100 && !shared.has(hub.ViewOlderKey); i++ {
 		time.Sleep(20 * time.Millisecond)
 	}
-	if !shared.has(backendPC, hub.ViewOlderKey) {
+	if !shared.has(hub.ViewOlderKey) {
 		t.Fatal("the hub kept no copy of the chats it looked up")
 	}
 	e.gw.FailIDLookup("internal_error")

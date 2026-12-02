@@ -39,10 +39,10 @@ func (v *views) View(_ context.Context, backendID, key string) ([]byte, time.Tim
 	return d, v.at[backendID+"\n"+key], ok, nil
 }
 
-func (v *views) has(backendID, key string) bool {
+func (v *views) has(key string) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	_, ok := v.m[backendID+"\n"+key]
+	_, ok := v.m[backendPC+"\n"+key]
 	return ok
 }
 
@@ -88,10 +88,10 @@ func TestSilentBackendServesTheCopy(t *testing.T) {
 		t.Fatalf("first open = %+v", ev)
 	}
 	stop()
-	for i := 0; i < 50 && (!shared.has(backendPC, hub.ViewListKey) || !shared.has(backendPC, hub.ViewSnapshotKey(sLive))); i++ {
+	for i := 0; i < 50 && (!shared.has(hub.ViewListKey) || !shared.has(hub.ViewSnapshotKey(sLive))); i++ {
 		time.Sleep(20 * time.Millisecond)
 	}
-	if !shared.has(backendPC, hub.ViewSnapshotKey(sLive)) {
+	if !shared.has(hub.ViewSnapshotKey(sLive)) {
 		t.Fatal("the hub kept no copy of the chat")
 	}
 
