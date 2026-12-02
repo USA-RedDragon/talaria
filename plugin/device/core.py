@@ -720,8 +720,13 @@ class DeviceConn:
             fut.cancel()
             raise
 
+    @property
+    def windows(self) -> bool:
+        return str(self.os or "").lower() == "windows"
+
     def within_roots(self, path: str) -> bool:
-        return any(is_under(path, r) for r in self.roots)
+        fold = self.windows
+        return any(is_under(path, r, fold) for r in self.roots)
 
     def info(self) -> dict:
         out = {"device_id": self.device_id, "name": self.name, "hostname": self.hostname, "os": self.os,
@@ -758,8 +763,26 @@ class BrowserCall:
         return self._done.wait(timeout)
 
 
-def is_under(path: str, root: str) -> bool:
-    path, root = posixpath.normpath(path), posixpath.normpath(root)
+_DRIVE_PATH = re.compile(r"^([A-Za-z]):(?:[\\/](.*))?$")
+
+
+def device_path(path: str) -> str:
+    """The wire form of a device path: ``C:\\Users\\x`` and ``C:/Users/x`` become ``/c/Users/x``,
+    backslashes become slashes, and the result is normalised without a trailing slash."""
+    path = str(path or "")
+    m = _DRIVE_PATH.match(path)
+    if m:
+        path = "/" + m.group(1).lower() + "/" + (m.group(2) or "")
+    return posixpath.normpath(path.replace("\\", "/"))
+
+
+def is_under(path: str, root: str, fold: bool = False) -> bool:
+    """Whether ``path`` is ``root`` or inside it. With ``fold`` (a Windows device, whose file system
+    ignores case) both are compared in the wire form of :func:`device_path` and case-folded."""
+    if fold:
+        path, root = device_path(path).lower(), device_path(root).lower()
+    else:
+        path, root = posixpath.normpath(path), posixpath.normpath(root)
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 
@@ -974,6 +997,7 @@ class Hub:
                     logger.debug("device: old connection loop is closed", exc_info=True)
         logger.info("device: %s (%s) connected from %s with protocol %d, roots=%s, resuming %d commands",
                     conn.device_id, conn.name, conn.hostname, conn.version, conn.roots, len(resume))
+        sync_device_safe_roots()
         return resume
 
     def detach(self, conn: DeviceConn, resumable: bool = False) -> None:
@@ -1009,6 +1033,7 @@ class Hub:
                     return
         self._fail_pending(conn, "[device disconnected; command lost]")
         logger.info("device: %s disconnected", conn.device_id)
+        sync_device_safe_roots()
 
     def _expire(self, device_id: str, token: object) -> None:
         with self._lock:
@@ -2280,15 +2305,6 @@ def upload_name(name: str) -> str:
     return clean or "attachment"
 
 
-def _outside_safe_root(path: str) -> Optional[str]:
-    """Why HERMES_WRITE_SAFE_ROOT refuses a write to the device ``path``, or None (section 8.7)."""
-    raw = os.environ.get("HERMES_WRITE_SAFE_ROOT", "")
-    roots = [posixpath.normpath(os.path.expanduser(r)) for r in raw.split(os.pathsep) if r]
-    if not roots or any(is_under(path, r) for r in roots):
-        return None
-    return f"{path} is outside HERMES_WRITE_SAFE_ROOT; add the device folder to device_write_roots"
-
-
 def upload_resolution(session_id: str) -> Resolution:
     """The binding that serves a session's uploads: its own or an ancestor's, or the sandbox for a
     never-bound session with ``fallback: device``. Raises :class:`BindError` when no device serves it."""
@@ -2308,7 +2324,8 @@ def put_session_file(session_id: str, name: str, data: bytes) -> dict:
     """Write an attached file into ``.hermes/attachments`` of the session's device directory and
     return ``{"path", "name", "device_id", "bytes"}``. The folder and every part of it must be a
     real folder inside the binding directory, and the file must pass the write rules of file tools
-    (device roots, credential denylist, HERMES_WRITE_SAFE_ROOT). An existing file is never
+    (device roots, credential denylist; the server's write-safe folders do not apply, since a script on the
+    device writes it, not a file tool of the server). An existing file is never
     overwritten. Raises :class:`BindError`."""
     import base64
 
@@ -2330,7 +2347,7 @@ def put_session_file(session_id: str, name: str, data: bytes) -> dict:
     if folder != posixpath.join(root, *UPLOAD_DIR):
         raise BindError(422, "write_refused", f"{folder} is not inside the session folder {b.dir}")
     target = posixpath.join(folder, clean)
-    why = device_write_denial(conn, target) or _outside_safe_root(target)
+    why = device_write_denial(conn, target)
     if why:
         raise BindError(422, "write_refused", why)
     stem, dot, ext = clean.rpartition(".")
@@ -3882,6 +3899,41 @@ def pod_writable_paths() -> list[str]:
             if q not in out:
                 out.append(q)
     return out
+
+
+_SAFE_ROOT = "HERMES_WRITE_SAFE_ROOT"
+# What no write can match, for a variable that would otherwise be empty (an empty one means no limit).
+_SAFE_ROOT_NONE = "/nonexistent/talaria-no-write-root"
+_safe_lock = threading.Lock()
+_safe_added: dict[int, set] = {}
+
+
+def sync_device_safe_roots(environ=None) -> list[str]:
+    """Keep the roots of the connected devices in HERMES_WRITE_SAFE_ROOT, so that the file tools of a
+    session bound to a device can write in the folders the device allows, with no setting by the
+    operator. Only when the variable is set (unset means no limit); entries that equal, contain or lie
+    inside a server-writable path stay out, as in :func:`apply_safe_root_policy`. Returns the roots added."""
+    environ = os.environ if environ is None else environ
+    with _safe_lock:
+        added = _safe_added.setdefault(id(environ), set())
+        raw = environ.get(_SAFE_ROOT, "")
+        if not raw:
+            return []
+        base = [e for e in raw.split(os.pathsep) if e and e not in added and e != _SAFE_ROOT_NONE]
+        pod = pod_writable_paths()
+        want: list[str] = []
+        for conn in hub().devices():
+            for root in conn.roots:
+                norm = device_path(root)
+                if norm in base or norm in want or not posixpath.isabs(norm):
+                    continue
+                if any(is_under(norm, p) or is_under(p, norm) for p in pod):
+                    continue
+                want.append(norm)
+        added.clear()
+        added.update(want)
+        environ[_SAFE_ROOT] = os.pathsep.join([*base, *want]) or _SAFE_ROOT_NONE
+        return want
 
 
 def apply_safe_root_policy(environ=None) -> list[str]:

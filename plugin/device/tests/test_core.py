@@ -1263,6 +1263,69 @@ class SafeRootTests(Base):
         self.assertEqual(env["HERMES_WRITE_SAFE_ROOT"], os.pathsep.join(["/home/alice/src", "/srv/other"]))
 
 
+class WindowsDeviceTests(unittest.TestCase):
+    """A Windows device sends /c/Users/x paths; roots may come in either form and in any case."""
+
+    def conn(self, roots, os_name="windows"):
+        return core.DeviceConn(device_id="d_w", name="w", send_text=None, loop=None, roots=roots,
+                               tmp_dir="/c/Temp", home="/c/Users/Bob", os=os_name)
+
+    def test_drive_letter_and_slash_forms_are_one_path(self):
+        self.assertEqual(core.device_path("C:\\Users\\Bob\\x"), "/c/Users/Bob/x")
+        self.assertEqual(core.device_path("c:/Users/Bob"), "/c/Users/Bob")
+        self.assertEqual(core.device_path("/c/Users/Bob/"), "/c/Users/Bob")
+
+    def test_roots_match_in_both_forms_and_ignore_case_on_windows(self):
+        for root in ("/c/Users/Bob", "C:\\Users\\Bob", "c:/users/bob"):
+            with self.subTest(root=root):
+                c = self.conn([root])
+                self.assertTrue(c.within_roots("/c/Users/Bob/.hermes/attachments/kicad-skill.zip"))
+                self.assertTrue(c.within_roots("/C/USERS/bob/x"))
+                self.assertFalse(c.within_roots("/c/Users/Bobby/x"))
+                self.assertFalse(c.within_roots("/c/Windows/x"))
+
+    def test_other_systems_stay_case_sensitive(self):
+        c = self.conn(["/home/Bob"], os_name="linux")
+        self.assertTrue(c.within_roots("/home/Bob/x"))
+        self.assertFalse(c.within_roots("/home/bob/x"))
+
+
+class DeviceSafeRootTests(Base):
+    """Connected devices' roots are writable for file tools with no operator setting."""
+
+    def conn(self, roots):
+        return core.DeviceConn(device_id="d_w", name="w", send_text=None, loop=None, roots=roots,
+                               tmp_dir="/c/Temp", home="/c/Users/Bob", os="windows")
+
+    def test_roots_follow_connected_devices(self):
+        env = {"HERMES_WRITE_SAFE_ROOT": os.pathsep.join(["/opt/data", "/work"])}
+        w = self.conn(["C:\\Users\\Bob", "/tmp/devtmp"])
+        self.hub.attach(w)
+        core.sync_device_safe_roots(env)
+        got = env["HERMES_WRITE_SAFE_ROOT"].split(os.pathsep)
+        self.assertIn("/c/Users/Bob", got)
+        self.assertIn("/opt/data", got)
+        self.assertNotIn("/tmp/devtmp", got)  # overlaps a server path
+        self.hub.detach(w)
+        core.sync_device_safe_roots(env)
+        self.assertEqual(env["HERMES_WRITE_SAFE_ROOT"], os.pathsep.join(["/opt/data", "/work"]))
+
+    def test_an_unset_variable_stays_unset(self):
+        env = {}
+        self.hub.attach(self.conn(["/c/Users/Bob"]))
+        core.sync_device_safe_roots(env)
+        self.assertEqual(env, {})
+
+    def test_the_variable_never_becomes_empty(self):
+        env = {"HERMES_WRITE_SAFE_ROOT": "/c/Users/Bob"}
+        w = self.conn(["/c/Users/Bob"])
+        self.hub.attach(w)
+        core.sync_device_safe_roots(env)
+        self.hub.detach(w)
+        core.sync_device_safe_roots(env)
+        self.assertNotEqual(env["HERMES_WRITE_SAFE_ROOT"], "")
+
+
 class CommandTests(Base):
     def test_device_command(self):
         self.assertIn("not bound", core.device_command("", session_id=self.session))

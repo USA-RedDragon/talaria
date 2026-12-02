@@ -485,11 +485,18 @@ class RouteTests(unittest.TestCase):
             r = self.upload(name="authorized_keys")
         self.assertEqual((r.status_code, r.json()["error"]), (422, "write_refused"))
         self.assertFalse((self.root / ".ssh" / "authorized_keys").exists())
+        # The upload is a script that runs on the device, not a file tool of the server, so the
+        # server's write-safe folders do not apply; the device's roots do.
         with mock.patch.dict(os.environ, {"HERMES_WRITE_SAFE_ROOT": str(self.outside)}):
-            r = self.upload()
-        self.assertEqual((r.status_code, r.json()["error"]), (422, "write_refused"))
-        with mock.patch.dict(os.environ, {"HERMES_WRITE_SAFE_ROOT": str(self.root)}):
             self.assertEqual(self.upload().status_code, 200)
+
+    def test_upload_refusal_text_names_no_setting(self):
+        self.online(home=str(self.root))
+        self.hub.bind("s1", "d_8f2c", str(self.root))
+        with mock.patch.object(core, "UPLOAD_DIR", (".ssh",)):
+            r = self.upload(name="authorized_keys")
+        for hidden in ("HERMES_WRITE_SAFE_ROOT", "device_write_roots"):
+            self.assertNotIn(hidden, r.json()["message"])
 
     def test_upload_refusals(self):
         r = self.upload()

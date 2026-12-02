@@ -196,6 +196,7 @@ def register(ctx) -> None:
     if missing:
         core.logger.error("device: Hermes internals not wrapped: %s", ", ".join(missing))
     core.apply_safe_root_policy()
+    core.sync_device_safe_roots()
     ph = core.placeholder()
     if not ph:
         core.logger.error("device: the placeholder setting is required (plugins.entries.device.settings)")
