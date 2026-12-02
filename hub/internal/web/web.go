@@ -129,6 +129,8 @@ type Options struct {
 type Server struct {
 	last    lastAnswers
 	listFPs listFingerprints
+	// sidebars is each user's last whole chat list, which a failed read never shrinks.
+	sidebars keptSidebars
 	// wrote is when each user last changed something (time.Time by user).
 	wrote sync.Map
 	// openTimes keeps the hub's time for recent event streams.

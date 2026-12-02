@@ -91,13 +91,13 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		if down := idList(ue.Down); down != "" {
 			w.Header().Set(DownHeader, down)
 		}
-		if len(ss) == 0 {
+		if len(ss) == 0 && s.sidebars.get(user) == nil {
 			errorJSON(w, http.StatusServiceUnavailable, "Cannot reach the agent ("+unreachableWords(ue)+"). Retrying")
 			return
 		}
 	}
 	t0 = time.Now()
-	body := s.marked(r.Context(), user, ss, ue == nil, askedChats(r)...)
+	body := s.sidebar(r.Context(), user, ss, ue, askedChats(r)...)
 	addTiming(w, "marks", t0)
 	if ue != nil {
 		writeJSON(w, http.StatusOK, body)

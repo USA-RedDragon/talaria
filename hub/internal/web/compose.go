@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
@@ -267,22 +268,27 @@ func (s *Server) pruneMarks(ctx context.Context, user string, ss []hub.Session, 
 }
 
 // marked adds the user's pins, unread state and what each chat waits for.
-// Without a chat store, or when it fails, chats are unpinned and read.
-func (s *Server) marked(ctx context.Context, user string, ss []hub.Session, fresh bool, also ...hub.SessionRef) []sessionJSON {
+// Without a chat store the chats are unpinned and read. complete is false
+// when the answer may lack what the user has: the chat marks could not be
+// read (the chats then show unpinned), or the older chats could not (the
+// pinned ones past the newest page may be missing).
+func (s *Server) marked(ctx context.Context, user string, ss []hub.Session, fresh bool, also ...hub.SessionRef) (out []sessionJSON, complete, marksOK bool) {
 	var (
 		marks map[hub.SessionRef]hub.ChatMark
 		base  time.Time
 	)
+	complete, marksOK = fresh, true
 	if s.chats != nil {
 		var err error
 		if marks, base, err = s.chats.ChatMarks(ctx, user); err != nil {
 			s.log.Warn("read chat marks", "error", err.Error())
-			marks = nil
+			marks, complete, marksOK = nil, false, false
 		}
 	}
 	if fresh {
 		var whole bool
 		ss, whole = s.withOlder(ctx, user, ss, marks, also)
+		complete = complete && whole
 		// Marks are dropped only on a list that holds every chat Hermes
 		// has: a failed or capped read of the older chats says nothing
 		// about whether they are gone.
@@ -290,7 +296,7 @@ func (s *Server) marked(ctx context.Context, user string, ss []hub.Session, fres
 			s.pruneMarks(ctx, user, ss, marks)
 		}
 	}
-	out := make([]sessionJSON, 0, len(ss))
+	out = make([]sessionJSON, 0, len(ss))
 	for _, x := range ss {
 		j := toJSON(x)
 		if marks != nil {
@@ -299,6 +305,83 @@ func (s *Server) marked(ctx context.Context, user string, ss []hub.Session, fres
 		}
 		out = append(out, j)
 	}
+	return out, complete, marksOK
+}
+
+// keptSidebars holds, per user, the last chat list that was whole: every
+// chat Hermes listed, the older pinned ones and the user's marks.
+type keptSidebars struct {
+	mu sync.Mutex
+	by map[string][]sessionJSON
+}
+
+func (k *keptSidebars) get(user string) []sessionJSON {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.by[user]
+}
+
+func (k *keptSidebars) put(user string, list []sessionJSON) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.by == nil {
+		k.by = map[string][]sessionJSON{}
+	}
+	k.by[user] = slices.Clone(list)
+}
+
+// sidebar is the user's chat list for the page, and never a smaller one
+// because a read failed: ss are the chats Hermes listed (ue, when set, names
+// the backends whose list is the hub's copy or failed). When the answer
+// could not be made whole, the chats of the last whole list that it lacks
+// stand in for them: the pinned ones, and every chat of a backend that was
+// not read, and the pins and unread state of the chats it has when the
+// marks could not be read. A request that was canceled stores nothing.
+func (s *Server) sidebar(ctx context.Context, user string, ss []hub.Session, ue *hub.UnreachableError, also ...hub.SessionRef) []sessionJSON {
+	body, complete, marksOK := s.marked(ctx, user, ss, ue == nil, also...)
+	if ctx.Err() != nil {
+		return body
+	}
+	last := s.sidebars.get(user)
+	if complete {
+		s.sidebars.put(user, body)
+		return body
+	}
+	if last == nil {
+		return body
+	}
+	return keepLast(body, last, ue, !marksOK)
+}
+
+// keepLast adds to body the chats of last that it lacks and should have.
+func keepLast(body, last []sessionJSON, ue *hub.UnreachableError, marksLost bool) []sessionJSON {
+	type key struct{ b, id string }
+	have := make(map[key]int, len(body))
+	for i, x := range body {
+		have[key{x.BackendID, x.ID}] = i
+	}
+	away := map[string]bool{}
+	if ue != nil {
+		for _, m := range []map[string]bool{ue.Stale, ue.Pending, ue.Down} {
+			for id := range m {
+				away[id] = true
+			}
+		}
+		for id := range ue.Backends {
+			away[id] = true
+		}
+	}
+	out := slices.Clone(body)
+	for _, x := range last {
+		i, ok := have[key{x.BackendID, x.ID}]
+		switch {
+		case ok && marksLost:
+			out[i].Pinned, out[i].PinPos, out[i].Unread, out[i].Page = x.Pinned, x.PinPos, x.Unread, x.Page
+		case !ok && (x.Pinned || away[x.BackendID]):
+			out = append(out, x)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
 	return out
 }
 

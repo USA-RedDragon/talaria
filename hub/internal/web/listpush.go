@@ -66,7 +66,7 @@ func (s *Server) listFP(ctx context.Context, user string) string {
 	if err != nil && ue == nil {
 		return ""
 	}
-	data, err := json.Marshal(s.marked(ctx, user, ss, ue == nil))
+	data, err := json.Marshal(s.sidebar(ctx, user, ss, ue))
 	if err != nil {
 		return ""
 	}

@@ -206,7 +206,8 @@
       // fresh list is on its way, as during an agent restart: shown as
       // is, asked for again soon, and no banner unless that lasts.
       const refreshing = unreachableIDs(meta.headers && meta.headers.get("X-Talaria-Refreshing"));
-      const sessions = keepUnreachable(lastList, got, down);
+      // A backend whose rows are the hub's copy keeps the pinned chats the page had too.
+      const sessions = keepUnreachable(lastList, got, new Set([...down, ...refreshing]));
       const alarm = unreachableIDs(meta.headers && meta.headers.get("X-Talaria-Down"));
       // Run chats of scheduled jobs are grouped by job: the answer that says
       // which job a run belongs to is in before the list is drawn.
