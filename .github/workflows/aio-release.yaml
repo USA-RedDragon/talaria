@@ -1,0 +1,82 @@
+name: All-in-one release
+
+# Keeps the published all-in-one image current. Renovate moves the pins in
+# deploy/aio/Dockerfile (hub, talaria, Hermes, SearXNG, Caddy) as releases come
+# out. This workflow decides "release or not" by diffing the image's inputs
+# (deploy/aio, deploy/compose/files, deploy/searxng) against the newest aio/v*
+# tag. When they differ, it tags the newest real commit of main with the next
+# patch version, which starts aio.yaml (build, push, sign, GitHub release).
+# It runs once a day, so a day of pin updates makes one image. Run it by hand
+# to release at once.
+
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: "${{ github.workflow }}"
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Tag when the inputs changed
+    if: github.repository == 'USA-RedDragon/talaria'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      checks: read
+    steps:
+      - id: app-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.AUTO_COMMIT_APP_ID }}
+          private-key: ${{ secrets.AUTO_COMMIT_APP_KEY }}
+          permission-contents: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Tag
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          last=$(git tag --list 'aio/v*' --sort=-v:refname | head -n 1)
+          [ -n "$last" ] || { echo "::error::no aio/v* tag to count from"; exit 1; }
+          inputs=(deploy/aio deploy/compose/files deploy/searxng)
+          if git diff --quiet "$last" origin/main -- "${inputs[@]}"; then
+            echo "$last already has every input of main; nothing to release"
+            exit 0
+          fi
+          # Tag a real commit: a tag on a bot commit ([skip ci] or [skip actions]) starts no run
+          sha=$(git log -n 1 --format=%H --invert-grep --grep='\[skip ci\]' --grep='\[skip actions\]' origin/main)
+          if git diff --quiet "$last" "$sha" -- "${inputs[@]}"; then
+            echo "::notice::the inputs changed only on bot commits after $sha; nothing to tag"
+            exit 0
+          fi
+          # Only a commit whose checks all passed (the pull request run of aio.yaml ran the image once)
+          bad=$(GH_TOKEN=${{ github.token }} gh api "repos/${GITHUB_REPOSITORY}/commits/$sha/check-runs?per_page=100" \
+            --jq '[.check_runs[] | select(.status != "completed" or (.conclusion | IN("success", "skipped", "neutral") | not))] | length')
+          if [ "$bad" != 0 ]; then
+            echo "::warning::$sha has $bad checks that failed or are still running; the next run tries again"
+            exit 0
+          fi
+          version=${last#aio/v}
+          IFS=. read -r major minor patch <<< "$version"
+          next="aio/v${major}.${minor}.$((patch + 1))"
+          # Never reuse a published image tag
+          if git ls-remote --exit-code --tags origin "refs/tags/$next" > /dev/null 2>&1; then
+            echo "::error::$next exists already"
+            exit 1
+          fi
+          echo "Changed since $last:"
+          git diff --stat "$last" "$sha" -- "${inputs[@]}"
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/tags/$next" -f "sha=$sha"
+          echo "Tagged $next at $sha" | tee -a "$GITHUB_STEP_SUMMARY"
