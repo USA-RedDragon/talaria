@@ -139,7 +139,9 @@ const q = (s) => JSON.stringify(s);
 
   // The agent's keep is the record's, not the page's: after a reload the kept
   // row still says Kept (with the agent's reason), has Delete and no Keep.
-  await ev(`(location.reload(), 1)`);
+  // reload() returns before the page goes: mark this one, wait for a page without the mark.
+  await ev(`(window.__beforeReload = 1, location.reload(), 1)`);
+  await until(`!window.__beforeReload && document.getElementById("leftovers")`, "the reloaded page");
   await until(`${group(T.busy)}`, "the page after a reload");
   await until(`${rows(T.busy)} === 1`, "the busy group's kept row after a reload");
   if (!(await ev(`${group(T.busy)}.querySelector(".lo-row .lo-kept") && ${group(T.busy)}.querySelector(".lo-row .lo-kept").textContent === "Kept"`)) ||
@@ -149,6 +151,8 @@ const q = (s) => JSON.stringify(s);
   }
   if (!(await ev(`${group(T.busy)}.querySelector(".lo-row").innerText.includes("Mockup the user asked to keep.") || [...${group(T.busy)}.querySelectorAll(".lo-row [title]")].some((x) => x.title === "Mockup the user asked to keep.")`))) throw new Error("the agent's reason is not shown");
 
+  // The reload draws the groups one after another: wait for the idle one.
+  await until(`${group(T.idle)} && ${rows(T.idle)} === 3`, "the idle group after a reload");
   // Keep and Delete still work as before: Keep marks, Delete asks first.
   await ev(`([...${group(T.idle)}.querySelectorAll(".lo-row button")].find((b) => b.getAttribute("aria-label") && b.getAttribute("aria-label").startsWith("Keep ")).click(), 1)`);
   await until(`${group(T.idle)}.querySelectorAll(".lo-kept").length === 2`, "Keep marks a row");

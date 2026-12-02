@@ -125,6 +125,11 @@ func tidyUI(t *testing.T, bin string) {
 			case "turn":
 				e.gw.FinishReply(chat, "done")
 			case "review":
+				// The review turn ends only after the hub has sent its prompt;
+				// the page shows "Reviewing" before that.
+				for end := time.Now().Add(20 * time.Second); time.Now().Before(end) && !reviewSent(e.gw, chat); {
+					time.Sleep(25 * time.Millisecond)
+				}
 				plugin.SetLeftovers(tidyEffect(plugin.Leftovers(), chat))
 				e.gw.FinishTurn(chat)
 			case "online":
@@ -166,4 +171,14 @@ func tidyUI(t *testing.T, bin string) {
 			t.Fatalf("%s: no review row in %+v", id, s.Messages)
 		}
 	}
+}
+
+// reviewSent reports whether the hub has submitted a review prompt to chat.
+func reviewSent(gw *gatewaytest.Gateway, chat string) bool {
+	for _, c := range gw.Calls() {
+		if c.Method == gateway.MethodPromptSubmit && c.Params["session_id"] == chat && c.Params["injected_kind"] == tidyKind {
+			return true
+		}
+	}
+	return false
 }
