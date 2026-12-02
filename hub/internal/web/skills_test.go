@@ -452,8 +452,9 @@ func acceptFlow(t *testing.T, e *skillEnv, id string) {
 	if code != http.StatusOK || p["name"] != invoice || p["filename"] != "invoice-check.zip" || p["exists"] != false || p[keyTokenID] == "" {
 		t.Fatalf("preview = %d %s", code, text)
 	}
-	// Accept installs it off, from alice, and the share goes away.
-	code, out, text := call(t, e.bob, http.MethodPost, e.url+"/api/skill-shares/"+id+"/accept", e.bm.CSRF, map[string]any{keyBackend: backendHome, keyTokenID: p[keyTokenID], keyScope: scopeGlobal})
+	// Accept installs it off, from alice, and the share goes away. It takes
+	// no token: the hub previews the stored share again itself.
+	code, out, text := call(t, e.bob, http.MethodPost, e.url+"/api/skill-shares/"+id+"/accept", e.bm.CSRF, map[string]any{keyBackend: backendHome, keyScope: scopeGlobal})
 	if code != http.StatusOK || out["name"] != invoice || out[keyEnabled] != false {
 		t.Fatalf("accept = %d %s", code, text)
 	}
@@ -480,6 +481,29 @@ func TestSkillShareAcceptWithoutTokenPreviewsFirst(t *testing.T) {
 	}
 	if len(e.home.Quarantine) != 0 {
 		t.Fatal("a quarantine was left")
+	}
+}
+
+// Accept never trusts a token from the client: it previews the stored share
+// itself, so a token of some other import cannot ride in on a share.
+func TestSkillShareAcceptIgnoresAClientToken(t *testing.T) {
+	t.Parallel()
+	e := setupSkills(t)
+	id := aliceShares(t, e, nil)
+	other := "---\nname: other-one\ndescription: Something else.\n---\n\nBody\n"
+	_, b := raw(t, e.bob, e.url+"/api/agent/home"+sk+"/import/preview?filename=other.skill.md", e.bm.CSRF, []byte(other))
+	var p map[string]any
+	_ = json.Unmarshal(b, &p)
+	if str(p[keyTokenID]) == "" {
+		t.Fatalf("preview other = %s", b)
+	}
+	code, out, text := call(t, e.bob, http.MethodPost, e.url+"/api/skill-shares/"+id+"/accept", e.bm.CSRF,
+		map[string]any{keyBackend: backendHome, keyTokenID: p[keyTokenID], keyScope: scopeGlobal})
+	if code != http.StatusOK || out["name"] != invoice || out[keyEnabled] != false {
+		t.Fatalf("accept = %d %s", code, text)
+	}
+	if code, _, _ := call(t, e.bob, http.MethodGet, e.url+"/api/agent/home"+sk+"/other-one", "", nil); code != http.StatusNotFound {
+		t.Fatalf("the client's token was installed: %d", code)
 	}
 }
 

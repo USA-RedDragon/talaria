@@ -378,9 +378,10 @@ func (s *Server) handleSharePreview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleShareAccept(w http.ResponseWriter, r *http.Request) {
+	// No token from the client: what is installed is always the stored
+	// share itself, previewed and scanned here.
 	var b struct {
 		Backend string `json:"backend"`
-		Token   string `json:"token"`
 		Scope   string `json:"scope"`
 		Project string `json:"project"`
 	}
@@ -392,27 +393,21 @@ func (s *Server) handleShareAccept(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, user := r.Context(), userFrom(r)
-	own := false
-	if b.Token == "" {
-		p, err := s.agent.PreviewImport(ctx, user, b.Backend, sh.Name+".zip", sh.Bundle)
-		if err != nil {
-			s.agentFail(w, err)
-			return
-		}
-		b.Token, own = p.Token, true
-		if p.Scan.Policy == agentcfg.PolicyBlock {
-			_ = s.agent.DiscardImport(ctx, user, b.Backend, b.Token)
-			errorJSON(w, http.StatusConflict, msgBlocked)
-			return
-		}
+	p, err := s.agent.PreviewImport(ctx, user, b.Backend, sh.Name+".zip", sh.Bundle)
+	if err != nil {
+		s.agentFail(w, err)
+		return
+	}
+	if p.Scan.Policy == agentcfg.PolicyBlock {
+		_ = s.agent.DiscardImport(ctx, user, b.Backend, p.Token)
+		errorJSON(w, http.StatusConflict, msgBlocked)
+		return
 	}
 	// A share is installed off: the person turns it on when they trust it.
-	v, err := s.agent.InstallImport(ctx, user, b.Backend, agentcfg.InstallRequest{Token: b.Token, Scope: b.Scope, Project: b.Project,
+	v, err := s.agent.InstallImport(ctx, user, b.Backend, agentcfg.InstallRequest{Token: p.Token, Scope: b.Scope, Project: b.Project,
 		Source: sh.From, SourceKind: agentcfg.SourceUser, Enabled: false})
 	if err != nil {
-		if own {
-			_ = s.agent.DiscardImport(ctx, user, b.Backend, b.Token)
-		}
+		_ = s.agent.DiscardImport(ctx, user, b.Backend, p.Token)
 		s.agentFail(w, err)
 		return
 	}
