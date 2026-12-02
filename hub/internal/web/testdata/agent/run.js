@@ -90,3 +90,118 @@ assert.strictEqual(A.floorLine({ model: "big", effective_context_length: 1000000
 assert.strictEqual(A.floorLine({ model: "big", effective_context_length: 512000 }, 30), "");
 assert.strictEqual(A.floorLine({ model: "x", effective_context_length: 0 }, 30), "");
 assert.strictEqual(A.floorLine(null, 30), "");
+
+// ---- Skills: the skill page, the editor, import and share ----
+// Where a skill came from, in words; an imported one names its file or sender.
+assert.strictEqual(A.originText({ provenance: "agent" }), "Made by the agent");
+assert.strictEqual(A.originText({ provenance: "bundled" }), "Came with Talaria");
+assert.strictEqual(A.originText({ provenance: "hub" }), "Added from the catalog");
+assert.strictEqual(A.originText({ provenance: "external" }), "From a shared folder");
+assert.strictEqual(A.originText({ provenance: "imported", source: "maya", source_kind: "user" }), "Imported from maya");
+assert.strictEqual(A.originText({ provenance: "imported", source: "standup-digest.skill.zip", source_kind: "file" }), "Imported from standup-digest.skill.zip");
+assert.strictEqual(A.originText({ provenance: "imported" }), "Imported");
+assert.strictEqual(A.originText({ provenance: "" }), "", "no origin given: no words invented");
+assert.strictEqual(A.originText({}), "");
+
+// Last changed: local day, month, year and time; nothing when the API gave none.
+assert.strictEqual(A.changedText(new Date(2026, 11, 2, 14, 7).toISOString()), "2 Dec 2026, 14:07");
+assert.strictEqual(A.changedText(new Date(2026, 0, 9, 8, 5).toISOString()), "9 Jan 2026, 08:05");
+assert.strictEqual(A.changedText(""), "");
+assert.strictEqual(A.changedText(undefined), "");
+assert.strictEqual(A.changedText("not a date"), "");
+
+// Used: the count of uses, or nothing when the API gave none.
+assert.strictEqual(A.usedText(14), "14 times");
+assert.strictEqual(A.usedText(1), "Once");
+assert.strictEqual(A.usedText(0), "Not yet");
+assert.strictEqual(A.usedText(undefined), "");
+assert.strictEqual(A.usedText(null), "");
+
+// Scope in words.
+assert.strictEqual(A.scopeText("global"), "Global (every chat)");
+assert.strictEqual(A.scopeText("project", "acme/demo"), "Project: acme/demo");
+assert.strictEqual(A.scopeText(""), "Global (every chat)");
+
+// Linked files grouped by folder, in folder order, with the script flag kept.
+eq(A.groupFiles([{ path: "templates/notes.md", size: 1, script: false }, { path: "references/format.md", size: 2, script: false },
+  { path: "scripts/collect.sh", size: 3, script: true }, { path: "README.txt", size: 4, script: false }, { path: "references/a/deep.md", size: 5 }]), [
+  { folder: "", files: [{ path: "README.txt", name: "README.txt", script: false }] },
+  { folder: "references", files: [{ path: "references/a/deep.md", name: "a/deep.md", script: false }, { path: "references/format.md", name: "format.md", script: false }] },
+  { folder: "scripts", files: [{ path: "scripts/collect.sh", name: "collect.sh", script: true }] },
+  { folder: "templates", files: [{ path: "templates/notes.md", name: "notes.md", script: false }] },
+]);
+eq(A.groupFiles([]), []);
+eq(A.groupFiles(undefined), []);
+
+// Front matter: read the name and description, split the body off.
+const SK = "---\nname: release-notes\ndescription: \"Use when drafting notes: groups changes.\"\n---\n\n# Release notes\n";
+eq(A.readFrontMatter(SK), { found: true, name: "release-notes", description: "Use when drafting notes: groups changes.",
+  fm: "name: release-notes\ndescription: \"Use when drafting notes: groups changes.\"", body: "\n# Release notes\n" });
+eq(A.readFrontMatter("# No front matter\n"), { found: false, name: "", description: "", fm: "", body: "# No front matter\n" });
+eq(A.readFrontMatter("---\nname: x\n"), { found: false, name: "", description: "", fm: "", body: "---\nname: x\n" }, "an unclosed block is body");
+eq(A.readFrontMatter("---\r\nname: x\r\ndescription: 'quoted'\r\n---\r\nbody").name, "x");
+eq(A.readFrontMatter("---\r\nname: x\r\ndescription: 'quoted'\r\n---\r\nbody").description, "quoted");
+
+// The editor's Name and Description fields write into the front matter, and keep the rest.
+assert.strictEqual(A.setFrontMatter(SK, { name: "notes" }),
+  "---\nname: notes\ndescription: \"Use when drafting notes: groups changes.\"\n---\n\n# Release notes\n");
+assert.strictEqual(A.setFrontMatter("---\nname: a\nversion: 2\n---\nBody", { description: "Says: hi" }),
+  "---\nname: a\nversion: 2\ndescription: \"Says: hi\"\n---\nBody", "a missing key is added, a colon is quoted");
+assert.strictEqual(A.setFrontMatter("Body only", { name: "a", description: "Plain words" }),
+  "---\nname: a\ndescription: Plain words\n---\n\nBody only", "no front matter: one is made");
+assert.strictEqual(A.setFrontMatter("", { name: "a" }), "---\nname: a\n---\n");
+eq(A.readFrontMatter(A.setFrontMatter(SK, { description: "He said \"go\": now" })).description, "He said \"go\": now", "round trip");
+
+// The validate checks, as list rows.
+eq(A.checkRows([{ id: "frontmatter", status: "ok", message: "Front matter found" }, { id: "name", status: "error", message: "Name is taken" },
+  { id: "size", status: "warn", message: "Close to the limit" }, { id: "x", status: "odd", message: "?" }]), [
+  { cls: "ok", mark: "\u2713", text: "Front matter found" }, { cls: "no", mark: "\u2715", text: "Name is taken" },
+  { cls: "wn", mark: "!", text: "Close to the limit" }, { cls: "wn", mark: "!", text: "?" }]);
+eq(A.checkRows(undefined), []);
+
+// What an export holds.
+assert.strictEqual(A.exportLine([{ path: "references/format.md" }, { path: "scripts/collect.sh", script: true }, { path: "templates/notes.md" }]),
+  "SKILL.md and 3 linked files (1 script) in one file.");
+assert.strictEqual(A.exportLine([{ path: "a.md" }]), "SKILL.md and 1 linked file in one file.");
+assert.strictEqual(A.exportLine([{ path: "scripts/a.sh", script: true }, { path: "scripts/b.py", script: true }]), "SKILL.md and 2 linked files (2 scripts) in one file.");
+assert.strictEqual(A.exportLine([]), "SKILL.md only, no linked files.");
+
+// The file name of a download.
+assert.strictEqual(A.dispositionName("attachment; filename=\"release-notes.zip\""), "release-notes.zip");
+assert.strictEqual(A.dispositionName("attachment; filename=release-notes.skill.md"), "release-notes.skill.md");
+assert.strictEqual(A.dispositionName("attachment; filename*=UTF-8''r%C3%A9sum%C3%A9.zip; filename=\"x.zip\""), "r\u00e9sum\u00e9.zip");
+assert.strictEqual(A.dispositionName(""), "");
+assert.strictEqual(A.dispositionName(null), "");
+
+// Scripts in a skill: the warning's title.
+assert.strictEqual(A.scriptTitle(1), "This skill contains 1 script");
+assert.strictEqual(A.scriptTitle(3), "This skill contains 3 scripts");
+
+// The safety scan's result as one line to show.
+eq(A.safetyNote({ policy: "allow", findings: [] }, 1), { tone: "good", title: "Safety check: no findings",
+  text: "Same scan as a catalog skill. Result: allowed, with the script flagged." });
+eq(A.safetyNote({ policy: "allow", findings: [] }, 0), { tone: "good", title: "Safety check: no findings", text: "Same scan as a catalog skill. Result: allowed." });
+eq(A.safetyNote({ policy: "allow", findings: [] }, 2).text, "Same scan as a catalog skill. Result: allowed, with the scripts flagged.");
+eq(A.safetyNote({ policy: "ask", policy_reason: "Runs curl", summary: "1 medium finding", findings: [{ severity: "medium" }] }, 0),
+  { tone: "warn", title: "Safety check: look at this before installing", text: "1 medium finding. Runs curl" });
+eq(A.safetyNote({ policy: "allow", summary: "2 low findings", findings: [{ severity: "low" }, { severity: "low" }] }, 0),
+  { tone: "good", title: "Safety check: 2 findings", text: "2 low findings. Result: allowed." });
+eq(A.safetyNote({ policy: "block", policy_reason: "Sends your keys away" }, 0),
+  { tone: "bad", title: "Not installable: the check found a problem", text: "Sends your keys away" });
+eq(A.safetyNote(undefined, 0), { tone: "warn", title: "No safety result", text: "The check gave no answer. Do not install it." });
+// The file API's lang as a highlighter language; unknown stays plain.
+assert.strictEqual(A.codeLang("sh"), "bash");
+assert.strictEqual(A.codeLang("bash"), "bash");
+assert.strictEqual(A.codeLang("py"), "python");
+assert.strictEqual(A.codeLang("js"), "javascript");
+assert.strictEqual(A.codeLang("ts"), "typescript");
+assert.strictEqual(A.codeLang("toml"), "ini");
+assert.strictEqual(A.codeLang("yaml"), "yaml");
+assert.strictEqual(A.codeLang("json"), "json");
+assert.strictEqual(A.codeLang("txt"), "");
+assert.strictEqual(A.codeLang(""), "");
+// A Markdown file is shown rendered, by its lang or its name.
+assert.strictEqual(A.isMarkdown("md", "references/x.md"), true);
+assert.strictEqual(A.isMarkdown("", "SKILL.md"), true);
+assert.strictEqual(A.isMarkdown("sh", "scripts/a.sh"), false);
+console.log("skills ok");

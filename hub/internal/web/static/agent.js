@@ -169,6 +169,148 @@ window.HubAgent = (() => {
 
   const origin = { bundled: "Came with Talaria", hub: "Added from the catalog", agent: "Made by the agent", external: "From a shared folder" };
 
+  // originText says where a skill came from; an imported one names the file
+  // or the person it came from. No provenance: no words.
+  function originText(s) {
+    const p = (s && s.provenance) || "";
+    if (p === "imported") return s.source ? "Imported from " + s.source : "Imported";
+    return origin[p] || "";
+  }
+
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  // changedText is an ISO time as "2 Dec 2026, 14:07" in the browser's zone.
+  function changedText(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return "";
+    const two = (n) => String(n).padStart(2, "0");
+    return d.getDate() + " " + months[d.getMonth()] + " " + d.getFullYear() + ", " + two(d.getHours()) + ":" + two(d.getMinutes());
+  }
+
+  // usedText is how often the agent used a skill, "" when the count is unknown.
+  function usedText(n) {
+    if (n === undefined || n === null || !Number.isFinite(Number(n))) return "";
+    n = Number(n);
+    return n === 0 ? "Not yet" : n === 1 ? "Once" : n + " times";
+  }
+
+  function scopeText(scope, project) {
+    return scope === "project" ? "Project: " + project : "Global (every chat)";
+  }
+
+  // groupFiles puts a skill's linked files under their top folder, folders by
+  // name and files at the top level first; name is the path inside the folder.
+  function groupFiles(files) {
+    const by = new Map();
+    for (const f of files || []) {
+      const i = f.path.indexOf("/");
+      const folder = i < 0 ? "" : f.path.slice(0, i);
+      if (!by.has(folder)) by.set(folder, []);
+      by.get(folder).push({ path: f.path, name: i < 0 ? f.path : f.path.slice(i + 1), script: !!f.script });
+    }
+    return [...by.keys()].sort().map((folder) => ({ folder, files: by.get(folder).sort((a, b) => a.path.localeCompare(b.path)) }));
+  }
+
+  // FM is a SKILL.md's front matter block: a first line "---", the block,
+  // and a closing "---" line.
+  const FM = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+  const unquote = (v) => {
+    const t = v.trim();
+    if (t.length > 1 && t[0] === "\"" && t.endsWith("\"")) {
+      try { return JSON.parse(t); } catch (_) { return t.slice(1, -1); }
+    }
+    if (t.length > 1 && t[0] === "'" && t.endsWith("'")) return t.slice(1, -1).replace(/''/g, "'");
+    return t;
+  };
+
+  // readFrontMatter reads a SKILL.md's name and description and splits its
+  // front matter (fm, without the --- lines) from the body.
+  function readFrontMatter(text) {
+    const s = String(text || "");
+    const m = FM.exec(s);
+    if (!m) return { found: false, name: "", description: "", fm: "", body: s };
+    const fm = m[1].replace(/\r/g, "");
+    const val = (k) => {
+      const l = new RegExp("^" + k + ":(.*)$", "m").exec(fm);
+      return l ? unquote(l[1]) : "";
+    };
+    return { found: true, name: val("name"), description: val("description"), fm, body: s.slice(m[0].length) };
+  }
+
+  // yamlValue quotes a value only when YAML needs it.
+  const yamlValue = (v) => (/^[\w.,()/ -]*$/.test(v) && v === v.trim() && !/^[-?]/.test(v) ? v : JSON.stringify(v));
+
+  // setFrontMatter writes fields (name, description) into a SKILL.md's front
+  // matter, keeping every other line; text without one gets one.
+  function setFrontMatter(text, fields) {
+    const s = String(text || "");
+    const m = FM.exec(s);
+    const lines = m ? m[1].replace(/\r/g, "").split("\n") : [];
+    for (const k of ["name", "description"]) {
+      if (fields[k] === undefined) continue;
+      const line = k + ": " + yamlValue(String(fields[k]));
+      const i = lines.findIndex((l) => l.startsWith(k + ":"));
+      if (i >= 0) lines[i] = line; else lines.push(line);
+    }
+    const head = "---\n" + lines.join("\n") + "\n---\n";
+    if (m) return head + s.slice(m[0].length);
+    return s ? head + "\n" + s : head;
+  }
+
+  // checkRows turns the validate answer's checks into list rows.
+  function checkRows(checks) {
+    return (checks || []).map((c) => c.status === "ok" ? { cls: "ok", mark: "\u2713", text: c.message }
+      : c.status === "error" ? { cls: "no", mark: "\u2715", text: c.message } : { cls: "wn", mark: "!", text: c.message });
+  }
+
+  const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
+
+  // exportLine says what an exported file holds.
+  function exportLine(files) {
+    const fs = files || [];
+    if (!fs.length) return "SKILL.md only, no linked files.";
+    const sc = fs.filter((f) => f.script).length;
+    return "SKILL.md and " + plural(fs.length, "linked file", "linked files") + (sc ? " (" + plural(sc, "script", "scripts") + ")" : "") + " in one file.";
+  }
+
+  // dispositionName is the file name a Content-Disposition header gives.
+  function dispositionName(h) {
+    const s = String(h || "");
+    const star = /filename\*\s*=\s*[^']*'[^']*'([^;]+)/i.exec(s);
+    if (star) {
+      try { return decodeURIComponent(star[1].trim()); } catch (_) { /* fall back to filename= */ }
+    }
+    const m = /filename\s*=\s*(?:"([^"]*)"|([^;]+))/i.exec(s);
+    return m ? (m[1] !== undefined ? m[1] : m[2].trim()) : "";
+  }
+
+  // codeLang is the file API's lang as a language of the vendored highlighter.
+  const langs = { sh: "bash", bash: "bash", py: "python", js: "javascript", ts: "typescript", json: "json", yaml: "yaml", toml: "ini", md: "markdown" };
+  function codeLang(lang) {
+    return langs[lang] || "";
+  }
+
+  function isMarkdown(lang, path) {
+    return lang === "md" || /\.md$/i.test(path || "");
+  }
+
+  function scriptTitle(n) {
+    return "This skill contains " + plural(n, "script", "scripts");
+  }
+
+  // safetyNote is the import scan's result as a tone, a title and a line.
+  function safetyNote(scan, scripts) {
+    if (!scan || !scan.policy) return { tone: "warn", title: "No safety result", text: "The check gave no answer. Do not install it." };
+    if (scan.policy === "block") return { tone: "bad", title: "Not installable: the check found a problem", text: scan.policy_reason || scan.summary || "" };
+    const n = (scan.findings || []).length;
+    if (scan.policy === "ask") {
+      return { tone: "warn", title: "Safety check: look at this before installing", text: [scan.summary, scan.policy_reason].filter(Boolean).map((t) => t.replace(/\.$/, "")).join(". ") };
+    }
+    if (n) return { tone: "good", title: "Safety check: " + plural(n, "finding", "findings"), text: (scan.summary ? scan.summary.replace(/\.$/, "") + ". " : "") + "Result: allowed." };
+    return { tone: "good", title: "Safety check: no findings",
+      text: "Same scan as a catalog skill. Result: allowed" + (scripts ? ", with the " + (scripts === 1 ? "script" : "scripts") + " flagged." : ".") };
+  }
+
   function create(ctx) {
     const { api, el } = ctx;
     const I = window.HubIcons;
@@ -1143,5 +1285,6 @@ window.HubAgent = (() => {
     return { agentPane, toolsPane, diagnosticsPane, backupPane, telegramAdmin, updateBanner, quick };
   }
 
-  return { create, doctorSummary, reportText, optionalText, logTone, modeLabel, bannerText, updateSteps, liveLine, zones, splitSkills, snapPercent, floorLine };
+  return { create, doctorSummary, reportText, optionalText, logTone, modeLabel, bannerText, updateSteps, liveLine, zones, splitSkills, snapPercent, floorLine,
+    originText, changedText, usedText, scopeText, groupFiles, readFrontMatter, setFrontMatter, checkRows, exportLine, dispositionName, scriptTitle, safetyNote, codeLang, isMarkdown };
 })();
