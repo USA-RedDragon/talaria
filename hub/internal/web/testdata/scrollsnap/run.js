@@ -101,7 +101,8 @@ const { proc, connect } = driver();
   await until(`window.HubLogSettled()`, "the log to settle");
   // The page has errors? A throw in the page fails the test (pageerrors.js).
   await ev(`(() => { window.__ev = []; for (const t of ["touchstart", "touchmove", "touchend", "wheel", "scroll"]) ${L}.addEventListener(t, () => window.__ev.push(t + ":" + Math.round(${L}.scrollTop)), true); return 1; })()`);
-  await fetch(poke + "/start");
+  const turn = new AbortController();
+  fetch(poke + "/start", { signal: turn.signal }).catch(() => {});
 
   const toEnd = async () => {
     const p = await centre();
@@ -168,6 +169,7 @@ const { proc, connect } = driver();
     const p = await centre();
     await c.wheel(p.x, p.y, -600);
     await until(`!document.getElementById("tobottom").hidden`, "the pill to show");
+    await sleep(700); // the wheel's smooth scroll is over
     await ev(`(() => { document.getElementById("tobottom").click(); return 1; })()`);
     await until(`${L}.scrollHeight - ${L}.scrollTop - ${L}.clientHeight < 3 && document.getElementById("tobottom").hidden`, "the jump button to follow the end");
   }
@@ -198,7 +200,7 @@ const { proc, connect } = driver();
     for (let i = 0; i < 30 && (await pgap()) >= 3; i++) { await c.wheel(p.x, p.y, 4000); await sleep(150); }
     await until(`(() => { const b = ${P}.parentNode.querySelector(".tobottom"); return b && b.hidden; })()`, "the panel to follow again at its end");
   }
-  await fetch(poke + "/stop");
+  turn.abort();
   console.log("ok");
   c.close();
   process.exit(0);

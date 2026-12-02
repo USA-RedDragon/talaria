@@ -58,52 +58,14 @@ func scrollSnap(t *testing.T, bin string) {
 	e.gw.AddChildRows("s9", ssSub, rows...)
 	e.gw.SetChildBrief("s9", ssSub, "Look around", "")
 
-	// The poke URLs start and stop the turn that streams: about 30
-	// message deltas, 10 thinking deltas and 10 subagent events a second,
-	// and a tool card a second.
-	var mu sync.Mutex
-	var stop chan struct{}
-	endTurn := func() {
-		mu.Lock()
-		defer mu.Unlock()
-		if stop != nil {
-			close(stop)
-			stop = nil
-		}
-	}
-	t.Cleanup(endTurn)
-	poke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/stop") {
-			endTurn()
-			w.WriteHeader(http.StatusNoContent)
+	// The poke URL streams the turn until the test ends: about 30 message
+	// deltas, 10 thinking deltas and 10 subagent events a second, and a
+	// tool card a second.
+	// play is the turn's start (i < 0) or its i-th tick.
+	play := func(i int) {
+		if i < 0 {
+			e.gw.Publish("s9", "message.start", map[string]any{})
 			return
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		if stop == nil {
-			stop = make(chan struct{})
-			go streamTurn(e, stop)
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	t.Cleanup(poke.Close)
-
-	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "scrollsnap", "run.js"), bin, e.url, t.TempDir(), poke.URL)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-}
-
-func streamTurn(e *hubEnv, stop chan struct{}) {
-	e.gw.Publish("s9", "message.start", map[string]any{})
-	tick := time.NewTicker(33 * time.Millisecond)
-	defer tick.Stop()
-	for i := 0; ; i++ {
-		select {
-		case <-stop:
-			return
-		case <-tick.C:
 		}
 		e.gw.Publish("s9", "message.delta", map[string]any{kText: fmt.Sprintf("streamed word %d, ", i)})
 		if i%3 == 0 {
@@ -115,7 +77,7 @@ func streamTurn(e *hubEnv, stop chan struct{}) {
 			sub[kText] = fmt.Sprintf("looking at file %d", i)
 			e.gw.Publish("s9", "subagent.thinking", sub)
 		case 3:
-			sub["tool_name"] = "terminal"
+			sub["tool_name"] = toolTerminal
 			sub["tool_preview"] = fmt.Sprintf("ls %d", i)
 			e.gw.Publish("s9", "subagent.tool", sub)
 		case 6:
@@ -124,8 +86,34 @@ func streamTurn(e *hubEnv, stop chan struct{}) {
 		}
 		if i%30 == 0 {
 			id := fmt.Sprintf("tool-%d", i)
-			e.gw.Publish("s9", "tool.start", map[string]any{"tool_id": id, fieldName: toolTerminal, "args": map[string]any{"command": "ls"}})
-			e.gw.Publish("s9", "tool.complete", map[string]any{"tool_id": id, fieldName: toolTerminal, "result": `{"output": "a\nb\nc", "exit_code": 0}`})
+			e.gw.Publish("s9", "tool.start", map[string]any{sjToolID: id, fieldName: toolTerminal, kArgs: map[string]any{"command": "ls"}})
+			e.gw.Publish("s9", "tool.complete", map[string]any{sjToolID: id, fieldName: toolTerminal, sjResult: `{"output": "a\nb\nc", "exit_code": 0}`})
 		}
+	}
+	done := make(chan struct{})
+	var once sync.Once
+	poke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		play(-1)
+		tick := time.NewTicker(33 * time.Millisecond)
+		defer tick.Stop()
+		for i := 0; ; i++ {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+			}
+			play(i)
+		}
+	}))
+	t.Cleanup(func() { once.Do(func() { close(done) }); poke.Close() })
+
+	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "scrollsnap", "run.js"), bin, e.url, t.TempDir(), poke.URL)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }
