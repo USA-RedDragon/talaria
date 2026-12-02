@@ -1080,7 +1080,9 @@ func (b *Bot) prompt(ctx context.Context, to dest, user string, msg int64, text 
 	id := promptID(to, hub.SubmissionID(ctx))
 	b.notePrompt(id, msg)
 	b.sentLog.save(ctx, to, userKey(id), msg)
-	cctx, cancel := context.WithTimeout(hub.WithSubmissionID(ctx, id), callTimeout)
+	// A message typed while the chat's turn runs reaches it as a steer, as
+	// one typed in the web page does; an idle chat starts a turn with it.
+	cctx, cancel := context.WithTimeout(hub.WithSteer(hub.WithSubmissionID(ctx, id)), callTimeout)
 	defer cancel()
 	res, err := b.svc.Prompt(cctx, user, a.backendID, a.sessionID, text, files...)
 	switch {

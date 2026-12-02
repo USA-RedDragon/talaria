@@ -991,6 +991,11 @@ func TestUndeliveredToParentBecomesInput(t *testing.T) {
 	if s := e.sessions.submitted[0]; s.session != "s1" || s.id != agents.InputPrefix+id {
 		t.Fatalf("submit %+v", s)
 	}
+	// A turn that is still running takes it as a steer at its next tool
+	// boundary; Hermes queues it again when the turn ends first.
+	if e.sessions.steers[0] != true {
+		t.Fatalf("steer flags %v, want the unread message offered to the running turn", e.sessions.steers)
+	}
 }
 
 func nestedCaller() device.AgentCaller {

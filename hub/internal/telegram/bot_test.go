@@ -48,6 +48,19 @@ func TestUnknownUserInGroupGetsNoLink(t *testing.T) {
 	}
 }
 
+// A message typed in Telegram while the chat's turn runs reaches that turn
+// as a steer, as one typed in the web page does; it must not wait behind
+// the turn for its end.
+func TestMessageSteersARunningTurn(t *testing.T) {
+	t.Parallel()
+	h := startBot(t, nil)
+	h.tg.say(dm(aliceTG), aliceTG, "continue")
+	p := h.hub.waitPrompt(t, 1)
+	if !p[0].Steer {
+		t.Fatalf("prompt %+v did not ask to steer a running turn", p[0])
+	}
+}
+
 func TestRoutesToLinkedUsersDefaultBackend(t *testing.T) {
 	t.Parallel()
 	h := startBot(t, nil)

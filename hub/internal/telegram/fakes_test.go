@@ -355,6 +355,8 @@ func (f *fakeTelegram) waitFor(method, contains string, d time.Duration) tgCall 
 type promptCall struct {
 	User, BackendID, SessionID, Text, SubmissionID string
 	Files                                          []hub.Attachment
+	// Steer is whether the prompt asked to be handed to a running turn.
+	Steer bool
 }
 
 type approvalCall struct {
@@ -524,7 +526,7 @@ func (h *fakeHub) Prompt(ctx context.Context, user, backendID, sessionID, text s
 	if err := hub.CheckAttachments(files); err != nil {
 		return hub.PromptResult{}, err
 	}
-	h.prompts = append(h.prompts, promptCall{user, backendID, sessionID, text, hub.SubmissionID(ctx), files})
+	h.prompts = append(h.prompts, promptCall{user, backendID, sessionID, text, hub.SubmissionID(ctx), files, hub.Steer(ctx)})
 	return hub.PromptResult{ID: fmt.Sprintf("p%d", len(h.prompts)), Held: h.hold, Notice: h.notice}, nil
 }
 

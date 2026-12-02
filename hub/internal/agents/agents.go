@@ -1010,10 +1010,16 @@ func (r *Router) undelivered(ctx context.Context, b config.Backend, raw json.Raw
 	}
 	status, mode := hub.AgentStatusNotDelivered, hub.AgentModeInbox
 	if m.ToSubagent == "" {
-		if _, err := r.opts.Sessions.SubmitAgent(ctx, b.ID, m.ToSession, InputPrefix+m.ID, m.Text, false); err != nil {
+		// A turn that still runs takes it at its next tool boundary; a
+		// plain queue place would hold it until that turn ends, however
+		// long it runs. Hermes queues it again when the turn ends first.
+		if out, err := r.opts.Sessions.SubmitAgent(ctx, b.ID, m.ToSession, InputPrefix+m.ID, m.Text, true); err != nil {
 			r.log.Warn("deliver an unread agent message as an input", "backend", b.ID, "id", m.ID, "error", err.Error())
 		} else {
 			status, mode = hub.AgentStatusDelivered, hub.AgentModeInput
+			if out == hub.AgentSubmitSteered {
+				mode = hub.AgentModeSteer
+			}
 		}
 	}
 	if err := r.opts.Store.SetAgentMessageStatus(ctx, m.ID, mode, status); err != nil {
