@@ -38,7 +38,7 @@ func TestMoveBackgroundPillEnds(t *testing.T) {
 	e := setup(t)
 	e.gw.SetCapabilities(gateway.CapToolBackground)
 	e.gw.AddSession(&gatewaytest.Session{ID: "s7", Title: "Slow", Live: true, StartedAt: 900,
-		Messages: []map[string]any{{kRole: roleUser, kText: "hello"}, {kRole: roleAssistant, kText: "hi"}}})
+		Messages: []map[string]any{{kRole: roleUser, kText: textHello}, {kRole: roleAssistant, kText: "hi"}}})
 	prof := t.TempDir()
 	out, err := browserCmd(t.Context(), t, node, filepath.Join("testdata", "movebg", "browser.js"), chrome, e.url, prof).CombinedOutput()
 	if err != nil {

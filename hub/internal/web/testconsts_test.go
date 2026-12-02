@@ -8,6 +8,7 @@ const (
 	chatElsewhere = "elsewhere"
 	chatWork      = "work"
 	textHello     = "hello"
+	textHiThere   = "hi there"
 	titleOther    = "Other"
 	todoRezero    = "rezero"
 

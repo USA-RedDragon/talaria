@@ -20,7 +20,7 @@ func TestChatOpenAsksOnceChrome(t *testing.T) {
 	bin := chromePath(t)
 	e := setupComputers(t)
 	e.gw.AddSession(&gatewaytest.Session{ID: "o1", Title: "Open chat", Live: true, StartedAt: 950,
-		Messages: []map[string]any{{kRole: roleUser, kText: "hello"}, {kRole: roleAssistant, kText: "hi there"}}})
+		Messages: []map[string]any{{kRole: roleUser, kText: textHello}, {kRole: roleAssistant, kText: textHiThere}}})
 	out, err := browserCmd(t.Context(), t, node, filepath.Join("testdata", "chatopen", "run.js"), bin, e.url, t.TempDir()).CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)

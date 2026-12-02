@@ -51,7 +51,7 @@ func TestTakeoverKeepsTheReplyStreamingChrome(t *testing.T) {
 	old.AddSession(&gatewaytest.Session{ID: "carried", Title: "Carried reply", Live: true, Running: true, StartedAt: 900, Messages: msgs})
 	for i := range 6 {
 		old.AddSession(&gatewaytest.Session{ID: fmt.Sprintf("idle%d", i), Title: fmt.Sprintf("Idle %d", i), Live: true, StartedAt: float64(800 - i),
-			Messages: []map[string]any{{kRole: roleUser, kText: "hi"}, {kRole: roleAssistant, kText: "hello"}}})
+			Messages: []map[string]any{{kRole: roleUser, kText: "hi"}, {kRole: roleAssistant, kText: textHello}}})
 	}
 	next.SlowResume(func(string) time.Duration { return 100 * time.Millisecond })
 	e := setupWith(t, func(cfg *config.Config, _ *web.Options, _ *store.Store) {

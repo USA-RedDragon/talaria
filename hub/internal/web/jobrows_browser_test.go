@@ -98,7 +98,7 @@ func jobRows(t *testing.T, bin string) {
 		olderIDs = append(olderIDs, id)
 	}
 	e.gw.AddSession(&gatewaytest.Session{ID: "plain", Title: "Plain chat", Live: true, StartedAt: float64(now.Add(-2 * time.Hour).Unix()),
-		Messages: []map[string]any{{kRole: roleUser, kText: "hi"}, {kRole: roleAssistant, kText: "hi there"}}})
+		Messages: []map[string]any{{kRole: roleUser, kText: "hi"}, {kRole: roleAssistant, kText: textHiThere}}})
 	// None of the run chats has been opened.
 
 	api := client(t)
