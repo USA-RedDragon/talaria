@@ -51,6 +51,9 @@ type serverHermes struct {
 	dir   string
 	state daemonstate.State
 	ready bool
+	// connected is true after the first welcome, also one that came before
+	// start.
+	connected bool
 	// fetch holds the latest images to fetch.
 	fetch chan images
 }
@@ -66,6 +69,7 @@ func (h *serverHermes) start(dir string, st daemonstate.State) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	st.HermesVersion, st.HermesImage, st.HermesBaseImage = h.state.HermesVersion, h.state.HermesImage, h.state.HermesBaseImage
+	st.Connected = h.connected
 	h.dir, h.state, h.ready = dir, st, true
 	return daemonstate.Write(dir, st)
 }
@@ -81,7 +85,8 @@ func (h *serverHermes) welcome(w protocol.Welcome) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	changed := h.state.HermesVersion != w.HermesVersion || h.state.HermesImage != image || h.state.HermesBaseImage != base
+	changed := h.state.HermesVersion != w.HermesVersion || h.state.HermesImage != image || h.state.HermesBaseImage != base || !h.connected
+	h.connected, h.state.Connected = true, true
 	h.state.HermesVersion, h.state.HermesImage, h.state.HermesBaseImage = w.HermesVersion, image, base
 	if h.ready && changed {
 		if err := daemonstate.Write(h.dir, h.state); err != nil {

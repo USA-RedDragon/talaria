@@ -43,8 +43,14 @@ type Options struct {
 	NoService, NoBrowser, NoShell bool
 	// Wait is how long setup waits for the Firefox extension; 0 skips.
 	Wait time.Duration
-	// Poll is the interval of BrowserStatus calls. Zero means 2 seconds.
+	// Poll is the interval of BrowserStatus and DaemonStatus calls. Zero
+	// means 2 seconds.
 	Poll time.Duration
+	// DaemonStatus asks for the state of the daemon that the service runs.
+	// With it, setup waits up to DaemonWait (zero means 60 seconds) after it
+	// starts the service until the daemon has connected to the hub.
+	DaemonStatus func(ctx context.Context) (*DaemonStatus, error)
+	DaemonWait   time.Duration
 
 	// Pair pairs the device unless it holds a token the hub accepts, and
 	// reports whether it paired.
@@ -67,10 +73,20 @@ type Options struct {
 	WSLDistro string
 }
 
+// DaemonStatus is what the daemon's state file says.
+type DaemonStatus struct {
+	PID int
+	// Connected is true once the hub accepted the daemon's exec leg.
+	Connected bool
+}
+
 // Report is what setup did and what is left for the user.
 type Report struct {
 	Done []string
 	Todo []string
+	// Background is true when the service runs: the user can close the
+	// window that setup ran in.
+	Background bool
 }
 
 func (r *Report) done(format string, args ...any) {
@@ -154,7 +170,7 @@ func (s *System) Setup(ctx context.Context, o *Options) (*Report, error) {
 	}
 	running := false
 	if o.NoService {
-		r.todo("Keep %s run -c %s running (setup ran with --no-service)", bin, o.ConfigFile)
+		r.todo("talaria is NOT running (setup ran with --no-service): keep %s run -c %s running", bin, o.ConfigFile)
 	} else {
 		if running, err = s.serviceStep(ctx, o, st, r, bin, changed); err != nil {
 			return r, err
@@ -438,7 +454,7 @@ func (s *System) serviceStep(ctx context.Context, o *Options, st *State, r *Repo
 		err = svc.Available(ctx)
 	}
 	if err != nil {
-		r.todo("%v. Keep %s run -c %s running another way", err, bin, o.ConfigFile)
+		r.todo("talaria is NOT running: %v. Keep %s run -c %s running another way", err, bin, o.ConfigFile)
 		return false, nil
 	}
 	ours := ""
@@ -466,12 +482,16 @@ func (s *System) serviceStep(ctx context.Context, o *Options, st *State, r *Repo
 	}
 	changed = changed || cfgHash != st.RunningConfig
 	active := svc.Active(ctx)
+	// stale is the pid in the daemon state file before setup touches the
+	// service, so that the wait does not take an old daemon for the new one.
+	stale := s.daemonPID(ctx, o)
+	touched := false
 	loaded := false
 	if res.Wrote || !active {
 		if err := svc.Load(ctx); err != nil {
-			return false, err
+			return false, notRunning(loadVerb(svc)+" the "+svc.Name(), err)
 		}
-		loaded = true
+		loaded, touched = true, true
 	}
 	switch {
 	case loaded && svc.LoadStarts() && svc.Active(ctx):
@@ -479,14 +499,16 @@ func (s *System) serviceStep(ctx context.Context, o *Options, st *State, r *Repo
 		r.done("Started the %s; it starts again at login", svc.Name())
 	case !svc.Active(ctx):
 		if err := svc.Start(ctx); err != nil {
-			return false, err
+			return false, notRunning("start the "+svc.Name(), err)
 		}
+		touched = true
 		st.ServiceOn = true
 		r.done("Started the %s; it starts again at login", svc.Name())
 	case changed:
 		if err := svc.Restart(ctx); err != nil {
-			return false, err
+			return false, notRunning("restart the "+svc.Name(), err)
 		}
+		touched = true
 		r.done("Restarted the %s", svc.Name())
 	default:
 		r.done("The %s runs", svc.Name())
@@ -499,7 +521,78 @@ func (s *System) serviceStep(ctx context.Context, o *Options, st *State, r *Repo
 		r.done("Replaced %s; the old file is %s", svc.Path(), res.Backup)
 	}
 	s.printf("Logs: %s\n", svc.Logs())
+	if !touched {
+		stale = 0
+	}
+	s.waitDaemon(ctx, o, r, svc, stale)
+	r.Background = true
+	s.printf("\n%s.\n", BackgroundLine)
 	return true, nil
+}
+
+// BackgroundLine is what setup tells the user once the service runs.
+const BackgroundLine = "talaria is running in the background; you can close this window"
+
+// notRunning is the error for a service that setup could not create or
+// start: it says so plainly, and why. Setup does not run the daemon in the
+// terminal instead.
+func notRunning(what string, err error) error {
+	return fmt.Errorf("talaria is not running: setup could not %s: %w", what, err)
+}
+
+// loadVerb is what Load does for svc, for the error message.
+func loadVerb(svc Service) string {
+	switch svc.(type) {
+	case *taskService:
+		return "create"
+	case *launchdService:
+		return "load"
+	default:
+		return "enable"
+	}
+}
+
+// daemonPID is the pid of the daemon in its state file, or 0.
+func (s *System) daemonPID(ctx context.Context, o *Options) int {
+	if o.DaemonStatus == nil {
+		return 0
+	}
+	if d, err := o.DaemonStatus(ctx); err == nil {
+		return d.PID
+	}
+	return 0
+}
+
+// waitDaemon waits until the daemon that the service started has
+// connected to the hub, and says so, or says that it has not and where to
+// look. stale is the pid of an earlier daemon, which does not count.
+func (s *System) waitDaemon(ctx context.Context, o *Options, r *Report, svc Service, stale int) {
+	if o.DaemonStatus == nil {
+		return
+	}
+	poll, wait := o.Poll, o.DaemonWait
+	if poll <= 0 {
+		poll = 2 * time.Second
+	}
+	if wait <= 0 {
+		wait = time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	s.printf("Waiting up to %s for talaria to connect to %s...\n", wait, o.HubURL)
+	for {
+		d, err := o.DaemonStatus(ctx)
+		if err == nil && d.Connected && (stale == 0 || d.PID != stale) {
+			r.done("talaria is connected to %s", o.HubURL)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			r.todo("talaria runs but has not connected to %s within %s. Check the service's log: %s", o.HubURL, wait, svc.Logs())
+			return
+		case <-time.After(poll):
+		}
+	}
 }
 
 // xpiURL is the signed extension of this release, or of the latest one.
@@ -549,7 +642,7 @@ func (s *System) waitBrowser(ctx context.Context, o *Options, r *Report) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, o.Wait)
 	defer cancel()
-	s.printf("Waiting up to %s for the Firefox extension (Ctrl-C stops waiting; setup is done otherwise)...\n", o.Wait)
+	s.printf("Waiting up to %s for the Firefox extension. You can stop waiting or close this window at any time (Ctrl-C): talaria keeps running in the background, and setup is done otherwise...\n", o.Wait)
 	var last *BrowserStatus
 	for {
 		st, err := o.BrowserStatus(ctx)

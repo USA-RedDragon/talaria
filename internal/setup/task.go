@@ -186,6 +186,11 @@ func (t *taskService) status(ctx context.Context) string {
 
 func (t *taskService) Active(ctx context.Context) bool { return t.status(ctx) == "Running" }
 
+func (t *taskService) Status(ctx context.Context) ServiceStatus {
+	state := t.status(ctx)
+	return ServiceStatus{Installed: state != "", Running: state == "Running", State: state}
+}
+
 func (t *taskService) Start(ctx context.Context) error {
 	err := t.schtasks(ctx, "/Run", "/TN", TaskName)
 	return err

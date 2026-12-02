@@ -27,11 +27,16 @@ func TestRunWritesAndRemovesDaemonState(t *testing.T) {
 		t.Fatal("splice never served")
 	}
 	waitUntil(t, "the exec leg", func() bool { return s.hub.hellos.Load() >= 1 })
+	// The welcome marks the state as connected.
+	waitUntil(t, "the daemon state to say connected", func() bool {
+		st, err := daemonstate.Read(s.stateDir)
+		return err == nil && st.Connected
+	})
 	st, err := daemonstate.Read(s.stateDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := daemonstate.State{PID: os.Getpid(), Splice: ln.Addr().String(), ControlSecret: "control-secret", DeviceID: whoID, Hub: s.cfg.Hub.URL}
+	want := daemonstate.State{PID: os.Getpid(), Splice: ln.Addr().String(), ControlSecret: "control-secret", DeviceID: whoID, Hub: s.cfg.Hub.URL, Connected: true}
 	if *st != want {
 		t.Errorf("state = %+v, want %+v", *st, want)
 	}

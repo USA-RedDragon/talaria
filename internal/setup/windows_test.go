@@ -16,21 +16,26 @@ const (
 	windows  = "windows"
 	schtasks = "schtasks.exe"
 	ps       = "powershell.exe"
+
+	schtasksPath  = `C:\Windows\System32\schtasks.exe`
+	queryArg      = "/Query"
+	statusReady   = "Ready"
+	statusRunning = "Running"
 )
 
 func TestTaskService(t *testing.T) {
 	t.Parallel()
-	status, sid := "Ready", ""
+	status, sid := statusReady, ""
 	r := &fakeRunner{respond: func(name string, args []string) ([]byte, error) {
 		if name == "whoami.exe" && sid != "" {
 			return []byte(`"pc\alice","` + sid + `"` + "\r\n"), nil
 		}
-		if name == schtasks && args[0] == "/Query" {
+		if name == schtasks && args[0] == queryArg {
 			return []byte(`"\talaria","N/A","` + status + `"` + "\r\n"), nil
 		}
 		return nil, nil
 	}}
-	sys := newSystem(t, windows, r, map[string]string{schtasks: `C:\Windows\System32\schtasks.exe`},
+	sys := newSystem(t, windows, r, map[string]string{schtasks: schtasksPath},
 		map[string]string{"USERNAME": "alice", "COMPUTERNAME": "PC"})
 	svc, err := sys.NewService()
 	if err != nil {
@@ -61,7 +66,7 @@ func TestTaskService(t *testing.T) {
 	if svc.Active(ctx) {
 		t.Error("Active with status Ready")
 	}
-	status = "Running"
+	status = statusRunning
 	if !svc.Active(ctx) {
 		t.Error("not Active with status Running")
 	}

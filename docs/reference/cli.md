@@ -125,7 +125,7 @@ Flags:
 
 ## status
 
-The version and whether optional features such as file tracking are on.
+The version, whether the background service (systemd user service, launchd agent or Windows scheduled task) exists and runs, whether the daemon is connected to the hub, and whether optional features such as file tracking are on.
 
 <!-- docgen:output exec="scripts/cli-usage.sh status" -->
 ```text

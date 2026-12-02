@@ -90,7 +90,7 @@ Then restart the service: `schtasks /End /TN talaria`, then `schtasks /Run /TN t
 
 ## Windows: the scheduled task does not run
 
-`schtasks /Query /TN talaria` shows the task's status:
+`talaria status` shows a line `Background service:` that says whether the task exists and runs, and a line `Daemon:` that says whether it is connected to the hub. `schtasks /Query /TN talaria` shows the task's status:
 
 - `Running`: the service runs. If the computer is still offline, read the log.
 - `Ready`: it is not running. Start it with `schtasks /Run /TN talaria`. The task starts when you log on to Windows and runs only while you are logged on, so it does not run before the first logon after a restart.

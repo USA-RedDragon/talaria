@@ -75,6 +75,9 @@ type Service interface {
 	LoadStarts() bool
 	// Active reports whether the service runs.
 	Active(ctx context.Context) bool
+	// Status reports whether the service exists and runs, for talaria
+	// status.
+	Status(ctx context.Context) ServiceStatus
 	// Start starts the service; Restart restarts it.
 	Start(ctx context.Context) error
 	Restart(ctx context.Context) error
@@ -82,6 +85,17 @@ type Service interface {
 	Remove(ctx context.Context) error
 	// Logs is a command that shows the service's logs.
 	Logs() string
+}
+
+// ServiceStatus is what talaria status says about the background service.
+type ServiceStatus struct {
+	// Installed is true when the service file or task exists.
+	Installed bool
+	// Running is true when the service runs now.
+	Running bool
+	// State is the service manager's word for it, such as active, running,
+	// Ready or Disabled; empty when the service does not exist.
+	State string
 }
 
 // NewService returns the service for s.GOOS.
@@ -171,7 +185,11 @@ func (d *systemdService) dir() string {
 func (d *systemdService) Name() string { return "systemd user service " + UnitName }
 
 func (d *systemdService) systemctl(ctx context.Context, args ...string) ([]byte, error) {
-	return d.s.Run.Output(ctx, nil, "systemctl", append([]string{"--user"}, args...)...)
+	out, err := d.s.Run.Output(ctx, nil, "systemctl", append([]string{"--user"}, args...)...)
+	if err != nil {
+		err = fmt.Errorf("systemctl --user %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return out, err
 }
 
 func (d *systemdService) Available(ctx context.Context) error {
@@ -235,6 +253,14 @@ func (d *systemdService) Active(ctx context.Context) bool {
 	return strings.TrimSpace(string(out)) == stateActive
 }
 
+func (d *systemdService) Status(ctx context.Context) ServiceStatus {
+	st := ServiceStatus{Installed: exists(d.Path())}
+	out, _ := d.systemctl(ctx, "is-active", UnitName)
+	st.State = strings.TrimSpace(string(out))
+	st.Running = st.State == stateActive
+	return st
+}
+
 func (d *systemdService) Start(ctx context.Context) error {
 	_, err := d.systemctl(ctx, "start", UnitName)
 	return err
@@ -265,7 +291,11 @@ func (l *launchdService) Name() string { return "launchd agent " + LaunchdLabel 
 func (l *launchdService) target() string { return fmt.Sprintf("gui/%d/%s", l.s.UID, LaunchdLabel) }
 
 func (l *launchdService) launchctl(ctx context.Context, args ...string) ([]byte, error) {
-	return l.s.Run.Output(ctx, nil, "launchctl", args...)
+	out, err := l.s.Run.Output(ctx, nil, "launchctl", args...)
+	if err != nil {
+		err = fmt.Errorf("launchctl %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return out, err
 }
 
 func (l *launchdService) Available(context.Context) error {
@@ -370,6 +400,19 @@ func (l *launchdService) LoadStarts() bool { return true }
 func (l *launchdService) Active(ctx context.Context) bool {
 	out, err := l.launchctl(ctx, "print", l.target())
 	return err == nil && strings.Contains(string(out), "state = running")
+}
+
+func (l *launchdService) Status(ctx context.Context) ServiceStatus {
+	st := ServiceStatus{Installed: exists(l.Path())}
+	switch {
+	case l.Active(ctx):
+		st.Running, st.State = true, "running"
+	case l.loaded(ctx):
+		st.State = "loaded, not running"
+	case st.Installed:
+		st.State = "not loaded"
+	}
+	return st
 }
 
 func (l *launchdService) Start(ctx context.Context) error {

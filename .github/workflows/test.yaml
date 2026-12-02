@@ -147,6 +147,43 @@ jobs:
           go build ./...
           go vet ./...
 
+  # The install flow on a real Windows: setup registers the scheduled task,
+  # starts it, waits until the daemon reaches a test hub and exits, and the
+  # daemon keeps running without the setup console. A fake hub on loopback
+  # stands in for a real one (the same flow ran against the all-in-one
+  # image in a Windows 11 VM).
+  windows-install-e2e:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+
+      - run: go generate ./...
+
+      - name: Build talaria.exe
+        run: go build -o "$RUNNER_TEMP/talaria.exe" .
+
+      - name: Install it as the docs say, then check it runs without the console
+        env:
+          TALARIA_WINDOWS_E2E_EXE: ${{ runner.temp }}\talaria.exe
+        run: go test ./cmd -run TestWindowsSetupStartsTheTaskAndExits -count=1 -v
+
   # The Windows build from Linux, as goreleaser makes it.
   windows-cross-build:
     runs-on: ubuntu-24.04

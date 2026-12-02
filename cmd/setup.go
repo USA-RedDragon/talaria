@@ -189,6 +189,13 @@ func (b *base) setup(cmd *cobra.Command, sys *setup.System, cfg *config.Config, 
 		BrowserStatus: func(ctx context.Context) (*setup.BrowserStatus, error) {
 			return daemonBrowserStatus(ctx, stateDir)
 		},
+		DaemonStatus: func(context.Context) (*setup.DaemonStatus, error) {
+			ds, err := daemonstate.Read(stateDir)
+			if err != nil {
+				return nil, err
+			}
+			return &setup.DaemonStatus{PID: ds.PID, Connected: ds.Connected}, nil
+		},
 	}
 	o.Releases.UserAgent = b.userAgent()
 	rep, err := sys.Setup(ctx, o)

@@ -95,23 +95,6 @@ func newFstrackCommand(b *base) *cobra.Command {
 	return c
 }
 
-// newStatusCommand is talaria status.
-func newStatusCommand(b *base) *cobra.Command {
-	return &cobra.Command{
-		Use:   "status",
-		Short: "Show this talaria's version and what is turned on",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := b.load()
-			if err != nil {
-				return err
-			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "talaria %s\n%s\n", b.version, fstrackStatus(cmd.Context(), cfg))
-			return err
-		},
-	}
-}
-
 func installerFor(ctx context.Context, cfg *config.Config, exe string) *fstrack.Installer {
 	in := &fstrack.Installer{Exe: exe, Mode: "auto", RingSizeMiB: 64, Systemctl: func(args ...string) error {
 		out, err := exec.CommandContext(ctx, "systemctl", args...).CombinedOutput()

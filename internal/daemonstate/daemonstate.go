@@ -33,6 +33,10 @@ type State struct {
 	// HermesBaseImage is the upstream image that HermesImage builds on,
 	// when the plugin reports one.
 	HermesBaseImage string `json:"hermes_base_image,omitempty"`
+	// Connected is true once the hub has accepted the exec leg of this
+	// daemon (it has had a welcome), so that setup and status can say that
+	// the daemon reached the hub.
+	Connected bool `json:"connected,omitempty"`
 }
 
 // Write writes st into dir with mode 0600.
