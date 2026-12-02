@@ -170,6 +170,50 @@ def _refresh(store, chat: str, entries: list[dict]) -> None:
         store._save(chat, data)
 
 
+_PENDING: list[str] = []
+_WORKER: Optional[threading.Thread] = None
+_WORKER_LOCK = threading.Lock()
+_IDLE = threading.Event()
+_IDLE.set()
+
+
+def _schedule_refresh(store, chats: list[str]) -> None:
+    """Queue size checks for ``chats`` on the one background worker. A check runs ``du`` on the chat's machine and
+    can take minutes on big build trees, so it never runs on a list request; queued chats are not queued twice."""
+    global _WORKER
+    with _WORKER_LOCK:
+        for chat in chats:
+            if chat not in _PENDING:
+                _PENDING.append(chat)
+        if not _PENDING or (_WORKER is not None and _WORKER.is_alive()):
+            return
+        _IDLE.clear()
+        _WORKER = threading.Thread(target=_refresh_worker, args=(store,), name="leftovers-refresh", daemon=True)
+        _WORKER.start()
+
+
+def _refresh_worker(store) -> None:
+    global _WORKER
+    while True:
+        with _WORKER_LOCK:
+            if not _PENDING:
+                _WORKER = None
+                _IDLE.set()
+                return
+            chat = _PENDING.pop(0)
+        try:
+            live = _live(store, store.load(chat))
+            if live:
+                _refresh(store, chat, live)
+        except Exception:
+            logger.warning("leftovers: size refresh of chat %s failed", chat, exc_info=True)
+
+
+def wait_refreshed(timeout: float) -> bool:
+    """Wait until no background size check is queued or running (tests, and the end-of-task card)."""
+    return _IDLE.wait(timeout)
+
+
 def _item(e: dict, chat: str, tip: str, title: str, names: dict, machine: str) -> dict:
     by = str(e.get("by") or "")
     decision = e.get("decision") if isinstance(e.get("decision"), dict) else None
@@ -208,15 +252,14 @@ def list_items(session_id: str = "", refresh: bool = True) -> dict:
     db = _db()
     chats = [_session_chat(db, session_id)] if session_id else store.chats()
     items: list[dict] = []
+    stale: list[str] = []
     for chat in chats:
         data = store.load(chat)
         live = _live(store, data)
         if not live:
             continue
         if refresh:
-            _refresh(store, chat, live)
-            data = store.load(chat)
-            live = _live(store, data)
+            stale.append(chat)
         tip, title = _chat_facts(db, chat)
         machine = ""
         try:
@@ -225,6 +268,8 @@ def list_items(session_id: str = "", refresh: bool = True) -> dict:
             machine = ""
         names = data.get("names") or {}
         items += [_item(e, chat, tip, title, names, machine) for e in live]
+    if stale:
+        _schedule_refresh(store, stale)
     items.sort(key=lambda it: (-it["size"], it["path"]))
     items = items[:MAX_ITEMS]
     return {"items": items, "total_size": sum(it["size"] for it in items)}

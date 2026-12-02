@@ -45,7 +45,9 @@ class LeftoversTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.leftovers = core._load_sibling("hermes_device_leftovers", "leftovers.py")
+        self.leftovers.wait_refreshed(10)
         self.leftovers._REFRESHED.clear()
+        self.addCleanup(self.leftovers.wait_refreshed, 10)
         on_pod = mock.patch.object(core, "upload_resolution",
                                    side_effect=core.BindError(409, "runs_on_pod", "runs on the server"))
         on_pod.start()
@@ -70,6 +72,8 @@ class LeftoversTests(unittest.TestCase):
         gone = self.make("gone", 5)
         (Path(gone) / "f").unlink()
         Path(gone).rmdir()
+        self.client.get("/api/plugins/device/leftovers")
+        self.assertTrue(self.leftovers.wait_refreshed(10))
         got = self.client.get("/api/plugins/device/leftovers").json()
         self.assertEqual([it["path"] for it in got["items"]], [big, small])
         self.assertEqual(got["items"][0]["by_name"], "Build file tracking for the hub")
@@ -78,6 +82,42 @@ class LeftoversTests(unittest.TestCase):
         self.assertEqual(got["total_size"], sum(it["size"] for it in got["items"]))
         self.assertEqual(self.client.get("/api/plugins/device/leftovers?session=chat-1").json()["items"][0]["chat"],
                          "chat-1")
+
+    def test_list_answers_from_the_record_while_sizes_refresh_in_the_background(self):
+        """A size check (du on the chat's machine) never runs on the request: 220 GB of build trees took minutes
+        and every hub poll timed out. The list answers from the record; one background worker refreshes sizes."""
+        import threading
+        import time
+        paths = [self.make(f"d{i}", 100, chat=f"chat-{i}") for i in range(5)]
+        started, release, calls, active, peak = threading.Event(), threading.Event(), [], [0], [0]
+        real_stat = self.leftovers._stat
+
+        def slow_stat(machine, wanted):
+            calls.append(list(wanted))
+            active[0] += 1
+            peak[0] = max(peak[0], active[0])
+            started.set()
+            release.wait(10)
+            active[0] -= 1
+            return real_stat(machine, wanted)
+
+        with mock.patch.object(self.leftovers, "_stat", slow_stat):
+            for p in paths:
+                (Path(p) / "f").write_bytes(b"x" * 5000)
+            t0 = time.monotonic()
+            first = self.client.get("/api/plugins/device/leftovers").json()
+            second = self.client.get("/api/plugins/device/leftovers").json()
+            elapsed = time.monotonic() - t0
+            self.assertLess(elapsed, 0.3, "the list waited for a size check")
+            self.assertEqual(sorted(it["path"] for it in first["items"]), sorted(paths))
+            self.assertEqual({it["size"] for it in second["items"]}, {100}, "sizes come from the record")
+            self.assertTrue(started.wait(5), "no background refresh started")
+            release.set()
+            self.assertTrue(self.leftovers.wait_refreshed(10))
+        self.assertEqual(peak[0], 1, "refreshes ran concurrently")
+        self.assertEqual(len(calls), 5, "each chat refreshed once")
+        got = self.client.get("/api/plugins/device/leftovers").json()
+        self.assertTrue(all(it["size"] >= 5000 for it in got["items"]), "the refresh did not land")
 
     def test_a_chats_page_lists_only_its_own_chats_paths(self):
         """The hub's page for one chat never shows another chat's paths; the user's page of all chats shows both."""
