@@ -299,8 +299,13 @@ func (b *backend) readOlder(ctx context.Context, r *olderCall, ids []string) {
 		return
 	}
 	now := time.Now()
+	// staleOlder may have made olderFound from the store's copy already, so
+	// each map is checked on its own.
 	if b.olderFound == nil {
-		b.olderFound, b.olderAsked = map[string]hub.Session{}, map[string]bool{}
+		b.olderFound = map[string]hub.Session{}
+	}
+	if b.olderAsked == nil {
+		b.olderAsked = map[string]bool{}
 	}
 	for _, id := range ids {
 		delete(b.olderFound, id)
