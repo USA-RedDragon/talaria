@@ -106,15 +106,24 @@ def main():
         disp = f'form-data; name="{field}"' + (f'; filename="{filename}"' if filename else "")
         body += f"--{boundary}\r\nContent-Disposition: {disp}\r\n\r\n".encode() + data + b"\r\n"
     body += f"--{boundary}--\r\n".encode()
-    req = urllib.request.Request(base + f"/api/sessions/main/{sess}/prompt", data=body, method="POST")
-    req.add_header("Content-Type", "multipart/form-data; boundary=" + boundary)
-    req.add_header("Origin", base)
-    req.add_header("X-CSRF-Token", csrf)
-    try:
-        with op.open(req) as resp:
-            resp.read()
-    except urllib.error.HTTPError as e:
-        sys.exit(f"the attachment was refused: {e.code} {e.read().decode()[:400]}")
+    # The sandbox's own connection to the hub retries with a growing pause while the front starts, so it can be
+    # a few seconds behind the health checks: retry while the hub says the sandbox is not connected.
+    end = time.time() + 90
+    while True:
+        req = urllib.request.Request(base + f"/api/sessions/main/{sess}/prompt", data=body, method="POST")
+        req.add_header("Content-Type", "multipart/form-data; boundary=" + boundary)
+        req.add_header("Origin", base)
+        req.add_header("X-CSRF-Token", csrf)
+        try:
+            with op.open(req) as resp:
+                resp.read()
+            break
+        except urllib.error.HTTPError as e:
+            msg = e.read().decode()
+            if e.code == 400 and "not connected" in msg and time.time() < end:
+                time.sleep(3)
+                continue
+            sys.exit(f"the attachment was refused: {e.code} {msg[:400]}")
     if not wait_for(sess, "attached-smoke-7", 120):
         t = api("GET", f"/api/sessions/main/{sess}/transcript")
         sys.exit("the attached file did not reach the sandbox: " + json.dumps(t)[:800])
