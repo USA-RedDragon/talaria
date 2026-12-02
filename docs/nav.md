@@ -25,6 +25,7 @@ This page lists the pages of the docs site in reading order, by section; the sit
   - [Telegram](deploy/telegram.md)
   - [Notifications](deploy/notifications.md)
   - [Memory](deploy/memory.md)
+  - [Skills](../hub/docs/skills.md)
   - [Claude accounts](guides/claude-accounts.md)
   - [Update, move or remove a computer](guides/update-and-remove.md)
 - Admin
