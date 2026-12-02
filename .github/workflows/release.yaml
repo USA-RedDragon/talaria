@@ -417,3 +417,46 @@ jobs:
           subject-digest: ${{ steps.digest.outputs.digest }}
           push-to-registry: true
           create-storage-record: false
+
+  # The images are published, so the install kit and the all-in-one image follow at once: the digests are
+  # read from the registry, then deploy-bump pins them on main and tags the next aio/v* (docs/deploy/all-in-one.md).
+  # A pre-release tag is not pinned (deploy/hack/bump-pins.sh skips it).
+  image-digests:
+    name: Published image digests
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      pins: ${{ steps.digests.outputs.pins }}
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Find the digests
+        id: digests
+        run: |
+          set -euo pipefail
+          pins=
+          for pair in device=ghcr.io/usa-reddragon/talaria sandbox=ghcr.io/usa-reddragon/talaria-sandbox; do
+            digest=sha256:$(docker buildx imagetools inspect --raw "${pair#*=}:$TAG" | sha256sum | cut -d' ' -f1)
+            docker buildx imagetools inspect "${pair#*=}@$digest" > /dev/null
+            pins+="${pair%%=*}=$TAG@$digest"$'\n'
+          done
+          {
+            echo "pins<<EOF"
+            printf '%s' "$pins"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          printf '%s' "$pins"
+
+  deploy-bump:
+    name: Update the install kit and the all-in-one image
+    needs: image-digests
+    permissions:
+      contents: read
+    uses: ./.github/workflows/deploy-bump.yaml
+    with:
+      pins: ${{ needs.image-digests.outputs.pins }}
+    secrets:
+      AUTO_COMMIT_APP_KEY: ${{ secrets.AUTO_COMMIT_APP_KEY }}

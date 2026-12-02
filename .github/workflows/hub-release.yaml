@@ -12,6 +12,9 @@ name: Hub release
 # hub/.goreleaser.yml. No bare vX.Y.Z tag is ever created: that is a daemon
 # release tag.
 #
+# After the image is published, deploy-bump pins it in the install kit on main and tags the next all-in-one
+# image (aio/v*).
+#
 # Run it by hand on a branch to build everything, images included, without
 # pushing (a snapshot), to check a change to the release.
 
@@ -36,6 +39,8 @@ jobs:
     permissions:
       contents: write
       packages: write
+    outputs:
+      pins: ${{ steps.digest.outputs.pins }}
     env:
       REF: ${{ github.ref_name }}
       PUBLISH: ${{ startsWith(github.ref, 'refs/tags/hub/v') }}
@@ -126,3 +131,26 @@ jobs:
           else
             gh release create "$REF" "${args[@]}" "${files[@]}"
           fi
+
+      - name: Digest of the published image
+        id: digest
+        if: env.PUBLISH == 'true'
+        run: |
+          image=ghcr.io/usa-reddragon/talaria-hub
+          digest=sha256:$(docker buildx imagetools inspect --raw "$image:$GORELEASER_CURRENT_TAG" | sha256sum | cut -d' ' -f1)
+          docker buildx imagetools inspect "$image@$digest" > /dev/null
+          echo "pins=hub=$GORELEASER_CURRENT_TAG@$digest" >> "$GITHUB_OUTPUT"
+          echo "$image:$GORELEASER_CURRENT_TAG@$digest" >> "$GITHUB_STEP_SUMMARY"
+
+  # The image is published: pin it in the install kit on main and tag the next all-in-one image.
+  deploy-bump:
+    name: Update the install kit and the all-in-one image
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/hub/v')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/deploy-bump.yaml
+    with:
+      pins: ${{ needs.release.outputs.pins }}
+    secrets:
+      AUTO_COMMIT_APP_KEY: ${{ secrets.AUTO_COMMIT_APP_KEY }}

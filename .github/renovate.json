@@ -6,51 +6,31 @@
     "customManagers": [
         {
             "customType": "regex",
-            "description": "The image pins of the install kit in compose's x-images, the chart's images and the Hermes example in .env.example. The dockerfile manager reads the all-in-one image's ARGs; deploy/hack/check-sync.sh fails CI when the kits differ",
+            "description": "The SearXNG pin of the install kit in compose, the chart and .env.example (third-party images only: our own images are pinned by the release workflows through deploy-bump.yaml, and the dockerfile manager reads the all-in-one image's ARGs). deploy/hack/check-sync.sh fails CI when the kits differ",
             "managerFilePatterns": [
                 "/^deploy/compose/compose\\.yaml$/",
                 "/^deploy/compose/\\.env\\.example$/",
                 "/^deploy/charts/talaria/values\\.yaml$/"
             ],
             "matchStrings": [
-                "(?<depName>(?:ghcr\\.io/usa-reddragon|docker\\.io/searxng)/[a-z-]+):(?<currentValue>[^@\\s\"}]+)@(?<currentDigest>sha256:[a-f0-9]{64})",
-                "# TALARIA_HERMES_IMAGE=(?<depName>ghcr\\.io/usa-reddragon/talaria-hermes):(?<currentValue>\\S+)"
+                "(?<depName>docker\\.io/searxng/searxng):(?<currentValue>[^@\\s\"}]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
             ],
             "datasourceTemplate": "docker"
-        },
-        {
-            "customType": "regex",
-            "description": "The chart's appVersion is the talaria-hub release that its images.hub pins, without the v, so it moves in the same update",
-            "managerFilePatterns": [
-                "/^deploy/charts/talaria/Chart\\.yaml$/"
-            ],
-            "matchStrings": [
-                "appVersion: \"(?<currentValue>[^\"]+)\""
-            ],
-            "depNameTemplate": "ghcr.io/usa-reddragon/talaria-hub",
-            "datasourceTemplate": "docker",
-            "extractVersionTemplate": "^v(?<version>.+)$"
         }
     ],
     "packageRules": [
         {
-            "description": "Our own images in the install kit (hub, talaria, sandbox) follow every release: one PR each, at any time, merged when CI passes. The docs listings of the pins are regenerated on the PR by the Docs workflow. Third-party images (SearXNG, Caddy, Ollama) stay in the weekly group.",
+            "description": "Our own images (talaria, talaria-hub, talaria-sandbox, talaria-hermes) are never updated by Renovate: each release workflow runs deploy-bump.yaml, which pins the new release on main and tags the next all-in-one image.",
             "matchDatasources": [
                 "docker"
             ],
             "matchPackageNames": [
-                "/(^|\\/)usa-reddragon\\/talaria(-hub|-sandbox)?$/"
+                "/(^|\\/)usa-reddragon\\/talaria(-hub|-sandbox|-hermes)?$/"
             ],
-            "groupName": null,
-            "schedule": [
-                "at any time"
-            ],
-            "minimumReleaseAge": "0 days",
-            "dependencyDashboardApproval": false,
-            "automerge": true
+            "enabled": false
         },
         {
-            "description": "Each talaria-agent tag gets its own PR at once, so the Hermes compatibility checks run on it before the Flux upgrade PR is merged. Tags are v<upstream release>-t<n>: -t5 to -t6 is an update, v0.23.6-t1 is newer than v0.23.5-t9, and the old v<release>-p<n> tags never match. Merge it by hand: see hub/docs/hermes-upgrade.md.",
+            "description": "Each talaria-agent tag gets its own PR at once, so the Hermes compatibility checks run on it (they pin HERMES_VERSION in the two compat workflows). Tags are v<upstream release>-t<n>: -t5 to -t6 is an update, v0.23.6-t1 is newer than v0.23.5-t9, and the old v<release>-p<n> tags never match. The install kit's talaria-hermes pin is not this PR's: talaria-agent's release moves it itself (deploy-bump.yaml). Merge by hand: see hub/docs/hermes-upgrade.md.",
             "matchPackageNames": [
                 "USA-RedDragon/talaria-agent"
             ],
@@ -62,23 +42,6 @@
             "dependencyDashboardApproval": false,
             "automerge": false,
             "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-t(?<build>\\d+)$"
-        },
-        {
-            "description": "The talaria-hermes image pins of the install kit use the same -t<n> tags as talaria-agent",
-            "matchDatasources": [
-                "docker"
-            ],
-            "matchPackageNames": [
-                "/(^|\\/)usa-reddragon\\/talaria-hermes$/"
-            ],
-            "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-t(?<build>\\d+)$",
-            "groupName": "talaria-hermes",
-            "schedule": [
-                "at any time"
-            ],
-            "minimumReleaseAge": "0 days",
-            "dependencyDashboardApproval": false,
-            "automerge": false
         }
     ]
 }

@@ -1,0 +1,176 @@
+name: Deploy bump
+
+# Every release of a part of Talaria lands in the install kit and in a new all-in-one image at once. Given
+# releases as component=tag@digest lines (hub, hermes, device, sandbox), this pins them in the compose file, the
+# chart (with its appVersion), .env.example and the all-in-one Dockerfile with deploy/hack/pin.sh, refreshes the
+# docgen listings, commits the result straight to main as the auto-commit app (no pull request), and tags the
+# next aio/v* patch on that commit, which starts aio.yaml.
+#
+# Callers: release.yaml (device and sandbox) and hub-release.yaml (hub) after their images are published, and
+# talaria-agent's release (hermes) through a repository_dispatch of type deploy-bump with
+# client_payload.pins. Run it by hand with the pins input for anything else.
+#
+# One run at a time (the concurrency group), and each run starts from the tip of main, so a later run carries
+# the pins of the earlier ones. GitHub keeps one waiting run per group: a third release that arrives while two
+# runs are queued cancels the older waiting one, and its pin is lost until it is run again (re-run it).
+# Never lowers a pin (deploy/hack/pin.sh).
+#
+# The repository's own code (pin.sh, docgen) runs first, with a read-only token. The app token is made after
+# that, and the steps that hold it only run git and the GitHub API.
+
+on:
+  workflow_call:
+    inputs:
+      pins:
+        description: "One component=tag@sha256:digest per line"
+        type: string
+        required: true
+    secrets:
+      AUTO_COMMIT_APP_KEY:
+        required: true
+  workflow_dispatch:
+    inputs:
+      pins:
+        description: "One component=tag@sha256:digest per line"
+        type: string
+        required: true
+  repository_dispatch:
+    types:
+      - deploy-bump
+
+permissions: {}
+
+jobs:
+  bump:
+    name: Pin, commit and tag
+    if: github.repository == 'USA-RedDragon/talaria'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: deploy-bump
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      PINS: ${{ inputs.pins || github.event.client_payload.pins }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: src
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: src/go.mod
+          cache: false
+
+      - name: Pin
+        run: src/deploy/hack/bump-pins.sh
+
+      - name: Refresh the generated docs
+        id: stage
+        working-directory: src
+        run: |
+          set -euo pipefail
+          if git diff --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "every pin is current already"
+            exit 0
+          fi
+          go run github.com/USA-RedDragon/docgen@v0.1.0 update
+          # Only the install kit and the Markdown pages may change; the push step applies nothing else.
+          bad=$(git diff --name-only | grep -vE '^(deploy/compose/compose\.yaml|deploy/compose/\.env\.example|deploy/charts/talaria/values\.yaml|deploy/charts/talaria/Chart\.yaml|deploy/aio/Dockerfile|docs/.*\.md)$' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::unexpected changes: $bad"
+            exit 1
+          fi
+          git diff --binary > "$RUNNER_TEMP/bump.patch"
+          git --no-pager diff --stat
+          # The commit subject: what moved
+          moved=$(git diff -U0 -- deploy/compose/compose.yaml deploy/aio/Dockerfile | grep -E '^\+' | grep -oE 'ghcr\.io/usa-reddragon/[a-z-]+:v[0-9][^@]*' | sort -u \
+            | sed -E 's#ghcr\.io/usa-reddragon/##; s#^talaria-sandbox:#sandbox #; s#^talaria-hub:#hub #; s#^talaria-hermes:#hermes #; s#^talaria:#talaria #' | paste -sd, - | sed 's/,/, /g')
+          subject="deploy: pin ${moved:-images}"
+          [ "${#subject}" -le 72 ] || subject="deploy: pin new releases"
+          echo "$subject" > "$RUNNER_TEMP/bump.subject"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - id: app-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.AUTO_COMMIT_APP_ID }}
+          private-key: ${{ secrets.AUTO_COMMIT_APP_KEY }}
+          permission-contents: write
+
+      # A new clone: nothing the steps above left behind (hooks, config) is read from here on.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: push
+          token: ${{ steps.app-token.outputs.token }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Commit to main and tag
+        working-directory: push
+        env:
+          CHANGED: ${{ steps.stage.outputs.changed }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          name="${APP_SLUG}[bot]"
+          email="$(gh api "users/${APP_SLUG}%5Bbot%5D" --jq .id)+${name}@users.noreply.github.com"
+          git config user.name "$name"
+          git config user.email "$email"
+          inputs=(deploy/aio deploy/compose/files deploy/searxng)
+
+          sha=
+          if [ "$CHANGED" = true ]; then
+            for attempt in 1 2 3 4 5; do
+              git fetch --quiet origin main
+              git reset --quiet --hard FETCH_HEAD
+              git apply --3way --index "$RUNNER_TEMP/bump.patch"
+              if git diff --cached --quiet; then
+                echo "main has these pins already"
+                break
+              fi
+              git commit --quiet -m "$(cat "$RUNNER_TEMP/bump.subject")"
+              if git push --quiet origin HEAD:refs/heads/main; then
+                sha=$(git rev-parse HEAD)
+                echo "pushed $sha on attempt $attempt"
+                break
+              fi
+              echo "main moved; trying again on attempt $((attempt + 1))"
+            done
+            git fetch --quiet origin main
+          fi
+          if [ -z "$sha" ]; then
+            # Nothing to commit. A bump commit of an earlier run that was never tagged is tagged now.
+            git fetch --quiet origin main
+            sha=$(git log -n 1 --format=%H --invert-grep --grep='\[skip ci\]' --grep='\[skip actions\]' origin/main -- "${inputs[@]}")
+            if [ "$(git log -n 1 --format=%ae "$sha")" != "$email" ] || ! git log -n 1 --format=%s "$sha" | grep -q '^deploy: pin '; then
+              echo "Every pin is current and the newest image inputs are tagged or not ours; nothing to tag." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+
+          for attempt in 1 2 3 4 5; do
+            git fetch --quiet --tags --force origin
+            last=$(git tag --list 'aio/v*' --sort=-v:refname | head -n 1)
+            [ -n "$last" ] || { echo "::error::no aio/v* tag to count from"; exit 1; }
+            if git diff --quiet "$last" "$sha" -- "${inputs[@]}"; then
+              echo "$last has every input of $sha; no new image" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            IFS=. read -r major minor patch <<< "${last#aio/v}"
+            next="aio/v${major}.${minor}.$((patch + 1))"
+            # Never reuse a published image tag
+            if gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/tags/$next" -f "sha=$sha" > /dev/null; then
+              echo "Pinned on main at $sha and tagged $next, which builds ghcr.io/usa-reddragon/talaria-aio:${next#aio/}." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "$next could not be created; trying again"
+          done
+          echo "::error::could not tag $sha"
+          exit 1

@@ -46,7 +46,10 @@ All guides: https://usa-reddragon.github.io/talaria/
   `hack/check-sync.sh` checks that they match, that every kit pins the same images, and that the chart's
   `appVersion` is the hub release it pins.
 - `hack/pin.sh`: pins an image release in every kit at once, such as `hack/pin.sh hub v0.26.71` (the hub also
-  moves the chart's `appVersion`). Renovate moves the same pins together.
+  moves the chart's `appVersion`), and never to a lower version. `.github/workflows/deploy-bump.yaml` runs it after
+  every release of the hub, talaria, the sandbox and talaria-agent, commits the result to `main` and tags the next
+  all-in-one image (see [All-in-one image](../docs/deploy/all-in-one.md)); Renovate keeps only third-party images.
+- `hack/bump-pins.sh`: the pin step of that workflow, for lines `component=tag@digest`.
 - `aio/`: the all-in-one image (`aio/Dockerfile`, build context `deploy/`), with the Unraid template and the
   TrueNAS app file. A tag `aio/vX.Y.Z` publishes `ghcr.io/usa-reddragon/talaria-aio:vX.Y.Z`.
 - `searxng/`: the SearXNG settings for the agent's web search (the source of the copies in `compose/files` and the chart).
