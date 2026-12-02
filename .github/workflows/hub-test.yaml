@@ -13,9 +13,12 @@ on:
       - hub/**
       - .github/workflows/hub-test.yaml
 
+# A push to main runs to the end whatever lands after it, so every commit on
+# main has its own result (and a release can wait for the one on its commit);
+# a newer push to a pull request still cancels the older run.
 concurrency:
-  group: "${{ github.workflow }} @ ${{ github.ref }}"
-  cancel-in-progress: true
+  group: "${{ github.workflow }} @ ${{ github.ref }}${{ github.event_name == 'push' && format(' {0}', github.sha) || '' }}"
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CDP_TIMEOUT_MS: "120000"
