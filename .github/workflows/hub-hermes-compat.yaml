@@ -26,7 +26,7 @@ concurrency:
 
 env:
   # renovate: datasource=github-tags versioning=regex:^v(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)-t(?<build>\d+)$ depName=USA-RedDragon/talaria-agent
-  HERMES_VERSION: v0.23.5-t7
+  HERMES_VERSION: v0.23.5-t5
 
 defaults:
   run:
