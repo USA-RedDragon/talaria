@@ -22,6 +22,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -190,6 +191,9 @@ func TestSandboxImageBrowser(t *testing.T) { //nolint:paralleltest // one contai
 		case st := <-h.status:
 			t.Logf("browser_status: connected=%v can_start=%v browser=%q extension=%q", st.Connected, st.CanStart, st.Browser, st.ExtensionVersion)
 			connected = st.Connected
+			if connected {
+				checkExtensionVersion(t, st.ExtensionVersion)
+			}
 		case <-deadline:
 			t.Fatal("the sandbox's Firefox did not connect to the daemon in 3 minutes")
 		}
@@ -238,4 +242,45 @@ func TestSandboxImageBrowser(t *testing.T) { //nolint:paralleltest // one contai
 	t.Logf("screenshot: %dx%d PNG, %d bytes", img.Bounds().Dx(), img.Bounds().Dy(), len(raw))
 
 	h.call(ctx, "tab_close", map[string]any{keyTab: tab.TabID}, nil)
+}
+
+// checkExtensionVersion fails when the extension the image's Firefox runs is
+// older than TALARIA_SANDBOX_MIN_EXTENSION (the plugin's MIN_EXTENSION_VERSION,
+// which the workflow reads from plugin/device/browser.py). The image installs
+// the extension with the daemon's own version, so this also catches an image
+// whose daemon is older than the floor.
+func checkExtensionVersion(t *testing.T, got string) {
+	t.Helper()
+	floor := os.Getenv("TALARIA_SANDBOX_MIN_EXTENSION")
+	if floor == "" {
+		return
+	}
+	if versionLess(got, floor) {
+		t.Fatalf("the sandbox's extension is %q, below MIN_EXTENSION_VERSION %q", got, floor)
+	}
+	t.Logf("extension %s is at or above the floor %s", got, floor)
+}
+
+// versionLess compares dot-separated numeric versions; a version that does
+// not parse is less than any floor.
+func versionLess(a, b string) bool {
+	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(pa) || i < len(pb); i++ {
+		x, y := 0, 0
+		var err error
+		if i < len(pa) {
+			if x, err = strconv.Atoi(pa[i]); err != nil {
+				return true
+			}
+		}
+		if i < len(pb) {
+			if y, err = strconv.Atoi(pb[i]); err != nil {
+				return true
+			}
+		}
+		if x != y {
+			return x < y
+		}
+	}
+	return false
 }

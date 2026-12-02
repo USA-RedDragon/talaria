@@ -60,6 +60,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -71,12 +73,18 @@ jobs:
       - name: Build the sandbox image
         run: |
           mkdir -p linux/amd64
-          CGO_ENABLED=0 go build -o linux/amd64/talaria .
+          # The image installs the extension with the daemon's version, so stamp the
+          # build like a release (the newest v* tag): a daemon older than the
+          # floor then fails the check below instead of reporting "dev".
+          ver=$(git describe --tags --abbrev=0 --match 'v[0-9]*'); ver=${ver#v}
+          CGO_ENABLED=0 go build -ldflags "-X main.version=$ver" -o linux/amd64/talaria .
           docker build --build-arg TARGETPLATFORM=linux/amd64 -f Dockerfile.sandbox -t talaria-sandbox:test .
 
       - name: Open a page in the sandbox's browser
         run: |
-          TALARIA_SANDBOX_IMAGE=talaria-sandbox:test go test ./internal/browser/sandboxtest/ -count=1 -v
+          floor=$(sed -n 's/^MIN_EXTENSION_VERSION = "\(.*\)"$/\1/p' plugin/device/browser.py)
+          test -n "$floor"
+          TALARIA_SANDBOX_MIN_EXTENSION="$floor" TALARIA_SANDBOX_IMAGE=talaria-sandbox:test go test ./internal/browser/sandboxtest/ -count=1 -v
 
   # The launchd agent, the keychain, Firefox's paths under ~/Library and
   # /var being a symlink only show up on a Mac
