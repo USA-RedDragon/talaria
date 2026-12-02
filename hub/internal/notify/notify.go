@@ -247,6 +247,11 @@ func (n *Notifier) handle(ctx context.Context, nt hub.Notice) {
 		users = nt.Users
 	}
 	for _, user := range users {
+		if nt.Kind == hub.NoticeSkillShare {
+			// A shared skill names the person, not a backend.
+			n.deliverNew(cctx, user, nt)
+			continue
+		}
 		if n.o.Access.Allowed(cctx, user, nt.BackendID) != nil {
 			// A Claude admin without access to the backend still gets the
 			// sign-in notice, but not the chat's title or link.
@@ -476,6 +481,8 @@ func Titles(kind string) string {
 		return "Something failed in Talaria"
 	case hub.NoticeClaudeSignIn:
 		return "A Claude account needs a sign-in"
+	case hub.NoticeSkillShare:
+		return "A skill was shared with you"
 	case KindTest:
 		return "Test notification from Talaria"
 	}
@@ -490,6 +497,9 @@ func pushPayload(m Message) PushPayload {
 	body := "On " + m.Backend + ". Open the hub to see it."
 	if m.Record.Kind == hub.NoticeClaudeSignIn && m.Detail != "" {
 		body = "On " + m.Backend + ". " + m.Detail
+	}
+	if m.Record.Kind == hub.NoticeSkillShare && m.Detail != "" {
+		body = m.Detail
 	}
 	return PushPayload{Kind: m.Record.Kind, Title: title, Body: body, URL: m.URL, Tag: "hub-" + m.Record.ID}
 }

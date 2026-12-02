@@ -583,6 +583,9 @@ const (
 	// NoticeClaudeSignIn says a Claude account that a chat uses lost its
 	// login.
 	NoticeClaudeSignIn = "claude_signin"
+	// NoticeSkillShare says another hub user shared a skill with the
+	// person. The notice names the person (Notice.Users), not a backend.
+	NoticeSkillShare = "skill_share"
 	// NoticeSettled says a prompt got its answer or was cancelled.
 	NoticeSettled = "settled"
 )

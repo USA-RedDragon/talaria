@@ -593,3 +593,38 @@ func TestClaudeSignInReachesAdminWithoutAccessWithoutTheChat(t *testing.T) {
 		t.Fatalf("an approval reached a user without access: %d", e.tg.count())
 	}
 }
+
+func skillShare(key, to string) hub.Notice {
+	return hub.Notice{Kind: hub.NoticeSkillShare, Key: key, Users: []string{to}, Detail: "alice shared Invoice Check. Open Settings, Skills to review it."}
+}
+
+func TestSkillShareReachesOnlyItsRecipient(t *testing.T) {
+	t.Parallel()
+	// bob may use no backend at all: the notice names him, not a backend.
+	e := setup(t, nil)
+	e.n.HandleNow(context.Background(), skillShare("skill_share:1", bob))
+	e.n.HandleNow(context.Background(), skillShare("skill_share:1", bob))
+	if e.tg.count() != 1 || e.push.count() != 1 {
+		t.Fatalf("telegram %d, push %d", e.tg.count(), e.push.count())
+	}
+	if got := e.tg.sent[0]; got.chat != 22 || got.m.Record.User != bob || got.m.Detail == "" {
+		t.Fatalf("telegram = %+v", got)
+	}
+	p := e.push.sent[0]
+	if p.sub.Endpoint != endpoint+bob || p.payload.Kind != hub.NoticeSkillShare || p.payload.Title != "A skill was shared with you" ||
+		p.payload.Body != "alice shared Invoice Check. Open Settings, Skills to review it." || p.payload.URL != "/" || p.urgency != "normal" {
+		t.Fatalf("push = %+v", p)
+	}
+}
+
+func TestSkillShareKeepsQuietHours(t *testing.T) {
+	t.Parallel()
+	e := setup(t, nil)
+	set := hub.DefaultNotifySettings()
+	set.QuietStart, set.QuietEnd, set.TimeZone = "08:00", "10:00", "America/Chicago"
+	_ = e.st.SetNotifySettings(context.Background(), bob, set)
+	e.n.HandleNow(context.Background(), skillShare("skill_share:2", bob))
+	if e.tg.count() != 0 || e.push.count() != 0 {
+		t.Fatalf("sent in quiet hours: telegram %d, push %d", e.tg.count(), e.push.count())
+	}
+}

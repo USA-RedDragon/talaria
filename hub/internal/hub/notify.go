@@ -44,6 +44,10 @@ func (s NotifySettings) Wants(kind string) bool {
 		return s.Failures
 	case NoticeClaudeSignIn:
 		return s.ClaudeSignIn
+	case NoticeSkillShare:
+		// Someone sent it to this person on purpose: the channels, quiet
+		// hours and the burst limit still apply.
+		return true
 	}
 	return false
 }
