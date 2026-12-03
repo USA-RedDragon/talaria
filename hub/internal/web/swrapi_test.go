@@ -30,6 +30,8 @@ import (
 // that rarely change are answered from the hub's cache, and a change made
 // through the hub drops it.
 
+const claudeAdminPC = "alice=pc"
+
 type countInsights struct {
 	*insights.Service
 	all atomic.Int32
@@ -101,7 +103,7 @@ func TestClaudeAccountsAndPoolCached(t *testing.T) {
 	cc := &countClaude{}
 	e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		cfg.Backends[0].Users = []string{userAlice, userBob}
-		cfg.Claude.Admins = []string{"alice=pc"}
+		cfg.Claude.Admins = []string{claudeAdminPC}
 		admins, _ := cfg.Claude.AdminMap()
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: cfg.Backends[0].URL, Provider: providerBasic, Username: clientID, Password: "pw"})
 		cc.Service = claude.New(claude.Options{Access: lateAccess{&e}, Admins: admins, Requesters: map[string]device.Requester{"pc": d}})
@@ -198,8 +200,8 @@ func (c *countMemory) MemoryBackends(ctx context.Context, user string) ([]hub.Me
 func TestMemoryBackendsCached(t *testing.T) {
 	t.Parallel()
 	pc := memorytest.NewPlugin(hub.Notes{Targets: map[string]hub.NoteStore{
-		hub.TargetMemory: {File: "/data/memories/MEMORY.md", Limit: 2200, Enabled: true},
-		hub.TargetUser:   {File: "/data/memories/USER.md", Limit: 1375, Enabled: true},
+		hub.TargetMemory: {File: sideMemoryFile, Limit: 2200, Enabled: true},
+		hub.TargetUser:   {File: sideUserFile, Limit: 1375, Enabled: true},
 	}})
 	t.Cleanup(pc.Close)
 	cm := &countMemory{}

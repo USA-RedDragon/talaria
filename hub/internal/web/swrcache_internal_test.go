@@ -9,6 +9,9 @@ import (
 	"time"
 )
 
+// errReadNone is the error of a read that works.
+var errReadNone error
+
 // swrClock is a clock the test moves.
 type swrClock struct {
 	mu sync.Mutex
@@ -43,17 +46,6 @@ type counter struct {
 func (r *counter) read(context.Context) (int, bool, error) {
 	r.calls.Add(1)
 	return int(r.val.Load()), true, nil
-}
-
-func waitCalls(t *testing.T, r *counter, want int32) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for r.calls.Load() < want {
-		if time.Now().After(deadline) {
-			t.Fatalf("reads = %d, want %d", r.calls.Load(), want)
-		}
-		time.Sleep(time.Millisecond)
-	}
 }
 
 func TestSWRFreshHitDoesNotRead(t *testing.T) {
@@ -119,7 +111,7 @@ func TestSWRConcurrentFirstAskersShareOneRead(t *testing.T) {
 	read := func(context.Context) (int, bool, error) {
 		reads.Add(1)
 		<-release
-		return 7, true, nil
+		return 7, true, errReadNone
 	}
 	var wg sync.WaitGroup
 	got := make([]int, 8)
@@ -148,7 +140,7 @@ func TestSWRAskerLeavesWhenItsContextEnds(t *testing.T) {
 	c, _ := newTestSWR(time.Second, time.Minute)
 	release := make(chan struct{})
 	defer close(release)
-	read := func(context.Context) (int, bool, error) { <-release; return 1, true, nil }
+	read := func(context.Context) (int, bool, error) { <-release; return 1, true, errReadNone }
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { _, err := c.get(ctx, "alice", "k", read); done <- err }()
@@ -185,7 +177,7 @@ func TestSWRInvalidateDuringReadDiscardsOldResult(t *testing.T) {
 	old := func(context.Context) (int, bool, error) {
 		close(started)
 		<-release
-		return 1, true, nil
+		return 1, true, errReadNone
 	}
 	done := make(chan struct{})
 	go func() { _, _ = c.get(context.Background(), "alice", "k", old); close(done) }()

@@ -638,7 +638,7 @@ window.HubSettings = (ctx) => {
     dlg.addEventListener("cancel", (e) => { e.preventDefault(); close(); });
     if (ctx.me().devices) {
       loadDevices();
-      setInterval(() => { if (!document.hidden && !dlg.open) loadDevices(); }, 60000);
+      setInterval(() => { if (!document.hidden && !dlg.open) loadDevices(); }, 300000);
     }
     drawGear();
   }

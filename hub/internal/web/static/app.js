@@ -3445,23 +3445,25 @@
     // stream); this poll is the safety net for a page with no stream open.
     setInterval(() => { if (!document.hidden && !stream) refreshList(); }, 60000);
     window.onhashchange = route;
+    // Scheduled, Leftovers and Memory change rarely: a slow poll, and a
+    // load whenever their page opens.
     if (me.scheduled) {
       scheduled.refresh();
-      setInterval(() => { if (!document.hidden) scheduled.refresh(); }, 60000);
+      setInterval(() => { if (!document.hidden) scheduled.refresh(); }, 300000);
     }
     if (me.leftovers) {
       leftPage.refresh();
-      setInterval(() => { if (!document.hidden) leftPage.refresh(); }, 60000);
+      setInterval(() => { if (!document.hidden) leftPage.refresh(); }, 300000);
     }
     if (me.memory) {
       memory.refresh();
-      setInterval(() => { if (!document.hidden) memory.refresh(); }, 60000);
+      setInterval(() => { if (!document.hidden) memory.refresh(); }, 300000);
     }
     if (me.computers) {
       // Not waited for: the chat's stream opens at once, and the
       // computers draw when they come.
       loadComputers().then(() => { if (lastList) drawList(); });
-      setInterval(() => { if (!document.hidden) { loadComputers(); loadPlace(); } }, 20000);
+      setInterval(() => { if (!document.hidden) { loadComputers(); loadPlace(); } }, 120000);
     }
     if (page) {
       page.start();
