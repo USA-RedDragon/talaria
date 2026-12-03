@@ -5,7 +5,7 @@
 // one report that goes through fetch to the hub; a real wheel scroll
 // produces none.
 // usage: node run.js BROWSER_BIN HUB_URL PROFILE_DIR MODE
-// MODE is jump (a script moves the log), wheel (the reader scrolls up),
+// MODE is jump (a script moves the log), burst (a pinned log is drawn again and grows by more than a screen in one frame), wheel (the reader scrolls up),
 // mid (the reader scrolls up, presses something outside the log, and a
 // script then throws the log more than a screen further up: one jump
 // report), grow (a wheel up while 4000 px go in above the reader before
@@ -139,6 +139,22 @@ const { proc, connect } = driver();
     assert.ok(/^[0-9a-f]{8}$/.test(b.chat), "chat = " + b.chat);
     assert.ok(!rs[0].body.includes("long1"), "the report names the chat");
     await until(`window.__answers.some((a) => a.kind === "left" && a.status === 204)`, "the hub's answer");
+  } else if (mode === "burst") {
+    // A reader at the newest message, the log pinned, and a snapshot draws
+    // the log again: none of the rows the reader looked at is there (the
+    // reader's place is lost), and the log is laid out short at first, then
+    // grows by more than a screen (rows that were estimated get their real
+    // size). The page's own observers put the log back at the end within
+    // that frame, before it is painted: the view never left the newest
+    // message, and a report that judged the log before them is not the
+    // reader's. The write of scrollTop asks for the report's look in the
+    // next frame, ahead of the page's own pin.
+    await ev(`(() => { requestAnimationFrame(() => { const l = document.getElementById("log"); requestAnimationFrame(() => { const d = document.createElement("div"); d.style.cssText = "flex:none;height:1000px"; l.replaceChildren(d); l.scrollTop = l.scrollHeight; d.style.height = "3400px"; }); l.scrollTop = l.scrollTop; }); return 1; })()`);
+    await sleep(2500);
+    const g = await gap();
+    assert.ok(g <= 24, "after the log was drawn again and grew the log is " + g + " px from its end");
+    const js = await ev(`window.__reports.filter((r) => r.kind === "jump").map((r) => r.body)`);
+    assert.strictEqual(js.length, 0, "a pinned log drawn again that grew within a frame was reported as a jump: " + js.join("\n").slice(0, +(process.env.VR_DUMP || 600)));
   } else if (mode === "grow") {
     // The reader wheels up from the newest message, and right as the first
     // scroll event comes, before the page has judged it, 4000 px go in

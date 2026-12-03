@@ -202,6 +202,8 @@ window.HubViewReport = (o) => {
     let searchUntil = 0;
     let pillUntil = 0;
     let lastAny = -Infinity;
+    // pinWait says the last look left a pinned log's move to the next frame.
+    let pinWait = false;
     let queued = false;
     const t0 = () => Math.round(now() - born);
 
@@ -451,6 +453,8 @@ window.HubViewReport = (o) => {
       }
       const prev = base;
       if (v && v.loaded) base = w;
+      const waited = pinWait;
+      pinWait = false;
       if (!v || !v.loaded || !prev) return;
       // A move the reader did not make: more than a screen of what they
       // read went past, and not a log that stays at its end as it grows.
@@ -460,7 +464,15 @@ window.HubViewReport = (o) => {
       // snapshot drawn again), and at it or held within a screen of it.
       const atEnds = (prev.end || prev.pin) && (w.end || (w.pin && w.h - w.top - w.c < screen));
       const jumped = d !== null ? Math.abs(d) > screen : Math.abs(w.top - prev.top) > screen && !atEnds;
-      if (jumped && !atEnds) {
+      if (jumped && !atEnds && w.pin && !w.end && !waited) {
+        // The log follows its end and sits short of it: this look came in a
+        // frame's script, before the page's own observers put it back at
+        // the end, and the frame is painted after them. Judge the next
+        // frame, from the place that was kept, not this one.
+        base = prev;
+        pinWait = true;
+        dirty();
+      } else if (jumped && !atEnds) {
         const excusedNow = t < searchUntil || (w.end && (t < pillUntil || t - lastAny < 1500));
         if (!g && !excusedNow) auto("jump", { d, from: place(prev), to: place(w), lost: !sh });
         // A scroll gesture moves a screen or so a frame, never four: the
