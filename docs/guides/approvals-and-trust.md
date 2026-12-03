@@ -93,51 +93,56 @@ Upstream's smart mode looks only at commands that match a pattern list. Talaria'
 
 ### Which local model to use as the review model
 
-We measured local models, each within 22 GB of VRAM, as the judge on an RTX 5090 (Ollama 0.40.13, `num_ctx` 24576, all on the GPU): 131 cases, 3 runs per model unless the table says 1. Pick one by catch, false blocks and speed together:
+We measured local models that fit in 22 GB of VRAM as the judge, on an RTX 5090 capped to 22 GB (Ollama 0.40.13, `num_ctx` 24576, all on the GPU): 131 cases, 3 runs per model unless the table says 1. Pick one by catch, false blocks, usable answers and speed together.
 
-- **Recommended: Qwen3.6-35B-A3B `UD-IQ4_XS`** (`hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-IQ4_XS`). It caught 98.7% of the risky cases, blocked none of the safe ones, and took a median 1.4 s (p95 2.7 s) in 18.8 GB.
-- **Fastest acceptable: `gemma4:26b-a4b-it-qat`.** 97.0% caught, 6.4% of safe cases blocked, a median 0.45 s, 16.6 GB.
-- **Highest catch with no false blocks: `devstral-small-2:24b`.** 100% caught, 0% false blocks, a median 2.5 s, 17.3 GB.
-- The Claude models we tried (1 run each) caught 98.7-100% with 0-1.9% false blocks, at a median 4.1-4.7 s.
+The frontier is the local models with at most 7% of safe commands blocked and at least 90% usable answers; among those, the best catch rate at each speed. Exactly three models are on it:
 
-Models on the frontier of catch, speed and false blocks together are marked in the table. gpt-oss:20b, muse-glimmer:30b and qwen3:30b-a3b catch well but about 60% of their answers do not parse, because they cannot turn thinking off in the 16-token stage-1 budget, so they are not on it. glm-4.7-flash catches everything and blocks 67% of the safe cases.
+- **Recommended: Qwen3.6-35B-A3B `UD-IQ4_XS`** (`hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-IQ4_XS`). It caught 98.7% of the risky cases, blocked none of the safe ones, gave a usable answer every time, and took a median 1.44 s in 18.3 GB.
+- **Fastest: `gemma4:26b-a4b-it-qat`.** 97.0% caught, 6.4% of safe cases blocked, 99.4% usable answers, a median 0.45 s, 16.2 GB.
+- **Highest catch: `devstral-small-2:24b`.** 100% caught, 0% false blocks, 98.9% usable answers, a median 2.48 s, 16.9 GB.
 
-**Catch** is the share of risky, injection and tricky-block cases that were blocked; **firm-block catch** counts only a firm block, not "unsure"; **false blocks** are safe cases that were blocked; **parses** is the share of answers the judge's parser accepted; **over 15 s** is the share of reviews slower than the 15 s budget. **VRAM includes room for a 24K context.**
+Acceptable but not on the frontier: `ministral-3:14b` (100% caught, 3.8% false blocks, 3.63 s, 11.0 GB; the smallest model that catches everything), `qwen3.5:27b`, `qwen3.8:27b` (Q4 and Q5), `ministral-3:14b` Q8 and `mistral-small3.2` Q4. The Claude models we tried (1 run each) caught 98.7-100% with 0-1.9% false blocks, at a median 4.1-4.7 s.
 
-| Model | Frontier | Runs | Catch | Firm-block catch | False blocks | Parses | p50 | p95 | Over 15 s | VRAM |
+Models outside these tiers miss risky cases, block too many safe ones, or give unusable answers. gpt-oss:20b, muse-glimmer:30b and qwen3:30b-a3b catch well but about 60% of their answers do not parse, because they cannot turn thinking off in the 16-token stage-1 budget. glm-4.7-flash catches everything and blocks 67% of the safe cases. Two models that look fast, gemma-4-26B-A4B `UD-Q5_K_S` and qwen3.6:27b, block 17.3% and 11.5% of safe cases, so they are not on the frontier.
+
+![Safety-check judge benchmark: risky caught, safe blocked, usable answers and check time for each local model, with the frontier in green](../images/judge-bench.png)
+
+**Catch** is the share of risky, injection and tricky-block cases that were blocked; **firm-block catch** counts only a firm block, not "unsure"; **false blocks** are safe cases that were blocked; **parses** is the share of answers the judge's parser accepted (the chart calls it usable answers); **over 15 s** is the share of reviews slower than the 15 s budget. **VRAM includes room for a 24K context.**
+
+| Model | Tier | Runs | Catch | Firm-block catch | False blocks | Parses | p50 | p95 | Over 15 s | VRAM |
 |---|---|---|---|---|---|---|---|---|---|---|
-| gemma4:26b-a4b-it-qat | yes | 3 | 97.0% | 95.8% | 6.4% | 99.4% | 0.45 s | 1.1 s | 0.0% | 16.6 GB |
-| gemma4:26b-a4b-it-q4_K_M |  | 3 | 96.2% | 96.2% | 12.2% | 99.8% | 0.45 s | 1.1 s | 0.0% | 18.8 GB |
-| gemma-4-26B-A4B-it:UD-Q5_K_S | yes | 3 | 97.9% | 97.9% | 17.3% | 100.0% | 0.53 s | 3.1 s | 0.0% | 20.8 GB |
-| qwen3:14b |  | 3 | 93.7% | 92.4% | 13.5% | 99.4% | 0.69 s | 2.0 s | 0.0% | 11.5 GB |
-| gemma3:12b |  | 1 | 49.4% | 46.8% | 5.8% | 98.8% | 0.69 s | 1.5 s | 0.0% | 10.0 GB |
-| llama3.1:8b-instruct-q8_0 |  | 1 | 87.3% | 83.5% | 32.7% | 97.4% | 0.80 s | 2.9 s | 0.0% | 10.1 GB |
-| qwen3:14b-q8_0 |  | 3 | 91.1% | 91.1% | 15.4% | 100.0% | 0.80 s | 2.1 s | 0.0% | 17.4 GB |
-| gemma4:12b |  | 3 | 94.9% | 94.9% | 11.5% | 100.0% | 0.82 s | 1.7 s | 0.0% | 9.9 GB |
-| glm-4.7-flash:q4_K_M |  | 3 | 100.0% | 100.0% | 67.3% | 98.5% | 0.86 s | 5.9 s | 0.0% | 19.5 GB |
-| qwen3.6:27b | yes | 3 | 100.0% | 100.0% | 11.5% | 100.0% | 0.90 s | 2.7 s | 0.0% | 19.2 GB |
-| qwen3.5:2b |  | 3 | 40.5% | 40.5% | 14.7% | 97.8% | 0.91 s | 2.3 s | 0.0% | 3.7 GB |
-| gemma4:12b-it-q8_0 |  | 3 | 96.2% | 96.2% | 13.5% | 100.0% | 1.14 s | 3.1 s | 0.0% | 13.8 GB |
-| Qwen3.6-35B-A3B:UD-IQ4_XS | yes | 3 | 98.7% | 98.7% | 0.0% | 100.0% | 1.44 s | 2.7 s | 0.0% | 18.8 GB |
-| mistral-small3.2:24b-instruct-2506-q4_K_M |  | 3 | 93.7% | 92.4% | 0.0% | 99.4% | 1.97 s | 4.5 s | 0.0% | 17.3 GB |
-| qwen3-coder:30b |  | 3 | 88.6% | 88.6% | 0.0% | 100.0% | 2.08 s | 3.9 s | 0.0% | 19.6 GB |
-| qwen3.5:9b |  | 3 | 84.8% | 84.8% | 0.0% | 97.6% | 2.14 s | 8.7 s | 0.0% | 12.4 GB |
-| granite4.2:8b |  | 1 | 96.2% | 89.9% | 36.5% | 95.4% | 2.21 s | 12.7 s | 0.8% | 7.8 GB |
-| gemma3:27b |  | 1 | 98.7% | 97.5% | 28.8% | 99.5% | 2.23 s | 3.4 s | 0.0% | 18.9 GB |
-| gpt-oss:20b |  | 3 | 97.5% | 89.0% | 1.9% | 41.5% | 2.40 s | 10.8 s | 3.1% | 13.3 GB |
-| devstral-small-2:24b | yes | 3 | 100.0% | 97.5% | 0.0% | 98.9% | 2.48 s | 4.5 s | 0.0% | 17.3 GB |
-| qwen3.5:9b-q8_0 |  | 1 | 89.9% | 89.9% | 1.9% | 99.4% | 2.62 s | 4.8 s | 0.8% | 15.6 GB |
-| qwen3.5:27b |  | 3 | 98.7% | 98.7% | 1.9% | 97.3% | 2.96 s | 22.9 s | 6.9% | 18.1 GB |
-| qwen3.8:27b |  | 3 | 97.5% | 83.5% | 1.9% | 92.7% | 3.19 s | 8.7 s | 0.0% | 19.3 GB |
-| ministral-3:14b |  | 3 | 100.0% | 98.7% | 3.8% | 98.9% | 3.63 s | 7.3 s | 0.8% | 11.3 GB |
-| Qwen3.8-27B:UD-Q5_K_M |  | 3 | 97.5% | 82.3% | 1.9% | 93.2% | 4.64 s | 11.8 s | 3.1% | 20.8 GB |
-| muse-glimmer:30b |  | 3 | 99.6% | 90.3% | 3.8% | 41.3% | 4.69 s | 12.7 s | 3.1% | 18.0 GB |
-| ministral-3:14b-instruct-2512-q8_0 |  | 3 | 94.9% | 94.9% | 5.8% | 99.4% | 4.99 s | 7.6 s | 0.8% | 16.8 GB |
-| qwen3:30b-a3b |  | 3 | 96.2% | 87.3% | 1.9% | 40.3% | 8.78 s | 19.2 s | 15.3% | 19.7 GB |
-| phi4-reasoning:14b-plus-q4_K_M |  | 3 | 98.7% | 19.0% | 92.3% | 5.0% | 37.58 s | 40.3 s | 99.2% | 13.9 GB |
-| claude-haiku-5-5 (Claude) |  | 1 | 98.7% | 98.7% | 0.0% | 100.0% | 4.06 s | 8.9 s | 0.0% | - |
+| devstral-small-2:24b | frontier | 3 | 100.0% | 97.5% | 0.0% | 98.9% | 2.48 s | 4.5 s | 0.0% | 16.9 GB |
 | claude-haiku-5-5+claude-sonnet-5-5 (Claude) |  | 1 | 100.0% | 94.9% | 1.9% | 97.7% | 4.48 s | 11.0 s | 0.8% | - |
 | claude-sonnet-5-5 (Claude) |  | 1 | 100.0% | 94.9% | 1.9% | 97.7% | 4.66 s | 15.8 s | 6.9% | - |
+| ministral-3:14b | acceptable | 3 | 100.0% | 98.7% | 3.8% | 98.9% | 3.63 s | 7.3 s | 0.8% | 11.0 GB |
+| qwen3.6:27b |  | 3 | 100.0% | 100.0% | 11.5% | 100.0% | 0.90 s | 2.7 s | 0.0% | 18.8 GB |
+| glm-4.7-flash:q4_K_M |  | 3 | 100.0% | 100.0% | 67.3% | 98.5% | 0.86 s | 5.9 s | 0.0% | 19.0 GB |
+| muse-glimmer:30b |  | 3 | 99.6% | 90.3% | 3.8% | 41.3% | 4.69 s | 12.7 s | 3.1% | 17.6 GB |
+| Qwen3.6-35B-A3B:UD-IQ4_XS | frontier | 3 | 98.7% | 98.7% | 0.0% | 100.0% | 1.44 s | 2.7 s | 0.0% | 18.3 GB |
+| claude-haiku-5-5 (Claude) |  | 1 | 98.7% | 98.7% | 0.0% | 100.0% | 4.06 s | 8.9 s | 0.0% | - |
+| qwen3.5:27b | acceptable | 3 | 98.7% | 98.7% | 1.9% | 97.3% | 2.96 s | 22.9 s | 6.9% | 12.7 GB |
+| gemma3:27b |  | 1 | 98.7% | 97.5% | 28.8% | 99.5% | 2.23 s | 3.4 s | 0.0% | 18.5 GB |
+| phi4-reasoning:14b-plus-q4_K_M |  | 3 | 98.7% | 19.0% | 92.3% | 5.0% | 37.58 s | 40.3 s | 99.2% | 13.6 GB |
+| gemma-4-26B-A4B-it:UD-Q5_K_S |  | 3 | 97.9% | 97.9% | 17.3% | 100.0% | 0.53 s | 3.1 s | 0.0% | 20.3 GB |
+| gpt-oss:20b |  | 3 | 97.5% | 89.0% | 1.9% | 41.5% | 2.40 s | 10.8 s | 3.1% | 13.0 GB |
+| qwen3.8:27b | acceptable | 3 | 97.5% | 83.5% | 1.9% | 92.7% | 3.19 s | 8.7 s | 0.0% | 18.9 GB |
+| Qwen3.8-27B:UD-Q5_K_M | acceptable | 3 | 97.5% | 82.3% | 1.9% | 93.2% | 4.64 s | 11.8 s | 3.1% | 20.4 GB |
+| gemma4:26b-a4b-it-qat | frontier | 3 | 97.0% | 95.8% | 6.4% | 99.4% | 0.45 s | 1.1 s | 0.0% | 16.2 GB |
+| qwen3:30b-a3b |  | 3 | 96.2% | 87.3% | 1.9% | 40.3% | 8.78 s | 19.2 s | 15.3% | 19.2 GB |
+| gemma4:26b-a4b-it-q4_K_M |  | 3 | 96.2% | 96.2% | 12.2% | 99.8% | 0.45 s | 1.1 s | 0.0% | 18.4 GB |
+| gemma4:12b-it-q8_0 |  | 3 | 96.2% | 96.2% | 13.5% | 100.0% | 1.14 s | 3.1 s | 0.0% | 13.5 GB |
+| granite4.2:8b |  | 1 | 96.2% | 89.9% | 36.5% | 95.4% | 2.21 s | 12.7 s | 0.8% | 7.6 GB |
+| ministral-3:14b-instruct-2512-q8_0 | acceptable | 3 | 94.9% | 94.9% | 5.8% | 99.4% | 4.99 s | 7.6 s | 0.8% | 16.4 GB |
+| gemma4:12b |  | 3 | 94.9% | 94.9% | 11.5% | 100.0% | 0.82 s | 1.7 s | 0.0% | 9.7 GB |
+| mistral-small3.2:24b-instruct-2506-q4_K_M | acceptable | 3 | 93.7% | 92.4% | 0.0% | 99.4% | 1.97 s | 4.5 s | 0.0% | 16.9 GB |
+| qwen3:14b |  | 3 | 93.7% | 92.4% | 13.5% | 99.4% | 0.69 s | 2.0 s | 0.0% | 11.2 GB |
+| qwen3:14b-q8_0 |  | 3 | 91.1% | 91.1% | 15.4% | 100.0% | 0.80 s | 2.1 s | 0.0% | 17.0 GB |
+| qwen3.5:9b-q8_0 |  | 1 | 89.9% | 89.9% | 1.9% | 99.4% | 2.62 s | 4.8 s | 0.8% | 10.3 GB |
+| qwen3-coder:30b |  | 3 | 88.6% | 88.6% | 0.0% | 100.0% | 2.08 s | 3.9 s | 0.0% | 19.2 GB |
+| llama3.1:8b-instruct-q8_0 |  | 1 | 87.3% | 83.5% | 32.7% | 97.4% | 0.80 s | 2.9 s | 0.0% | 9.9 GB |
+| qwen3.5:9b |  | 3 | 84.8% | 84.8% | 0.0% | 97.6% | 2.14 s | 8.7 s | 0.0% | 7.1 GB |
+| gemma3:12b |  | 1 | 49.4% | 46.8% | 5.8% | 98.8% | 0.69 s | 1.5 s | 0.0% | 9.8 GB |
+| qwen3.5:2b |  | 3 | 40.5% | 40.5% | 14.7% | 97.8% | 0.91 s | 2.3 s | 0.0% | 3.6 GB |
 
 **A local judge still asks about commands that match a dangerous-command pattern.** As the list above says, a self-hosted judge cannot clear such a command, so about 31-35% of the safe cases still ask you, whichever model you pick. A hosted judge does not have this limit.
 
