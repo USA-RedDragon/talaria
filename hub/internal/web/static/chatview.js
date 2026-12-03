@@ -359,6 +359,13 @@ window.HubChatView = (() => {
       if (final) this.when(node, this.at);
     }
 
+    // drawn says whether the last thing in the log is a reply with this
+    // text.
+    drawn(text) {
+      const n = this.lastNode();
+      return !!(n && n.classList.contains("assistant") && typeof n.raw === "string" && sameText(n.raw) === sameText(text));
+    }
+
     // endText shows the files of the reply segment that ends here.
     endText() {
       const tn = this.turn;
@@ -615,8 +622,18 @@ window.HubChatView = (() => {
       if (failed && !tn.text && !tn.raw && typeof p.text === "string" && p.text) {
         this.failLine(p.text);
         failLine = true;
-      } else if (!tn.text && !tn.raw && typeof p.text === "string" && p.text) this.assistantText(p.text);
-      else this.endText();
+      } else if (!tn.text && !tn.raw && typeof p.text === "string" && p.text) {
+        // A reply Hermes stored before it ended the turn is in the rows the
+        // snapshot drew: its text here is the same reply, not a new one.
+        if (!this.drawn(p.text)) this.assistantText(p.text);
+      } else {
+        // The whole reply is the one Hermes stored: a stream that lost a
+        // line break between deltas shows it as stored.
+        if (tn.text && typeof p.text === "string" && p.text && tn.raw !== p.text && sameText(tn.raw) === sameText(p.text)) {
+          tn.raw = tn.text.raw = p.text;
+        }
+        this.endText();
+      }
       if (tn.reasoning) this.ui.closeUnlessKept(tn.reasoning);
       if (!failLine && p.status && p.status !== "complete" && p.status !== "completed") {
         this.add(el("div", "note" + (failed ? " bad" : ""), "Turn " + p.status + (p.error ? ": " + p.error : "")));
@@ -749,6 +766,10 @@ window.HubChatView = (() => {
       }
     }
   }
+
+  // sameText is text without its white space: two copies of a reply compare
+  // by it, as a stream can differ from the stored row in its line breaks.
+  function sameText(s) { return String(s).replace(/\s+/g, ""); }
 
   // seenImages keeps the well-formed records of the copies Hermes stored of
   // the images a call gave the model ({ id, mime, w, h, thumb }).

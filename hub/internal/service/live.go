@@ -364,7 +364,11 @@ func (ls *live) replayTurn(tail []gateway.Event, msgs []json.RawMessage) {
 	}
 	last := ls.gwSeq
 	defer func() { ls.gwSeq = last }()
-	for _, ev := range tail {
+	stored := droppedReplies(tail, hub.TurnReplies(msgs))
+	for i, ev := range tail {
+		if stored[i] {
+			continue
+		}
 		ls.gwSeq = min(ev.Seq, last) // each event's cursor is its own frame
 		payload := ev.Payload
 		if ev.Type == hub.KindMessageStart {
@@ -1156,4 +1160,57 @@ func plainThinking(payload json.RawMessage) json.RawMessage {
 
 func isASCIIAlnum(r rune) bool {
 	return r < unicode.MaxASCII && (unicode.IsLetter(r) || unicode.IsDigit(r))
+}
+
+// droppedReplies says which of a running turn's events to replay are the
+// text of a reply the snapshot's rows hold already (stored: their texts,
+// as hub.SameText gives them): its message.delta events, and the
+// message.interim that ends it. Replayed, they drew the reply a second
+// time under the stored row.
+func droppedReplies(tail []gateway.Event, stored []string) map[int]bool {
+	drop := map[int]bool{}
+	if len(stored) == 0 {
+		return drop
+	}
+	var at []int
+	var text strings.Builder
+	flush := func(interim int) {
+		same := hub.SameText(text.String())
+		if interim >= 0 {
+			var p struct {
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(tail[interim].Payload, &p) == nil && same == "" {
+				same = hub.SameText(p.Text)
+			}
+		}
+		if same != "" && slices.Contains(stored, same) {
+			for _, i := range at {
+				drop[i] = true
+			}
+			if interim >= 0 {
+				drop[interim] = true
+			}
+		}
+		at = nil
+		text.Reset()
+	}
+	for i, ev := range tail {
+		switch ev.Type {
+		case hub.KindMessageDelta:
+			var p struct {
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(ev.Payload, &p) == nil {
+				at = append(at, i)
+				text.WriteString(p.Text)
+			}
+		case hub.KindMessageInterim:
+			flush(i)
+		case hub.KindMessageStart, hub.KindMessageComplete, hub.KindToolStart, "tool.generating", hub.KindToolComplete:
+			flush(-1)
+		}
+	}
+	flush(-1)
+	return drop
 }

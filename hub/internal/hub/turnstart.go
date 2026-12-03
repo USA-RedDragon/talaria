@@ -232,3 +232,38 @@ func UserMessageAt(rows []json.RawMessage, rowID int64) (UserMessage, bool) {
 func MessageText(content json.RawMessage) (string, int) {
 	return rowContent(content)
 }
+
+// TurnReplies are the texts of the reply rows a transcript holds for the
+// turn it ends in: the assistant rows after the last user row. Hermes
+// stores a reply as it ends, so a snapshot taken while the turn still runs
+// can hold a reply whose stream a replay of the turn would send again.
+func TurnReplies(rows []json.RawMessage) []string {
+	var out []string
+	for i := len(rows) - 1; i >= 0; i-- {
+		var r transcriptRow
+		if json.Unmarshal(rows[i], &r) != nil {
+			break
+		}
+		if r.Role == roleUser {
+			break
+		}
+		if r.Role != "assistant" {
+			continue
+		}
+		text := ""
+		if r.Text != nil {
+			text = *r.Text
+		} else {
+			text, _ = rowContent(r.Content)
+		}
+		if text = SameText(text); text != "" {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// SameText is text without its white space, the form in which two copies
+// of a reply are compared: a stream can differ from the stored row in its
+// line breaks.
+func SameText(s string) string { return strings.Join(strings.Fields(s), "") }

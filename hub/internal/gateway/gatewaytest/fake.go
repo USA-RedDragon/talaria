@@ -1943,3 +1943,22 @@ func (g *Gateway) maxListLimit() int {
 	}
 	return g.maxList
 }
+
+// StoreReply stores a final reply in the transcript while the turn still
+// runs, as Hermes does just before it ends the turn.
+func (g *Gateway) StoreReply(sessionID, text string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s := g.sessions[sessionID]
+	s.Messages = append(s.Messages, map[string]any{kRole: kAssistant, kText: text})
+}
+
+// StoreUser stores a user message in the transcript and starts a turn for
+// it: the session runs and the turn's events start fresh.
+func (g *Gateway) StoreUser(sessionID, text string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s := g.sessions[sessionID]
+	s.Running = true
+	s.Messages = append(s.Messages, map[string]any{kRole: "user", kText: text, "display_metadata": Authored("user", "")})
+}
