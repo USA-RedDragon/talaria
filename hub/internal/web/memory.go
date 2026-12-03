@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -47,7 +48,11 @@ func (s *Server) handleMemoryBackends(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, []hub.MemoryBackend{})
 		return
 	}
-	bs, err := s.memory.MemoryBackends(r.Context(), userFrom(r))
+	user := userFrom(r)
+	bs, err := s.swr.memory.get(r.Context(), user, "", func(ctx context.Context) ([]hub.MemoryBackend, bool, error) {
+		bs, err := s.memory.MemoryBackends(ctx, user)
+		return bs, true, err
+	})
 	if err != nil {
 		s.memoryFail(w, err)
 		return

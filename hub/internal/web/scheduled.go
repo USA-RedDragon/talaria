@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -11,7 +12,7 @@ import (
 // the changes need the CSRF token and a same-origin request.
 func (s *Server) scheduledRoutes(mux *http.ServeMux) {
 	const base = "/api/scheduled/{backend}"
-	mux.Handle("GET /api/scheduled", s.api(s.lastAnswer(s.handleJobs)))
+	mux.Handle("GET /api/scheduled", s.api(s.handleJobs))
 	mux.Handle("GET /api/scheduled/chats", s.api(s.handleRunChats))
 	mux.Handle("GET "+base+"/options", s.api(s.handleJobOptions))
 	mux.Handle("POST "+base+"/preview", s.api(s.handlePreviewSchedule))
@@ -49,13 +50,15 @@ func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
 	if s.noScheduled(w) {
 		return
 	}
-	out, err := s.scheduled.Jobs(r.Context(), userFrom(r))
+	user := userFrom(r)
+	out, err := s.swr.jobs.get(r.Context(), user, "", func(ctx context.Context) (hub.Jobs, bool, error) {
+		out, err := s.scheduled.Jobs(ctx, user)
+		// A list that lacks a backend's jobs is sent, never kept.
+		return out, len(out.Errors) == 0, err
+	})
 	if err != nil {
 		s.scheduledFail(w, err)
 		return
-	}
-	if len(out.Errors) > 0 {
-		w.Header().Set(partialHeader, "1")
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -66,7 +69,11 @@ func (s *Server) handleRunChats(w http.ResponseWriter, r *http.Request) {
 	if s.noScheduled(w) {
 		return
 	}
-	out, err := s.scheduled.RunChats(r.Context(), userFrom(r))
+	user := userFrom(r)
+	out, err := s.swr.runChats.get(r.Context(), user, "", func(ctx context.Context) (hub.Jobs, bool, error) {
+		out, err := s.scheduled.RunChats(ctx, user)
+		return out, len(out.Errors) == 0, err
+	})
 	if err != nil {
 		s.scheduledFail(w, err)
 		return

@@ -136,6 +136,8 @@ type Server struct {
 	// chat list push after the user changed something.
 	push      pushBus
 	listPokes listPokes
+	// swr keeps the slow lists that rarely change.
+	swr swrCaches
 	// sidebars is each user's last whole chat list, which a failed read never shrinks.
 	sidebars keptSidebars
 	// wrote is when each user last changed something (time.Time by user).
@@ -258,6 +260,7 @@ func New(cfg *config.Config, opts Options) (*Server, error) {
 		return nil, err
 	}
 	return &Server{
+		swr:   newSWRCaches(),
 		agent: opts.Agent, agentAdmins: agentAdmins, skillShares: opts.SkillShares, telegram: opts.Telegram, updates: opts.Updates,
 		snapshot: opts.Snapshot, scratch: opts.Scratch, hubKeys: hubKeys(cfg), started: opts.Started,
 		authState: st,
@@ -643,6 +646,9 @@ func (s *Server) api(h http.HandlerFunc) http.Handler {
 			// A change is shown by the next read, not hidden by a kept answer.
 			s.last.forget(sess.User)
 			defer s.last.forget(sess.User)
+			// So are the kept lists the change touches.
+			s.swr.invalidateFor(sess.User, r.URL.Path)
+			defer s.swr.invalidateFor(sess.User, r.URL.Path)
 			if listWrite(r) {
 				// A chat list kept from before the change would not show it.
 				s.wrote.Store(sess.User, time.Now())

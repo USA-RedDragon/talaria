@@ -63,12 +63,16 @@ func (s *Server) handleAllLeftovers(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	out, err := l.AllLeftovers(r.Context(), userFrom(r))
+	user := userFrom(r)
+	out, err := s.swr.leftovers.get(r.Context(), user, "", func(ctx context.Context) (hub.LeftoverReport, bool, error) {
+		out, err := l.AllLeftovers(ctx, user)
+		emptyItems(&out)
+		return out, true, err
+	})
 	if err != nil {
 		s.leftoverFail(w, err)
 		return
 	}
-	emptyItems(&out)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -181,6 +185,11 @@ func (s *Server) handleTidyState(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.fail(w, err)
 		return
+	}
+	if st.State != hub.ReviewQueued && st.State != hub.ReviewRunning {
+		// A review that ended changed the leftovers without a request of the
+		// page's: the read of what is left after it must be a new one.
+		s.swr.leftovers.invalidate(userFrom(r))
 	}
 	writeJSON(w, http.StatusOK, st)
 }

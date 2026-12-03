@@ -19,14 +19,14 @@ type claudeAdmin interface {
 // the CSRF token and a same-origin request.
 func (s *Server) claudeRoutes(mux *http.ServeMux) {
 	const base = "/api/claude/{backend}/accounts"
-	mux.Handle("GET "+base, s.api(s.lastAnswer(s.handleClaudeAccounts)))
+	mux.Handle("GET "+base, s.api(s.handleClaudeAccounts))
 	mux.Handle("GET "+base+"/{account}/usage", s.api(s.handleClaudeUsage))
 	mux.Handle("POST "+base+"/{account}/signin", s.api(s.handleClaudeSignIn))
 	mux.Handle("GET "+base+"/{account}/signin", s.api(s.handleClaudeSignIn))
 	mux.Handle("DELETE "+base+"/{account}/signin", s.api(s.handleClaudeSignIn))
 	mux.Handle("POST "+base+"/{account}/signin/code", s.api(s.handleClaudeCode))
 	mux.Handle("GET /api/claude/admin-backends", s.api(s.handleClaudeAdminBackends))
-	mux.Handle("GET /api/claude/{backend}/pool", s.api(s.lastAnswer(s.handleClaudePool)))
+	mux.Handle("GET /api/claude/{backend}/pool", s.api(s.handleClaudePool))
 	mux.Handle("GET /api/backends/{backend}/models", s.api(s.handleNewChatModels))
 }
 
@@ -103,7 +103,11 @@ func (s *Server) handleClaudeAccounts(w http.ResponseWriter, r *http.Request) {
 		errorJSON(w, http.StatusNotFound, hub.ErrNoClaude.Error())
 		return
 	}
-	out, err := s.claude.ClaudeAccounts(r.Context(), userFrom(r), r.PathValue("backend"), r.URL.Query().Get("usage") == "1")
+	user, backend, usage := userFrom(r), r.PathValue("backend"), r.URL.Query().Get("usage") == "1"
+	out, err := s.swr.claudeAccts.get(r.Context(), user, backend+"?"+r.URL.RawQuery, func(ctx context.Context) (hub.ClaudeAccounts, bool, error) {
+		out, err := s.claude.ClaudeAccounts(ctx, user, backend, usage)
+		return out, true, err
+	})
 	if err != nil {
 		s.claudeFail(w, err)
 		return
@@ -181,7 +185,11 @@ func (s *Server) handleClaudePool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	out, err := s.claude.ClaudePool(r.Context(), userFrom(r), r.PathValue("backend"), q.Get("session"), q.Get("model"))
+	user, backend := userFrom(r), r.PathValue("backend")
+	out, err := s.swr.claudePool.get(r.Context(), user, backend+"?"+r.URL.RawQuery, func(ctx context.Context) (hub.ClaudePool, bool, error) {
+		out, err := s.claude.ClaudePool(ctx, user, backend, q.Get("session"), q.Get("model"))
+		return out, true, err
+	})
 	if err != nil {
 		s.claudeFail(w, err)
 		return

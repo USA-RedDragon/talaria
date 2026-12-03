@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"fmt"
@@ -231,6 +232,7 @@ func (s *Server) approvePairing(w http.ResponseWriter, r *http.Request, user str
 		s.pairFailed(w, v, "approve pairing", err)
 		return
 	}
+	s.swr.devices.invalidate(user)
 	s.log.Info("pairing approved", "user", user, "device", d.ID, "backend", d.BackendID, "name", d.Name)
 	s.renderPair(w, http.StatusOK, pairView{User: user, Done: true, Name: d.Name, BackendName: picked.Name})
 }
@@ -289,10 +291,22 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user := userFrom(r)
-	ds, err := s.devices.Devices(r.Context(), user)
+	out, err := s.swr.devices.get(r.Context(), user, "", func(ctx context.Context) ([]deviceJSON, bool, error) {
+		out, err := s.deviceList(ctx, user)
+		return out, true, err
+	})
 	if err != nil {
 		s.fail(w, err)
 		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// deviceList reads user's computers: the paired ones and the sandboxes.
+func (s *Server) deviceList(ctx context.Context, user string) ([]deviceJSON, error) {
+	ds, err := s.devices.Devices(ctx, user)
+	if err != nil {
+		return nil, err
 	}
 	out := make([]deviceJSON, 0, len(ds))
 	for _, d := range ds {
@@ -311,7 +325,7 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 		out = append(out, j)
 	}
 	if s.sandboxes != nil {
-		for _, sb := range s.sandboxes(r.Context(), user) {
+		for _, sb := range s.sandboxes(ctx, user) {
 			name := s.backendNames[sb.BackendID]
 			if name == "" {
 				name = sb.BackendID
@@ -320,7 +334,7 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 				BackendName: name, Paired: true, Online: sb.Online})
 		}
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
