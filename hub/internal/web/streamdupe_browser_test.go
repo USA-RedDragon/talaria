@@ -39,14 +39,14 @@ func streamedReplyOnce(t *testing.T, bin string) {
 	e := setup(t)
 	const id = "s-dupe"
 	e.gw.AddSession(&gatewaytest.Session{ID: id, Title: "Dupe", Live: true, Running: true, StartedAt: 900,
-		Messages: []map[string]any{{kRole: roleUser, kText: "are they busy?", "display_metadata": gatewaytest.Authored("user", "")}}})
+		Messages: []map[string]any{{kRole: roleUser, kText: "are they busy?", keyDisplayMeta: gatewaytest.Authored("user", "")}}})
 	// The stream as Hermes sent it: the line break before the third bullet
 	// is not in any delta.
 	parts := []string{"No. All three are doing real work right now.\n", "\n- **Hub tests:** green at 1:52 PM.\n", "- **Chat-list speed:** the lane ", "is rolling out.", "- **Dup fix:** this one.\n"}
 	const secondReply = "Yes.\n\n- **One:** done.\n- **Two:** done too.\n"
 	second := []string{"Yes.\n", "\n- **One:** done.\n- **Two:**", " done too.\n"}
-	poke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
+	step := func(name string) bool {
+		switch name {
 		case "/start":
 			e.gw.Publish(id, "message.start", map[string]any{})
 			for _, d := range parts[:2] {
@@ -69,6 +69,25 @@ func streamedReplyOnce(t *testing.T, bin string) {
 		case "/finish2":
 			e.gw.FinishReply(id, secondReply)
 		default:
+			return false
+		}
+		return true
+	}
+	type ask struct {
+		name string
+		done chan bool
+	}
+	steps := make(chan ask)
+	go func() {
+		for a := range steps {
+			a.done <- step(a.name)
+		}
+	}()
+	t.Cleanup(func() { close(steps) })
+	poke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		done := make(chan bool)
+		steps <- ask{r.URL.Path, done}
+		if !<-done {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}

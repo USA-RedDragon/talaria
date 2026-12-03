@@ -36,7 +36,7 @@ func (p *page) take(ev hub.Event) {
 			p.t.Fatal(err)
 		}
 		for _, m := range s.Messages {
-			if m.Role == "assistant" {
+			if m.Role == roleAsst {
 				p.rows = append(p.rows, m.Text)
 			}
 		}
@@ -79,6 +79,7 @@ const listReply = "No. All three are doing real work right now.\n\n- **Hub tests
 // A reply that streams across a drop of the gateway connection shows once,
 // with the text Hermes stored.
 func TestStreamAcrossGatewayDropShowsReplyOnce(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"drop", "restart"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()

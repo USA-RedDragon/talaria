@@ -1960,5 +1960,5 @@ func (g *Gateway) StoreUser(sessionID, text string) {
 	defer g.mu.Unlock()
 	s := g.sessions[sessionID]
 	s.Running = true
-	s.Messages = append(s.Messages, map[string]any{kRole: "user", kText: text, "display_metadata": Authored("user", "")})
+	s.Messages = append(s.Messages, map[string]any{kRole: roleUser, kText: text, "display_metadata": Authored(roleUser, "")})
 }

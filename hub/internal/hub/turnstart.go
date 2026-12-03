@@ -250,7 +250,7 @@ func TurnReplies(rows []json.RawMessage) []string {
 		if r.Role != "assistant" {
 			continue
 		}
-		text := ""
+		var text string
 		if r.Text != nil {
 			text = *r.Text
 		} else {
