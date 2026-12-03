@@ -212,6 +212,8 @@ BASE_IMAGE_ENV = "HERMES_BASE_IMAGE"
 MAX_HERMES_IMAGE = 512
 
 SEND_TIMEOUT_S = 15.0
+# A cleanup's send (snapshot removal) gives up sooner: nothing waits for it, and the next one queues behind it.
+CLEANUP_SEND_TIMEOUT_S = 3.0
 MAX_LINEAGE_HOPS = 100
 BINDINGS_VERSION = 2
 MAX_DIR_ENTRIES = 500
@@ -705,7 +707,7 @@ class DeviceConn:
     pending: dict[str, DeviceProcess] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def send(self, msg: dict) -> None:
+    def send(self, msg: dict, timeout: float = SEND_TIMEOUT_S) -> None:
         """Thread-safe send from any thread except the loop's own."""
         try:
             running = asyncio.get_running_loop()
@@ -715,7 +717,7 @@ class DeviceConn:
             raise DeviceError("device send called on the event loop thread")
         fut = asyncio.run_coroutine_threadsafe(self.send_text(json.dumps(msg)), self.loop)
         try:
-            fut.result(timeout=SEND_TIMEOUT_S)
+            fut.result(timeout=timeout)
         except BaseException:
             fut.cancel()
             raise
@@ -1387,7 +1389,8 @@ class Hub:
 
     # execution
     def start(self, device_id: str, *, cmd: str, cwd: str, login: bool, timeout: float,
-              stdin: Optional[str], note: str = "", track: Optional[list[str]] = None) -> DeviceProcess:
+              stdin: Optional[str], note: str = "", track: Optional[list[str]] = None,
+              send_timeout: float = SEND_TIMEOUT_S) -> DeviceProcess:
         """Send ``cmd`` to the device. ``note`` is output that comes before the command's own."""
         conn = self.device(device_id)
         if conn is None:
@@ -1407,7 +1410,7 @@ class Hub:
         if stdin is not None:
             msg["stdin"] = stdin
         try:
-            conn.send(msg)
+            conn.send(msg, timeout=send_timeout)
         except Exception as exc:
             with conn.lock:
                 conn.pending.pop(rid, None)
@@ -3092,14 +3095,47 @@ class DeviceShell(BaseEnvironment):
         return proc
 
     def cleanup(self):
-        if hub().device(self._binding.device_id) is None:
-            return
+        # Never waits on the device: Hermes calls this from finalizers and session hooks, on any
+        # thread and under any lock that thread holds (a registry lock held across this send froze
+        # the gateway for a minute). The removal goes to the cleanup worker.
         quoted = " ".join(shlex.quote(p) for p in (self._snapshot_path, self._cwd_file))
-        try:
-            hub().start(self._binding.device_id, cmd=f"rm -f {quoted}", cwd=self._binding.dir, login=False,
-                        timeout=10, stdin=None)
-        except Exception:
-            logger.debug("device: snapshot cleanup failed", exc_info=True)
+        _cleanup_worker.submit(self._binding.device_id, f"rm -f {quoted}", self._binding.dir)
+
+
+class _CleanupWorker:
+    """One daemon thread that sends shells' snapshot removals, each with a short send timeout.
+    ``submit`` never blocks; its caller can be a garbage-collector finalizer."""
+
+    def __init__(self):
+        self._queue: queue.SimpleQueue = queue.SimpleQueue()  # put() is reentrant (finalizers)
+        self._lock = threading.Lock()
+        self._thread: Optional[threading.Thread] = None
+
+    def submit(self, device_id: str, cmd: str, cwd: str) -> None:
+        self._queue.put((device_id, cmd, cwd))
+        if self._thread is None or not self._thread.is_alive():
+            # A non-blocking acquire: a finalizer that interrupts a start on this thread skips it,
+            # and the start in progress serves its item.
+            if self._lock.acquire(blocking=False):
+                try:
+                    if self._thread is None or not self._thread.is_alive():
+                        self._thread = threading.Thread(target=self._run, name="device-cleanup", daemon=True)
+                        self._thread.start()
+                finally:
+                    self._lock.release()
+
+    def _run(self) -> None:
+        while True:
+            device_id, cmd, cwd = self._queue.get()
+            try:
+                if hub().device(device_id) is not None:
+                    hub().start(device_id, cmd=cmd, cwd=cwd, login=False, timeout=10, stdin=None,
+                                send_timeout=CLEANUP_SEND_TIMEOUT_S)
+            except Exception:
+                logger.debug("device: snapshot cleanup failed", exc_info=True)
+
+
+_cleanup_worker = _CleanupWorker()
 
 
 def _default_local_factory(cwd: str, timeout: int):

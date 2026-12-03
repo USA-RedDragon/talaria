@@ -1253,6 +1253,56 @@ class InitSessionStateTests(Base):
         self.assertEqual(self.hub.resolve("child-1").state, core.STATE_BOUND)
 
 
+class ShellCleanupTests(Base):
+    """A shell's cleanup runs from Hermes's finalizers and session hooks, on any thread, under any
+    lock that thread holds (once the process registry's, which froze the gateway for a minute).
+    It never waits on the device."""
+
+    def shell(self):
+        env = self.env()
+        self.bind()
+        self.assertEqual(env.execute("true")["returncode"], 0)
+        return env
+
+    def snapshot_removals(self):
+        return [m for m in self.device.execs if m["cmd"].startswith("rm -f ") and "hermes-snap-" in m["cmd"]]
+
+    def test_cleanup_returns_at_once_while_the_device_does_not_answer(self):
+        env = self.shell()
+
+        async def unanswered(_text):
+            await asyncio.sleep(3600)
+        self.device.conn.send_text = unanswered
+        began = time.monotonic()
+        env.cleanup()
+        took = time.monotonic() - began
+        self.assertLess(took, 0.2, f"cleanup waited {took:.2f}s on an unresponsive device")
+
+    def test_a_collected_shell_does_not_block_the_collector(self):
+        import gc
+        env = self.shell()
+
+        async def unanswered(_text):
+            await asyncio.sleep(3600)
+        self.device.conn.send_text = unanswered
+        shells = list(env._shells.values())
+        env._shells.clear()
+        shells[0].cycle = shells[0]
+        del shells
+        began = time.monotonic()
+        gc.collect()
+        took = time.monotonic() - began
+        self.assertLess(took, 1.0, f"collecting a device shell waited {took:.2f}s on the device")
+
+    def test_cleanup_still_removes_the_snapshot_files(self):
+        env = self.shell()
+        env.cleanup()
+        deadline = time.monotonic() + 10
+        while not self.snapshot_removals() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(self.snapshot_removals(), "the snapshot files were never removed")
+
+
 class SafeRootTests(Base):
     def test_overlapping_device_roots_removed(self):
         self.cfg["device_write_roots"] = ["/home/alice/src", "/tmp/dev", "/opt", str(self.placeholder / "x")]
