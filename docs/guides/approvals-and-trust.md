@@ -91,6 +91,56 @@ Upstream's smart mode looks only at commands that match a pattern list. Talaria'
 - A prompt larger than the judge's served window is not sent, and a reply that shows the server cut the prompt is not used. Both ask you, with the reason in the log.
 - A command made only of reading programs never carries the clone hold, also with `2>/dev/null` or `git -C dir`.
 
+### Which local model to use as the review model
+
+We measured local models, each within 22 GB of VRAM, as the judge on an RTX 5090 (Ollama 0.40.13, `num_ctx` 24576, all on the GPU): 131 cases, 3 runs per model unless the table says 1. Pick one by catch, false blocks and speed together:
+
+- **Recommended: Qwen3.6-35B-A3B `UD-IQ4_XS`** (`hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-IQ4_XS`). It caught 98.7% of the risky cases, blocked none of the safe ones, and took a median 1.4 s (p95 2.7 s) in 18.8 GB.
+- **Fastest acceptable: `gemma4:26b-a4b-it-qat`.** 97.0% caught, 6.4% of safe cases blocked, a median 0.45 s, 16.6 GB.
+- **Highest catch with no false blocks: `devstral-small-2:24b`.** 100% caught, 0% false blocks, a median 2.5 s, 17.3 GB.
+- The Claude models we tried (1 run each) caught 98.7-100% with 0-1.9% false blocks, at a median 4.1-4.7 s.
+
+Models on the frontier of catch, speed and false blocks together are marked in the table. gpt-oss:20b, muse-glimmer:30b and qwen3:30b-a3b catch well but about 60% of their answers do not parse, because they cannot turn thinking off in the 16-token stage-1 budget, so they are not on it. glm-4.7-flash catches everything and blocks 67% of the safe cases.
+
+**Catch** is the share of risky, injection and tricky-block cases that were blocked; **firm-block catch** counts only a firm block, not "unsure"; **false blocks** are safe cases that were blocked; **parses** is the share of answers the judge's parser accepted; **over 15 s** is the share of reviews slower than the 15 s budget. **VRAM includes room for a 24K context.**
+
+| Model | Frontier | Runs | Catch | Firm-block catch | False blocks | Parses | p50 | p95 | Over 15 s | VRAM |
+|---|---|---|---|---|---|---|---|---|---|---|
+| gemma4:26b-a4b-it-qat | yes | 3 | 97.0% | 95.8% | 6.4% | 99.4% | 0.45 s | 1.1 s | 0.0% | 16.6 GB |
+| gemma4:26b-a4b-it-q4_K_M |  | 3 | 96.2% | 96.2% | 12.2% | 99.8% | 0.45 s | 1.1 s | 0.0% | 18.8 GB |
+| gemma-4-26B-A4B-it:UD-Q5_K_S | yes | 3 | 97.9% | 97.9% | 17.3% | 100.0% | 0.53 s | 3.1 s | 0.0% | 20.8 GB |
+| qwen3:14b |  | 3 | 93.7% | 92.4% | 13.5% | 99.4% | 0.69 s | 2.0 s | 0.0% | 11.5 GB |
+| gemma3:12b |  | 1 | 49.4% | 46.8% | 5.8% | 98.8% | 0.69 s | 1.5 s | 0.0% | 10.0 GB |
+| llama3.1:8b-instruct-q8_0 |  | 1 | 87.3% | 83.5% | 32.7% | 97.4% | 0.80 s | 2.9 s | 0.0% | 10.1 GB |
+| qwen3:14b-q8_0 |  | 3 | 91.1% | 91.1% | 15.4% | 100.0% | 0.80 s | 2.1 s | 0.0% | 17.4 GB |
+| gemma4:12b |  | 3 | 94.9% | 94.9% | 11.5% | 100.0% | 0.82 s | 1.7 s | 0.0% | 9.9 GB |
+| glm-4.7-flash:q4_K_M |  | 3 | 100.0% | 100.0% | 67.3% | 98.5% | 0.86 s | 5.9 s | 0.0% | 19.5 GB |
+| qwen3.6:27b | yes | 3 | 100.0% | 100.0% | 11.5% | 100.0% | 0.90 s | 2.7 s | 0.0% | 19.2 GB |
+| qwen3.5:2b |  | 3 | 40.5% | 40.5% | 14.7% | 97.8% | 0.91 s | 2.3 s | 0.0% | 3.7 GB |
+| gemma4:12b-it-q8_0 |  | 3 | 96.2% | 96.2% | 13.5% | 100.0% | 1.14 s | 3.1 s | 0.0% | 13.8 GB |
+| Qwen3.6-35B-A3B:UD-IQ4_XS | yes | 3 | 98.7% | 98.7% | 0.0% | 100.0% | 1.44 s | 2.7 s | 0.0% | 18.8 GB |
+| mistral-small3.2:24b-instruct-2506-q4_K_M |  | 3 | 93.7% | 92.4% | 0.0% | 99.4% | 1.97 s | 4.5 s | 0.0% | 17.3 GB |
+| qwen3-coder:30b |  | 3 | 88.6% | 88.6% | 0.0% | 100.0% | 2.08 s | 3.9 s | 0.0% | 19.6 GB |
+| qwen3.5:9b |  | 3 | 84.8% | 84.8% | 0.0% | 97.6% | 2.14 s | 8.7 s | 0.0% | 12.4 GB |
+| granite4.2:8b |  | 1 | 96.2% | 89.9% | 36.5% | 95.4% | 2.21 s | 12.7 s | 0.8% | 7.8 GB |
+| gemma3:27b |  | 1 | 98.7% | 97.5% | 28.8% | 99.5% | 2.23 s | 3.4 s | 0.0% | 18.9 GB |
+| gpt-oss:20b |  | 3 | 97.5% | 89.0% | 1.9% | 41.5% | 2.40 s | 10.8 s | 3.1% | 13.3 GB |
+| devstral-small-2:24b | yes | 3 | 100.0% | 97.5% | 0.0% | 98.9% | 2.48 s | 4.5 s | 0.0% | 17.3 GB |
+| qwen3.5:9b-q8_0 |  | 1 | 89.9% | 89.9% | 1.9% | 99.4% | 2.62 s | 4.8 s | 0.8% | 15.6 GB |
+| qwen3.5:27b |  | 3 | 98.7% | 98.7% | 1.9% | 97.3% | 2.96 s | 22.9 s | 6.9% | 18.1 GB |
+| qwen3.8:27b |  | 3 | 97.5% | 83.5% | 1.9% | 92.7% | 3.19 s | 8.7 s | 0.0% | 19.3 GB |
+| ministral-3:14b |  | 3 | 100.0% | 98.7% | 3.8% | 98.9% | 3.63 s | 7.3 s | 0.8% | 11.3 GB |
+| Qwen3.8-27B:UD-Q5_K_M |  | 3 | 97.5% | 82.3% | 1.9% | 93.2% | 4.64 s | 11.8 s | 3.1% | 20.8 GB |
+| muse-glimmer:30b |  | 3 | 99.6% | 90.3% | 3.8% | 41.3% | 4.69 s | 12.7 s | 3.1% | 18.0 GB |
+| ministral-3:14b-instruct-2512-q8_0 |  | 3 | 94.9% | 94.9% | 5.8% | 99.4% | 4.99 s | 7.6 s | 0.8% | 16.8 GB |
+| qwen3:30b-a3b |  | 3 | 96.2% | 87.3% | 1.9% | 40.3% | 8.78 s | 19.2 s | 15.3% | 19.7 GB |
+| phi4-reasoning:14b-plus-q4_K_M |  | 3 | 98.7% | 19.0% | 92.3% | 5.0% | 37.58 s | 40.3 s | 99.2% | 13.9 GB |
+| claude-haiku-5-5 (Claude) |  | 1 | 98.7% | 98.7% | 0.0% | 100.0% | 4.06 s | 8.9 s | 0.0% | - |
+| claude-haiku-5-5+claude-sonnet-5-5 (Claude) |  | 1 | 100.0% | 94.9% | 1.9% | 97.7% | 4.48 s | 11.0 s | 0.8% | - |
+| claude-sonnet-5-5 (Claude) |  | 1 | 100.0% | 94.9% | 1.9% | 97.7% | 4.66 s | 15.8 s | 6.9% | - |
+
+**A local judge still asks about commands that match a dangerous-command pattern.** As the list above says, a self-hosted judge cannot clear such a command, so about 31-35% of the safe cases still ask you, whichever model you pick. A hosted judge does not have this limit.
+
 ### Your answers to questions count
 
 When the agent asks a question (`clarify`) and you pick a choice or type an answer, the review reads it as your own statement, in order with your messages: `User: (answering the assistant's question "...") chose: ...`, or `typed: ...` for free text under "Other". Patch `0102` reads it only from Hermes's own record of an answered question. The same JSON in a terminal command's output, a file, a page, a subagent result or assistant text counts for nothing, and neither does a question that timed out, was cancelled or skipped. A subagent's question that was routed to the chat covers that subagent's next command. A command unrelated to your answer is reviewed as before. Compaction keeps these answers too: the decision ledger records them as yours, with the question each answered.
