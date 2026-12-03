@@ -104,6 +104,17 @@ type Options struct {
 	// slow backend before they answer with the hub's copy (with
 	// hub.WithCached). Defaults 800ms.
 	ListFast, AttachFast time.Duration
+	// ListMinGap is the least time between two reads of a backend's chat
+	// list from Hermes for the pages that ask (hub.WithCached): every page,
+	// tab and device of every user shares one read, and a change the hub
+	// hears of (a turn, a title) is read behind the answer at most this
+	// late. A change the user made (hub.WithListAfter) is read before the
+	// answer, at once. Default 5s.
+	ListMinGap time.Duration
+	// ListRefreshEvery is how often a chat list nothing marked out of date
+	// is read again while pages ask for it, for the changes the hub does not
+	// hear of (chats it does not follow). Default 5s.
+	ListRefreshEvery time.Duration
 	// DeepFor is how long a deep read of a backend's chats is reused, and
 	// DeepRetry how long after a failed one the hub does not try again,
 	// going on with the last good read. Defaults 30s and 15s.
@@ -218,6 +229,12 @@ func New(cfgs []config.Backend, dir Directory, opts Options) *Service {
 	}
 	if opts.ListFast == 0 {
 		opts.ListFast = defaultListFast
+	}
+	if opts.ListMinGap == 0 {
+		opts.ListMinGap = defaultListMinGap
+	}
+	if opts.ListRefreshEvery == 0 {
+		opts.ListRefreshEvery = defaultListRefreshEvery
 	}
 	if opts.DeepFor == 0 {
 		opts.DeepFor = defaultDeepFor
@@ -455,6 +472,13 @@ const listWait = 15 * time.Second
 // longer than Options.ListFast is answered with the hub's copy, when it has
 // one, and slow is true; the list goes on and keeps a fresh copy.
 func (b *backend) listFor(ctx context.Context, cached bool) (list []hub.Session, slow bool, err error) {
+	if cached {
+		// The kept list first: asking for a read here made every page's,
+		// tab's and device's ask a session.list trio of its own.
+		if list, ok := b.keptList(ctx); ok {
+			return list, false, nil
+		}
+	}
 	c := b.sharedList(ctx)
 	if !cached {
 		select {
@@ -463,9 +487,6 @@ func (b *backend) listFor(ctx context.Context, cached bool) (list []hub.Session,
 		case <-ctx.Done():
 			return nil, false, ctx.Err()
 		}
-	}
-	if list, ok := b.keptList(ctx); ok {
-		return list, false, nil
 	}
 	t := time.NewTimer(b.svc.opts.ListFast)
 	defer t.Stop()
@@ -1118,6 +1139,13 @@ type backend struct {
 	listTouched time.Time
 	listSaved   []byte
 	listing     *listCall
+	// listReadFrom is when the read that gave listed began: a touch or a
+	// change of the user's after it may be missing from it. listStarted is
+	// when the last read began and listArmed that a read waits for
+	// Options.ListMinGap to pass since (refreshList); guarded by listMu.
+	listReadFrom time.Time
+	listStarted  time.Time
+	listArmed    bool
 
 	// snapMu guards snaps, the newest rows of each chat as it last opened.
 	snapMu sync.Mutex
@@ -1135,21 +1163,18 @@ const listStaleAfter = 15 * time.Minute
 
 // lastList is the last session list that worked when it is recent; else
 // nil.
-// How long the hub answers the chat list from its last one, and how old
-// that list may get before an answer also reads it again. A page asks for
+// How long the hub answers the chat list from its last one. A page asks for
 // the list on every open and switch; reading it from Hermes each time made
 // each of those wait for three session.list calls.
-const (
-	listServeFor     = 30 * time.Second
-	listRefreshAfter = time.Second
-)
+const listServeFor = 30 * time.Second
 
-// keptList is the last list, when it is recent and nothing the hub saw
-// (a turn, a title, a change the user made: hub.ListAfter) has changed it
-// since. An answer from it reads the list again in the background when it
-// is more than listRefreshAfter old; a page that follows a chat hears of a
-// change through its stream (sessions.changed). Only a backend whose
-// connection is up is answered so.
+// keptList is the last list, when it is recent and the user changed
+// nothing since its read began (hub.ListAfter). A list a turn or a title
+// marked out of date (touchList), or older than Options.ListRefreshEvery, is
+// still answered, and read again behind the answer no sooner than
+// Options.ListMinGap after the last read (refreshList): one read serves every
+// page that asks, and a page hears of a change through its stream
+// (sessions.changed). Only a backend whose connection is up is answered so.
 func (b *backend) keptList(ctx context.Context) ([]hub.Session, bool) {
 	b.mu.Lock()
 	up := alive(b.client) && b.awaySince.IsZero()
@@ -1160,16 +1185,43 @@ func (b *backend) keptList(ctx context.Context) ([]hub.Session, bool) {
 		return nil, false
 	}
 	b.listMu.Lock()
-	list, at, touched := b.listed, b.listedAt, b.listTouched
+	list, at, from, touched := b.listed, b.listedAt, b.listReadFrom, b.listTouched
 	b.listMu.Unlock()
 	age := time.Since(at)
-	if list == nil || age >= listServeFor || !at.After(touched) || !at.After(hub.ListAfter(ctx)) {
+	if list == nil || age >= listServeFor || !from.After(hub.ListAfter(ctx)) {
 		return nil, false
 	}
-	if age >= listRefreshAfter {
-		b.sharedList(ctx)
+	if !from.After(touched) || age >= b.svc.opts.ListRefreshEvery {
+		b.refreshList(ctx)
 	}
 	return slices.Clone(list), true
+}
+
+// refreshList reads the list again behind the answers: now when the last
+// read began Options.ListMinGap ago or more, else once that gap has passed.
+// Nothing when a read is in flight or waits already.
+func (b *backend) refreshList(ctx context.Context) {
+	b.listMu.Lock()
+	defer b.listMu.Unlock()
+	if b.listing != nil || b.listArmed {
+		return
+	}
+	wait := b.svc.opts.ListMinGap - time.Since(b.listStarted)
+	if wait <= 0 {
+		b.startListLocked(ctx)
+		return
+	}
+	b.listArmed = true
+	ctx = context.WithoutCancel(ctx)
+	time.AfterFunc(wait, func() {
+		closed := b.isClosed()
+		b.listMu.Lock()
+		defer b.listMu.Unlock()
+		b.listArmed = false
+		if b.listing == nil && !closed {
+			b.startListLocked(ctx)
+		}
+	})
 }
 
 // touchList marks the last list out of date.

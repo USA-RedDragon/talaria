@@ -25,11 +25,12 @@ func listed(ctx context.Context, t *testing.T, svc *service.Service, id string) 
 }
 
 // The chat list is answered from the hub's last list while it is recent,
-// read again behind the answer, and read again before the answer when the
-// user changed something since (hub.WithListAfter).
+// read again behind the answer once it is Options.ListRefreshEvery old, and
+// read again before the answer when the user changed something since
+// (hub.WithListAfter).
 func TestChatListFromTheLastList(t *testing.T) {
 	t.Parallel()
-	e := setup(t, service.Options{})
+	e := setup(t, service.Options{ListRefreshEvery: time.Second, ListMinGap: time.Second})
 	ctx := hub.WithCached(context.Background())
 	if listed(ctx, t, e.svc, "later") {
 		t.Fatal("listed a chat that does not exist yet")

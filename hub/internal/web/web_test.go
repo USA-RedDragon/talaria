@@ -105,7 +105,9 @@ func setupService(t *testing.T, fn func(cfg *config.Config, opts *web.Options, s
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	// Lists are read again often, so a change made outside the hub shows soon.
 	so := service.Options{HoldRetryMin: 20 * time.Millisecond, HoldRetryMax: 100 * time.Millisecond, Grants: st,
+		ListMinGap: 300 * time.Millisecond, ListRefreshEvery: 300 * time.Millisecond,
 		SubagentLog: st, Questions: st, Views: st}
 	if sfn != nil {
 		sfn(&so)

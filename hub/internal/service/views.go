@@ -25,6 +25,9 @@ const (
 	defaultListFast   = 800 * time.Millisecond
 	defaultAttachFast = 800 * time.Millisecond
 	defaultAwayNotice = 60 * time.Second
+	// Defaults of Options.ListMinGap and ListRefreshEvery.
+	defaultListMinGap       = 5 * time.Second
+	defaultListRefreshEvery = 5 * time.Second
 	// defaultReconnectGrace is Options.ReconnectGrace's default: longer than a
 	// gateway pod switchover (2.5 to 3.5 s measured), short next to a real outage.
 	defaultReconnectGrace = 10 * time.Second
@@ -54,6 +57,8 @@ type listCall struct {
 	done chan struct{}
 	list []hub.Session
 	err  error
+	// from is when the read began.
+	from time.Time
 }
 
 // sharedList starts a list of the backend's sessions, or joins the one in
@@ -65,12 +70,21 @@ func (b *backend) sharedList(ctx context.Context) *listCall {
 	if c := b.listing; c != nil {
 		return c
 	}
-	c := &listCall{done: make(chan struct{})}
-	b.listing = c
+	return b.startListLocked(ctx)
+}
+
+// startListLocked starts a list of the backend's sessions; listMu is held
+// and no list is in flight.
+func (b *backend) startListLocked(ctx context.Context) *listCall {
+	c := &listCall{done: make(chan struct{}), from: time.Now()}
+	b.listing, b.listStarted = c, c.from
 	go func() {
 		c.list, c.err = b.listRetry(context.WithoutCancel(ctx))
 		b.listMu.Lock()
 		b.listing = nil
+		if c.err == nil && !c.from.Before(b.listReadFrom) {
+			b.listReadFrom = c.from
+		}
 		b.listMu.Unlock()
 		close(c.done)
 	}()
