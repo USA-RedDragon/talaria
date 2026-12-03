@@ -288,8 +288,9 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"auth": s.mode, "admin": s.accounts != nil && s.isAdmin(r.Context(), sess.User), "password": s.mode == config.AuthLocal && sess.Account,
 		"models_admin": len(modelBackends) > 0, "models_admin_backends": modelBackends,
 		"agent": s.agent != nil, "skill_shares": s.agent != nil && s.skillShares != nil, "agent_admin": len(agentBackends) > 0, "agent_admin_backends": agentBackends,
-		"telegram_admin": s.telegram != nil && s.isAdmin(r.Context(), sess.User),
-		"logout_url":     s.logoutURL, "identity": sess.Identity, "issuer": s.issuer})
+		"skill_share_backends": s.skillTargets(r.Context(), sess.User),
+		"telegram_admin":       s.telegram != nil && s.isAdmin(r.Context(), sess.User),
+		"logout_url":           s.logoutURL, "identity": sess.Identity, "issuer": s.issuer})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

@@ -69,7 +69,13 @@ type skillEnv struct {
 
 func setupSkills(t *testing.T) *skillEnv {
 	t.Helper()
-	e := setupAgentAdmins(t, []string{userAlice + "=pc", userBob + "=" + backendHome})
+	return setupSkillsAdmins(t, []string{userAlice + "=pc", userBob + "=" + backendHome})
+}
+
+// setupSkillsAdmins is setupSkills with agent.admins set to admins.
+func setupSkillsAdmins(t *testing.T, admins []string) *skillEnv {
+	t.Helper()
+	e := setupAgentAdmins(t, admins)
 	e.pc.Edit(func(a *agentcfgtest.Agent) { a.SeedSkillSamples() })
 	se := &skillEnv{agentEnv: e, alice: client(t), bob: client(t)}
 	se.am = login(t, e.hubEnv, se.alice)
@@ -389,6 +395,51 @@ func TestSkillShareRecipients(t *testing.T) {
 	}
 }
 
+// With agent.admins unset, only alice (the first user, so a hub admin) may
+// change an agent, and bob has only his own backend. Both still take a share:
+// a skill goes into the agent of the person who accepts it.
+func TestSkillShareAcrossBackendsWithoutAgentAdmins(t *testing.T) {
+	t.Parallel()
+	e := setupSkillsAdmins(t, nil)
+	var rs []map[string]any
+	if code := apiJSON(t, e.alice, http.MethodGet, e.url+"/api/skill-shares/recipients", "", nil, &rs); code != http.StatusOK || len(rs) != 1 || rs[0]["name"] != userBob {
+		t.Fatalf("alice's recipients = %d %v", code, rs)
+	}
+	if code := apiJSON(t, e.bob, http.MethodGet, e.url+"/api/skill-shares/recipients", "", nil, &rs); code != http.StatusOK || len(rs) != 1 || rs[0]["name"] != userAlice {
+		t.Fatalf("bob's recipients = %d %v", code, rs)
+	}
+	var m struct {
+		Admin    bool     `json:"agent_admin"`
+		Backends []string `json:"skill_share_backends"`
+	}
+	if code := apiJSON(t, e.bob, http.MethodGet, e.url+"/api/me", "", nil, &m); code != http.StatusOK || m.Admin || len(m.Backends) != 1 || m.Backends[0] != backendHome {
+		t.Fatalf("bob's me = %d %+v", code, m)
+	}
+	id := aliceShares(t, e, nil)
+	// Bob does not use alice's backend, so it is no place to install.
+	if code, _, _ := call(t, e.bob, http.MethodPost, e.url+"/api/skill-shares/"+id+"/accept", e.bm.CSRF, map[string]any{keyBackend: "pc"}); code != http.StatusForbidden {
+		t.Fatalf("accept into alice's backend = %d", code)
+	}
+	acceptFlow(t, e, id)
+	e.pc.Edit(func(a *agentcfgtest.Agent) {
+		for _, s := range a.Skills {
+			if s[fieldName] == invoice && s["source"] == userAlice {
+				t.Errorf("the share reached the sender's agent: %v", s)
+			}
+		}
+	})
+}
+
+// With agent.admins set, only the pairs it names take a share.
+func TestSkillShareRecipientsKeepExplicitAdmins(t *testing.T) {
+	t.Parallel()
+	e := setupSkillsAdmins(t, []string{userAlice + "=pc"})
+	var rs []map[string]any
+	if code := apiJSON(t, e.alice, http.MethodGet, e.url+"/api/skill-shares/recipients", "", nil, &rs); code != http.StatusOK || len(rs) != 0 {
+		t.Fatalf("alice's recipients = %d %v", code, rs)
+	}
+}
+
 // aliceShares makes alice's invoice-check and shares it with bob.
 func aliceShares(t *testing.T, e *skillEnv, mutate func(body *agentcfgtest.SkillBody)) string {
 	t.Helper()
@@ -459,7 +510,14 @@ func acceptFlow(t *testing.T, e *skillEnv, id string) {
 	if code != http.StatusOK || out["name"] != invoice || out[keyEnabled] != false {
 		t.Fatalf("accept = %d %s", code, text)
 	}
-	_, d, _ := call(t, e.bob, http.MethodGet, e.url+"/api/agent/home"+sk+"/"+invoice, "", nil)
+	var d map[string]any
+	e.home.Edit(func(a *agentcfgtest.Agent) {
+		for _, s := range a.Skills {
+			if s[fieldName] == invoice {
+				d = s
+			}
+		}
+	})
 	if d["provenance"] != provImport || d["source"] != userAlice || d["source_kind"] != roleUser || d[keyEnabled] != false {
 		t.Fatalf("installed = %v", d)
 	}

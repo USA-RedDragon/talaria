@@ -22,6 +22,7 @@ window.HubSettings = (ctx) => {
     ["models", "Models", (me) => !!me.models_admin && !!ctx.models],
     ["agent", "Agent", (me) => !!me.agent_admin && !!agent],
     ["tools", "Skills and tools", (me) => !!me.agent_admin && !!agent],
+    ["shared", "Skills", (me) => !me.agent_admin && !!agent && !!me.skill_shares && (me.skill_share_backends || []).length > 0],
     ["notifications", "Notifications", (me) => me.notify],
     ["telegram", "Telegram", (me) => !!me.telegram_steps || !!me.telegram_admin],
     ["diagnostics", "Diagnostics", (me) => !!me.agent_admin && !!agent],
@@ -134,6 +135,7 @@ window.HubSettings = (ctx) => {
     if (k === "models") modelsPane().load();
     if (k === "agent") agent.agentPane(document.getElementById("set-agent"));
     if (k === "tools") agent.toolsPane(document.getElementById("set-tools"));
+    if (k === "shared") agent.sharedPane(document.getElementById("set-shared"));
     if (k === "diagnostics") agent.diagnosticsPane(document.getElementById("set-diagnostics"));
     if (k === "backup") agent.backupPane(document.getElementById("set-backup"));
     if (k === "account") drawAccount();

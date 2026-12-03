@@ -29,6 +29,45 @@ func TestSkillPagesFirefox(t *testing.T) {
 	skillPages(t, firefoxPath(t))
 }
 
+// A person who is no agent admin (agent.admins unset, so only the first user is
+// one) gets a Skills tab with what others shared, and accepting installs it in
+// their own agent.
+func TestSharedSkillsMemberChrome(t *testing.T) {
+	t.Parallel()
+	sharedSkillsMember(t, chromePath(t))
+}
+
+func TestSharedSkillsMemberFirefox(t *testing.T) {
+	t.Parallel()
+	sharedSkillsMember(t, firefoxPath(t))
+}
+
+func sharedSkillsMember(t *testing.T, bin string) {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	e := setupSkillsAdmins(t, nil)
+	id := aliceShares(t, e, nil)
+	e.is.as("sub-bob", userBob, "family")
+	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "skillsui", "run.js"), bin, e.url, t.TempDir(), "member", t.TempDir())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("member: %v\n%s", err, out)
+	}
+	var got map[string]any
+	e.home.Edit(func(a *agentcfgtest.Agent) {
+		for _, s := range a.Skills {
+			if s[fieldName] == invoice {
+				got = s
+			}
+		}
+	})
+	if got == nil || got["source"] != userAlice || got["enabled"] != false {
+		t.Fatalf("bob's accepted skill (share %s) = %v", id, got)
+	}
+}
+
 // releaseNotesMD is a SKILL.md with the parts a reader sees: front matter,
 // headings, lists, inline code and a fenced block.
 const releaseNotesMD = "---\nname: release-notes\ndescription: Write release notes from merged changes\n---\n\n# Release notes\n\n" +

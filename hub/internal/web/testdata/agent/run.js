@@ -110,6 +110,24 @@ assert.strictEqual(A.changedText(""), "");
 assert.strictEqual(A.changedText(undefined), "");
 assert.strictEqual(A.changedText("not a date"), "");
 
+// Last changed in plain words, from a clock the caller gives.
+const at = (y, mo, d, h = 12, mi = 0, sec = 0) => new Date(y, mo, d, h, mi, sec).toISOString();
+const now = new Date(2026, 11, 3, 12, 0);
+assert.strictEqual(A.changedAgo(at(2026, 11, 3, 11, 59, 40), now), "changed just now");
+assert.strictEqual(A.changedAgo(at(2026, 11, 3, 11, 59), now), "changed 1 minute ago");
+assert.strictEqual(A.changedAgo(at(2026, 11, 3, 11, 15), now), "changed 45 minutes ago");
+assert.strictEqual(A.changedAgo(at(2026, 11, 3, 11, 0), now), "changed 1 hour ago");
+assert.strictEqual(A.changedAgo(at(2026, 11, 3, 3, 0), now), "changed 9 hours ago");
+assert.strictEqual(A.changedAgo(at(2026, 11, 2, 12, 0), now), "changed yesterday");
+assert.strictEqual(A.changedAgo(at(2026, 10, 30, 12, 0), now), "changed 3 days ago");
+assert.strictEqual(A.changedAgo(at(2026, 10, 19, 12, 0), now), "changed 2 weeks ago");
+assert.strictEqual(A.changedAgo(at(2026, 9, 3, 12, 0), now), "changed 2 months ago");
+assert.strictEqual(A.changedAgo(at(2025, 11, 3, 12, 0), now), "changed on 3 Dec 2025");
+assert.strictEqual(A.changedAgo(at(2026, 11, 4, 12, 0), now), "changed just now", "a clock a little behind: not the future");
+assert.strictEqual(A.changedAgo("", now), "");
+assert.strictEqual(A.changedAgo(undefined, now), "");
+assert.strictEqual(A.changedAgo("not a date", now), "");
+
 // Used: the count of uses, or nothing when the API gave none.
 assert.strictEqual(A.usedText(14), "14 times");
 assert.strictEqual(A.usedText(1), "Once");

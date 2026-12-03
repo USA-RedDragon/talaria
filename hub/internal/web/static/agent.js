@@ -187,6 +187,26 @@ window.HubAgent = (() => {
     return d.getDate() + " " + months[d.getMonth()] + " " + d.getFullYear() + ", " + two(d.getHours()) + ":" + two(d.getMinutes());
   }
 
+  // changedAgo is an ISO time in plain words for a list row: "changed 3 days
+  // ago". now is the clock (a Date). Nothing when the time is missing, and a
+  // time a little ahead of the clock reads as just now.
+  function changedAgo(iso, now) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return "";
+    const secs = Math.floor(((now || new Date()).getTime() - d.getTime()) / 1000);
+    const n = (v, unit) => "changed " + v + " " + unit + (v === 1 ? "" : "s") + " ago";
+    if (secs < 60) return "changed just now";
+    if (secs < 3600) return n(Math.floor(secs / 60), "minute");
+    if (secs < 86400) return n(Math.floor(secs / 3600), "hour");
+    const days = Math.floor(secs / 86400);
+    if (days === 1) return "changed yesterday";
+    if (days < 14) return n(days, "day");
+    if (days < 60) return n(Math.floor(days / 7), "week");
+    if (days < 365) return n(Math.floor(days / 30), "month");
+    return "changed on " + d.getDate() + " " + months[d.getMonth()] + " " + d.getFullYear();
+  }
+
   // usedText is how often the agent used a skill, "" when the count is unknown.
   function usedText(n) {
     if (n === undefined || n === null || !Number.isFinite(Number(n))) return "";
@@ -415,6 +435,15 @@ window.HubAgent = (() => {
       return chosen;
     }
     const base = (b) => "/api/agent/" + enc(b || backend());
+    // shareBackend is the agent that takes a skill shared with the user: the
+    // one chosen in Skills and tools for an agent admin, else one of the
+    // user's own agents.
+    function shareBackend() {
+      const me = ctx.me();
+      if (me.agent_admin) return backend();
+      const bs = me.skill_share_backends || [];
+      return bs.includes(me.default_backend) ? me.default_backend : bs[0] || "";
+    }
 
     function head(p, title, hint, withBackend, redraw) {
       p.replaceChildren(el("h2", "", title));
@@ -804,7 +833,14 @@ window.HubAgent = (() => {
         const r = el("div", "");
         const tx = el("span", "tx go");
         const o = originText(s);
-        tx.append(el("b", "", sn), el("span", "", (s.description || "") + (o ? (s.description ? " · " : "") + o : "")));
+        const sub = el("span", "", (s.description || "") + (o ? (s.description ? " \u00b7 " : "") + o : ""));
+        const ago = changedAgo(s.last_changed);
+        if (ago) {
+          const when = el("span", "when", ago);
+          when.title = changedText(s.last_changed);
+          sub.append(sub.textContent ? " \u00b7 " : "", when);
+        }
+        tx.append(el("b", "", sn), sub);
         tx.setAttribute("role", "link");
         tx.tabIndex = 0;
         const open = () => skillPage(p, ref);
@@ -865,6 +901,18 @@ window.HubAgent = (() => {
       return { groups, errs: [] };
     }
 
+    // ---- Settings > Skills: for a person who is no agent admin, only the skills shared with them ----
+    async function sharedPane(p, note) {
+      p.replaceChildren(el("h2", "", "Skills"));
+      p.append(el("p", "hint", "Skills other people on this hub shared with you. Each one is checked first and installs in your own agent, off until you turn it on."));
+      const box = el("section", "skinbox");
+      box.hidden = true;
+      p.append(box);
+      if (note) p.append(note);
+      await sharesPart(p, box);
+      if (box.hidden && !note) p.append(el("p", "none", "Nothing is waiting for you."));
+    }
+
     // ---- Skills other people on this hub shared with me ----
     async function sharesPart(p, box) {
       if (!ctx.me().skill_shares) return;
@@ -917,16 +965,18 @@ window.HubAgent = (() => {
         try {
           // The hub previews and scans the stored share again itself; a
           // preview shown here is only for reading.
-          await api("POST", "/api/skill-shares/" + enc(sh.id) + "/accept", { backend: backend(), scope: "global", project: "" });
-          if (token) api("POST", base() + "/skills/import/discard", { token }).catch(() => {});
-          await toList(p, say("good", label + " is installed. It is off until you turn it on.", []));
+          await api("POST", "/api/skill-shares/" + enc(sh.id) + "/accept", { backend: shareBackend(), scope: "global", project: "" });
+          if (token) api("POST", base(shareBackend()) + "/skills/import/discard", { token }).catch(() => {});
+          const done = say("good", label + " is installed. It is off until you turn it on.", []);
+          if (ctx.me().agent_admin) await toList(p, done);
+          else await sharedPane(p, done);
         } catch (e) { out.replaceChildren(say("bad", label + " was not installed.", [e.message])); busy(false); }
       });
       const preview = btn("", "Preview", async () => {
         busy(true);
         out.replaceChildren(waitLine("Checking"));
         try {
-          const r = await api("POST", "/api/skill-shares/" + enc(sh.id) + "/preview", { backend: backend() });
+          const r = await api("POST", "/api/skill-shares/" + enc(sh.id) + "/preview", { backend: shareBackend() });
           token = r.token || "";
           out.replaceChildren(...previewNotes(r));
           busy(false);
@@ -937,7 +987,7 @@ window.HubAgent = (() => {
         busy(true);
         try {
           await api("POST", "/api/skill-shares/" + enc(sh.id) + "/decline");
-          if (token) api("POST", base() + "/skills/import/discard", { token }).catch(() => {});
+          if (token) api("POST", base(shareBackend()) + "/skills/import/discard", { token }).catch(() => {});
           list.splice(list.indexOf(sh), 1);
           drawShares(p, box, list);
         } catch (e) { out.replaceChildren(say("bad", "Not declined.", [e.message])); busy(false); }
@@ -1404,7 +1454,8 @@ window.HubAgent = (() => {
       v.append(fld("Send to", to), fld("Note (optional)", note));
       const fs = d.files || [];
       const card = el("div", "card");
-      card.append(el("b", "", "Sends:"), " SKILL.md" + (fs.length ? " and " + fs.length + (fs.length === 1 ? " linked file" : " linked files") : ""), filetree(fs));
+      // The file tree names SKILL.md itself, so each file shows once.
+      card.append(el("b", "", "Sends:"), filetree(fs));
       v.append(card);
       const scripts = fs.filter((f) => f.script).map((f) => ({ path: f.path }));
       const read = async (path) => {
@@ -1412,7 +1463,7 @@ window.HubAgent = (() => {
         return r.binary ? "This file is not text, or too large to show here." : r.content;
       };
       if (scripts.length) v.append(scriptWarn(scripts, read, "before sending"));
-      v.append(el("p", "hint", "The recipient sees the script warning too. Your chats, memory and other skills are not shared."));
+      v.append(el("p", "hint", (scripts.length ? "The recipient sees the script warning too. " : "") + "Your chats, memory and other skills are not shared."));
       const out = el("div", "");
       const send = btn("primary", "Send", null);
       send.disabled = true;
@@ -1443,7 +1494,7 @@ window.HubAgent = (() => {
         to.append(o);
       }
       relabel();
-      if (!to.options.length) out.append(say("warn", "Nobody else on this hub can take a skill.", ["Only people who manage an agent on this hub can install one."]));
+      if (!to.options.length) out.append(say("warn", "Nobody else on this hub can take a skill.", ["Only people who have an agent on this hub can install one."]));
       else send.disabled = false;
     }
 
@@ -1953,9 +2004,9 @@ window.HubAgent = (() => {
       box.append(foot);
     }
 
-    return { agentPane, toolsPane, diagnosticsPane, backupPane, telegramAdmin, updateBanner, quick };
+    return { agentPane, toolsPane, sharedPane, diagnosticsPane, backupPane, telegramAdmin, updateBanner, quick };
   }
 
   return { create, doctorSummary, reportText, optionalText, logTone, modeLabel, bannerText, updateSteps, liveLine, zones, splitSkills, snapPercent, floorLine,
-    originText, changedText, usedText, scopeText, groupFiles, readFrontMatter, setFrontMatter, checkRows, exportLine, dispositionName, scriptTitle, safetyNote, codeLang, isMarkdown };
+    originText, changedText, changedAgo, usedText, scopeText, groupFiles, readFrontMatter, setFrontMatter, checkRows, exportLine, dispositionName, scriptTitle, safetyNote, codeLang, isMarkdown };
 })();

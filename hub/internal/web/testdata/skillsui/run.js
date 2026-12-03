@@ -51,7 +51,7 @@ const PHONE = 390;
   await view(firefox ? 1280 : PHONE, 900, false);
 
   // Finders, as page expressions.
-  const pane = `document.getElementById("set-tools")`;
+  const pane = `document.getElementById(${J(role === "member" ? "set-shared" : "set-tools")})`;
   const seen = (sel) => `[...${pane}.querySelectorAll(${J(sel)})].filter((n) => n.getClientRects().length)`;
   const button = (text, scope = "") => `${seen(scope + " button")}.find((b) => b.textContent.trim() === ${J(text)})`;
   const row = (label) => `${seen(".skgroup .lst > div .tx")}.find((t) => t.querySelector("b").textContent === ${J(label)})`;
@@ -79,6 +79,13 @@ const PHONE = 390;
     else await send("Page.navigate", { url: url + "/auth/login?next=/" });
     await until(`!window.__old && document.getElementById("gearbtn") && document.getElementById("sessions")`, "the hub page", 30000);
     await until(`(() => { if (!document.getElementById("settings").open) document.getElementById("gearbtn").click(); return document.getElementById("settings").open; })()`, "Settings to open");
+    if (role === "member") {
+      // Not an agent admin: no Skills and tools, only the skills shared with them.
+      assert.ok(await ev(`!document.getElementById("settab-tools")`), "a member has no Skills and tools tab");
+      await press(`document.getElementById("settab-shared")`, "the Skills tab");
+      await until(`${seen(".skinbox .card")}.length > 0`, "the shared skill");
+      return;
+    }
     await press(`document.getElementById("settab-tools")`, "the Skills and tools tab");
     await until(`${seen(".skgroup .lst > div .tx")}.length > 0`, "the skill rows");
   };
@@ -117,6 +124,7 @@ const PHONE = 390;
 
   await open();
   if (role === "sender") await sender();
+  else if (role === "member") await member();
   else await recipient();
   await noSideways();
   c.close();
@@ -129,10 +137,16 @@ const PHONE = 390;
 
   async function sender() {
     // The list: rows with where each came from, a switch and a chevron; no pending card.
-    const rows = await ev(`${seen(".skgroup .lst > div")}.map((r) => ({ name: r.querySelector("b").textContent, sub: r.querySelector(".tx span").textContent, sw: !!r.querySelector("input.toggle"), chev: !!r.querySelector("svg.chev") }))`);
+    const rows = await ev(`${seen(".skgroup .lst > div")}.map((r) => ({ name: r.querySelector("b").textContent, sub: r.querySelector(".tx span").textContent, when: (r.querySelector(".tx .when") || {}).textContent || "", whenTitle: (r.querySelector(".tx .when") || {}).title || "", sw: !!r.querySelector("input.toggle"), chev: !!r.querySelector("svg.chev") }))`);
     const byName = Object.fromEntries(rows.map((r) => [r.name, r]));
-    assert.ok(byName["Release notes"] && byName["Release notes"].sub.endsWith("Made by the agent"), "release notes row: " + J(rows));
-    assert.ok(byName["Meeting recap"].sub.endsWith("Imported from recap.skill.zip"), "imported row says its file: " + J(byName["Meeting recap"]));
+    assert.ok(byName["Release notes"] && byName["Release notes"].sub.includes("Made by the agent"), "release notes row: " + J(rows));
+    assert.ok(byName["Meeting recap"].sub.includes("Imported from recap.skill.zip"), "imported row says its file: " + J(byName["Meeting recap"]));
+    // Each row says when it last changed, in words, with the full date on hover.
+    const fullDate = await ev(`HubAgent.changedText("2026-11-28T09:30:00Z")`);
+    assert.ok(/^changed .+ ago$|^changed on /.test(byName["Release notes"].when), "release notes row says when it changed: " + J(byName["Release notes"]));
+    assert.ok(byName["Release notes"].sub.endsWith(byName["Release notes"].when), "the change comes last: " + J(byName["Release notes"]));
+    assert.strictEqual(byName["Release notes"].whenTitle, fullDate, "the full date on hover");
+    assert.ok(rows.every((r) => r.when.startsWith("changed ")), "every row says when it changed: " + J(rows));
     assert.ok(rows.every((r) => r.sw && r.chev), "every row has a switch and a chevron");
     assert.ok(!(await ev(`${seen(".skinbox")}.length`)), "no pending card for alice");
     await shot("list");
@@ -215,11 +229,34 @@ const PHONE = 390;
     await press(button("Share with a user", ".skv .skbar"), "Share with a user");
     await until(`[...${pane}.querySelectorAll(".skv select option")].some((o) => o.value === "bob")`, "the recipients");
     assert.deepStrictEqual(await text(".skv .say b"), ["This skill contains 1 script"], "the script warning");
+    {
+      const sends = (await text(".skv .card"))[0];
+      assert.ok(sends.startsWith("Sends:"), "the sends card: " + sends);
+      assert.strictEqual(sends.split("SKILL.md").length - 1, 1, "SKILL.md is listed once: " + sends);
+      assert.deepStrictEqual(await text(".skv .card .filetree li"), ["SKILL.md", "references/format.md", "scripts/check.sh runs commands"], "each file once");
+      assert.ok((await text(".skv p.hint")).some((h) => h.includes("script warning")), "the script line for a skill with scripts");
+    }
     await fill(`${seen(".skv input[type=text]")}[0]`, "For our Friday releases.");
     await until(`${button("Send to bob")}`, "the Send to bob button");
     await shot("share");
     await press(button("Send to bob"), "Send to bob");
     await until(`${seen(".skv .say")}.some((s) => s.textContent.includes("Sent to bob."))`, "sent");
+    await toList();
+
+    // A skill without scripts: no script line in the share dialog, each file once.
+    await press(row("Meeting recap"), "the meeting recap row");
+    await until(`${seen(".skv .title h2")}.some((h) => h.textContent === "Meeting recap")`, "the meeting recap page");
+    await press(button("Share with a user", ".skv .skbar"), "Share with a user");
+    await until(`[...${pane}.querySelectorAll(".skv select option")].some((o) => o.value === "bob")`, "the recipients");
+    {
+      const sends = (await text(".skv .card"))[0];
+      assert.strictEqual(sends.split("SKILL.md").length - 1, 1, "SKILL.md is listed once: " + sends);
+      assert.deepStrictEqual(await text(".skv .card .filetree li"), ["SKILL.md"], "only SKILL.md");
+      assert.deepStrictEqual(await text(".skv .say b"), [], "no script warning");
+      assert.ok(!(await text(".skv p.hint")).some((h) => h.includes("script")), "no script line: " + J(await text(".skv p.hint")));
+    }
+    await press(button("Cancel", ".skv .acts"), "Cancel");
+    await until(`${seen(".skv .title h2")}.some((h) => h.textContent === "Meeting recap")`, "back on the meeting recap page");
     await toList();
 
     // Write a new skill: the checks follow the typing, then Save.
@@ -313,7 +350,15 @@ const PHONE = 390;
     await until(`${seen(".tpart > .say")}.some((s) => s.textContent.includes("Release notes is installed. It is off until you turn it on."))`, "accepted");
     assert.ok(!(await ev(`${seen(".skinbox")}.length`)), "the card is gone");
     const r = await ev(`(() => { const t = ${row("Release notes")}; return { sub: t.querySelector("span").textContent, on: t.parentElement.querySelector("input.toggle").checked }; })()`);
-    assert.ok(r.sub.endsWith("Imported from alice") && !r.on, "accepted row: " + J(r));
+    assert.ok(r.sub.includes("Imported from alice") && !r.on, "accepted row: " + J(r));
+  }
+
+  // A member who is no agent admin: their own agent takes the skill.
+  async function member() {
+    assert.deepStrictEqual(await text(".skinbox .card h4"), ["Invoice check from alice"]);
+    await press(button("Accept and install", ".skinbox"), "Accept and install");
+    await until(`${seen(".say")}.some((s) => s.textContent.includes("Invoice check is installed. It is off until you turn it on."))`, "accepted");
+    assert.ok(!(await ev(`${seen(".skinbox")}.length`)), "the card is gone");
   }
 })().catch((e) => {
   console.error(e && e.stack ? e.stack : e);

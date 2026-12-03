@@ -202,8 +202,32 @@ type recipient struct {
 	Label string `json:"label"`
 }
 
-// skillRecipients are the other people of this hub who are agent admins of
-// at least one backend, so they can install what they are sent.
+// skillTargets are the backends user may install a shared skill on, each the
+// agent of the person who accepts it. With agent.admins set they are the
+// backends it names for the user. Without it, they are every backend the
+// user uses: a skill goes in off, scanned and only on a backend of the
+// person who chose to accept it, which needs no rights to change the rest of
+// the agent.
+func (s *Server) skillTargets(ctx context.Context, user string) []string {
+	out := []string{}
+	if s.agent == nil {
+		return out
+	}
+	if len(s.agentAdmins) > 0 {
+		return s.agentAdminBackends(ctx, user)
+	}
+	bs, err := s.svc.Backends(ctx, user)
+	if err != nil {
+		return out
+	}
+	for _, b := range bs {
+		out = append(out, b.ID)
+	}
+	return out
+}
+
+// skillRecipients are the other people of this hub who can install a skill
+// on a backend, so they can take what they are sent.
 func (s *Server) skillRecipients(ctx context.Context, caller string) []recipient {
 	labels := map[string]string{}
 	for _, name := range s.users {
@@ -222,7 +246,7 @@ func (s *Server) skillRecipients(ctx context.Context, caller string) []recipient
 	}
 	out := []recipient{}
 	for name, label := range labels {
-		if name != caller && len(s.agentAdminBackends(ctx, name)) > 0 {
+		if name != caller && len(s.skillTargets(ctx, name)) > 0 {
 			out = append(out, recipient{Name: name, Label: label})
 		}
 	}
@@ -339,8 +363,9 @@ func (s *Server) handleSkillShares(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// recipientShare finds the share for the caller, who must also be an agent
-// admin of the backend the request names; it answers the refusal itself.
+// recipientShare finds the share for the caller, who must also be able to
+// install skills on the backend the request names; it answers the refusal
+// itself.
 func (s *Server) recipientShare(w http.ResponseWriter, r *http.Request, backend string) (store.SkillShare, bool) {
 	if !s.sharingOn(w) {
 		return store.SkillShare{}, false
@@ -355,8 +380,8 @@ func (s *Server) recipientShare(w http.ResponseWriter, r *http.Request, backend 
 		errorJSON(w, http.StatusNotFound, msgNoShare)
 		return sh, false
 	}
-	if !s.agentAdminOf(ctx, user, backend) {
-		errorJSON(w, http.StatusForbidden, "Only an admin may change the agent")
+	if !slices.Contains(s.skillTargets(ctx, user), backend) {
+		errorJSON(w, http.StatusForbidden, "You cannot install skills on this agent")
 		return sh, false
 	}
 	return sh, true

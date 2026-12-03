@@ -20,7 +20,7 @@ The switch turns a skill on or off; off means the agent does not see it. Tap a r
 
 ## A skill's page
 
-The page shows the description, the origin, the scope (Global or the project), when a file of the skill last changed, how often the agent used it, its category and its path. Below that are the linked files, grouped by folder; files in `scripts/`, executable files and files that start with `#!` carry a **script** tag. Tap a file to read it. Everything shows read-only, with Markdown rendered and code highlighted.
+Each row in the list shows the description, the origin and, in plain words, when the skill last changed ("changed 3 days ago"; hover for the full date). The page shows the description, the origin, the scope (Global or the project), when a file of the skill last changed, how often the agent used it, its category and its path. Below that are the linked files, grouped by folder; files in `scripts/`, executable files and files that start with `#!` carry a **script** tag. Tap a file to read it. Everything shows read-only, with Markdown rendered and code highlighted.
 
 - **Copy SKILL.md** copies the text of the open file.
 - **Export** downloads the skill as a `.zip` (a folder with `SKILL.md` and its files) or as a single `.skill.md` file, with each linked file embedded as a block after the instructions. Where the skill came from is not part of the file.
@@ -42,13 +42,13 @@ The page shows the description, the origin, the scope (Global or the project), w
 
 ## Sharing
 
-**Share with a user** lists the other people on this hub who are agent admins of some backend, so they can install skills. Pick one and add a note if you like. The hub keeps a copy of the skill (as a `.zip`) for them and sends them a notification, "A skill was shared with you", by Telegram or Web Push as their notification settings allow. They do not need to be online.
+**Share with a user** lists every other person on this hub who can install a skill on an agent: with `agent.admins` empty, anyone who uses a backend (each person's own agent); with `agent.admins` set, the people it names. Pick one and add a note if you like. The hub keeps a copy of the skill (as a `.zip`) for them and sends them a notification, "A skill was shared with you", by Telegram or Web Push as their notification settings allow. They do not need to be online.
 
-The recipient sees the share at the top of their Skills list, with the sender, the note, the files and the script warning. **Preview** runs the same scan and preview as an import on their own agent; **Accept and install** installs it, off, as **Imported from** *the sender*; **Decline** drops it. Nothing is installed without Accept, and nothing else of the sender's (chats, memory, other skills) is shared. A person can have up to <!-- docgen:const pkg=internal/store name=MaxPendingSkillShares code=false -->50<!-- /docgen:const --> shares waiting, and a note is at most <!-- docgen:const pkg=internal/web name=maxShareNote code=false -->500<!-- /docgen:const --> characters. Removing an account removes the shares it sent and received. Only global skills can be shared.
+The dialog lists each file it sends once, and shows the script warning only when the skill has scripts. A skill goes into the agent of the person who accepts it, never the sender's. Agent admins see the share at the top of their Skills list; anyone else on the hub gets a **Skills** tab in Settings that holds only what was shared with them (they cannot change anything else of the agent). The recipient sees with the sender, the note, the files and the script warning. **Preview** runs the same scan and preview as an import on their own agent; **Accept and install** installs it, off, as **Imported from** *the sender*; **Decline** drops it. Nothing is installed without Accept, and nothing else of the sender's (chats, memory, other skills) is shared. A person can have up to <!-- docgen:const pkg=internal/store name=MaxPendingSkillShares code=false -->50<!-- /docgen:const --> shares waiting, and a note is at most <!-- docgen:const pkg=internal/web name=maxShareNote code=false -->500<!-- /docgen:const --> characters. Removing an account removes the shares it sent and received. Only global skills can be shared.
 
 ## API
 
-The page uses these hub routes (see [API overview](api.md) for logins and the CSRF token). Every route under `/api/agent/{backend}/` is for the backend's agent admins.
+The page uses these hub routes (see [API overview](api.md) for logins and the CSRF token). Every route under `/api/agent/{backend}/` is for the backend's agent admins; the `/api/skill-shares` routes are for anyone who can install on the backend they name (`skill_share_backends` in `/api/me`).
 
 | Route | Does |
 | ----- | ---- |
