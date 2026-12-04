@@ -323,13 +323,9 @@ window.HubApprovals = (() => {
           await api("POST", base + "/prompts/" + encodeURIComponent(id) + "/answer", body);
         } catch (e) {
           if (done(card)) return;
-          // 404: the prompt was settled where this page could not see it (another tab, Telegram, a timeout,
-          // a restart of Hermes)
-          if (e && e.status === 404) {
-            const gone = "No longer waiting: the agent closed this before the answer arrived";
-            if (card.clarify) closeQuestion(card, { outcome: "lost" }, gone); else finish(id, gone);
-            return;
-          }
+          // A 404 is the hub's word that it does not hold the prompt, not the
+          // gateway's that it is over: the card stays open and says so. Only an
+          // event from the gateway (settled, lost, an outcome) closes it.
           card.state = "open";
           enable(true);
           note(card, "Not delivered: " + ((e && e.message) || "the hub did not answer") + ". Press a button to try again.", true);

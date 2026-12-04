@@ -862,6 +862,21 @@ func (s *Service) PendingPrompts(ctx context.Context, user, backendID, sessionID
 	return out, nil
 }
 
+// refetchPrompt asks the gateway for the session's prompts and adds the
+// ones the hub lacks (announced, as addPrompts does), then returns
+// promptID if the hub holds it now.
+func (b *backend) refetchPrompt(ctx context.Context, ls *live, promptID string) (gateway.Prompt, bool) {
+	var snap gateway.Snapshot
+	if err := b.call(ctx, ls, gateway.MethodSessionResume, gateway.ResumeParams{SessionID: ls.id}, &snap); err != nil {
+		return gateway.Prompt{}, false
+	}
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	ls.addPrompts(snap.Prompts)
+	p, ok := ls.prompts[promptID]
+	return p, ok
+}
+
 // maxAnswer is the longest answer the gateway takes.
 const maxAnswer = 16384
 
@@ -881,6 +896,12 @@ func (s *Service) AnswerPrompt(ctx context.Context, user, backendID, sessionID, 
 	p, ok := ls.prompts[promptID]
 	title := ls.title
 	ls.mu.Unlock()
+	if !ok {
+		// The hub may lack a prompt the gateway holds (a gateway that took
+		// over a carried turn lists it later, with no event): ask the
+		// gateway before refusing, and let it decide.
+		p, ok = b.refetchPrompt(ctx, ls, promptID)
+	}
 	if !ok {
 		return hub.ErrUnknownApproval
 	}
@@ -1859,7 +1880,7 @@ func (b *backend) ensure(ctx context.Context, ls *live) (*gateway.Client, error)
 			ls.subID = snap.SubscriptionID
 			ls.generation = max(ls.generation, snap.ExecutionGeneration)
 			ls.revision = max(ls.revision, snap.Revision)
-			ls.setPrompts(snap.Prompts, true)
+			ls.setPrompts(snap.Prompts, true, listing{sameEpoch: true})
 			ls.setInputs(snap.Pending)
 			ls.flushEarly()
 			ls.mu.Unlock()
@@ -1972,6 +1993,7 @@ func (b *backend) subscribed(ctx context.Context, c *gateway.Client, ls *live, s
 	if snap.Running && ls.turnStart.IsZero() {
 		ls.turnStart = time.Now()
 	}
+	sameEpoch := ls.epoch == snap.ReplayEpoch
 	ls.subID, ls.epoch, ls.gwSeq = snap.SubscriptionID, snap.ReplayEpoch, snap.LastSequence
 	ls.generation, ls.revision = snap.ExecutionGeneration, snap.Revision
 	if snap.Info.Vision != nil {
@@ -1980,7 +2002,7 @@ func (b *backend) subscribed(ctx context.Context, c *gateway.Client, ls *live, s
 	if snap.Info.Provider != nil && *snap.Info.Provider != "" {
 		ls.provider = *snap.Info.Provider
 	}
-	ls.setPrompts(snap.Prompts, false)
+	ls.setPrompts(snap.Prompts, false, listing{sameEpoch: sameEpoch, running: snap.Running, generation: snap.ExecutionGeneration})
 	ls.setInputs(snap.Pending)
 	ls.turnAdmission = ""
 	if !snap.Running {
@@ -2005,7 +2027,10 @@ func (b *backend) subscribed(ctx context.Context, c *gateway.Client, ls *live, s
 	}
 	ls.lastCursor = cur
 	ls.snapshot = hub.Event{Seq: ls.seq, Kind: hub.KindSnapshot, Data: data, Cursor: cur}
-	ls.broadcast(ls.snapshot)
+	// Viewers get the prompts the hub holds, not only the ones this
+	// gateway lists: a gateway that took over a carried turn may not list
+	// them yet, and a snapshot without them would clear their cards.
+	ls.broadcast(ls.snapshotWithPrompts())
 	ls.replayTurn(tail, msgs)
 	ls.late, ls.lateHeld = false, false
 	switch {

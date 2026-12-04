@@ -264,11 +264,14 @@ async function questionCards() {
     assert.ok(shown[0].buttons().every((b) => !b.disabled));
     assert.ok(shown[0].text().includes("Not delivered: network down"));
     assert.strictEqual(banners.length, 1);
-    fail = { status: 404, message: "gone" };
+    fail = { status: 404, message: "no such pending approval" };
     shown[0].buttons()[0].onclick();
     await flush();
-    assert.ok(shown[0].text().includes("Not answered"));
-    assert.strictEqual(shown[0].buttons().length, 0);
+    assert.ok(shown[0].text().includes("Not delivered: no such pending approval"));
+    assert.ok(!shown[0].text().includes("Sent"));
+    assert.ok(shown[0].buttons().every((b) => !b.disabled));
+    assert.strictEqual(shown[0].buttons().length, 4);
+    assert.strictEqual(banners.length, 2);
   }
 
   // Prompts the hub says Hermes lost close without an answer; others stay.

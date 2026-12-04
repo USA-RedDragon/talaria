@@ -559,6 +559,27 @@ func (g *Gateway) FinishRestart() {
 	g.down.set(false)
 }
 
+// NewProcess makes the session's gateway a new process that carried the
+// running turn over: a new replay epoch and an empty replay ring, the
+// same running turn and generation, and no subscriptions. Prompts stay as
+// they are until the test lists them.
+func (g *Gateway) NewProcess(sessionID string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s := g.sessions[sessionID]
+	s.epoch, s.ring = randHex(), nil
+	s.subs = map[*conn]string{}
+}
+
+// SetTurn sets whether the session's turn runs and its execution
+// generation, as a restart that did not carry the turn leaves them.
+func (g *Gateway) SetTurn(sessionID string, running bool, generation int64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s := g.sessions[sessionID]
+	s.Running, s.Generation = running, generation
+}
+
 // Handle serves pattern on the fake's listener, as a dashboard plugin's
 // route. With signedIn, a request without a dashboard session cookie gets
 // 401 as on Hermes' /api/* routes.

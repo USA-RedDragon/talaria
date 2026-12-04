@@ -405,10 +405,15 @@ func (ls *live) fences(revision, generation *int64) {
 // raised before the hub subscribed reaches its users too. A prompt the hub
 // held that Hermes no longer lists is over without an answer (a restart of
 // Hermes drops the threads that waited on it): it is settled as lost, so
-// no card keeps buttons that cannot work. announce also sends a prompt the
+// no card keeps buttons that cannot work. That holds only when the list is
+// the word of the gateway that owns the prompt (see listing.owns): a list
+// from a gateway that took over a carried turn may not hold the prompts
+// the turn waits on yet, and a prompt it leaves out stays pending until a
+// definitive signal (an answer, a prompt.lost, a stale-generation refusal
+// or the turn's end under a newer generation). announce also sends a prompt the
 // hub did not hold as an event, for viewers that stay attached through a
 // resume and so get no snapshot. ls.mu is held.
-func (ls *live) setPrompts(ps []gateway.Prompt, announce bool) {
+func (ls *live) setPrompts(ps []gateway.Prompt, announce bool, from listing) {
 	old := ls.prompts
 	ls.prompts = map[string]gateway.Prompt{}
 	for _, p := range ps {
@@ -422,15 +427,37 @@ func (ls *live) setPrompts(ps []gateway.Prompt, announce bool) {
 		}
 	}
 	var lost []string
-	for id := range old {
-		if _, ok := ls.prompts[id]; !ok {
+	for id, p := range old {
+		if _, ok := ls.prompts[id]; ok {
+			continue
+		}
+		if from.owns(p) {
 			lost = append(lost, id)
+		} else {
+			ls.prompts[id] = p
 		}
 	}
 	if len(lost) > 0 {
 		slices.Sort(lost)
 		ls.lostPrompts(lost)
 	}
+}
+
+// listing says what a prompt list came from.
+type listing struct {
+	// sameEpoch: the list comes from the gateway process the hub followed
+	// until now, so what it leaves out that process dropped.
+	sameEpoch bool
+	// running and generation are the snapshot's: a gateway that does not run
+	// the turn and is on a newer generation than a prompt's cannot hold it.
+	running    bool
+	generation int64
+}
+
+// owns says whether leaving p out of the list is the owning gateway's word
+// that p is over.
+func (l listing) owns(p gateway.Prompt) bool {
+	return l.sameEpoch || (!l.running && p.ExecutionGeneration < l.generation)
 }
 
 // announcePrompt sends a prompt as the request event Hermes sends for it.
