@@ -13,14 +13,16 @@ const doc = () => {
 
 const make = (opt) => {
   const document = doc();
-  const w = load(process.argv.slice(2), { document });
+  const wl = {};
+  const window = { addEventListener: (t, f) => { (wl[t] = wl[t] || []).push(f); } };
+  const w = load(process.argv.slice(2), { document, window });
   const got = [];
   const h = {};
   for (const k of ["hello", "sessions.list", "claude.pool"]) h[k] = (d) => got.push([k, d]);
   const ps = w.win.HubPageStream({ feeds: ["scheduled", "claude"], build: () => "v1" }, h, opt);
   const last = () => w.sources[w.sources.length - 1];
   const open = () => { last().open(); w.advance(2100); };
-  return { ...w, ps, document, got, last, open };
+  return { ...w, ps, document, got, last, open, fireWin: (t, e) => (wl[t] || []).forEach((f) => f(e || {})) };
 };
 
 // It opens at once, with the feeds and the build, and hands each push on.
@@ -94,6 +96,19 @@ const make = (opt) => {
   p.document.fire("visibilitychange");
   assert.strictEqual(p.sources.length, 2, "shown, it opens at once");
   assert.ok(p.last().url.includes("view=pc/s2"));
+}
+
+// A page that goes away lets its stream go at once; one the browser keeps and
+// shows again opens it again.
+{
+  const p = make();
+  p.open();
+  p.fireWin("pagehide");
+  assert.ok(p.last().closed, "pagehide closes the stream");
+  p.fireWin("pageshow", { persisted: false });
+  assert.strictEqual(p.sources.length, 1, "a fresh page does not open one from pageshow");
+  p.fireWin("pageshow", { persisted: true });
+  assert.strictEqual(p.sources.length, 2, "a restored page opens it again");
 }
 
 // Closed for good, it opens nothing.

@@ -3522,8 +3522,6 @@
     if (pageMode) {
       document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshList(); });
       setInterval(() => { if (!document.hidden && !stream) refreshList(); }, 60000);
-    } else {
-      startPageStream(readAll);
     }
     window.onhashchange = route;
     if (pageMode) {
@@ -3541,6 +3539,8 @@
       }
     }
     route();
+    // After the route: the stream opens with the chat the page shows, once.
+    if (!pageMode) startPageStream(readAll);
     if (!view) setTimeout(() => restoreView(null), 300);
   }
 

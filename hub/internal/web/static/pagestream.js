@@ -57,7 +57,7 @@ window.HubPageStream = (ctx, h, o) => {
       back: () => { if (h.back) h.back(); },
       healthy: () => { if (h.healthy) h.healthy(); },
       failed: () => { if (h.failed) h.failed(); },
-    }, { showAfter: 10000 });
+    }, { showAfter: 10000, noEarly: true });
     st = mine;
   }
 
@@ -77,6 +77,13 @@ window.HubPageStream = (ctx, h, o) => {
       open();
     }
   });
+
+  // A page that is going away lets its connection go at once, so a page that
+  // loads next (a reload) has the browser's few connections to the hub, and the
+  // hub clears the presence now. A page the browser keeps (back-forward cache)
+  // opens it again when it is shown.
+  window.addEventListener("pagehide", () => { clearTimeout(viewTimer); shut(); });
+  window.addEventListener("pageshow", (e) => { if (e.persisted) open(); });
 
   function reopen() {
     viewTimer = 0;

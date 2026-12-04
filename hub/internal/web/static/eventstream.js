@@ -92,7 +92,7 @@ window.HubStream = (url, h, o) => {
     if (more) target += (target.includes("?") ? "&" : "?") + more;
     // The stream this page opened before its scripts ran, when it is the
     // one asked for: its first events are here already.
-    const early = window.HubEarlyStream ? window.HubEarlyStream.take(target) : null;
+    const early = window.HubEarlyStream && !opt.noEarly ? window.HubEarlyStream.take(target) : null;
     const src = early ? early.es : new EventSource(target);
     es = src;
     src.onopen = () => {
