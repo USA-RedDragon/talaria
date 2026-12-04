@@ -3198,7 +3198,14 @@
     for (const card of view.tools.values()) if (card.toolName === "agent_send" && card.call && card.call.done) card.view.update(card.call);
     for (const box of document.querySelectorAll("#msgs .notice[data-kind=agent], .notice[data-kind=agent]")) window.HubNotice.rename(box);
   }
-  const claude = window.HubClaude({ api, el, me: () => me, pushing, pushed: (k) => !!pageStream && pageStream.has(k), redraw: () => { if (view) drawInfo(view.info); else if (page) pageIdle(); } });
+  const claude = window.HubClaude({ api, el, me: () => me, pushing, pushed: (k) => !!pageStream && pageStream.has(k), redraw: (() => {
+      // Redraws are gathered: a redraw that causes another is a draw every 50 ms, never a loop that holds the page.
+      let t = 0;
+      return () => {
+        if (t) return;
+        t = setTimeout(() => { t = 0; if (view) drawInfo(view.info); else if (page) pageIdle(); }, 50);
+      };
+    })() });
   const claudeCode = window.HubClaudeCode({ api, el });
   const usage = window.HubUsage({ api, el, chatHash, defaultBackend: () => me.default_backend || "", hasClaude: () => !!me.claude,
     claudePanel: (b) => (me.claude ? claude.panel(b) : Promise.resolve(null)),

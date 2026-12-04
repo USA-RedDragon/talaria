@@ -16,6 +16,7 @@ window.HubUpdate = (ctx) => {
   const idleFor = 60000;
   let last = Date.now();
   let pending = false;
+  let target = "";
   let checking = false;
   let reloading = false;
 
@@ -57,6 +58,7 @@ window.HubUpdate = (ctx) => {
     await warm();
     if (!quiet()) { reloading = false; return; }
     try { sessionStorage.setItem("hub.view", JSON.stringify({ at: Date.now(), ...ctx.save() })); } catch (_) { /* reload without it */ }
+    try { sessionStorage.setItem("hub.reloadedFor", JSON.stringify({ v: target, at: Date.now() })); } catch (_) { /* reload without it */ }
     location.reload();
   }
 
@@ -68,7 +70,7 @@ window.HubUpdate = (ctx) => {
     checking = true;
     try {
       const me = await ctx.api("GET", "/api/me");
-      if (me && me.version && me.version !== had) pending = true;
+      if (me && me.version && me.version !== had) { pending = true; target = me.version; }
     } catch (_) { /* try again later */ }
     checking = false;
     if (pending) reload();
@@ -86,7 +88,15 @@ window.HubUpdate = (ctx) => {
   function seen(v) {
     const had = ctx.version();
     if (!had || !v || v === had) return;
+    // A page that reloaded for this release a moment ago and still runs the old
+    // one (the replica that served it is not updated yet) waits: reloads never
+    // come back to back for the same release.
+    try {
+      const last = JSON.parse(sessionStorage.getItem("hub.reloadedFor") || "null");
+      if (last && last.v === v && Date.now() - last.at < 120000) return;
+    } catch (_) { /* no record */ }
     pending = true;
+    target = v;
     reload();
   }
   return { check, seen, pending: () => pending };

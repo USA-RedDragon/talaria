@@ -537,7 +537,10 @@ window.HubClaude = (ctx) => {
       parts(backend, { provider });
       if (provider === poolProvider && session && me().claude) {
         const p = pools.get(backend + "\n" + session);
-        if (!p || (!p.loading && !p.pushed && (p.model !== model || Date.now() - p.at >= minute))) pool(backend, session, model).then(() => ctx.redraw());
+        // On the page stream the pool is pushed (pushedPool redraws): asking for
+        // it here would answer at once with nothing and redraw, which asks again.
+        const pushing = !!(ctx.pushing && ctx.pushing());
+        if (!pushing && (!p || (!p.loading && !p.pushed && (p.model !== model || Date.now() - p.at >= minute)))) pool(backend, session, model).then(() => ctx.redraw());
       }
       return provider === poolProvider ? poolAccount(backend) : accountFor(backend, provider, session);
     } };

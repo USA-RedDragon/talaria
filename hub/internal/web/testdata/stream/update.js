@@ -9,13 +9,14 @@ const { load } = require("./harness.js");
 
 const make = (o) => {
   const listeners = {};
-  const document = { hidden: false, addEventListener: (t, f) => { (listeners[t] = listeners[t] || []).push(f); } };
+  const document = { hidden: false, documentElement: { classList: { add() {}, remove() {} } }, addEventListener: (t, f) => { (listeners[t] = listeners[t] || []).push(f); } };
   const intervals = [];
   const calls = { reload: 0, api: 0, flush: 0 };
+  const store = (o && o.store) || {};
   const state = { busy: false, version: "v1" };
   const w = load([process.argv[2]], {
-    document, navigator: {}, location: { reload: () => { calls.reload++; } },
-    sessionStorage: { setItem() {}, getItem: () => null, removeItem() {} },
+    document, navigator: {}, location: { hash: "", reload: () => { calls.reload++; } },
+    sessionStorage: { setItem(k, v) { store[k] = v; }, getItem: (k) => (k in store ? store[k] : null), removeItem(k) { delete store[k]; } },
     setInterval: (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; },
     getSelection: () => null, JSON,
   });
@@ -29,7 +30,7 @@ const make = (o) => {
     save: () => ({}),
   });
   const tick = async (ms) => { w.advance(ms); for (let i = 0; i < 5; i++) await Promise.resolve(); intervals.filter((x) => x.ms === 5000).forEach((x) => x.fn()); for (let i = 0; i < 8; i++) await Promise.resolve(); };
-  return { ...w, u, calls, state, document, listeners, intervals, tick };
+  return { ...w, u, store, calls, state, document, listeners, intervals, tick };
 };
 
 (async () => {
@@ -76,6 +77,23 @@ const make = (o) => {
     p.intervals.filter((x) => x.ms === 5 * 60000).forEach((x) => x.fn());
     await p.tick(10);
     assert.strictEqual(p.calls.api, 1);
+  }
+  // A page that just reloaded for a release and still sees the hub name it (a
+  // replica not updated yet) does not reload again, a loop of reloads.
+  {
+    const p = make();
+    p.document.hidden = true;
+    p.u.seen("v2");
+    await p.tick(10);
+    assert.strictEqual(p.calls.reload, 1);
+    const again = make({ store: p.store });
+    again.document.hidden = true;
+    again.u.seen("v2");
+    await again.tick(10);
+    assert.strictEqual(again.calls.reload, 0, "reloaded again for the same release at once");
+    again.u.seen("v3");
+    await again.tick(10);
+    assert.strictEqual(again.calls.reload, 1, "a newer release still reloads");
   }
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });
