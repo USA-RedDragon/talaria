@@ -153,6 +153,11 @@ type Service struct {
 	// relayPending counts relay events queued but not yet published.
 	relayPending atomic.Int64
 	stop         context.CancelFunc
+	// saves counts the background writes of copies to the store; Close waits for
+	// them, and none starts after it (savesMu, savesClosed).
+	saves       sync.WaitGroup
+	savesMu     sync.Mutex
+	savesClosed bool
 	// ctx ends with Close; background work of the service runs under it.
 	ctx context.Context //nolint:containedctx // the service owns background work that outlives requests
 	// files places attached files on devices. Nil without devices.
@@ -298,6 +303,10 @@ func (s *Service) Close() {
 	for _, b := range s.backends {
 		b.close()
 	}
+	s.savesMu.Lock()
+	s.savesClosed = true
+	s.savesMu.Unlock()
+	s.saves.Wait()
 }
 
 func (s *Service) allowed(ctx context.Context, user string, b *backend) (bool, error) {

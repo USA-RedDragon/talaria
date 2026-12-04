@@ -163,7 +163,15 @@ func (b *backend) saveView(key string, data []byte, at time.Time) {
 	if v == nil {
 		return
 	}
+	b.svc.savesMu.Lock()
+	if b.svc.savesClosed {
+		b.svc.savesMu.Unlock()
+		return
+	}
+	b.svc.saves.Add(1)
+	b.svc.savesMu.Unlock()
 	go func() {
+		defer b.svc.saves.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), viewStoreWait)
 		defer cancel()
 		if err := v.SaveView(ctx, b.cfg.ID, key, data, at); err != nil {
