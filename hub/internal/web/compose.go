@@ -205,8 +205,21 @@ type markPruner interface {
 }
 
 // pruneEvery is how soon the hub asks again whether one marked chat that the
-// list lacks still exists.
-const pruneEvery = 5 * time.Minute
+// list lacks still exists, after it could not tell; pruneKnownFor how soon
+// after Hermes said the chat exists.
+const (
+	pruneEvery    = 5 * time.Minute
+	pruneKnownFor = 6 * time.Hour
+)
+
+// nextPruneAsk is when the hub may ask about a marked chat again, after an
+// answer that it exists or not, or err.
+func nextPruneAsk(now time.Time, exists bool, err error) time.Time {
+	if err == nil && exists {
+		return now.Add(pruneKnownFor)
+	}
+	return now.Add(pruneEvery)
+}
 
 // pruneAsk is the most chats one list read asks Hermes about.
 const pruneAsk = 20
@@ -239,18 +252,22 @@ func (s *Server) pruneMarks(ctx context.Context, user string, ss []hub.Session, 
 		if !listed[ref.BackendID] || have[ref] || len(ask) >= pruneAsk {
 			continue
 		}
-		if at, ok := s.checked[ref]; ok && now.Sub(at) < pruneEvery {
+		if next, ok := s.checked[ref]; ok && now.Before(next) {
 			continue
 		}
-		s.checked[ref] = now
+		s.checked[ref] = nextPruneAsk(now, false, nil)
 		ask = append(ask, ref)
 	}
 	s.pruneMu.Unlock()
 	var gone []hub.SessionRef
 	for _, ref := range ask {
-		if exists, err := checker.SessionExists(ctx, user, ref.BackendID, ref.SessionID); err == nil && !exists {
+		exists, err := checker.SessionExists(ctx, user, ref.BackendID, ref.SessionID)
+		if err == nil && !exists {
 			gone = append(gone, ref)
 		}
+		s.pruneMu.Lock()
+		s.checked[ref] = nextPruneAsk(time.Now(), exists, err)
+		s.pruneMu.Unlock()
 	}
 	if len(gone) == 0 {
 		return

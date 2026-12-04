@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -130,8 +131,11 @@ type Options struct {
 
 // Server is the web front end.
 type Server struct {
-	last    lastAnswers
-	listFPs listFingerprints
+	last lastAnswers
+	// push carries changes to the pages' streams; listPokes wakes a user's
+	// chat list push after the user changed something.
+	push      pushBus
+	listPokes listPokes
 	// sidebars is each user's last whole chat list, which a failed read never shrinks.
 	sidebars keptSidebars
 	// wrote is when each user last changed something (time.Time by user).
@@ -181,7 +185,7 @@ type Server struct {
 	subagents    hub.SubagentRoutes
 	chats        hub.ChatStore
 	pruneMu      sync.Mutex
-	// checked is when each marked chat the list lacked was last asked about.
+	// checked is when each marked chat the list lacked may be asked about again.
 	checked  map[hub.SessionRef]time.Time
 	prompts  hub.PromptLibrary
 	partners hub.AgentPartners
@@ -531,6 +535,23 @@ func readPost(r *http.Request) bool {
 	return false
 }
 
+// listWrite is whether a write may change what Hermes lists for the chat list (a new
+// chat, a rename, an archive, a move): the next list is then read from Hermes, not
+// kept. A message, a draft, a read mark, an answer or a setting leaves Hermes's list as
+// it was, or Hermes pushes the change (a turn that starts), so it does not force a read.
+func listWrite(r *http.Request) bool {
+	p := r.URL.Path
+	if !strings.HasPrefix(p, "/api/sessions") && !strings.HasPrefix(p, "/api/pagechats") && !strings.HasPrefix(p, "/api/scheduled") {
+		return false
+	}
+	switch path.Base(p) {
+	case "draft", "read", "prompt", "interrupt", "answer", "cancel", "dismiss", "now", "steer", "stop", "subagents-paused",
+		"background", "model", "reasoning", "pin", "pins", "unread", "subagents":
+		return false
+	}
+	return !strings.Contains(p, "/approvals/") && !strings.Contains(p, "/media/")
+}
+
 // listCtx asks the service for a chat list that shows user's own changes.
 func (s *Server) listCtx(ctx context.Context, user string) context.Context {
 	ctx = hub.WithCached(ctx)
@@ -622,9 +643,13 @@ func (s *Server) api(h http.HandlerFunc) http.Handler {
 			// A change is shown by the next read, not hidden by a kept answer.
 			s.last.forget(sess.User)
 			defer s.last.forget(sess.User)
-			// A chat list kept from before the change would not show it.
-			s.wrote.Store(sess.User, time.Now())
-			defer s.wrote.Store(sess.User, time.Now())
+			if listWrite(r) {
+				// A chat list kept from before the change would not show it.
+				s.wrote.Store(sess.User, time.Now())
+				defer s.wrote.Store(sess.User, time.Now())
+			}
+			// The user's open pages get the list again (a pin, a read mark, a new chat).
+			defer s.listPokes.poke(sess.User)
 		}
 		h(w, r.WithContext(context.WithValue(r.Context(), userKey{}, sess.User)))
 	})

@@ -68,7 +68,6 @@ const { proc, connect } = open;
   const hrefs = () => ev(`Array.from(document.querySelectorAll("#sessions a.go")).map((a) => a.getAttribute("href"))`);
   const pins = ["pin-a", "pin-b", "pin-c"];
   const pinsShown = async () => { const h = await hrefs(); return pins.every((p) => h.includes("#/s/pc/" + p)); };
-  const lists = () => ev(`performance.getEntriesByType("resource").filter((r) => /\\/api\\/sessions(\\?|$)/.test(r.name)).length`);
   const shot = async (name) => {
     if (!shots || firefox) return;
     for (const [w, h] of [[412, 915], [1280, 900]]) {
@@ -96,13 +95,14 @@ const { proc, connect } = open;
   assert.ok(await pinsShown(), "all three pinned chats are in the sidebar at load: " + (await hrefs()).slice(0, 8));
   await shot("pinned");
 
-  // Other chats change for a while: the list is fetched again and again. The
-  // pinned chats are in the sidebar at every look.
-  const first = await lists();
+  // Other chats change for a while: the list comes again and again (pushed
+  // over the chat's stream). The pinned chats are in the sidebar at every look.
+  const lives = () => ev(`document.querySelectorAll('#sessions a.go[href^="#/s/pc/live-"]').length`);
+  const first = await lives();
   const end = Date.now() + 9000;
   let looks = 0;
-  while (Date.now() < end || (await lists()) < first + 3) {
-    if (Date.now() > end + 20000) throw new Error("the list was not fetched again: " + (await lists()) + " from " + first);
+  while (Date.now() < end || (await lives()) < first + 3) {
+    if (Date.now() > end + 20000) throw new Error("the list did not come again: " + (await lives()) + " new chats from " + first);
     const h = await hrefs();
     for (const p of pins) assert.ok(h.includes("#/s/pc/" + p), `${p} left the sidebar after ${looks} looks; ${h.length} chats listed`);
     looks++;
@@ -116,15 +116,14 @@ const { proc, connect } = open;
   await ev(`(() => { const i = document.getElementById("search"); i.focus(); i.value = "zebrafruit"; i.dispatchEvent(new Event("input", { bubbles: true })); return 1; })()`);
   await until(`document.querySelector("#sessions a.hit")`, "the first search result");
   assert.strictEqual(await ev(`document.querySelector("#sessions a.hit").getAttribute("href")`), "#/s/pc/old-find", "the first result is the old chat");
+  const livesBefore = await lives();
   await tap("#sessions a.hit");
   await until(`location.hash === "#/s/pc/old-find"`, "the result to open");
-  const after = await lists();
   await until(`document.getElementById("title").textContent === "Old finding"`, "the old chat's title");
   await until(`!document.getElementById("log").hidden && /zebrafruit/.test(document.getElementById("log").innerText)`, "the old chat's messages");
-  // The list is fetched again, as the live updates do, and the chat stays.
+  // The list comes again, as the live updates do, and the chat stays.
   const stay = Date.now() + 6000;
-  while (Date.now() < stay || (await lists()) < after + 2) {
-    if (Date.now() > stay + 20000) throw new Error("the list was not fetched again after the search result opened");
+  while (Date.now() < stay) {
     const gone = await ev(`/no longer exists|not found/i.test(document.getElementById("welcome").innerText) && !document.getElementById("welcome").hidden`);
     assert.ok(!gone, "the opened search result was shown as gone");
     assert.strictEqual(await ev("location.hash"), "#/s/pc/old-find");
@@ -133,6 +132,8 @@ const { proc, connect } = open;
   assert.ok(!(await ev(`document.getElementById("log").hidden`)), "the chat is still shown");
   await ev(`(() => { const i = document.getElementById("search"); i.value = ""; i.dispatchEvent(new Event("input", { bubbles: true })); return 1; })()`);
   await until(`document.querySelector('#sessions a.go[href="#/s/pc/pin-a"]')`, "the sidebar after the search");
+  await until(`document.querySelectorAll('#sessions a.go[href^="#/s/pc/live-"]').length >= ${livesBefore + 2}`, "the list to come again after the search result opened");
+  assert.ok(await ev(`!!document.querySelector('#sessions .item.active a.go[href="#/s/pc/old-find"]') || location.hash === "#/s/pc/old-find"`), "the opened chat left");
   assert.ok(await pinsShown(), "the pinned chats are still in the sidebar");
   await shot("opened");
   console.log("ok");

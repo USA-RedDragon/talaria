@@ -87,7 +87,8 @@ func TestStaticAssetsAreVersioned(t *testing.T) {
 	}
 }
 
-// An open chat's stream tells the page when the chat list changes.
+// An open chat's stream brings the page the chat list when it changes, from a Hermes
+// that does not push its changes too (the hub looks every few seconds).
 func TestStreamPushesListChanges(t *testing.T) {
 	t.Parallel()
 	e := setup(t)
@@ -98,15 +99,14 @@ func TestStreamPushesListChanges(t *testing.T) {
 	readEvents(t, r, "snapshot")
 	time.Sleep(200 * time.Millisecond)
 	e.gw.AddSession(&gatewaytest.Session{ID: "fresh", Title: "Fresh", Live: true, StartedAt: 600})
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		readEvents(t, r, "sessions.changed")
-	}()
-	select {
-	case <-done:
-	case <-time.After(15 * time.Second):
-		t.Fatal("no sessions.changed after the list changed")
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		p := nextListPush(t, r, time.Until(deadline))
+		for _, x := range p.Sessions {
+			if x.ID == "fresh" {
+				return
+			}
+		}
 	}
 }
 

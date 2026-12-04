@@ -394,6 +394,15 @@ func readFreshSnapshot(t *testing.T, r *bufio.Reader) []sse {
 	}
 }
 
+// pushKind is whether a stream event is one the hub pushes beside the chat's own.
+func pushKind(kind string) bool {
+	switch kind {
+	case "sessions.list", "sessions.changed", "activity.state":
+		return true
+	}
+	return false
+}
+
 func readEvents(t *testing.T, r *bufio.Reader, until string) []sse {
 	t.Helper()
 	var out []sse
@@ -416,6 +425,10 @@ func readEvents(t *testing.T, r *bufio.Reader, until string) []sse {
 			}
 			_ = json.Unmarshal([]byte(line[6:]), &d)
 			cur.kind, cur.data, cur.at, cur.prov = d.Kind, d.Data, d.At, d.Prov
+		case line == "" && pushKind(cur.kind):
+			// What the hub pushes about the page (its chat list, the chat's
+			// activity) is no chat event.
+			cur = sse{}
 		case line == "" && cur.kind != "":
 			out = append(out, cur)
 			if cur.kind == until {

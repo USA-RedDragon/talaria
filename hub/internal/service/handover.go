@@ -63,6 +63,9 @@ func (b *backend) onEventFrom(c *gateway.Client, ev gateway.Event) {
 		return
 	}
 	if ev.SessionID == "" {
+		if ev.Type == gateway.SessionsChangedEvent {
+			b.sessionsChanged(c, ev.Payload)
+		}
 		return
 	}
 	b.mu.Lock()

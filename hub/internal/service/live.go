@@ -744,6 +744,9 @@ func (ls *live) emitAt(kind string, data json.RawMessage, at int64) {
 		ls.truncated = true
 	}
 	ls.broadcast(e)
+	if activityEvent(kind, data) {
+		ls.b.activityKick(ls.id)
+	}
 }
 
 // epochTag is a short tag of a replay epoch for cursors.

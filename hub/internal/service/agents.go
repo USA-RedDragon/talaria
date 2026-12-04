@@ -223,6 +223,11 @@ func (b *backend) lookupByID(ctx context.Context, ids []string) ([]hub.Session, 
 		return nil, nil
 	}
 	waited := false
+	freshFor := b.svc.opts.DeepFor
+	if b.pushing() {
+		// Hermes pushes a change to any of them, which reads it again by id.
+		freshFor = max(freshFor, pushOlderFor)
+	}
 	for {
 		b.olderMu.Lock()
 		if !b.olderStored {
@@ -237,7 +242,7 @@ func (b *backend) lookupByID(ctx context.Context, ids []string) ([]hub.Session, 
 			_, found := b.olderFound[id]
 			return !found && !b.olderAsked[id]
 		})
-		if time.Since(b.olderAt) < b.svc.opts.DeepFor && !slices.ContainsFunc(ids, func(id string) bool { return !b.olderAsked[id] }) {
+		if time.Since(b.olderAt) < freshFor && !slices.ContainsFunc(ids, func(id string) bool { return !b.olderAsked[id] }) {
 			out := b.olderOf(ids)
 			b.olderMu.Unlock()
 			return out, nil

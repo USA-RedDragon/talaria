@@ -1208,6 +1208,8 @@ window.HubChatSession = (() => {
             if (e.provisional && this.loaded) { this.prompts((e.data && e.data.prompts) || []); return; }
             if (e.kind === "snapshot.same") return;
             if (e.kind === "sessions.changed") { H.listChanged(); return; }
+            if (e.kind === "activity.state") { if (H.activity && H.activity.pushed) H.activity.pushed(this, e.data); return; }
+            if (e.kind === "sessions.list") { if (H.listPushed) H.listPushed(e.data); else H.listChanged(); return; }
             if (e.kind === "snapshot") fp = e.fp || "";
             else if (e.kind !== "snapshot.older" && e.kind !== "backend.status") fp = "";
             this.fp = fp;

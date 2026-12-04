@@ -33,7 +33,7 @@ window.HubActivity = (ctx) => {
   let S = fresh(null);
   function fresh(chat) {
     return { chat, subs: new Map(), bgs: new Map(), open: new Set(), paused: false, turn: null,
-      usage: null, running: false, error: "", failingSince: 0, loaded: false, polled: 0, timer: 0, tick: 0,
+      usage: null, running: false, error: "", failingSince: 0, loaded: false, polled: 0, timer: 0, tick: 0, pushed: 0,
       approvals: new Map(), asked: new Set(), minis: new Map(), raw: new Set(), nodes: new Map(), heads: new Map(), sumKey: "", fed: 0,
       // The chat's list ({ items, rev }, null for none), how many events brought it, whether the
       // server cannot read lists, what is open (notes, a subagent's list, the folded done items), the
@@ -432,11 +432,50 @@ window.HubActivity = (ctx) => {
     }
   }
 
-  async function poll() {
+  // pushed takes the chat's activity as the hub pushes it over the chat's
+  // stream (activity.state): at once, and again after each change. The panel
+  // then reads nothing itself but what the user opens.
+  function pushed(d) {
+    if (!S.chat || !d || !d.activity) return;
+    clearTimeout(S.timer);
+    S.timer = 0;
+    S.pushed = Date.now();
+    S.error = "";
+    S.netErr = false;
+    S.failingSince = 0;
+    S.loaded = true;
+    S.polled = Date.now();
+    merge(d.activity);
+    if (d.todos_ok && d.todos) {
+      if (!d.todos.supported) { S.todoOff = true; S.plan = null; }
+      else {
+        const rev = Number.isFinite(d.todos.revision) ? d.todos.revision : 0;
+        // A list an event brought since may be newer than the read.
+        if (!S.plan || S.plan.rev <= rev) S.plan = { items: window.HubTodo.clean(d.todos), rev };
+      }
+    }
+    const chat = S.chat;
+    (async () => {
+      await loadSubTodos();
+      await verify();
+      if (chat === S.chat) draw();
+    })();
+  }
+
+  // poll reads the activity itself: on a page whose stream does not push it,
+  // or for force (the user acted on a row).
+  async function poll(force) {
     const chat = S.chat;
     if (!chat) return;
     clearTimeout(S.timer);
     S.timer = 0;
+    if (S.pushed && force !== true) {
+      // The hub pushes the activity: only what the user opened is read.
+      await loadSubTodos();
+      await verify();
+      if (chat === S.chat) draw();
+      return;
+    }
     if (!document.hidden) {
       try {
         const st = await api("GET", chat.base + "/activity");
@@ -468,6 +507,8 @@ window.HubActivity = (ctx) => {
   }
 
   const pollBackoff = window.HubBackoff({ base: 3000, max: 30000 });
+  // How long a chat that opens waits for its stream to push the activity.
+  const firstPush = 4000;
   // How long a failing poll keeps the last good activity on screen before it shows the error.
   const ACTIVITY_GAP_MS = 60000;
   // The quiet note shows when the drop outlasts the net grace, and goes when it ends.
@@ -479,6 +520,7 @@ window.HubActivity = (ctx) => {
   function schedule() {
     if (!S.chat) return;
     clearTimeout(S.timer);
+    if (S.pushed) return;
     const busy = count() > 0 || S.running;
     let ms = busy || isOpen() ? 3000 : 20000;
     // The event feed carries subagent starts, steps and ends: while it has
@@ -493,6 +535,8 @@ window.HubActivity = (ctx) => {
 
   function soon() {
     if (!S.chat) return;
+    // Before the first push of a chat that just opened, its own wait stands.
+    if (!S.pushed && !S.loaded && S.timer) return;
     clearTimeout(S.timer);
     S.timer = setTimeout(poll, 400);
   }
@@ -851,7 +895,10 @@ window.HubActivity = (ctx) => {
     setOpen(wantOpen(), false);
     S.tick = setInterval(() => { if (!document.hidden && count()) tickRows(); }, 1000);
     draw();
-    soon();
+    // The chat's stream pushes the activity within moments of opening; the
+    // panel reads it itself only when no push came.
+    clearTimeout(S.timer);
+    S.timer = setTimeout(poll, firstPush);
   }
 
   // reveal opens the sidebar with the rows of ids open.
@@ -892,7 +939,7 @@ window.HubActivity = (ctx) => {
     try {
       await fn();
       if (ok) toast(ok, { ok: true, name });
-      soon();
+      if (S.chat) { clearTimeout(S.timer); S.timer = setTimeout(() => poll(true), 400); }
     } catch (e) {
       toast((bad || "Could not do that") + ": " + e.message, { bad: true });
     }
@@ -1460,6 +1507,6 @@ window.HubActivity = (ctx) => {
     return [...S.subs.values()].filter((r) => r.kind === "sub" && r.goal).map((r) => r.id);
   }
 
-  return { panel: (r, full) => makePanel(r, full), stays, revealPlan, goalOf, goalIds, view, restore, show, event: (kind, p) => { if (S.chat && event(kind, p)) draw(); }, opens, fromTool, background, liveModels,
+  return { pushed, panel: (r, full) => makePanel(r, full), stays, revealPlan, goalOf, goalIds, view, restore, show, event: (kind, p) => { if (S.chat && event(kind, p)) draw(); }, opens, fromTool, background, liveModels,
     running: (on) => { S.running = !!on; draw(); }, usage: (u) => { if (u) { S.usage = u; draw(); } } };
 };

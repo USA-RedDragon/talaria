@@ -28,7 +28,7 @@ import (
 // blocks to the script, and MCP tools ask for elicitations.
 func gatedTool(name string) bool {
 	switch name {
-	case "terminal", "write_file", "patch", "computer_use":
+	case toolTerminal, "write_file", "patch", "computer_use":
 		return true
 	}
 	return false

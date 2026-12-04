@@ -138,16 +138,17 @@ func (s *Server) lastAnswer(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// warm reads the kept answers a page asks for right after it opens a chat
-// (its activity and its place), when there are none yet, so those
-// requests are answered from the hub's memory and not after a round trip
-// to Hermes. ev is the request that opened the chat's event stream.
+// warm reads the kept answer a page asks for right after it opens a chat
+// (its place), when there is none yet, so that request is answered from the
+// hub's memory and not after a round trip to Hermes. The chat's activity
+// comes over the stream (activity.state). ev is the request that opened the
+// chat's event stream.
 func (s *Server) warm(ev *http.Request, user string) {
 	base := strings.TrimSuffix(ev.URL.Path, "/events")
 	for _, x := range []struct {
 		path string
 		h    http.HandlerFunc
-	}{{"/activity", s.handleActivity}, {"/place", s.handlePlace}} {
+	}{{"/place", s.handlePlace}} {
 		// The same request as the page will make, made here: no network.
 		r := ev.Clone(context.WithoutCancel(ev.Context()))
 		u := *ev.URL

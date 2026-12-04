@@ -115,6 +115,10 @@ type Options struct {
 	// is read again while pages ask for it, for the changes the hub does not
 	// hear of (chats it does not follow). Default 5s.
 	ListRefreshEvery time.Duration
+	// ListResync is how often the chat list of a backend whose Hermes pushes
+	// its changes (gateway.CapSessionsChangedIDs) is read again whole while
+	// pages ask for it, in case a push was missed. Default 2m.
+	ListResync time.Duration
 	// DeepFor is how long a deep read of a backend's chats is reused, and
 	// DeepRetry how long after a failed one the hub does not try again,
 	// going on with the last good read. Defaults 30s and 15s.
@@ -167,6 +171,11 @@ type Service struct {
 	// there is no SubagentLog.
 	progressMu sync.Mutex
 	progress   map[hub.SubagentKey]subagentProgress
+	// listWatchers are the WatchList channels.
+	listWatchMu  sync.Mutex
+	listWatchers map[chan struct{}]bool
+	// watchKick wakes Watch at once (a pushed chat started running).
+	watchKick chan struct{}
 }
 
 // SetNotify makes the service hand each notice to f. f must not block: it
@@ -236,6 +245,9 @@ func New(cfgs []config.Backend, dir Directory, opts Options) *Service {
 	if opts.ListRefreshEvery == 0 {
 		opts.ListRefreshEvery = defaultListRefreshEvery
 	}
+	if opts.ListResync == 0 {
+		opts.ListResync = defaultListResync
+	}
 	if opts.DeepFor == 0 {
 		opts.DeepFor = defaultDeepFor
 	}
@@ -256,7 +268,7 @@ func New(cfgs []config.Backend, dir Directory, opts Options) *Service {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	s := &Service{backends: map[string]*backend{}, dir: dir, grants: opts.Grants, opts: opts, log: opts.Logger, origin: uuid.NewString(), stop: stop, ctx: ctx,
-		uploads: make(chan struct{}, maxUploads), cmds: opts.Commands}
+		uploads: make(chan struct{}, maxUploads), cmds: opts.Commands, watchKick: make(chan struct{}, 1)}
 	if s.cmds == nil {
 		s.cmds = &memCommands{}
 	}
@@ -407,6 +419,7 @@ func (s *Service) Sessions(ctx context.Context, user string) ([]hub.Session, err
 		b := s.backends[hb.ID]
 		wg.Go(func() {
 			list, slow, err := b.listFor(ctx, cached)
+			list = b.overlay(list)
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -1151,6 +1164,15 @@ type backend struct {
 	snapMu sync.Mutex
 	snaps  map[string]viewCopy
 
+	// push is what the backend's Hermes pushed about its chat list.
+	push pushState
+	// acts are the WatchActivity channels of its chats.
+	acts actWatchers
+	// paused is Hermes's switch for new subagents as last read at pausedAt.
+	pausedMu sync.Mutex
+	paused   bool
+	pausedAt time.Time
+
 	// capsMu guards caps, what runtime.describe listed on capsOf.
 	capsMu sync.Mutex
 	capsOf *gateway.Client
@@ -1188,10 +1210,19 @@ func (b *backend) keptList(ctx context.Context) ([]hub.Session, bool) {
 	list, at, from, touched := b.listed, b.listedAt, b.listReadFrom, b.listTouched
 	b.listMu.Unlock()
 	age := time.Since(at)
-	if list == nil || age >= listServeFor || !from.After(hub.ListAfter(ctx)) {
+	pushed := b.pushing()
+	serveFor := listServeFor
+	if pushed {
+		// Hermes says what moves: the list is kept up to date from its words.
+		serveFor = pushServeFor
+	}
+	if list == nil || age >= serveFor || !from.After(hub.ListAfter(ctx)) {
 		return nil, false
 	}
-	if !from.After(touched) || age >= b.svc.opts.ListRefreshEvery {
+	switch {
+	case pushed && age >= b.svc.opts.ListResync:
+		b.refreshList(ctx)
+	case !pushed && (!from.After(touched) || age >= b.svc.opts.ListRefreshEvery):
 		b.refreshList(ctx)
 	}
 	return slices.Clone(list), true
@@ -1224,11 +1255,13 @@ func (b *backend) refreshList(ctx context.Context) {
 	})
 }
 
-// touchList marks the last list out of date.
+// touchList marks the last list out of date, and tells the pages it may
+// have changed.
 func (b *backend) touchList() {
 	b.listMu.Lock()
-	defer b.listMu.Unlock()
 	b.listTouched = time.Now()
+	b.listMu.Unlock()
+	b.svc.listChanged()
 }
 
 func (b *backend) lastList() []hub.Session {
@@ -1347,6 +1380,7 @@ func (b *backend) conn(ctx context.Context) (*gateway.Client, error) {
 	c.SetStallAfter(b.svc.opts.StallAfter)
 	b.client, b.lastErr = c, ""
 	go b.watch(c)
+	go b.checkPush(c)
 	b.wake()
 	return c, nil
 }
@@ -1452,8 +1486,10 @@ func (b *backend) retry() {
 }
 
 func (b *backend) list(ctx context.Context) ([]hub.Session, error) {
+	from := time.Now()
 	out, err := b.listN(ctx, listPage)
 	if err == nil {
+		b.readRunning(out, from)
 		b.keepList(out)
 	}
 	return out, err
@@ -1468,6 +1504,11 @@ const (
 
 // listN reads the backend's n newest chats of each kind. It keeps nothing.
 func (b *backend) listN(ctx context.Context, n int) ([]hub.Session, error) {
+	if b.pushing() {
+		// Its live rows carry their archived and hidden flags: one live list.
+		return b.listWith(ctx, []gateway.ListParams{{Scope: gateway.ScopeStored, Limit: n, Picker: true},
+			{Scope: gateway.ScopeLive, Limit: n, IncludeHidden: true, Picker: true}})
+	}
 	// The live list with include_hidden adds archived (and hidden)
 	// sessions; the plain live list that follows clears the flag again.
 	return b.listWith(ctx, []gateway.ListParams{{Scope: gateway.ScopeStored, Limit: n, Picker: true},
@@ -1477,6 +1518,12 @@ func (b *backend) listN(ctx context.Context, n int) ([]hub.Session, error) {
 // listWith reads the session.list calls in lists, the later ones overriding
 // the earlier for a chat they share, and adds what each chat waits for.
 func (b *backend) listWith(ctx context.Context, lists []gateway.ListParams) ([]hub.Session, error) {
+	return b.listRows(ctx, lists, true)
+}
+
+// listRows is listWith; withRoster adds each chat's subagents and background
+// work (subagent.roster).
+func (b *backend) listRows(ctx context.Context, lists []gateway.ListParams, withRoster bool) ([]hub.Session, error) {
 	c, err := b.conn(ctx)
 	if err != nil {
 		return nil, err
@@ -1495,6 +1542,10 @@ func (b *backend) listWith(ctx context.Context, lists []gateway.ListParams) ([]h
 			}
 			s := hub.Session{ID: r.SessionID, BackendID: b.cfg.ID, Title: r.Title, Live: lp.Scope == gateway.ScopeLive,
 				Running: r.Running, MessageCount: r.MessageCount, Archived: lp.IncludeHidden}
+			if r.Archived != nil || r.Hidden != nil {
+				// The row says itself whether it is archived (or hidden).
+				s.Archived = deref(r.Archived) || deref(r.Hidden)
+			}
 			if r.Source != nil {
 				s.Source = *r.Source
 			}
@@ -1511,8 +1562,11 @@ func (b *backend) listWith(ctx context.Context, lists []gateway.ListParams) ([]h
 		}
 	}
 	var roster gateway.Roster
-	if err := c.Call(cctx, gateway.MethodSubagentRoster, map[string]any{}, &roster); err != nil {
-		b.log.Debug("subagent.roster", "error", err.Error())
+	// A read of a few chats by id leaves out their activity counts: they come with the next whole read.
+	if withRoster {
+		if err := c.Call(cctx, gateway.MethodSubagentRoster, map[string]any{}, &roster); err != nil {
+			b.log.Debug("subagent.roster", "error", err.Error())
+		}
 	}
 	for _, r := range roster.Sessions {
 		if s, ok := rows[r.SessionID]; ok {
@@ -2108,32 +2162,26 @@ func (s *Service) Watch(ctx context.Context, every time.Duration) {
 			}
 			return
 		case <-t.C:
+		case <-s.watchKick:
 		}
 	}
 }
 
 func (b *backend) watchRunning(ctx context.Context) {
-	c, err := b.conn(ctx)
-	if err != nil {
-		return
-	}
-	cctx, cancel := b.timeout(ctx)
-	var res gateway.ListResult
-	err = c.Call(cctx, gateway.MethodSessionList, gateway.ListParams{Scope: gateway.ScopeLive, Limit: 200}, &res)
-	cancel()
+	ids, err := b.runningIDs(ctx)
 	if err != nil {
 		b.log.Debug("watch: list sessions", "error", err.Error())
 		return
 	}
 	running := map[string]bool{}
-	for _, r := range res.Sessions {
-		if !r.Running || ctx.Err() != nil {
-			continue
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			break
 		}
-		running[r.SessionID] = true
-		ls, err := b.session(ctx, r.SessionID)
+		running[id] = true
+		ls, err := b.session(ctx, id)
 		if err != nil {
-			b.log.Debug("watch: subscribe", "session", r.SessionID, "error", err.Error())
+			b.log.Debug("watch: subscribe", "session", id, "error", err.Error())
 			continue
 		}
 		ls.mu.Lock()
@@ -2142,6 +2190,44 @@ func (b *backend) watchRunning(ctx context.Context) {
 		ls.unpin()
 	}
 	b.unwatch(func(id string) bool { return !running[id] })
+}
+
+// runningIDs is the backend's running sessions: as its Hermes last pushed
+// them, else from a live list.
+func (b *backend) runningIDs(ctx context.Context) ([]string, error) {
+	if set, ok := b.pushedRunning(); ok {
+		ids := make([]string, 0, len(set))
+		for id := range set {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		return ids, nil
+	}
+	c, err := b.conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cctx, cancel := b.timeout(ctx)
+	defer cancel()
+	var res gateway.ListResult
+	if err := c.Call(cctx, gateway.MethodSessionList, gateway.ListParams{Scope: gateway.ScopeLive, Limit: 200}, &res); err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, r := range res.Sessions {
+		if r.Running {
+			ids = append(ids, r.SessionID)
+		}
+	}
+	return ids, nil
+}
+
+// kickWatch runs Watch's next look at once.
+func (s *Service) kickWatch() {
+	select {
+	case s.watchKick <- struct{}{}:
+	default:
+	}
 }
 
 // unwatch lets the watched sessions that done picks detach when idle.

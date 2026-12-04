@@ -3,103 +3,221 @@ package web
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
 )
 
-// kindSessionsChanged tells a page that the chat list changed since it last
-// looked: it fetches the list again. It carries no id, so a reconnect still
-// resumes from the last chat event.
-const kindSessionsChanged = "sessions.changed"
-
-// How often an open stream looks at the user's chat list, and how long one
-// look is shared among the user's streams.
+// kindSessionsChanged told a page of an earlier hub that the chat list changed; a page
+// still asks for the list on it. kindSessionsList carries the list itself (listPushJSON):
+// the page draws it with no request. Neither carries an id, so a reconnect still resumes
+// from the last chat event.
 const (
-	listWatchEvery = 4 * time.Second
-	listMemoFor    = 3 * time.Second
+	kindSessionsChanged = "sessions.changed"
+	kindSessionsList    = "sessions.list"
 )
 
-// listFingerprints keeps each user's latest chat list fingerprint, so a few
-// open tabs cost the backend one list read per listMemoFor, not one each.
-type listFingerprints struct {
+// listSafetyEvery is how often a user's open streams look at the chat list with no word
+// of a change: a safety net for a change nobody announced (a computer that went
+// offline). The service reads Hermes again only when its own list is old. While one of
+// the user's backends does not push its changes, they look every listPollEvery.
+const (
+	listSafetyEvery = 60 * time.Second
+	listPollEvery   = 4 * time.Second
+)
+
+// listSettle gathers the changes of a burst into one push.
+const listSettle = 150 * time.Millisecond
+
+// listListener is the optional part of a service that says when a chat list may have
+// changed.
+type listListener interface {
+	WatchList(ctx context.Context) <-chan struct{}
+	ListPushed(backendID string) bool
+}
+
+// listPushJSON is a sessions.list push: what GET /api/backends, GET /api/sessions (with
+// its headers) and POST /api/places give a page.
+type listPushJSON struct {
+	Backends    []backendJSON `json:"backends"`
+	Sessions    []sessionJSON `json:"sessions"`
+	Places      []placeJSON   `json:"places"`
+	Unreachable string        `json:"unreachable,omitempty"`
+	Refreshing  string        `json:"refreshing,omitempty"`
+	Down        string        `json:"down,omitempty"`
+}
+
+// listPokes wakes each user's list producer when the user changed something.
+type listPokes struct {
 	mu sync.Mutex
-	by map[string]*listMemo
+	by map[string]map[chan struct{}]bool
 }
 
-type listMemo struct {
-	mu sync.Mutex
-	at time.Time
-	fp string
+func (p *listPokes) add(user string) (chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.by == nil {
+		p.by = map[string]map[chan struct{}]bool{}
+	}
+	if p.by[user] == nil {
+		p.by[user] = map[chan struct{}]bool{}
+	}
+	p.by[user][ch] = true
+	return ch, func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		delete(p.by[user], ch)
+		if len(p.by[user]) == 0 {
+			delete(p.by, user)
+		}
+	}
 }
 
-func (l *listFingerprints) of(user string) *listMemo {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.by == nil {
-		l.by = map[string]*listMemo{}
-	}
-	m := l.by[user]
-	if m == nil {
-		m = &listMemo{}
-		l.by[user] = m
-	}
-	return m
-}
-
-// listFP is a hash of the user's chat list as /api/sessions would show it
-// ("" when it cannot be read now).
-func (s *Server) listFP(ctx context.Context, user string) string {
-	m := s.listFPs.of(user)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.fp != "" && time.Since(m.at) < listMemoFor {
-		return m.fp
-	}
-	ss, err := s.svc.Sessions(s.listCtx(ctx, user), user)
-	ue := hub.Unreachable(err)
-	if err != nil && ue == nil {
-		return ""
-	}
-	data, err := json.Marshal(s.sidebar(ctx, user, ss, ue))
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(data)
-	m.fp, m.at = hex.EncodeToString(sum[:8]), time.Now()
-	return m.fp
-}
-
-// watchList sends kindSessionsChanged on w each time the user's chat list
-// differs from the last one this stream saw, until ctx ends.
-func (s *Server) watchList(ctx context.Context, user string, changed chan<- struct{}) {
-	last := s.listFP(ctx, user)
-	t := time.NewTicker(listWatchEvery)
-	defer t.Stop()
-	for {
+func (p *listPokes) poke(user string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for ch := range p.by[user] {
 		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			fp := s.listFP(ctx, user)
-			if fp == "" || fp == last {
-				continue
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// listTopic is the bus topic of user's chat list.
+func listTopic(user string) string { return "list\x00" + user }
+
+// listProducer pushes user's chat list each time it changed: after a word from the
+// service, a change of the user's own, and every listSafetyEvery.
+func (s *Server) listProducer(user string) func(ctx context.Context, pub func(pushMsg)) {
+	return func(ctx context.Context, pub func(pushMsg)) {
+		var changed <-chan struct{}
+		l, pushes := s.svc.(listListener)
+		if pushes {
+			changed = l.WatchList(ctx)
+		}
+		poked, unpoke := s.listPokes.add(user)
+		defer unpoke()
+		// every is how long to the next look with no word of a change.
+		every := func() time.Duration {
+			bs, err := s.svc.Backends(ctx, user)
+			if !pushes || err != nil {
+				return listPollEvery
 			}
-			last = fp
+			for _, b := range bs {
+				if !l.ListPushed(b.ID) {
+					return listPollEvery
+				}
+			}
+			return listSafetyEvery
+		}
+		var last [32]byte
+		// The first look only notes the list the page has just read: a push comes
+		// with the next change.
+		first := true
+		for {
+			if data, ok := s.listPush(ctx, user); ok {
+				sum := sha256.Sum256(data)
+				if !first && sum != last {
+					pub(pushMsg{Kind: kindSessionsList, Data: data})
+				}
+				last, first = sum, false
+			}
+			safety := time.NewTimer(every())
 			select {
-			case changed <- struct{}{}:
-			default:
+			case <-ctx.Done():
+				safety.Stop()
+				return
+			case <-changed:
+			case <-poked:
+			case <-safety.C:
+			}
+			safety.Stop()
+			// The rest of a burst comes with this push.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(listSettle):
 			}
 		}
 	}
 }
 
-func writeListChanged(w io.Writer) error {
-	_, err := fmt.Fprintf(w, "data: {\"kind\":%q}\n\n", kindSessionsChanged)
+// listPush is user's chat list as a page draws it, or false when it cannot be read now.
+func (s *Server) listPush(ctx context.Context, user string) ([]byte, bool) {
+	bs, err := s.svc.Backends(ctx, user)
+	if err != nil {
+		return nil, false
+	}
+	status := map[string]string{}
+	if sr, ok := s.svc.(StatusReporter); ok {
+		status, _ = sr.BackendStatus(ctx, user)
+	}
+	out := listPushJSON{Backends: make([]backendJSON, 0, len(bs)), Places: []placeJSON{}}
+	for _, b := range bs {
+		out.Backends = append(out.Backends, backendJSON{ID: b.ID, Name: b.Name, Error: status[b.ID]})
+	}
+	ss, err := s.svc.Sessions(s.listCtx(ctx, user), user)
+	ue := hub.Unreachable(err)
+	if err != nil && ue == nil {
+		return nil, false
+	}
+	if ue != nil {
+		out.Unreachable, out.Refreshing, out.Down = idList(ue.Backends), idList(ue.Pending), idList(ue.Down)
+		if len(ss) == 0 && s.sidebars.get(user) == nil {
+			return nil, false
+		}
+	}
+	out.Sessions = s.sidebar(ctx, user, ss, ue)
+	if s.computers != nil {
+		var refs []hub.SessionRef
+		for _, x := range out.Sessions {
+			if x.Running || x.MessageCount > 0 || x.Archived || x.Pinned {
+				refs = append(refs, hub.SessionRef{BackendID: x.BackendID, SessionID: x.ID})
+			}
+		}
+		if len(refs) > maxPlaces {
+			refs = refs[:maxPlaces]
+		}
+		for k, p := range s.computers.Places(ctx, user, refs) {
+			out.Places = append(out.Places, placeJSON{SessionRef: k, Place: p})
+		}
+		slices.SortFunc(out.Places, func(a, b placeJSON) int {
+			if a.BackendID != b.BackendID {
+				return compareStr(a.BackendID, b.BackendID)
+			}
+			return compareStr(a.SessionID, b.SessionID)
+		})
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		return nil, false
+	}
+	return data, true
+}
+
+func compareStr(a, b string) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
+}
+
+// writePush writes a bus message as a stream event with no id.
+func writePush(w io.Writer, m pushMsg) error {
+	data, err := json.Marshal(sseEvent{Kind: m.Kind, Data: m.Data})
+	if err != nil {
+		return nil //nolint:nilerr // a message that cannot be written is skipped, the stream goes on
+	}
+	_, err = fmt.Fprintf(w, "data: %s\n\n", data)
 	return err
 }

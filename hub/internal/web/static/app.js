@@ -205,18 +205,49 @@
       // listed whatever its age.
       const also = view && !page && view.backend && view.session ? "?also=" + encodeURIComponent(view.backend) + "/" + encodeURIComponent(view.session) : "";
       const [backends, got] = await Promise.all([api("GET", "/api/backends"), api("GET", "/api/sessions" + also, undefined, meta)]);
-      const down = unreachableIDs(meta.headers && meta.headers.get("X-Talaria-Unreachable"));
+      const head = (h) => unreachableIDs(meta.headers && meta.headers.get(h));
       // Refreshing backends sent the hub's copy of their chats while the
       // fresh list is on its way, as during an agent restart: shown as
       // is, asked for again soon, and no banner unless that lasts.
-      const refreshing = unreachableIDs(meta.headers && meta.headers.get("X-Talaria-Refreshing"));
+      await applyList(backends, got, head("X-Talaria-Unreachable"), head("X-Talaria-Refreshing"), head("X-Talaria-Down"), asked, null);
+    } catch (e) {
+      if (e.network) {
+        // A drop on this side: the chats shown stay, no red banner. The
+        // quiet note comes from the net listener below after the grace.
+        // The shared gate probes by itself and calls the listener below when it is back.
+        listRetry = 0;
+      } else if (e.message !== "login required") {
+        banner("Could not load chats: " + e.message, true, "list");
+        listRetry = setTimeout(refreshList, listBackoff.next());
+        // The chats shown stay as they were; with none yet, say why.
+        if (!lastList) $("sessions").replaceChildren(el("p", "none", "Cannot reach the agent. Retrying\u2026"));
+      }
+    } finally {
+      listing = false;
+      if (listAgain) {
+        listAgain = false;
+        refreshList();
+      }
+    }
+  }
+
+  // applyList takes a chat list: backends, the chats got (in a list answer, or
+  // pushed over the chat stream), the backends the hub could not reach (down),
+  // those whose rows are its copy while a fresh list comes (refreshing) and
+  // those down for good (alarm); asked is when the list was asked for, and
+  // pushedPlaces the places that came with a push (null: read them).
+  async function applyList(backends, got, down, refreshing, alarm, asked, pushedPlaces) {
       // A backend whose rows are the hub's copy keeps the pinned chats the page had too.
       const sessions = keepUnreachable(lastList, got, new Set([...down, ...refreshing]));
-      const alarm = unreachableIDs(meta.headers && meta.headers.get("X-Talaria-Down"));
       // Run chats of scheduled jobs are grouped by job: the answer that says
       // which job a run belongs to is in before the list is drawn.
       await jobRows.ensure(sessions);
       lastList = { backends, sessions };
+      if (pushedPlaces) {
+        for (const x of pushedPlaces) places.set(placeKey(x.backend_id, x.session_id), x.place);
+        const p = view && !page && places.get(placeKey(view.backend, view.session));
+        if (p && view.place !== undefined) showPlace(p);
+      }
       if (down.size) {
         // One status, in the top bar. While the agent may be restarting it
         // is a quiet note; an error only once it is down.
@@ -243,26 +274,31 @@
       if (!menuOpen || !document.querySelector("#sessions .menu")) drawList();
       const cur = view && view.loaded && !view.parked && sessions.find(isCurrent);
       if (cur && (cur.needs === "approval" || cur.needs === "question") && view.waitingCount() < (cur.waiting || 1)) view.fetchPrompts();
-      if (me.computers) loadPlaces(sessions);
+      if (me.computers && !pushedPlaces) loadPlaces(sessions);
       if (me.partners && !worksLoaded) { worksLoaded = true; worksWith.load(); }
-    } catch (e) {
-      if (e.network) {
-        // A drop on this side: the chats shown stay, no red banner. The
-        // quiet note comes from the net listener below after the grace.
-        // The shared gate probes by itself and calls the listener below when it is back.
-        listRetry = 0;
-      } else if (e.message !== "login required") {
-        banner("Could not load chats: " + e.message, true, "list");
-        listRetry = setTimeout(refreshList, listBackoff.next());
-        // The chats shown stay as they were; with none yet, say why.
-        if (!lastList) $("sessions").replaceChildren(el("p", "none", "Cannot reach the agent. Retrying\u2026"));
-      }
-    } finally {
-      listing = false;
-      if (listAgain) {
-        listAgain = false;
-        refreshList();
-      }
+  }
+
+  // listPushed takes the chat list the hub pushed over the chat stream (on a
+  // change: a new chat, a turn that starts or ends, a pin from another tab),
+  // so the page asks for nothing. pushedAt says pushes come.
+  let pushedAt = 0;
+  // seenAfter is the chat whose turn ended, marked seen by the next list.
+  let seenAfter = null;
+  async function listPushed(d) {
+    if (!d || !Array.isArray(d.sessions) || !Array.isArray(d.backends)) return;
+    pushedAt = Date.now();
+    let got = d.sessions;
+    // The open chat stays listed: a page asks for it by name (an old chat a
+    // search opened), a push lists the newest and the pinned ones.
+    const was = !page && view && lastList && lastList.sessions.find(isCurrent);
+    if (was && !got.some(isCurrent)) got = got.concat([was]);
+    // asked 0: a push never takes the open chat for a gone one.
+    await applyList(d.backends, got, unreachableIDs(d.unreachable), unreachableIDs(d.refreshing), unreachableIDs(d.down), 0, d.places || []);
+    const c = seenAfter;
+    const s = c && view === c && lastList.sessions.find(isCurrent);
+    if (s && !s.running) {
+      seenAfter = null;
+      chats.seen(s);
     }
   }
 
@@ -869,7 +905,7 @@
       refusal: (node, text, b, s) => worksWith.refusal(node, text, b, s) } });
   const pageHost = {
     log: $("log"), ui, scroll: stick, shown: (c) => view === c, vreport, mark: (step) => mark(step),
-    activity: { running: (on) => activity.running(on), event: (k, p) => activity.event(k, p),
+    activity: { running: (on) => activity.running(on), event: (k, p) => activity.event(k, p), pushed: (c, d) => { if (view === c) activity.pushed(d); },
       opens: (n, a) => activity.opens(n, a), fromTool: (n, a, r) => activity.fromTool(n, a, r) },
     keepTitle: () => ({ title: $("title").textContent, doc: document.title }),
     putTitle: (p) => { $("title").textContent = p.title; document.title = p.doc; },
@@ -927,13 +963,22 @@
     replied: (c) => claude.afterReply(c.backend, c.info.provider, c.session, c.info.model || (c.info.usage || {}).model || ""),
     turnDone: (c) => {
       if (me.leftovers) leftPage.soon();
-      refreshList().then(() => {
-        const s = lastList && lastList.sessions.find(isCurrent);
-        if (s && view === c) chats.seen(s);
-      });
+      // The hub pushes the list with the turn's end; a hub that does not
+      // push within a few seconds is asked.
+      seenAfter = c;
+      const since = Date.now();
+      setTimeout(() => {
+        if (seenAfter !== c || pushedAt > since) return;
+        seenAfter = null;
+        refreshList().then(() => {
+          const s = lastList && lastList.sessions.find(isCurrent);
+          if (s && view === c) chats.seen(s);
+        });
+      }, 5000);
     },
     signin: (b, p) => claude.chatNotice(b, p),
     listChanged: () => refreshListSoon(),
+    listPushed: (d) => listPushed(d),
     painted: () => perf.painted(),
     streamLost: () => banner("Connection lost. Reconnecting.", false, "stream", true),
     streamBack: () => clearBanner("stream"),
@@ -3394,10 +3439,11 @@
         if ($("side").classList.contains("open")) { openSide(false); return true; }
         return false;
       } });
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshList(); });
-    // The hub says when the list changes (sessions.changed on a chat's event
+    // A page with a chat stream open got every change pushed while it was hidden.
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && !stream) refreshList(); });
+    // The hub pushes the list when it changes (sessions.list on a chat's event
     // stream); this poll is the safety net for a page with no stream open.
-    setInterval(() => { if (!document.hidden) refreshList(); }, 60000);
+    setInterval(() => { if (!document.hidden && !stream) refreshList(); }, 60000);
     window.onhashchange = route;
     if (me.scheduled) {
       scheduled.refresh();

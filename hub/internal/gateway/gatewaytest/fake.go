@@ -253,6 +253,8 @@ type Gateway struct {
 	steers      []Steer
 	caps        []string
 	audiences   map[string][]string
+	// liveFlags makes each live session.list row carry archived and hidden (PushLists).
+	liveFlags bool
 	// QueueWhileRunning makes prompt.submit queue a prompt behind the
 	// running turn, as Hermes does, instead of running it at once.
 	QueueWhileRunning bool
@@ -1245,7 +1247,7 @@ func (g *Gateway) idLookup(p map[string]any) (ids []any, asked bool, refused str
 	switch {
 	case !asked:
 		return nil, false, ""
-	case g.noSessionIDs || str(p, kScope) != "stored" || len(ids) == 0 || len(ids) > 100:
+	case g.noSessionIDs || str(p, kScope) != scopeStored || len(ids) == 0 || len(ids) > 100:
 		return nil, true, errInvalidParams
 	}
 	return ids, true, g.idLookupError
@@ -1272,7 +1274,7 @@ func (g *Gateway) hSessionList(_ *conn, p map[string]any) (any, string, func()) 
 	picker, _ := p["picker"].(bool)
 	scope := str(p, kScope)
 	if scope == "" {
-		scope = "live"
+		scope = scopeLive
 	}
 	hidden, _ := p["include_hidden"].(bool)
 	rows := []map[string]any{}
@@ -1290,7 +1292,7 @@ func (g *Gateway) hSessionList(_ *conn, p map[string]any) (any, string, func()) 
 		if limit > 0 && float64(len(rows)) >= limit {
 			break
 		}
-		if scope == "live" && !s.Live || s.Archived && (scope == "stored" || !hidden) || scoped && !slices.Contains(keep, s.ID) {
+		if scope == scopeLive && !s.Live || s.Archived && (scope == "stored" || !hidden) || scoped && !slices.Contains(keep, s.ID) {
 			continue
 		}
 		if asked && !slices.Contains(ids, any(s.ID)) {
@@ -1302,6 +1304,7 @@ func (g *Gateway) hSessionList(_ *conn, p map[string]any) (any, string, func()) 
 		}
 		row := map[string]any{kSessionID: s.ID, "id": s.ID, kTitle: s.Title, "source": source,
 			"started_at": s.StartedAt, "message_count": len(s.Messages), "running": s.Running, kModel: s.Model}
+		g.liveRowFlags(row, scope, s)
 		if picker {
 			row["last_active_at"], row["pinned"] = nil, false
 			if s.LastActiveAt > 0 {

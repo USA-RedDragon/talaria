@@ -646,20 +646,24 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	out.Flush()
 	tick := time.NewTicker(s.keepAlive)
 	defer tick.Stop()
-	// The page learns of a change to its chat list here, rather than by
-	// asking for the list every few seconds.
-	listChanged := make(chan struct{}, 1)
-	wctx, stopWatch := context.WithCancel(r.Context())
-	defer stopWatch()
-	go s.watchList(wctx, userFrom(r), listChanged)
+	// The page learns of changes to its chat list (and the chat's activity)
+	// here, rather than by asking every few seconds.
+	sub := newPushSub()
+	// The producers are shared by the user's streams and outlive this one.
+	//nolint:contextcheck // see above
+	for _, leave := range append(s.joinChatTopics(r, sub), s.push.join(listTopic(userFrom(r)), sub, s.listProducer(userFrom(r)))) {
+		defer leave()
+	}
 	for {
 		select {
 		case <-r.Context().Done():
 			return
-		case <-listChanged:
-			if writeListChanged(out) != nil {
-				ended = "write failed"
-				return
+		case <-sub.ready:
+			for _, m := range sub.take() {
+				if writePush(out, m) != nil {
+					ended = "write failed"
+					return
+				}
 			}
 			out.Flush()
 		case <-s.draining:

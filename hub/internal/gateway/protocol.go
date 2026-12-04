@@ -174,6 +174,34 @@ type ListRow struct {
 	// ListParams.Picker and on a row whose Source is "cron". A run the
 	// scheduler fires has a local-<hash> id that does not name its job.
 	CronJobID *string `json:"cron_job_id"`
+	// Archived and Hidden are a live row's flags, from a Hermes with
+	// CapSessionsChangedIDs; nil from one before it.
+	Archived *bool `json:"archived"`
+	Hidden   *bool `json:"hidden"`
+}
+
+// SessionsChangedEvent is the session-less event Hermes's change watcher sends every
+// client when a chat's row moved (tui_gateway/change_watcher.py). With
+// CapSessionsChangedIDs its payload says which (SessionsChanged).
+const SessionsChangedEvent = "sessions.changed"
+
+// CapSessionsChangedIDs is the runtime.describe capability of a Hermes whose
+// sessions.changed carries running (always) and session_ids (unless unknown), and
+// whose live session.list rows carry archived and hidden.
+const CapSessionsChangedIDs = "sessions-changed-ids-v1"
+
+// Keys of a sessions.changed payload.
+const (
+	KeySessionIDs = "session_ids"
+	KeyRunning    = "running"
+)
+
+// SessionsChanged is a sessions.changed payload. SessionIDs are the chats whose rows
+// moved since the last one, nil when Hermes cannot say (then every chat may have);
+// Running is every chat with a turn running now, nil when it did not say.
+type SessionsChanged struct {
+	SessionIDs *[]string `json:"session_ids"`
+	Running    *[]string `json:"running"`
 }
 
 // ListResult is session.list's result.

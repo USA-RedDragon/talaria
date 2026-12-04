@@ -49,11 +49,11 @@ func (s *Service) Activity(ctx context.Context, user, backendID, sessionID strin
 		for _, p := range procs.Processes {
 			out.Processes = append(out.Processes, process(p))
 		}
-		var st gateway.DelegationStatus
-		if err := b.read(ctx, ls, gateway.MethodDelegationStatus, map[string]any{}, &st); err != nil {
-			b.log.Debug("delegation.status", "error", err.Error())
-		}
-		out.Paused = st.Paused
+		out.Paused = b.pausedSwitch(func() (bool, error) {
+			var st gateway.DelegationStatus
+			err := b.read(ctx, ls, gateway.MethodDelegationStatus, map[string]any{}, &st)
+			return st.Paused, err
+		})
 		return nil
 	})
 	return out, err
@@ -239,7 +239,11 @@ func (s *Service) StopProcess(ctx context.Context, user, backendID, sessionID, p
 func (s *Service) PauseSubagents(ctx context.Context, user, backendID, sessionID string, paused bool) (bool, error) {
 	var out gateway.DelegationStatus
 	err := s.withSession(ctx, user, backendID, sessionID, func(b *backend, ls *live) error {
-		return refusal(b.call(ctx, ls, gateway.MethodDelegationPause, gateway.DelegationPauseParams{SessionID: ls.id, Paused: paused}, &out))
+		if err := b.call(ctx, ls, gateway.MethodDelegationPause, gateway.DelegationPauseParams{SessionID: ls.id, Paused: paused}, &out); err != nil {
+			return refusal(err)
+		}
+		b.setPaused(out.Paused)
+		return nil
 	})
 	return out.Paused, err
 }

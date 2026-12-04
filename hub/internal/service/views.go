@@ -151,6 +151,7 @@ func (b *backend) keepList(list []hub.Session) {
 	if err != nil || same {
 		return
 	}
+	b.svc.listChanged()
 	b.saveView(hub.ViewListKey, data, now)
 }
 
