@@ -108,6 +108,10 @@ func (b *backend) pushing() bool {
 //
 //nolint:contextcheck // runs beside the dial that made c, for the connection's life
 func (b *backend) checkPush(c *gateway.Client) {
+	// Whatever an earlier connection (the gateway before a handover or a
+	// reconnect) said about running chats is stale from now: the list is
+	// read again, or this Hermes pushes the set.
+	b.forgetPushed()
 	ctx, cancel := context.WithTimeout(b.svc.ctx, b.svc.opts.CallTimeout)
 	defer cancel()
 	if !b.capable(ctx, c, gateway.CapSessionsChangedIDs) {
@@ -115,11 +119,20 @@ func (b *backend) checkPush(c *gateway.Client) {
 	}
 	b.push.mu.Lock()
 	b.push.on = c
-	// What an earlier connection said may be stale: the running set is known again
-	// from the next push or read.
-	b.push.known = false
 	b.push.mu.Unlock()
 	b.svc.listChanged()
+	b.refreshList(b.svc.ctx)
+}
+
+// forgetPushed drops what the pushes and reads of an earlier connection said
+// run: the running set is known again from the next push or read.
+func (b *backend) forgetPushed() {
+	b.push.mu.Lock()
+	b.push.on = nil
+	b.push.known = false
+	b.push.running = nil
+	b.push.readRun = nil
+	b.push.mu.Unlock()
 }
 
 // sessionsChanged takes a sessions.changed from c.

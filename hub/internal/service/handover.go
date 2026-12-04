@@ -138,6 +138,10 @@ func (b *backend) handover(old *gateway.Client, to gateway.SuccessorReady) {
 	}
 	b.mu.Unlock()
 	go b.watch(c)
+	// The gateway that took over owns the running set now: what the old one
+	// pushed or listed is dropped, and the new connection is asked afresh.
+	b.forgetPushed()
+	go b.checkPush(c)
 	b.wake()
 	b.dialMu.Unlock()
 	moved := 0
