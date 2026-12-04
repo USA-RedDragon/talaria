@@ -36,6 +36,19 @@ window.HubScheduled = (ctx) => {
     nav.classList.toggle("on", shown);
   }
 
+  // pushed takes the jobs as the hub pushes them over the page stream: at
+  // load, and after each change. A page that has them reads nothing on a
+  // timer or when its panel opens.
+  let pushedOnce = false;
+  function pushed(d) {
+    if (!d || !Array.isArray(d.jobs)) return;
+    pushedOnce = true;
+    data = d;
+    loaded = true;
+    badge();
+    if (shown && !editing) draw();
+  }
+
   async function refresh() {
     try {
       data = await api("GET", "/api/scheduled");
@@ -51,7 +64,7 @@ window.HubScheduled = (ctx) => {
   // schedule polls faster while a job runs, or just after Run now.
   function schedule() {
     clearTimeout(timer);
-    if (!shown) return;
+    if (!shown || pushedOnce) return;
     const busy = fast > Date.now() || data.jobs.some((j) => j.state === "run");
     timer = setTimeout(() => { if (!document.hidden) refresh(); else schedule(); }, busy ? 4000 : 30000);
   }
@@ -67,7 +80,7 @@ window.HubScheduled = (ctx) => {
     }
     if (!shown) return;
     draw();
-    await refresh();
+    if (!pushedOnce) await refresh();
   }
 
   function hide() {
@@ -551,5 +564,5 @@ window.HubScheduled = (ctx) => {
     }
   }
 
-  return { show, hide, refresh };
+  return { show, hide, refresh, pushed };
 };

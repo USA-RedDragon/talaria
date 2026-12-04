@@ -37,9 +37,25 @@ window.HubClaude = (ctx) => {
       (reason === "first" ? " needs a sign-in: this is its first sign-in." : " needs a sign-in: the login expired or was revoked.");
   }
 
+  // The hub pushes the accounts and the chat's pool over the page stream
+  // (pushedAccounts, pushedPool): a page that has them never ages them.
+  const fresh = (at) => Date.now() - at < minute || (ctx.pushed && ctx.pushed("claude.accounts"));
+
+  function pushedAccounts(all) {
+    if (!all || typeof all !== "object") return;
+    for (const [b, data] of Object.entries(all)) cache.set(b, { at: Date.now(), data: data || null });
+    ctx.redraw();
+  }
+
+  function pushedPool(m) {
+    if (!m || !m.backend || !m.session) return;
+    pools.set(m.backend + "\n" + m.session, { at: Date.now(), data: m.pool || null, model: m.model || "", pushed: true });
+    ctx.redraw();
+  }
+
   async function load(backend, force) {
     const c = cache.get(backend);
-    if (!force && c && Date.now() - c.at < minute) return c.data;
+    if (!force && c && fresh(c.at)) return c.data;
     if (loading.has(backend)) return loading.get(backend);
     const p = (async () => {
       let data = null;
@@ -83,7 +99,10 @@ window.HubClaude = (ctx) => {
   async function pool(backend, session, model, force) {
     const key = backend + "\n" + session;
     const p = pools.get(key);
-    if (!force && p && p.model === model && (p.loading || Date.now() - p.at < minute)) return p.loading || p.data;
+    if (!force && p && p.model === model && (p.loading || p.pushed || Date.now() - p.at < minute)) return p.loading || p.data;
+    // The pool of the chat in view comes on the page stream; a pool not here
+    // yet is waited for, not asked for.
+    if (!force && ctx.pushing && ctx.pushing()) return p ? p.data : null;
     const entry = { at: Date.now(), data: p ? p.data : null, model };
     entry.loading = (async () => {
       try {
@@ -190,7 +209,7 @@ window.HubClaude = (ctx) => {
     }
     if (!backend || !provider || !me().claude) return [];
     const c = cache.get(backend);
-    if (!c || Date.now() - c.at >= minute) load(backend).then(() => ctx.redraw());
+    if (!c || !fresh(c.at)) load(backend).then(() => ctx.redraw());
     const a = provider === poolProvider ? poolAccount(backend) : accountFor(backend, provider);
     if (!a) return [];
     const out = [];
@@ -227,6 +246,8 @@ window.HubClaude = (ctx) => {
   // on the provider which account it is on.
   async function afterReply(backend, provider, session, model) {
     if (provider === poolProvider) {
+      // The hub pushes the account and the usage after a turn.
+      if (ctx.pushing && ctx.pushing()) return;
       await pool(backend, session, model, true);
       await load(backend, true);
       ctx.redraw();
@@ -510,13 +531,13 @@ window.HubClaude = (ctx) => {
     return box;
   }
 
-  return { reset: resetOf, ranOn, parts, note, afterReply, chatNotice, signIn, panel, apiName, apiProvider, chatgptProvider, route,
+  return { pushedAccounts, pushedPool, reset: resetOf, ranOn, parts, note, afterReply, chatNotice, signIn, panel, apiName, apiProvider, chatgptProvider, route,
     poolNext: (backend, session) => accountFor(backend, poolProvider, session),
     account: (backend, provider, session, model) => {
       parts(backend, { provider });
       if (provider === poolProvider && session && me().claude) {
         const p = pools.get(backend + "\n" + session);
-        if (!p || (!p.loading && (p.model !== model || Date.now() - p.at >= minute))) pool(backend, session, model).then(() => ctx.redraw());
+        if (!p || (!p.loading && !p.pushed && (p.model !== model || Date.now() - p.at >= minute))) pool(backend, session, model).then(() => ctx.redraw());
       }
       return provider === poolProvider ? poolAccount(backend) : accountFor(backend, provider, session);
     } };

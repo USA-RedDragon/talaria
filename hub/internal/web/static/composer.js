@@ -82,6 +82,8 @@ window.HubComposer = (ctx) => {
   function say(t) { note.textContent = t; }
 
   function saveDraft(base, value) {
+    // Text the hub has already is not sent again.
+    if (draft.base === base && value === draft.saved) return draft.saving || Promise.resolve();
     const p = putDraft(base, value);
     draft.saving = p;
     p.finally(() => { if (draft.saving === p) draft.saving = null; });
@@ -119,7 +121,7 @@ window.HubComposer = (ctx) => {
     // starts, not on every key.
     if (!(input.value.trim() || draft.saved)) say("");
     clearTimeout(draft.timer);
-    draft.timer = setTimeout(() => { draft.timer = 0; saveDraft(draft.base, draft.text); }, 700);
+    draft.timer = setTimeout(() => { draft.timer = 0; saveDraft(draft.base, draft.text); }, 1500);
   }
 
   async function open(chat) {

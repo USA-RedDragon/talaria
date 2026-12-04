@@ -57,7 +57,10 @@ window.HubNotify = (ctx) => {
   // Presence: while the page is visible and shows a chat, say so every
   // 45 seconds; say when it stops.
   let shown = null;
+  // A page whose stream is open says nothing: the hub counts it present in
+  // the chat it shows for as long as the stream is open (pagestream.js).
   async function presence() {
+    if (ctx.pushing && ctx.pushing()) return;
     const cur = document.hidden ? null : ctx.current();
     const key = cur ? cur.backend + "/" + cur.session : "";
     const was = shown ? shown.backend + "/" + shown.session : "";
@@ -79,7 +82,7 @@ window.HubNotify = (ctx) => {
     document.addEventListener("visibilitychange", presence);
     window.addEventListener("hashchange", () => setTimeout(presence, 0));
     window.addEventListener("pagehide", () => {
-      if (!shown) return;
+      if (!shown || (ctx.pushing && ctx.pushing())) return;
       const body = JSON.stringify({ backend: shown.backend, session: shown.session, visible: false });
       fetch("/api/presence", { method: "POST", keepalive: true, credentials: "same-origin",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": ctx.csrf() }, body }).catch(() => {});

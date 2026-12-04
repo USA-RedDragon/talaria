@@ -50,6 +50,16 @@ window.HubMemory = (ctx) => {
     nav.classList.toggle("on", shown);
   }
 
+  // pushed takes the notes' counts as the hub pushes them over the page
+  // stream; the panel then reads them only after its own change.
+  let pushedOnce = false;
+  function pushed(d) {
+    if (!Array.isArray(d)) return;
+    pushedOnce = true;
+    backends = d;
+    setBadge();
+  }
+
   async function refresh() {
     try {
       backends = await api("GET", "/api/memory");
@@ -70,7 +80,7 @@ window.HubMemory = (ctx) => {
     root.hidden = false;
     nav.classList.add("on");
     const [b, t, pr, sub] = (rest || "").split("/").map((x) => decodeURIComponent(x || ""));
-    await refresh();
+    if (!pushedOnce) await refresh();
     if (!shown) return;
     const pick = backends.find((x) => x.id === b) || backends.find((x) => x.id === backend) ||
       backends.find((x) => x.id === ctx.defaultBackend()) || backends[0];
@@ -917,5 +927,5 @@ window.HubMemory = (ctx) => {
   }
 
   nav.onclick = () => ctx.closeSide();
-  return { refresh, show, hide, shown: () => shown };
+  return { refresh, show, hide, pushed, shown: () => shown };
 };

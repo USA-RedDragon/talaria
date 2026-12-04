@@ -132,6 +132,18 @@ window.HubLeftovers = (() => {
       nav.classList.toggle("on", shown);
     }
 
+    // pushed takes the leftovers as the hub pushes them over the page stream;
+    // a page that has them reads them only after its own change.
+    let pushedOnce = false;
+    function pushed(d) {
+      if (!d || !Array.isArray(d.items)) return;
+      pushedOnce = true;
+      data = d;
+      loaded = true;
+      badge();
+      if (shown) draw();
+    }
+
     async function refresh() {
       try {
         data = await ctx.api("GET", "/api/leftovers");
@@ -154,7 +166,7 @@ window.HubLeftovers = (() => {
       root.hidden = false;
       badge();
       draw();
-      await refresh();
+      if (!pushedOnce) await refresh();
     }
 
     function hide() {
@@ -401,7 +413,7 @@ window.HubLeftovers = (() => {
       s.scrollTop = top;
     }
 
-    return { show, hide, refresh, soon };
+    return { show, hide, refresh, soon, pushed };
   }
 
   function setup(c) {

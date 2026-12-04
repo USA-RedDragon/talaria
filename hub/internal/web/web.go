@@ -139,6 +139,8 @@ type Server struct {
 	// feedPokes wakes a user's feed producers (the page stream's slow lists); builds counts requests by page build.
 	feedPokes listPokes
 	builds    builds
+	// presentIn counts the page streams that show a user a chat.
+	presentIn presentIn
 	// swr keeps the slow lists that rarely change.
 	swr swrCaches
 	// sidebars is each user's last whole chat list, which a failed read never shrinks.

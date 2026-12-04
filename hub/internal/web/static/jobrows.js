@@ -98,6 +98,7 @@
     let data = null;
     let at = 0;
     let loading = null;
+    let pushedOnce = false;
     const openJobs = new Set();
     try { for (const k of JSON.parse(localStorage.getItem("hub.jobrows.open") || "[]")) openJobs.add(k); } catch (_) { /* none */ }
     const keep = () => { try { localStorage.setItem("hub.jobrows.open", JSON.stringify([...openJobs].slice(-50))); } catch (_) { /* private mode */ } };
@@ -111,7 +112,8 @@
       if (!cron.length) return Promise.resolve(false);
       const known = runIndex(data);
       const byJob = jobIndex(data);
-      const stale = Date.now() - at > 60000;
+      // Runs arrive on the page stream (pushed): no age makes them stale.
+      const stale = !pushedOnce && Date.now() - at > 60000;
       if (!cron.some((c) => !hitOf(c, known, byJob)) && !stale) return Promise.resolve(false);
       // After a miss, wait before asking again: a run chat that is not a
       // job's run (a job deleted since) would ask on every list.
@@ -206,6 +208,14 @@
       return wrap;
     }
 
-    return { ensure, item, group: (chats, opts) => group(chats, data, opts) };
+    // pushed takes the jobs' runs as the hub pushes them over the page stream.
+    function pushed(d) {
+      if (!d || (d.errors && Object.keys(d.errors).length)) return;
+      pushedOnce = true;
+      at = Date.now();
+      data = d;
+    }
+
+    return { ensure, pushed, item, group: (chats, opts) => group(chats, data, opts) };
   }, { group });
 })();

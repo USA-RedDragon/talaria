@@ -21,7 +21,7 @@ type pageEvent struct {
 }
 
 // nextPageEvent reads the page stream up to an event of kind within d.
-func nextPageEvent(t *testing.T, r *bufio.Reader, kind string, d time.Duration) pageEvent {
+func nextPageEvent(t *testing.T, r *bufio.Reader, kind string) pageEvent {
 	t.Helper()
 	got := make(chan pageEvent, 1)
 	go func() {
@@ -48,8 +48,8 @@ func nextPageEvent(t *testing.T, r *bufio.Reader, kind string, d time.Duration) 
 			t.Fatalf("page stream ended before %s", kind)
 		}
 		return ev
-	case <-time.After(d):
-		t.Fatalf("no %s on the page stream within %s", kind, d)
+	case <-time.After(3 * time.Second):
+		t.Fatalf("no %s on the page stream within 3s", kind)
 	}
 	return pageEvent{}
 }
@@ -71,11 +71,11 @@ func TestPageStreamSaysTheReleaseAndCarriesTheList(t *testing.T) {
 	login(t, e, c)
 	r, stop := stream(t, c, e.url+"/api/stream?build=v-old", "")
 	defer stop()
-	hello := nextPageEvent(t, r, "hello", 3*time.Second)
+	hello := nextPageEvent(t, r, "hello")
 	if !strings.Contains(string(hello.Data), `"version":"v-page-1"`) {
 		t.Fatalf("hello = %s", hello.Data)
 	}
-	if l := nextPageEvent(t, r, "sessions.list", 3*time.Second); !strings.Contains(string(l.Data), `"s1"`) {
+	if l := nextPageEvent(t, r, "sessions.list"); !strings.Contains(string(l.Data), `"s1"`) {
 		t.Fatalf("list = %s", l.Data)
 	}
 }
@@ -88,7 +88,8 @@ func TestPageStreamIsThePresenceHeartbeat(t *testing.T) {
 	c := client(t)
 	login(t, e, c)
 	r, stop := stream(t, c, e.url+"/api/stream?view=pc/s1", "")
-	nextPageEvent(t, r, "hello", 3*time.Second)
+	t.Cleanup(stop)
+	nextPageEvent(t, r, "hello")
 	present := func() bool {
 		ok, _ := e.store.Present(context.Background(), userAlice, "pc", "s1", time.Now().Add(-time.Minute))
 		return ok
@@ -114,7 +115,7 @@ func TestPageStreamRefusesAForeignView(t *testing.T) {
 	login(t, e, c)
 	r, stop := stream(t, c, e.url+"/api/stream?view="+backendHome+"/s1", "")
 	defer stop()
-	nextPageEvent(t, r, "hello", 3*time.Second)
+	nextPageEvent(t, r, "hello")
 	if ok, _ := e.store.Present(context.Background(), userAlice, backendHome, "s1", time.Now().Add(-time.Minute)); ok {
 		t.Fatal("presence in a backend the user may not use")
 	}
@@ -129,12 +130,12 @@ func TestPageStreamPushesFeedsAfterAChange(t *testing.T) {
 	m := login(t, e, c)
 	r, stop := stream(t, c, e.url+"/api/stream?feeds=computers,devices", "")
 	defer stop()
-	nextPageEvent(t, r, "hello", 3*time.Second)
-	nextPageEvent(t, r, "computers", 3*time.Second)
+	nextPageEvent(t, r, "hello")
+	nextPageEvent(t, r, "computers")
 	if s := apiJSON(t, c, http.MethodPost, e.url+"/api/sessions/pc/s1/pin", m.CSRF, map[string]bool{keyPinned: true}, nil); s != http.StatusNoContent {
 		t.Fatalf("pin = %d", s)
 	}
-	nextPageEvent(t, r, "sessions.list", 3*time.Second)
+	nextPageEvent(t, r, "sessions.list")
 }
 
 // A build named in a request header is counted by build, so which code each
@@ -156,5 +157,36 @@ func TestRequestsAreCountedByBuild(t *testing.T) {
 	_, body := get(t, c, e.url+"/api/builds")
 	if !strings.Contains(body, `"v-old-android":3`) {
 		t.Fatalf("builds = %s", body)
+	}
+}
+
+// Two tabs on one chat: when one closes, the user is still present in the chat
+// for the other (Telegram's "seen in the hub" routing must not miss them).
+func TestPageStreamPresenceSurvivesAnotherTabClosing(t *testing.T) {
+	t.Parallel()
+	e := pageEnv(t)
+	c := client(t)
+	login(t, e, c)
+	r1, stop1 := stream(t, c, e.url+"/api/stream?view=pc/s1", "")
+	t.Cleanup(stop1)
+	r2, stop2 := stream(t, c, e.url+"/api/stream?view=pc/s1", "")
+	t.Cleanup(stop2)
+	nextPageEvent(t, r1, "hello")
+	nextPageEvent(t, r2, "hello")
+	stop1()
+	time.Sleep(500 * time.Millisecond)
+	if ok, _ := e.store.Present(context.Background(), userAlice, "pc", "s1", time.Now().Add(-time.Minute)); !ok {
+		t.Fatal("the user is not present after one of two tabs closed")
+	}
+	stop2()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if ok, _ := e.store.Present(context.Background(), userAlice, "pc", "s1", time.Now().Add(-time.Minute)); !ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("presence outlived both tabs")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

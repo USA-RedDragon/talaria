@@ -144,7 +144,9 @@ const asked = (from) => stat.attempts - from.attempts;
     }
     await ev(`new Promise((res) => { let n = 3; const f = () => (--n > 0 ? requestAnimationFrame(f) : res(true)); requestAnimationFrame(f); })`);
   };
-  const sessionsSeen = () => stat.byPath["/api/sessions"] || 0;
+  // The page takes its list from its page stream: a page that is back is a page
+  // whose stream is opened again, with the list in its first push.
+  const sessionsSeen = () => stat.byPath["/api/stream"] || 0;
   const fakeNow = () => ev(`window.__k.now`);
 
   // 1. A 5 s drop: nothing shows at any moment, and the page asks for a
@@ -173,7 +175,7 @@ const asked = (from) => stat.attempts - from.attempts;
       // agent for a moment: never red, never an error text, the list stays.
       assert.ok(!v.bad && !v.body && v.chats >= base.chats, "nothing red shows while it recovers: " + JSON.stringify(v));
     }
-    assert.ok(sessionsSeen() > s0, "the list is fetched again after the drop (fake " + waited + " s)");
+    assert.ok(sessionsSeen() > s0, "the page stream is opened again after the drop (fake " + waited + " s)");
     assert.ok(waited <= 30, "found within the longest wait of 30 s, took " + waited);
     console.log(`short drop: list fetched again ${waited} fake s after the network came back`);
   }
@@ -214,7 +216,7 @@ const asked = (from) => stat.attempts - from.attempts;
       assert.ok(!v.bad && !v.body, "no error while it recovers: " + JSON.stringify(v));
       if (sessionsSeen() > s0 && !/Reconnecting/.test(v.banner)) break;
     }
-    assert.ok(sessionsSeen() > s0, "everything is fetched again once the network is back");
+    assert.ok(sessionsSeen() > s0, "the page stream is opened again once the network is back");
     assert.ok(!/Reconnecting/.test((await view()).banner), "the note is gone after recovery");
     console.log(`recovered ${waited} fake s after the network came back`);
   }

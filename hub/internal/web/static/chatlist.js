@@ -65,8 +65,10 @@ window.HubChatList = (ctx) => {
   });
 
   // read marks a chat read (as of the update the page saw) or unread.
+  const marked = new Map();
   function read(s, unread) {
     s.unread = !!unread;
+    if (unread) marked.delete(s.backend_id + "\n" + s.id);
     return api("POST", base(s) + "/read", { unread: !!unread, at: s.updated_at || new Date().toISOString() }).catch(() => {});
   }
 
@@ -89,8 +91,15 @@ window.HubChatList = (ctx) => {
   }
 
   // seen marks the open chat read when the list says it has a new reply.
+  // A chat is told read once per update: a list that still says unread
+  // before the hub's answer is in does not ask again.
   function seen(s) {
-    if (s && s.unread && !document.hidden) read(s, false);
+    if (!s || !s.unread || document.hidden) return;
+    const k = s.backend_id + "\n" + s.id;
+    const at = s.updated_at || "";
+    if (marked.get(k) === at) return;
+    marked.set(k, at);
+    read(s, false);
   }
 
   // The new chat menu.

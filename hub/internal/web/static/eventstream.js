@@ -149,7 +149,7 @@ window.HubEarlyStream = (() => {
   if (typeof location === "undefined" || typeof document === "undefined") return null;
   const m = /^#\/s\/([^/?#]+)\/([^/?#]+)$/.exec(location.hash);
   if (!m || document.documentElement.classList.contains("pagechat") || typeof EventSource !== "function") return null;
-  const url = "/api/sessions/" + m[1] + "/" + m[2] + "/events";
+  const url = "/api/sessions/" + m[1] + "/" + m[2] + "/events?push=0";
   const es = new EventSource(url);
   const s = { es, got: [], failed: false };
   es.onmessage = (e) => { s.got.push(e); };

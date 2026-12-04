@@ -84,3 +84,17 @@ func TestModelPickScript(t *testing.T) {
 	t.Parallel()
 	runStreamScript(t, "modelpick.js", "modelpick.js")
 }
+
+// The page stream opens with the page's feeds, opens again for a new view,
+// closes when the tab has been hidden a moment and opens when it is shown.
+func TestPageStreamScript(t *testing.T) {
+	t.Parallel()
+	runStreamScript(t, "pagestream.js", "eventstream.js", "pagestream.js")
+}
+
+// A release named by the page stream reloads a quiet page and never a busy
+// one, and a page on the stream asks /api/me for nothing on a timer.
+func TestUpdateOnTheStreamScript(t *testing.T) {
+	t.Parallel()
+	runStreamScript(t, "update.js", "update.js")
+}

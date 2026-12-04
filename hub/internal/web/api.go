@@ -649,10 +649,14 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	// The page learns of changes to its chat list (and the chat's activity)
 	// here, rather than by asking every few seconds.
 	sub := newPushSub()
-	// The producers are shared by the user's streams and outlive this one.
-	//nolint:contextcheck // see above
-	for _, leave := range append(s.joinChatTopics(r, sub), s.push.join(listTopic(userFrom(r)), sub, s.listProducer(userFrom(r)))) {
-		defer leave()
+	// A page that has a page stream (push=0) gets the list and the activity
+	// there; a page of an earlier hub, or the page chat, gets them here.
+	if r.URL.Query().Get("push") != "0" {
+		// The producers are shared by the user's streams and outlive this one.
+		//nolint:contextcheck // see above
+		for _, leave := range append(s.joinChatTopics(r, sub), s.push.join(listTopic(userFrom(r)), sub, s.listProducer(userFrom(r)))) {
+			defer leave()
+		}
 	}
 	for {
 		select {

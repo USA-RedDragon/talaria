@@ -19,8 +19,37 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // The page counts the lists it has fetched, and when asked changes the
 // list: the first chat other than the open one then works, which moves it
 // to the top of Recent.
+// The page takes its list from the page stream's pushes. The page also keeps
+// the last push, and replay gives the page the same push again (with the flip
+// applied), as the hub would after a change, so a redraw comes when this
+// script says, through the page's own path from the stream to the sidebar.
 const preload = `() => {
   window.__lists = 0;
+  const ES = window.EventSource;
+  const attr = Object.getOwnPropertyDescriptor(ES.prototype, "onmessage");
+  window.EventSource = function (u, o) {
+    const es = new ES(u, o);
+    if (String(u).includes("/api/stream")) {
+      window.__pageES = es;
+      // Once held, the hub's own list pushes are kept for replay but not given
+      // to the page, so a redraw comes only when this script says.
+      Object.defineProperty(es, "onmessage", { configurable: true, get: () => es.__fn, set: (fn) => {
+        es.__fn = fn;
+        attr.set.call(es, fn ? (m) => {
+          try { const e = JSON.parse(m.data); if (e.kind === "sessions.list") { window.__lastList = e; if (window.__hold) return; } } catch (_) {}
+          return fn.call(es, m);
+        } : null);
+      } });
+    }
+    return es;
+  };
+  window.EventSource.prototype = ES.prototype;
+  window.__replay = () => {
+    const e = JSON.parse(JSON.stringify(window.__lastList));
+    for (const s of e.data.sessions) if (s.id === window.__flip) s.running = true;
+    window.__lists++;
+    window.__pageES.__fn({ data: JSON.stringify(e), lastEventId: "" });
+  };
   window.__flip = "";
   const f0 = window.fetch;
   window.__inflight = 0;
@@ -101,6 +130,8 @@ const { proc, connect } = driver();
   await c.nav(url + "/auth/login?next=/");
   await until(`document.querySelectorAll('#sessions a.go[href^="#/s/pc/"]').length >= 3`, "the chats in the list");
   await until(`innerWidth > 1400`, "the desktop size");
+  await until(`window.__lastList`, "a list pushed on the page stream");
+  await ev(`(() => { window.__hold = true; return 1; })()`);
 
   // drawn waits until no list request is in flight and two frames have been
   // painted, so the page has drawn what the last answer held.
@@ -113,8 +144,9 @@ const { proc, connect } = driver();
   // waits until the answer is in and drawn.
   const refetch = async () => {
     const n = await ev(`window.__lists`);
-    await ev(`(() => { document.dispatchEvent(new Event("visibilitychange")); return 1; })()`);
-    await until(`window.__lists > ${n}`, "the list fetched again");
+    await until(`!!(window.__lastList && window.__pageES && window.__pageES.__fn)`, "a list pushed on the page stream");
+    await ev(`(() => { window.__replay(); return 1; })()`);
+    await until(`window.__lists > ${n}`, "the list pushed again");
     await drawn();
   };
   const hashNow = () => ev(`location.hash`);

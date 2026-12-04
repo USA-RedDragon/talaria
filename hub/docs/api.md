@@ -29,6 +29,8 @@ Errors are JSON, `{"error": "..."}`, with the usual status: `401` when the login
 | Area | Paths |
 | ---- | ----- |
 | Who you are | `GET /api/me` (user, groups, the CSRF token, which features are on), `POST /auth/logout` |
+| The page stream | `GET /api/stream?feeds=a,b&view=<backend>/<session>&model=<model>&build=<release>`: one server-sent stream per open page. It says `hello` (the hub's release), then pushes the chat list and places (`sessions.list`), and the feeds asked for (`scheduled`, `scheduled.chats`, `leftovers`, `memory`, `computers`, `devices`, `claude`), and for the chat in `view` its `activity.state`, `place` and `claude.pool`. While it is open with a `view` the user counts as present in that chat. |
+| Request counts | `GET /api/builds`: your own requests by the `X-Hub-Build` header the pages send, and by route |
 | Backends | `GET /api/backends`, `GET /api/backends/{backend}/models` |
 | Chats | `GET /api/sessions`, `POST /api/sessions`, `GET /api/sessions/{backend}/{session}/transcript` |
 | One chat | under `/api/sessions/{backend}/{session}/`: `events` (the live stream), `prompt`, `interrupt`, `approvals/{approval}`, `rename`, `archive`, `delete`, `model`, `reasoning`, `draft`, `pin`, `read`, `rewind`, `branch`, `activity` |

@@ -8,7 +8,7 @@
 // Before the reload the service worker fetches the new files, so the
 // reload needs no network, and the view is saved for HubRestore. A draft
 // save finishes first.
-// ctx: api, version() (the version the page loaded with), busy() (true
+// ctx: api, pushing() (the page takes the release from its stream), version() (the version the page loaded with), busy() (true
 // with unsent text, attachments, an upload, or an open dialog, menu or
 // popover), flush() (a promise that ends when the draft is saved),
 // save() (the view state to keep).
@@ -19,6 +19,9 @@ window.HubUpdate = (ctx) => {
   let checking = false;
   let reloading = false;
 
+  // Pages that take their state from the page stream (ctx.pushing()) learn
+  // of a release from its hello (seen) and ask for nothing on a timer.
+  const pushing = () => !!(ctx.pushing && ctx.pushing());
   const touch = () => { last = Date.now(); };
   for (const t of ["keydown", "input", "pointermove", "pointerdown", "wheel", "touchstart", "scroll"]) {
     document.addEventListener(t, touch, { capture: true, passive: true });
@@ -73,11 +76,20 @@ window.HubUpdate = (ctx) => {
 
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && pending) reload();
-    else if (!document.hidden) check();
+    else if (!document.hidden && !pushing()) check();
   });
   setInterval(() => { if (pending) reload(); }, 5000);
-  setInterval(() => { if (!document.hidden) check(); }, 5 * 60000);
-  return { check, pending: () => pending };
+  setInterval(() => { if (!document.hidden && !pushing()) check(); }, 5 * 60000);
+
+  // seen takes the release the hub named (the page stream's hello): a release
+  // other than the one this page loaded with is reloaded at the next quiet moment.
+  function seen(v) {
+    const had = ctx.version();
+    if (!had || !v || v === had) return;
+    pending = true;
+    reload();
+  }
+  return { check, seen, pending: () => pending };
 };
 
 // HubRestore puts back the view HubUpdate saved before a reload. A page

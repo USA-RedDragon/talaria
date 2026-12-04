@@ -11,6 +11,9 @@
   const pageMode = document.documentElement.classList.contains("pagechat");
   let csrf = "";
   let stream = null;
+  // pageStream is the one stream the page takes its state from (pagestream.js); null in the page chat.
+  let pageStream = null;
+  const pushing = () => !pageMode && (!pageStream || pageStream.pushing());
   let view = null;
   let me = {};
   // connectValue is the model menu line that opens Connect a model.
@@ -27,7 +30,8 @@
   const t = (k) => words[k];
 
   async function api(method, path, body, meta) {
-    const opts = { method, headers: { "X-CSRF-Token": csrf }, credentials: "same-origin" };
+    // X-Hub-Build names the release this page runs, so the hub tells its pages apart.
+    const opts = { method, headers: { "X-CSRF-Token": csrf, "X-Hub-Build": me.version || "" }, credentials: "same-origin" };
     if (body instanceof FormData) {
       opts.body = body;
     } else if (body instanceof Blob) {
@@ -312,10 +316,11 @@
       listBackoff.reset();
       clearTimeout(listRetry);
       listRetry = 0;
-      refreshList();
+      // A page stream opens again by itself and brings the list with it.
+      if (!pushing()) refreshList();
     }
   });
-  window.addEventListener("online", () => setTimeout(refreshList, 0));
+  window.addEventListener("online", () => { if (!pushing()) setTimeout(refreshList, 0); });
 
   // Where chats run. places holds the place of each chat by backend and
   // session; computers are the user's paired computers.
@@ -982,7 +987,7 @@
     painted: () => perf.painted(),
     streamLost: () => banner("Connection lost. Reconnecting.", false, "stream", true),
     streamBack: () => clearBanner("stream"),
-    streamHealthy: () => { vreport.reconnected(); updates.check(); },
+    streamHealthy: () => { vreport.reconnected(); if (!pushing()) updates.check(); },
     // restream opens the chat's stream again from a fresh snapshot.
     restream: (c) => {
       if (view !== c) return;
@@ -1960,6 +1965,7 @@
   // of the context the chat uses, this turn's tokens (phones) and the
   // account's limits. It opens the model and thinking settings.
   function drawInfo(info) {
+    syncView();
     const u = info.usage || {};
     const model = info.model || u.model;
     // A pick whose target is the model in use is answered.
@@ -2421,6 +2427,7 @@
     // before a model change can end after it.
     routeSeq: 0,
     async route(provider, model) {
+      this.lastRoute = [provider, model];
       const chat = view;
       const line = $("model-route");
       const seq = ++this.routeSeq;
@@ -2648,7 +2655,8 @@
     $("info").hidden = false;
     const known = places.get(placeKey(backend, session));
     if (known) showPlace(known);
-    loadPlace();
+    // The chat's place arrives on the page stream (place).
+    if (!pushing()) loadPlace();
     stream = view.listen();
     // A chat kept from before shows at once, as the reader left it.
     if (kept) {
@@ -2833,7 +2841,9 @@
     menuOpen = false;
     // The chat list (which chat is current) after the chat has painted:
     // its 150 rows took the first frame of a switch.
-    afterPaint(() => { if (lastHash === location.hash) drawList(); refreshList(); });
+    // The list is read when the page has none, or the chat is not in it (an
+    // old chat opened by name); otherwise the page stream keeps it current.
+    afterPaint(() => { if (lastHash === location.hash) drawList(); if (!pushing() || !lastList || (current && !lastList.sessions.some(isCurrent))) refreshList(); });
   }
 
   // afterPaint runs fn once after the next frame is drawn, or in 100 ms
@@ -3188,7 +3198,7 @@
     for (const card of view.tools.values()) if (card.toolName === "agent_send" && card.call && card.call.done) card.view.update(card.call);
     for (const box of document.querySelectorAll("#msgs .notice[data-kind=agent], .notice[data-kind=agent]")) window.HubNotice.rename(box);
   }
-  const claude = window.HubClaude({ api, el, me: () => me, redraw: () => { if (view) drawInfo(view.info); else if (page) pageIdle(); } });
+  const claude = window.HubClaude({ api, el, me: () => me, pushing, pushed: (k) => !!pageStream && pageStream.has(k), redraw: () => { if (view) drawInfo(view.info); else if (page) pageIdle(); } });
   const claudeCode = window.HubClaudeCode({ api, el });
   const usage = window.HubUsage({ api, el, chatHash, defaultBackend: () => me.default_backend || "", hasClaude: () => !!me.claude,
     claudePanel: (b) => (me.claude ? claude.panel(b) : Promise.resolve(null)),
@@ -3202,7 +3212,7 @@
   const leftPage = window.HubLeftovers.setup({ api, el, chatHash, enabled: () => !!(me && me.leftovers) });
   const memory = window.HubMemory({ api, el, sessions: () => lastList, chatHash, closeSide: () => openSide(false),
     defaultBackend: () => me.default_backend || "" });
-  const notices = window.HubNotify({ api, el, csrf: () => csrf,
+  const notices = window.HubNotify({ api, el, csrf: () => csrf, pushing,
     current: () => (view && view.backend && view.session ? { backend: view.backend, session: view.session } : null) });
   const composer = window.HubComposer({ api, el, chat: () => view,
     submit: () => (page ? pageSend({ preventDefault() {} }) : send({ preventDefault() {} })),
@@ -3246,7 +3256,7 @@
     fresh: () => { history.replaceState(null, "", location.pathname); route(); }, hash: chatHash, ago,
     submit: () => pageSend({ preventDefault() {} }), idle: () => { if (!view) pageIdle(); } }) : null;
 
-  const updates = window.HubUpdate({ api, version: () => me.version, flush: () => composer.flush(), save: saveView,
+  const updates = window.HubUpdate({ api, pushing, version: () => me.version, flush: () => composer.flush(), save: saveView,
     busy: () => !!($("input").value.trim() || attachments.list.length || sending > 0 ||
       document.querySelector("dialog[open], #sessions .menu, .editbox, .lightbox") || composer.popOpen() || chats.newOpen()) });
 
@@ -3321,7 +3331,7 @@
     connected: () => modelsChanged(), startChat: () => newChat() });
   const agentUI = window.HubAgent.create({ api, el, me: () => me, refreshMe: async () => { await refreshMe(); },
     openSettings: (k) => prefs.open(k, true) });
-  const prefs = window.HubSettings({ api, el, me: () => me, computers: () => computers, notices, logout, refreshMe, models: modelsUI, agent: agentUI,
+  const prefs = window.HubSettings({ api, el, pushing, me: () => me, computers: () => computers, notices, logout, refreshMe, models: modelsUI, agent: agentUI,
     closeSide: () => openSide(false), promptsChanged: () => composer.promptsChanged() });
 
   // quickPanel opens or closes the chat's panel of tools, skills,
@@ -3374,8 +3384,64 @@
   }
 
   drawList = perf.wrap("drawList", drawList);
+  // The chat in view is the page stream's view: it follows each route.
+  const routeBase = route;
+  route = function () { const r = routeBase.apply(this, arguments); syncView(); return r; };
   if (window.hubMarkdown) window.hubMarkdown.render = perf.wrap("markdown", window.hubMarkdown.render);
   if (window.hljs) window.hljs.highlight = perf.wrap("highlight", window.hljs.highlight);
+
+  // syncView tells the page stream which chat the page shows, and the chat's
+  // model when the chat runs on the Claude pool (the account of its next turn).
+  function syncView() {
+    if (!pageStream) return;
+    const c = !page && current ? current : null;
+    const same = c && view && view.backend === c.b && view.session === c.s;
+    const info = same ? view.info || {} : {};
+    const model = info.provider === "claude-pool" ? info.model || (info.usage || {}).model || "" : "";
+    pageStream.setView(c ? c.b : "", c ? c.s : "", model);
+  }
+
+  // startPageStream opens the page's one stream and routes each push to the
+  // part of the page that shows it.
+  function startPageStream(readAll) {
+    const feeds = [];
+    if (me.scheduled) feeds.push("scheduled", "scheduled.chats");
+    if (me.leftovers) feeds.push("leftovers");
+    if (me.memory) feeds.push("memory");
+    if (me.computers) feeds.push("computers");
+    if (me.devices) feeds.push("devices");
+    if (me.claude) feeds.push("claude");
+    const here = (d) => d && view && view.backend === d.backend && view.session === d.session;
+    pageStream = window.HubPageStream({ feeds, build: () => me.version || "" }, {
+      hello: (d) => updates.seen(d && d.version),
+      "sessions.list": (d) => listPushed(d),
+      scheduled: (d) => scheduled.pushed(d),
+      "scheduled.chats": (d) => { jobRows.pushed(d); if (lastList) drawList(); },
+      leftovers: (d) => leftPage.pushed(d),
+      memory: (d) => memory.pushed(d),
+      computers: (d) => {
+        computers = Array.isArray(d) ? d : [];
+        chats.showChevron(computers.length > 0);
+        if (lastList && (!menuOpen || !document.querySelector("#sessions .menu"))) drawList();
+      },
+      devices: (d) => prefs.pushedDevices(d),
+      "claude.accounts": (d) => claude.pushedAccounts(d),
+      "claude.pool": (d) => {
+        if (!here(d)) return;
+        claude.pushedPool(d);
+        if (settings.lastRoute) settings.route(...settings.lastRoute);
+      },
+      place: (d) => {
+        if (!here(d)) return;
+        places.set(placeKey(d.backend, d.session), d.place);
+        showPlace(d.place);
+      },
+      "activity.state": (d) => { if (view) activity.pushed(d); },
+      // No stream for a minute: read once what the page shows.
+      failed: () => { readAll(); updates.check(); },
+    });
+    syncView();
+  }
 
   async function init() {
     try {
@@ -3442,30 +3508,29 @@
     // A page with a chat stream open got every change pushed while it was hidden.
     // A page that comes back reads the list once (from the hub's memory): it
     // also finds the network again after a drop.
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshList(); });
-    // The hub pushes the list when it changes (sessions.list on a chat's event
-    // stream); this poll is the safety net for a page with no stream open.
-    setInterval(() => { if (!document.hidden && !stream) refreshList(); }, 60000);
+    // Everything that changes on its own reaches the page on its page stream
+    // (pagestream.js); the page reads each list once only when it has no
+    // stream (the page chat), or when its stream cannot open for a minute.
+    const readAll = () => {
+      refreshList();
+      if (me.scheduled) scheduled.refresh();
+      if (me.leftovers) leftPage.refresh();
+      if (me.memory) memory.refresh();
+      if (me.computers) loadComputers().then(() => { if (lastList) drawList(); });
+      if (me.devices) prefs.refreshDevices();
+    };
+    if (pageMode) {
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshList(); });
+      setInterval(() => { if (!document.hidden && !stream) refreshList(); }, 60000);
+    } else {
+      startPageStream(readAll);
+    }
     window.onhashchange = route;
-    // Scheduled, Leftovers and Memory change rarely: a slow poll, and a
-    // load whenever their page opens.
-    if (me.scheduled) {
-      scheduled.refresh();
-      setInterval(() => { if (!document.hidden) scheduled.refresh(); }, 300000);
-    }
-    if (me.leftovers) {
-      leftPage.refresh();
-      setInterval(() => { if (!document.hidden) leftPage.refresh(); }, 300000);
-    }
-    if (me.memory) {
-      memory.refresh();
-      setInterval(() => { if (!document.hidden) memory.refresh(); }, 300000);
-    }
-    if (me.computers) {
-      // Not waited for: the chat's stream opens at once, and the
-      // computers draw when they come.
-      loadComputers().then(() => { if (lastList) drawList(); });
-      setInterval(() => { if (!document.hidden) { loadComputers(); loadPlace(); } }, 120000);
+    if (pageMode) {
+      if (me.scheduled) scheduled.refresh();
+      if (me.leftovers) leftPage.refresh();
+      if (me.memory) memory.refresh();
+      if (me.computers) loadComputers().then(() => { if (lastList) drawList(); });
     }
     if (page) {
       page.start();

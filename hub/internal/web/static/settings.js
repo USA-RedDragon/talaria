@@ -126,7 +126,7 @@ window.HubSettings = (ctx) => {
     tab = k;
     drawTabs();
     mode();
-    if (k === "computers") loadDevices();
+    if (k === "computers" && !ctx.pushing()) loadDevices();
     if (k === "notifications") ctx.notices.load();
     if (k === "telegram") drawTelegram();
     if (k === "claude") drawClaude();
@@ -139,6 +139,16 @@ window.HubSettings = (ctx) => {
     if (k === "diagnostics") agent.diagnosticsPane(document.getElementById("set-diagnostics"));
     if (k === "backup") agent.backupPane(document.getElementById("set-backup"));
     if (k === "account") drawAccount();
+  }
+
+  // pushed takes the computers as the hub pushes them over the page stream.
+  // A dialog that is open keeps what it shows; it reads the list when drawn.
+  function pushedDevices(d) {
+    if (!Array.isArray(d)) return;
+    list = d;
+    loaded = true;
+    note = "";
+    drawGear();
   }
 
   async function loadDevices() {
@@ -636,12 +646,11 @@ window.HubSettings = (ctx) => {
     dlg.addEventListener("keydown", trap);
     dlg.addEventListener("click", (e) => { if (e.target === dlg) close(); });
     dlg.addEventListener("cancel", (e) => { e.preventDefault(); close(); });
-    if (ctx.me().devices) {
-      loadDevices();
-      setInterval(() => { if (!document.hidden && !dlg.open) loadDevices(); }, 300000);
-    }
+    // The computers arrive on the page stream (pushedDevices); a page without
+    // one reads them once.
+    if (ctx.me().devices && !ctx.pushing()) loadDevices();
     drawGear();
   }
 
-  return { start, open: openDialog, close };
+  return { start, open: openDialog, close, pushedDevices, refreshDevices: loadDevices };
 };

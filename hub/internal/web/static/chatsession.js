@@ -1682,7 +1682,11 @@ window.HubChatSession = (() => {
     const base = "/api/sessions/" + encodeURIComponent(backend) + "/" + encodeURIComponent(session);
     return {
       base,
-      stream: (h, o) => window.HubStream(base + "/events", h, o),
+      // push=0: the chat list and the chat's activity come on the page stream,
+      // so this stream carries the chat alone.
+      stream: (h, o) => window.HubStream(base + "/events", h, Object.assign({}, o, {
+        query: () => [document.documentElement.classList.contains("pagechat") ? "" : "push=0", o && o.query ? o.query() : ""].filter(Boolean).join("&"),
+      })),
       send: (body) => api("POST", base + "/prompt", body),
       output: (q) => api("GET", base + "/tool-output?" + q),
       stop: () => api("POST", base + "/interrupt"),
