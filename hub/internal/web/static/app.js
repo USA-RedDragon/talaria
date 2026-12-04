@@ -3440,7 +3440,9 @@
         return false;
       } });
     // A page with a chat stream open got every change pushed while it was hidden.
-    document.addEventListener("visibilitychange", () => { if (!document.hidden && !stream) refreshList(); });
+    // A page that comes back reads the list once (from the hub's memory): it
+    // also finds the network again after a drop.
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshList(); });
     // The hub pushes the list when it changes (sessions.list on a chat's event
     // stream); this poll is the safety net for a page with no stream open.
     setInterval(() => { if (!document.hidden && !stream) refreshList(); }, 60000);

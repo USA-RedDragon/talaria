@@ -118,16 +118,14 @@ func (s *Server) listProducer(user string) func(ctx context.Context, pub func(pu
 			return listSafetyEvery
 		}
 		var last [32]byte
-		// The first look only notes the list the page has just read: a push comes
-		// with the next change.
-		first := true
+		// The first look is pushed too: a stream that opens again after a drop
+		// gets the list it missed (a later stream gets the topic's last push).
 		for {
 			if data, ok := s.listPush(ctx, user); ok {
-				sum := sha256.Sum256(data)
-				if !first && sum != last {
+				if sum := sha256.Sum256(data); sum != last {
+					last = sum
 					pub(pushMsg{Kind: kindSessionsList, Data: data})
 				}
-				last, first = sum, false
 			}
 			safety := time.NewTimer(every())
 			select {
