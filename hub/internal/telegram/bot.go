@@ -1107,7 +1107,7 @@ func (b *Bot) stop(ctx context.Context, to dest, user string) {
 	}
 	cctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	if err := b.svc.Interrupt(cctx, user, st.att.backendID, st.att.sessionID); err != nil {
+	if _, err := b.svc.Interrupt(cctx, user, st.att.backendID, st.att.sessionID); err != nil {
 		b.reportErr(ctx, to, user, "interrupt", err)
 		return
 	}

@@ -1296,8 +1296,9 @@ window.HubChatSession = (() => {
             back.set(p, "kept");
           }
         }));
+        let stopped = null;
         try {
-          await this.transport.stop();
+          stopped = await this.transport.stop();
         } catch (e) {
           this.recall = null;
           // Activity says it for a subagent.
@@ -1305,12 +1306,39 @@ window.HubChatSession = (() => {
           H.banner("Could not stop: " + e.message, true);
           return;
         }
+        // The hub lists every input the Stop took back, from any client:
+        // one the page shows is matched to its bubble (a message that waited
+        // on a steer, or past the wait, is back all the same), the others
+        // are added after them.
+        const left = Array.isArray(stopped && stopped.withdrawn) ? stopped.withdrawn.slice() : [];
+        const claim = (p) => {
+          const i = left.findIndex((w) => (w.id && w.id === p.qid) || (w.submission_id && w.submission_id === p.id));
+          if (i < 0) return false;
+          left.splice(i, 1);
+          return true;
+        };
         // A subagent that stopped reads nothing more: what waits comes back.
         for (const p of open) if (p.steer && back.get(p) === "wait") back.set(p, p.e && this.steerState(p.e) === "read" ? "kept" : "back");
+        const claimed = new Set();
+        for (const p of open) if (claim(p)) {
+          claimed.add(p);
+          if (back.get(p) !== "back") back.set(p, "back");
+        }
         check();
         await Promise.race([settled, new Promise((r) => setTimeout(r, recallWait))]);
         this.recall = null;
         const texts = [];
+        // The texts the page took back by its own events with no id the hub
+        // list matched: the same words in the list are those, not new ones.
+        const own = [];
+        const take = (p, listed) => {
+          texts.push(String(p.text).trim());
+          if (!listed) own.push(String(p.text).trim());
+          this.pending = this.pending.filter((x) => x !== p);
+          p.bubble.remove();
+          if (p.label) p.label.remove();
+          if (p.line) p.line.remove();
+        };
         for (const p of open) {
           const v = back.get(p);
           if (v === "wait") {
@@ -1318,11 +1346,24 @@ window.HubChatSession = (() => {
             continue;
           }
           if (v !== "back") continue;
-          texts.push(String(p.text).trim());
-          this.pending = this.pending.filter((x) => x !== p);
-          p.bubble.remove();
-          if (p.label) p.label.remove();
-          if (p.line) p.line.remove();
+          take(p, claimed.has(p));
+        }
+        // A message the page shows that is not among those it could take
+        // back (still being sent) but the hub took back: back it goes too.
+        for (const p of this.pending.slice()) if (!open.includes(p) && !p.command && claim(p)) take(p, true);
+        // What is left was sent elsewhere, or is not on this page: a tab, a
+        // device, Telegram, or a page that was reloaded. Each text comes back
+        // once, after what the page returned; one the box already holds from
+        // this Stop is not added again.
+        for (const w of left) {
+          const text = String(w.text || "").trim();
+          if (!text) continue;
+          const i = own.indexOf(text);
+          if (i >= 0) {
+            own.splice(i, 1);
+            continue;
+          }
+          texts.push(text);
         }
         if (texts.length) H.recall(texts.join("\n\n"));
       }

@@ -630,6 +630,22 @@ type InterruptParams struct {
 	ExecutionGeneration int64  `json:"execution_generation"`
 }
 
+// StopResult is session.interrupt's result: the session's execution
+// handle, and every input the stop took back (steers the turn had not read
+// and queued messages). An older Hermes sends none.
+type StopResult struct {
+	Withdrawn []WithdrawnInput `json:"withdrawn_inputs"`
+}
+
+// WithdrawnInput is one input a Stop took back (gateway/session_authority.py
+// interrupt_withdrawing). Kind is "steer" or "queued".
+type WithdrawnInput struct {
+	Kind         string `json:"kind"`
+	AdmissionID  string `json:"admission_id"`
+	SubmissionID string `json:"submission_id"`
+	Text         string `json:"text"`
+}
+
 // ApprovalParams is approval.respond's params. The gateway refuses any
 // other key.
 type ApprovalParams struct {

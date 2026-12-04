@@ -167,7 +167,7 @@ func TestAuthorizationDenied(t *testing.T) {
 		if _, err := e.svc.Prompt(ctx, user, backendPC, sLive, "x"); !errors.Is(err, hub.ErrForbidden) {
 			t.Fatalf("%q prompt: %v", user, err)
 		}
-		if err := e.svc.Interrupt(ctx, user, backendPC, sLive); !errors.Is(err, hub.ErrForbidden) {
+		if _, err := e.svc.Interrupt(ctx, user, backendPC, sLive); !errors.Is(err, hub.ErrForbidden) {
 			t.Fatalf("%q interrupt: %v", user, err)
 		}
 		if err := e.svc.RespondApproval(ctx, user, backendPC, sLive, "ap-1", true); !errors.Is(err, hub.ErrForbidden) {
@@ -416,7 +416,7 @@ func TestInterrupt(t *testing.T) {
 	}
 	e.gw.Publish(sLive, "message.start", map[string]any{})
 	until(t, ch, "message.start")
-	if err := e.svc.Interrupt(ctx, userAlice, backendPC, sLive); err != nil {
+	if _, err := e.svc.Interrupt(ctx, userAlice, backendPC, sLive); err != nil {
 		t.Fatal(err)
 	}
 	ev := until(t, ch, hub.KindMessageComplete)

@@ -258,6 +258,11 @@ type Gateway struct {
 	// QueueWhileRunning makes prompt.submit queue a prompt behind the
 	// running turn, as Hermes does, instead of running it at once.
 	QueueWhileRunning bool
+	// WithdrawOnStop makes session.interrupt take every queued message
+	// back and list it in withdrawn_inputs, as Hermes does, instead of
+	// running the queue afterward. ForwardStops with it makes the Stop one a
+	// gateway forwards to the previous one: nothing is listed, the queue stays.
+	WithdrawOnStop, ForwardStops bool
 	// RealRows stores a user row as Hermes does: its words as content and
 	// its submission ID in display_metadata.
 	RealRows       bool
@@ -1528,7 +1533,25 @@ func (g *Gateway) hInterrupt(_ *conn, p map[string]any) (any, string, func()) {
 	g.settleTransfersLocked(s, "cancelled")
 	queued := s.Pending
 	s.Pending = nil
-	return map[string]any{"execution_state": "idle", kExecGen: s.Generation}, "", func() { g.runQueued(s.ID, queued) }
+	res := map[string]any{"execution_state": "idle", kExecGen: s.Generation}
+	if g.WithdrawOnStop {
+		// Hermes takes every queued message back with the Stop and runs none.
+		withdrawn := []map[string]any{}
+		for _, a := range queued {
+			withdrawn = append(withdrawn, map[string]any{"kind": "queued", "admission_id": a.AdmissionID, "submission_id": a.InputID, kText: a.Text, "at": nil})
+		}
+		if g.ForwardStops {
+			// A Stop forwarded to the previous gateway (a carried turn) lists nothing and the queue stays.
+			withdrawn, s.Pending = []map[string]any{}, queued
+		}
+		res["withdrawn_inputs"] = withdrawn
+		if g.ForwardStops {
+			return res, "", nil
+		}
+		g.publishLocked(s, gateway.InfoEvent, map[string]any{kPending: s.Pending, kRevision: s.Revision, kExecGen: s.Generation})
+		return res, "", nil
+	}
+	return res, "", func() { g.runQueued(s.ID, queued) }
 }
 
 func (g *Gateway) hApproval(_ *conn, p map[string]any) (any, string, func()) {

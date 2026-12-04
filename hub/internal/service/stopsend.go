@@ -143,7 +143,7 @@ func (s *Service) StopAndSend(ctx context.Context, user, backendID, sessionID, i
 	if id == "" || gateway.Producer(id) != "" {
 		id = p.AdmissionID
 	}
-	if err := s.Interrupt(ctx, user, backendID, sessionID); err != nil && !idle(err) {
+	if _, err := s.interrupt(ctx, user, backendID, sessionID, false); err != nil && !idle(err) {
 		return hub.PromptResult{}, refusal(err)
 	}
 	if !steering(p, turn) {

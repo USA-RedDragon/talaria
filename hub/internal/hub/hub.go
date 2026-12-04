@@ -124,7 +124,10 @@ type Service interface {
 	// Hermes when no device runs it, and the text names where they are.
 	// Prompt fails with ErrAttachment when files break the limits.
 	Prompt(ctx context.Context, user, backendID, sessionID, text string, files ...Attachment) (PromptResult, error)
-	Interrupt(ctx context.Context, user, backendID, sessionID string) error
+	// Interrupt stops the session's running turn and lists the inputs the
+	// stop took back, which no turn reads and Hermes never runs: queued
+	// messages and steers the turn did not read, from every client.
+	Interrupt(ctx context.Context, user, backendID, sessionID string) ([]Withdrawn, error)
 	RespondApproval(ctx context.Context, user, backendID, sessionID, approvalID string, allow bool) error
 	// CancelInput drops a queued input before it runs.
 	CancelInput(ctx context.Context, user, backendID, sessionID, inputID string) error

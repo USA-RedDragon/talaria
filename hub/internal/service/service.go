@@ -3,6 +3,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -791,20 +792,59 @@ func (b *backend) submit(ctx context.Context, sessionID, id, text string, atts [
 }
 
 // Interrupt stops the session's running turn.
-func (s *Service) Interrupt(ctx context.Context, user, backendID, sessionID string) error {
+func (s *Service) Interrupt(ctx context.Context, user, backendID, sessionID string) ([]hub.Withdrawn, error) {
+	return s.interrupt(ctx, user, backendID, sessionID, true)
+}
+
+// interrupt stops the turn. recover adds to the answer each queued message the
+// hub knew that the gateway's answer lacks, taken off the queue here: a Stop a
+// gateway forwards to the one before it (a carried turn) lists nothing and
+// leaves its queue, so the message would run after the Stop and be lost to
+// the user's message box.
+func (s *Service) interrupt(ctx context.Context, user, backendID, sessionID string, recover bool) ([]hub.Withdrawn, error) {
 	b, err := s.backend(ctx, user, backendID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	ls, err := b.session(ctx, sessionID)
 	if err != nil {
-		return refusal(err)
+		return nil, refusal(err)
 	}
 	defer ls.unpin()
 	ls.mu.Lock()
 	gen := ls.generation
+	var known []gateway.PendingAdmission
+	if recover {
+		for _, p := range ls.inputs {
+			if p.Status == gateway.AdmissionQueued && p.Text != "" && gateway.Producer(p.InputID) == "" {
+				known = append(known, p)
+			}
+		}
+	}
 	ls.mu.Unlock()
-	return b.call(ctx, ls, gateway.MethodInterrupt, gateway.InterruptParams{SessionID: ls.id, ExecutionGeneration: gen}, nil)
+	slices.SortFunc(known, func(x, y gateway.PendingAdmission) int { return cmp.Compare(x.Sequence, y.Sequence) })
+	var res gateway.StopResult
+	if err := b.call(ctx, ls, gateway.MethodInterrupt, gateway.InterruptParams{SessionID: ls.id, ExecutionGeneration: gen}, &res); err != nil {
+		return nil, err
+	}
+	out := make([]hub.Withdrawn, 0, len(res.Withdrawn))
+	got := map[string]bool{}
+	for _, w := range res.Withdrawn {
+		out = append(out, hub.Withdrawn{Kind: w.Kind, ID: w.AdmissionID, SubmissionID: w.SubmissionID, Text: w.Text})
+		got[w.AdmissionID] = true
+	}
+	for _, p := range known {
+		if got[p.AdmissionID] {
+			continue
+		}
+		// The gateway did not take it back: cancel it here. One that started
+		// already refuses, and stays the turn's message.
+		if err := b.call(ctx, ls, gateway.MethodPromptCancel, gateway.AdmissionParams{SessionID: ls.id, AdmissionID: p.AdmissionID}, nil); err != nil {
+			continue
+		}
+		out = append(out, hub.Withdrawn{Kind: gateway.AdmissionQueued, ID: p.AdmissionID, SubmissionID: p.InputID, Text: p.Text})
+	}
+	return out, nil
 }
 
 // RespondApproval answers a pending approval: allow runs it once, deny

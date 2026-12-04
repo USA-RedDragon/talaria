@@ -496,3 +496,16 @@ func (g *Gateway) MarkRead(sessionID, id string) {
 	s.Revision++
 	g.publishLocked(s, gateway.InfoEvent, map[string]any{kPending: slices.Clone(s.Pending), kRevision: s.Revision, kExecGen: s.Generation})
 }
+
+// QueueSilently queues a message behind the session's running turn with no
+// event, so no client has seen it, as one sent from another device that has
+// not reached the hub's stream yet.
+func (g *Gateway) QueueSilently(sessionID, submission, text string) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s := g.sessions[sessionID]
+	admission := randHex()
+	s.Pending = append(s.Pending, gateway.PendingAdmission{AdmissionID: admission, Sequence: int64(len(s.Pending) + 1),
+		Status: gateway.AdmissionQueued, Text: text, InputID: submission})
+	return admission
+}

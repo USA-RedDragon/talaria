@@ -387,11 +387,17 @@ type promptJSON struct {
 }
 
 func (s *Server) handleInterrupt(w http.ResponseWriter, r *http.Request) {
-	if err := s.svc.Interrupt(r.Context(), userFrom(r), r.PathValue("backend"), r.PathValue("session")); err != nil {
+	withdrawn, err := s.svc.Interrupt(r.Context(), userFrom(r), r.PathValue("backend"), r.PathValue("session"))
+	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusAccepted)
+	if withdrawn == nil {
+		withdrawn = []hub.Withdrawn{}
+	}
+	// The inputs the stop took back: the page that stopped returns every one
+	// to its message box, whichever client sent it.
+	writeJSON(w, http.StatusAccepted, map[string]any{"withdrawn": withdrawn})
 }
 
 func (s *Server) handleApproval(w http.ResponseWriter, r *http.Request) {

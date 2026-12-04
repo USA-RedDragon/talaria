@@ -530,14 +530,14 @@ func (h *fakeHub) Prompt(ctx context.Context, user, backendID, sessionID, text s
 	return hub.PromptResult{ID: fmt.Sprintf("p%d", len(h.prompts)), Held: h.hold, Notice: h.notice}, nil
 }
 
-func (h *fakeHub) Interrupt(_ context.Context, user, backendID, sessionID string) error {
+func (h *fakeHub) Interrupt(_ context.Context, user, backendID, sessionID string) ([]hub.Withdrawn, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err := h.allowed(user, backendID); err != nil {
-		return err
+		return nil, err
 	}
 	h.interrupts = append(h.interrupts, sessionID)
-	return nil
+	return nil, nil
 }
 
 func (h *fakeHub) RespondApproval(_ context.Context, user, backendID, sessionID, approvalID string, allow bool) error {

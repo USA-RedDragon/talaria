@@ -112,7 +112,7 @@ func TestRenameArchiveAndDelete(t *testing.T) {
 	if err := e.svc.DeleteSession(ctx, userAlice, backendPC, sLive); !errors.Is(err, hub.ErrBusy) {
 		t.Fatalf("delete while running: %v", err)
 	}
-	if err := e.svc.Interrupt(ctx, userAlice, backendPC, sLive); err != nil {
+	if _, err := e.svc.Interrupt(ctx, userAlice, backendPC, sLive); err != nil {
 		t.Fatal(err)
 	}
 	until(t, ch, hub.KindMessageComplete)
