@@ -153,8 +153,8 @@ type Service struct {
 	// relayPending counts relay events queued but not yet published.
 	relayPending atomic.Int64
 	stop         context.CancelFunc
-	// saves counts the background writes of copies to the store; Close waits for
-	// them, and none starts after it (savesMu, savesClosed).
+	// saves counts the background work that uses the store; Close waits for it,
+	// and none starts after it (savesMu, savesClosed).
 	saves       sync.WaitGroup
 	savesMu     sync.Mutex
 	savesClosed bool
@@ -307,6 +307,25 @@ func (s *Service) Close() {
 	s.savesClosed = true
 	s.savesMu.Unlock()
 	s.saves.Wait()
+}
+
+var errServiceClosed = errors.New("the service is closed")
+
+// background runs f on its own goroutine, which Close waits for. It reports false,
+// and does not run f, once Close has begun.
+func (s *Service) background(f func()) bool {
+	s.savesMu.Lock()
+	if s.savesClosed {
+		s.savesMu.Unlock()
+		return false
+	}
+	s.saves.Add(1)
+	s.savesMu.Unlock()
+	go func() {
+		defer s.saves.Done()
+		f()
+	}()
+	return true
 }
 
 func (s *Service) allowed(ctx context.Context, user string, b *backend) (bool, error) {
@@ -585,10 +604,12 @@ func (s *Service) Attach(ctx context.Context, user, backendID, sessionID string,
 		return nil, nil, err
 	}
 	res := make(chan attached, 1)
-	go func() {
+	if !s.background(func() {
 		ls, offline, err := b.attachable(ctx, sessionID)
 		res <- attached{ls: ls, offline: offline, err: err}
-	}()
+	}) {
+		return nil, nil, errServiceClosed
+	}
 	var r attached
 	if hub.Cached(ctx) && sinceSeq == 0 && !b.isLive(sessionID) {
 		// A chat the hub does not follow now opens from Hermes: a resume

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/USA-RedDragon/talaria/hub/internal/config"
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
+	"github.com/USA-RedDragon/talaria/hub/internal/hub"
 	"github.com/USA-RedDragon/talaria/hub/internal/service"
 	"github.com/USA-RedDragon/talaria/hub/internal/store"
 	"github.com/USA-RedDragon/talaria/hub/internal/web"
@@ -471,7 +473,10 @@ func TestEventStreamAndResume(t *testing.T) {
 	if resp, _ := post(t, c, e.url+"/api/sessions/pc/s1/prompt", m.CSRF, e.url, map[string]string{kText: textHello}); resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("prompt = %d", resp.StatusCode)
 	}
-	evs := readEvents(t, r, "message.complete")
+	// Whether the hub answered from its stored copy first (a provisional snapshot,
+	// then a connection notice and the real snapshot) depends on timing: none of
+	// them is a chat event.
+	evs := slices.DeleteFunc(readEvents(t, r, "message.complete"), func(ev sse) bool { return ev.kind == hub.KindBackendStatus || ev.kind == hub.KindSnapshot })
 	stop()
 	kinds := make([]string, 0, len(evs))
 	for _, ev := range evs {

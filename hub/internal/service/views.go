@@ -78,7 +78,7 @@ func (b *backend) sharedList(ctx context.Context) *listCall {
 func (b *backend) startListLocked(ctx context.Context) *listCall {
 	c := &listCall{done: make(chan struct{}), from: time.Now()}
 	b.listing, b.listStarted = c, c.from
-	go func() {
+	if !b.svc.background(func() {
 		c.list, c.err = b.listRetry(context.WithoutCancel(ctx))
 		b.listMu.Lock()
 		b.listing = nil
@@ -87,7 +87,11 @@ func (b *backend) startListLocked(ctx context.Context) *listCall {
 		}
 		b.listMu.Unlock()
 		close(c.done)
-	}()
+	}) {
+		c.err = errServiceClosed
+		close(c.done)
+		b.listing = nil
+	}
 	return c
 }
 
@@ -163,21 +167,13 @@ func (b *backend) saveView(key string, data []byte, at time.Time) {
 	if v == nil {
 		return
 	}
-	b.svc.savesMu.Lock()
-	if b.svc.savesClosed {
-		b.svc.savesMu.Unlock()
-		return
-	}
-	b.svc.saves.Add(1)
-	b.svc.savesMu.Unlock()
-	go func() {
-		defer b.svc.saves.Done()
+	b.svc.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), viewStoreWait)
 		defer cancel()
 		if err := v.SaveView(ctx, b.cfg.ID, key, data, at); err != nil {
 			b.log.Warn("keep a copy of the chats", "error", err.Error())
 		}
-	}()
+	})
 }
 
 // storedView reads a copy from the store; ok is false when there is none

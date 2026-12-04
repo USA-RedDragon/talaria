@@ -944,13 +944,13 @@ func (ls *live) keepQuestion(payload json.RawMessage) {
 		return
 	}
 	backend, session := ls.b.cfg.ID, ls.id
-	go func() {
+	ls.b.svc.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), answerTimeout*2)
 		defer cancel()
 		if err := log.AddQuestion(ctx, backend, session, rec, hub.MaxQuestionLog); err != nil {
 			ls.b.log.Warn("Failed to keep a subagent's question", "session", session, "error", err.Error())
 		}
-	}()
+	})
 }
 
 // mergeQuestions adds the questions the hub kept in its store to the ones
@@ -1080,11 +1080,11 @@ func (ls *live) resnapshotLocked() {
 		return
 	}
 	ls.stale = true
-	go func() {
+	ls.b.svc.background(func() {
 		if _, err := ls.b.ensure(context.Background(), ls); err != nil {
 			ls.b.log.Warn("re-snapshot", "session", ls.id, "error", err.Error())
 		}
-	}()
+	})
 }
 
 // send queues the buffered events after sinceSeq. ls.mu is held.
