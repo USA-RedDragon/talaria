@@ -136,6 +136,9 @@ type Server struct {
 	// chat list push after the user changed something.
 	push      pushBus
 	listPokes listPokes
+	// feedPokes wakes a user's feed producers (the page stream's slow lists); builds counts requests by page build.
+	feedPokes listPokes
+	builds    builds
 	// swr keeps the slow lists that rarely change.
 	swr swrCaches
 	// sidebars is each user's last whole chat list, which a failed read never shrinks.
@@ -449,6 +452,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /auth/callback", s.handleCallback)
 	mux.Handle("POST /auth/logout", s.api(s.handleLogout))
 	mux.Handle("GET /api/me", s.api(s.handleMe))
+	mux.Handle("GET /api/stream", s.api(s.handlePageStream))
+	mux.Handle("GET /api/builds", s.api(s.handleBuilds))
 	mux.Handle("GET /api/backends", s.api(s.handleBackends))
 	mux.Handle("GET /api/sessions", s.api(s.handleSessions))
 	mux.Handle("POST /api/sessions", s.api(s.handleNewSession))
@@ -534,6 +539,17 @@ func readPost(r *http.Request) bool {
 	switch r.URL.Path {
 	case "/api/places", "/api/presence", "/api/view-report":
 		return true
+	}
+	return false
+}
+
+// feedWrite is whether a write may change one of the page stream's slow lists
+// (scheduled jobs, leftovers, memory, computers, devices, Claude accounts).
+func feedWrite(r *http.Request) bool {
+	for _, p := range []string{"/api/scheduled", "/api/leftovers", "/api/memory", "/api/devices", "/api/computers", "/api/claude", "/api/device/"} {
+		if strings.HasPrefix(r.URL.Path, p) {
+			return true
+		}
 	}
 	return false
 }
@@ -656,9 +672,24 @@ func (s *Server) api(h http.HandlerFunc) http.Handler {
 			}
 			// The user's open pages get the list again (a pin, a read mark, a new chat).
 			defer s.listPokes.poke(sess.User)
+			if feedWrite(r) {
+				defer s.feedPokes.poke(sess.User)
+			}
+		}
+		if r.Method != http.MethodGet || r.Header.Get("Accept") != "text/event-stream" {
+			s.builds.note(sess.User, r.Header.Get("X-Hub-Build"), r.Method+" "+routeOf(r))
 		}
 		h(w, r.WithContext(context.WithValue(r.Context(), userKey{}, sess.User)))
 	})
+}
+
+// routeOf is the route pattern r matched, without its method.
+func routeOf(r *http.Request) string {
+	_, p, _ := strings.Cut(r.Pattern, " ")
+	if p == "" {
+		return r.URL.Path
+	}
+	return p
 }
 
 // MsgNoModel is the answer to a chat that cannot start because Hermes has

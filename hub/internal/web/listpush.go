@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -118,6 +119,9 @@ func (s *Server) listProducer(user string) func(ctx context.Context, pub func(pu
 			return listSafetyEvery
 		}
 		var last [32]byte
+		// A turn that starts or ends changes which account a chat runs on and
+		// the usage of the accounts: the page stream's Claude feeds read again.
+		var running string
 		// The first look is pushed too: a stream that opens again after a drop
 		// gets the list it missed (a later stream gets the topic's last push).
 		for {
@@ -125,6 +129,12 @@ func (s *Server) listProducer(user string) func(ctx context.Context, pub func(pu
 				if sum := sha256.Sum256(data); sum != last {
 					last = sum
 					pub(pushMsg{Kind: kindSessionsList, Data: data})
+					if sig := runningSig(data); sig != running {
+						if running != "" || sig != "" {
+							s.feedPokes.poke(user)
+						}
+						running = sig
+					}
 				}
 			}
 			safety := time.NewTimer(every())
@@ -218,4 +228,25 @@ func writePush(w io.Writer, m pushMsg) error {
 	}
 	_, err = fmt.Fprintf(w, "data: %s\n\n", data)
 	return err
+}
+
+// runningSig names the chats of a list push that have a turn running.
+func runningSig(data []byte) string {
+	var l struct {
+		Sessions []struct {
+			ID      string `json:"id"`
+			Backend string `json:"backend_id"`
+			Running bool   `json:"running"`
+		} `json:"sessions"`
+	}
+	if json.Unmarshal(data, &l) != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, x := range l.Sessions {
+		if x.Running {
+			b.WriteString(x.Backend + "/" + x.ID + ";")
+		}
+	}
+	return b.String()
 }
