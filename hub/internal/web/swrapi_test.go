@@ -32,6 +32,9 @@ import (
 
 const claudeAdminPC = "alice=pc"
 
+// titleFirst is the title of the chat most fixtures start with.
+const titleFirst = "First"
+
 type countInsights struct {
 	*insights.Service
 	all atomic.Int32

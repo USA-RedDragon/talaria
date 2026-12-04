@@ -23,7 +23,7 @@ const (
 func activityEnv(t *testing.T) *hubEnv {
 	t.Helper()
 	e := setup(t)
-	e.gw.AddSession(&gatewaytest.Session{ID: "s1", Title: "First", Live: true, StartedAt: 100,
+	e.gw.AddSession(&gatewaytest.Session{ID: "s1", Title: titleFirst, Live: true, StartedAt: 100,
 		Subagents: []gateway.SubagentRow{{SubagentID: "sa-0-a", Goal: goalRead, Status: optr(statusRunning), AcceptingSteer: optr(true)}},
 		Processes: []gateway.ProcessRow{{SessionID: "proc_a", Command: "go test ./...", Status: statusRunning}}})
 	e.gw.AddSession(&gatewaytest.Session{ID: "s2", Title: titleSecond, Live: true, StartedAt: 50,

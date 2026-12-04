@@ -78,7 +78,7 @@ func setupService(t *testing.T, fn func(cfg *config.Config, opts *web.Options, s
 	is := newIssuer(t)
 	gw := gatewaytest.New(clientID, "pw")
 	t.Cleanup(gw.Close)
-	gw.AddSession(&gatewaytest.Session{ID: "s1", Title: "First", Live: true, StartedAt: 100})
+	gw.AddSession(&gatewaytest.Session{ID: "s1", Title: titleFirst, Live: true, StartedAt: 100})
 	db := filepath.Join(t.TempDir(), "hub.db")
 	st, err := store.Open(context.Background(), db)
 	if err != nil {

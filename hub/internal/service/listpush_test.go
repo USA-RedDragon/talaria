@@ -156,7 +156,7 @@ func TestAChangeWithoutIDsReadsTheListAgain(t *testing.T) {
 // A list read asks Hermes for the live chats once, with their flags, not twice.
 func TestAPushingHermesIsListedWithOneLiveCall(t *testing.T) {
 	t.Parallel()
-	e := pushSetup(t, service.Options{ListResync: time.Hour, ListRefreshEvery: time.Hour})
+	e := pushSetup(t, service.Options{ListResync: time.Hour, ListRefreshEvery: time.Hour, ListMinGap: 10 * time.Millisecond})
 	e.gw.AddSession(&gatewaytest.Session{ID: "arch", Title: "Archived", Live: true, Archived: true, StartedAt: 9300})
 	before := e.gw.ListCalls()
 	e.gw.SessionsChanged(nil)

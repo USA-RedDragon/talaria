@@ -47,7 +47,7 @@ func TestClaudeAPI(t *testing.T) {
 	var e *hubEnv
 	e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		cfg.Backends[0].Users = []string{userAlice, userBob}
-		cfg.Claude.Admins = []string{"alice=pc"}
+		cfg.Claude.Admins = []string{claudeAdminPC}
 		admins, _ := cfg.Claude.AdminMap()
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: cfg.Backends[0].URL, Provider: providerBasic, Username: clientID, Password: "pw"})
 		opts.Claude = claude.New(claude.Options{Access: lateAccess{&e}, Admins: admins, Requesters: map[string]device.Requester{"pc": d}})
@@ -184,8 +184,8 @@ func TestNewChatModelsAPI(t *testing.T) {
 	opts := claudetest.NewChatGPT(e.gw)
 	yes := true
 	opts.Lock()
-	opts.Model, opts.Provider, opts.ContextLength = "claude-sonnet-5-5[1m]", "claude-pool", 1000000
-	opts.Rows = []claude.ProviderRow{{Slug: "claude-pool", Authenticated: &yes, Models: []string{"claude-sonnet-5-5[1m]"}}}
+	opts.Model, opts.Provider, opts.ContextLength = "claude-sonnet-5-5[1m]", pinnedProv, 1000000
+	opts.Rows = []claude.ProviderRow{{Slug: pinnedProv, Authenticated: &yes, Models: []string{"claude-sonnet-5-5[1m]"}}}
 	opts.Unlock()
 	alice := client(t)
 	login(t, e, alice)

@@ -49,7 +49,7 @@ func bigAccountPage(t *testing.T, bin string) {
 	var e *hubEnv
 	e = setupService(t, func(cfg *config.Config, o *web.Options, _ *store.Store) {
 		o.Version = "v-big"
-		cfg.Claude.Admins = []string{"alice=pc"}
+		cfg.Claude.Admins = []string{claudeAdminPC}
 		admins, _ := cfg.Claude.AdminMap()
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: cfg.Backends[0].URL, Provider: providerBasic, Username: clientID, Password: "pw"})
 		o.Claude = claude.New(claude.Options{Access: lateAccess{&e}, Admins: admins, Requesters: map[string]device.Requester{"pc": d}})
@@ -61,7 +61,7 @@ func bigAccountPage(t *testing.T, bin string) {
 	// line asks the page for the account its next turn runs on.
 	plugin := claudetest.New(e.gw)
 	plugin.Pool = claude.Pool{Account: "account1"}
-	e.gw.AddSession(&gatewaytest.Session{ID: "s1", Title: "First", Live: true, StartedAt: 100, Provider: "claude-pool", Model: "claude-opus-5-5"})
+	e.gw.AddSession(&gatewaytest.Session{ID: "s1", Title: titleFirst, Live: true, StartedAt: 100, Provider: pinnedProv, Model: "claude-opus-5-5"})
 	msgs := []map[string]any{{kRole: roleUser, kText: textHello}, {kRole: roleAssistant, kText: textHiThere}}
 	const chats = 2700
 	for i := 0; i < chats; i++ {
