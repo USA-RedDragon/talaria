@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 )
@@ -31,6 +32,8 @@ func TestSteerOrderAfterSwitchFirefox(t *testing.T) {
 }
 
 // The chat a test goes to and back from, and what the page's driver asks.
+const resumeLag = 400 * time.Millisecond
+
 const (
 	pokeStart  = "start"
 	pokeFinish = "finish"
@@ -44,6 +47,10 @@ func steerOrder(t *testing.T, bin string) {
 	}
 	e := setup(t)
 	e.gw.QueueWhileRunning = true
+	// A busy Hermes answers a chat's session.resume late: the hub sends its old copy
+	// of the chat first, marked provisional, and the page must not take it for the
+	// answer. Without the delay, how often that happens depends on the machine's load.
+	e.gw.SlowResume(func(string) time.Duration { return resumeLag })
 	turns := func(id string) []map[string]any {
 		ms := make([]map[string]any, 0, 8)
 		for i := range 4 {

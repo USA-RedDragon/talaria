@@ -22,13 +22,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const W = 412;
 const H = 915;
 
-// The page records the kind of each chat event it gets and the chat it is for.
+// The page records the kind of each chat event it gets, the chat it is for and whether it is provisional.
 const preload = `() => {
   const E = window.EventSource;
   window.__kinds = [];
   window.EventSource = function (u, o) {
     const s = new E(u, o);
-    s.addEventListener("message", (m) => { try { const e = JSON.parse(m.data); window.__kinds.push({ k: e.kind, u: String(u).split("/").slice(-2, -1)[0] }); } catch (_) { /* not ours */ } });
+    s.addEventListener("message", (m) => { try { const e = JSON.parse(m.data); window.__kinds.push({ k: e.kind, u: String(u).split("/").slice(-2, -1)[0], prov: !!e.provisional }); } catch (_) { /* not ours */ } });
     return s;
   };
   window.EventSource.prototype = E.prototype;
@@ -92,7 +92,9 @@ const { proc, connect } = driver();
     const line = next && next.classList.contains("queued") ? " [" + next.firstChild.textContent.trim() + "]" : "";
     return "u:" + n.innerText.trim().split("\\n")[0] + (n.classList.contains("pending") ? " (dim)" : "") + line;
   })`);
-  const heard = (id, from) => `window.__kinds.slice(${from}).some((k) => k.u === "${id}" && (k.k === "snapshot" || k.k === "snapshot.same"))`;
+  // A provisional snapshot is the hub's old copy, sent while Hermes is asked for the
+  // current one; the page ignores it in a chat it shows already, so only the real one counts.
+  const heard = (id, from) => `window.__kinds.slice(${from}).some((k) => k.u === "${id}" && !k.prov && (k.k === "snapshot" || k.k === "snapshot.same"))`;
   const open = async (id, title, ready) => {
     const from = await ev(`(() => { const n = window.__kinds.length; location.hash = "#/s/pc/${id}"; return n; })()`);
     await until(`location.hash === "#/s/pc/${id}" && document.getElementById("title").textContent === ${JSON.stringify(title)} && !document.querySelector("#log .loading") && document.querySelectorAll("#log .msg").length > 0 && ${heard(id, from)}${ready ? " && (" + ready + ")" : ""}`, `${id} to be drawn`);
