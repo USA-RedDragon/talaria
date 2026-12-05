@@ -68,7 +68,10 @@ const { connect } = open;
     fold: (p.querySelector(".plan-fold") || {}).textContent || "" }; })()`);
   const isOpen = () => ev(`!document.getElementById("app").classList.contains("act-closed")`);
   const ready = `document.getElementById("todostrip") && !document.getElementById("composer").hidden && document.querySelector("#log") && !document.getElementById("log").hidden`;
-  const chatReady = (id) => `location.hash === "#/s/pc/${id}" && ${ready}`;
+  // The strip, composer and log all exist while the page still shows the chat it
+  // left, so a chat is ready when its own title is up and its rows are drawn.
+  const titles = { s1: "Thor port", s2: "No list here", s3: "Older server" };
+  const chatReady = (id) => `location.hash === "#/s/pc/${id}" && document.getElementById("title").textContent === ${JSON.stringify(titles[id])} && document.querySelectorAll("#log .msg").length > 0 && ${ready}`;
   const shot = async (name) => {
     if (!shots || firefox) return;
     for (const [w, h] of [[412, 915], [1280, 900]]) {
@@ -178,13 +181,11 @@ const { connect } = open;
   // A chat with no list shows none of it, and the list is back on return.
   await ev(`(location.hash = "#/s/pc/s2", 1)`);
   await until(chatReady("s2"), "chat s2");
-  await sleep(800);
   assert.strictEqual(await strip(), null, "no strip in a chat with no list");
   assert.strictEqual(await plan(), null, "no plan in a chat with no list");
   // An older agent server: nothing and no error.
   await ev(`(location.hash = "#/s/pc/s3", 1)`);
   await until(chatReady("s3"), "chat s3");
-  await sleep(800);
   assert.strictEqual(await strip(), null);
   assert.strictEqual(await plan(), null);
   assert.ok(!/Could not load activity/.test(await ev(`document.getElementById("actsum").textContent`)), "no error on an older server");

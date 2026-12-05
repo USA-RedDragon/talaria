@@ -74,6 +74,9 @@ func todoUI(t *testing.T, bin string) {
 	e.gw.AddSession(&gatewaytest.Session{ID: "s2", Title: "No list here", Live: true, StartedAt: 800, Messages: msgs})
 	e.gw.AddSession(&gatewaytest.Session{ID: "s3", Title: "Older server", Live: true, NoTodos: true, StartedAt: 700, Messages: msgs})
 	e.gw.SetTodos("s1", todoPlan(), false)
+	// A busy Hermes answers a chat's session.resume late, so the page shows the chat it
+	// left for a while after the address changes. The test waits for the new chat itself.
+	e.gw.SlowResume(func(string) time.Duration { return 2 * time.Second })
 	child := []gateway.TodoItem{
 		{ID: "a", Content: "Find the libnx touch test", Status: todoDone},
 		{ID: "b", Content: "Read the libnx touch test", Status: todoProg},
