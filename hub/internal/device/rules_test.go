@@ -110,7 +110,7 @@ func TestBindTakeover(t *testing.T) {
 	stores(t, func(t *testing.T, st *store.Store) {
 		e := setup(t, st)
 		tok, id := e.pair(e.a)
-		e.connectExec(e.a, tok)
+		e.holdExec(e.a, tok)
 		bind := func(sid string) (int, map[string]any) {
 			t.Helper()
 			return call(t, http.MethodPut, e.a.url+"/api/device/sessions/"+sid+"/binding", tok, map[string]any{keyDir: "/home/x"})
@@ -173,7 +173,7 @@ func TestGatewayLegCreateParams(t *testing.T) {
 	stores(t, func(t *testing.T, st *store.Store) {
 		e := setup(t, st)
 		tok, _ := e.pair(e.a)
-		e.connectExec(e.a, tok)
+		e.holdExec(e.a, tok)
 		g := e.gatewayLeg(e.b, tok)
 		for i, extra := range []map[string]any{
 			{keyTitle: sessionOther}, {keyTitle: "My chat"}, {keyTitle: nil},
@@ -209,8 +209,8 @@ func TestGatewayLegCreateExisting(t *testing.T) {
 		e := setup(t, st)
 		tokA, idA := e.pair(e.a)
 		tokB, _ := e.pairAs(e.a, "laptop")
-		e.connectExec(e.a, tokA)
-		e.connectExec(e.a, tokB)
+		e.holdExec(e.a, tokA)
+		e.holdExec(e.a, tokB)
 		a := e.gatewayLeg(e.a, tokA)
 		res, _ := a.request("a1", methodCreate, map[string]any{keyRequestID: "shared", keyCWD: deviceDir})[keyResult].(map[string]any)
 		sid, _ := res[keySessionID].(string)

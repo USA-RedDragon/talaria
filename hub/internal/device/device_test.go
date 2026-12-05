@@ -277,6 +277,24 @@ func closeCode(t *testing.T, c *websocket.Conn) websocket.StatusCode {
 }
 
 // connectExec opens the exec leg and finishes the handshake.
+// holdExec opens an exec leg like connectExec and keeps reading it. The
+// websocket library answers the hub's pings only while a Read is pending, so
+// a test that never reads its exec leg is dropped with 4408 once the ping
+// timeout passes, however fast the hub is.
+func (e *env) holdExec(r *replica, token string) {
+	e.t.Helper()
+	c, _ := e.connectExec(r, token)
+	ctx, cancel := context.WithCancel(context.Background())
+	e.t.Cleanup(cancel)
+	go func() {
+		for {
+			if _, _, err := c.Read(ctx); err != nil {
+				return
+			}
+		}
+	}()
+}
+
 func (e *env) connectExec(r *replica, token string) (*websocket.Conn, *devicetest.Conn) {
 	return e.connectExecAs(r, token, "v0.3.0")
 }
@@ -489,7 +507,7 @@ func TestExecLegCloseRecorded(t *testing.T) {
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
-		e.connectExec(e.a, tok)
+		e.holdExec(e.a, tok)
 		if d, _, _ := st.Device(context.Background(), id); !d.LastClose.At.IsZero() {
 			t.Fatalf("last close after a new open = %+v", d.LastClose)
 		}
@@ -658,7 +676,7 @@ func TestBindAPI(t *testing.T) {
 	stores(t, func(t *testing.T, st *store.Store) {
 		e := setup(t, st)
 		tok, id := e.pair(e.a)
-		e.connectExec(e.a, tok)
+		e.holdExec(e.a, tok)
 		u := e.b.url + "/api/device/sessions/s1/binding"
 		s, out := call(t, http.MethodPut, u, tok, map[string]any{keyDir: deviceDir, keyDeviceID: "d_forged"})
 		if s != http.StatusOK || out[keyDeviceID] != id || out[keyDir] != deviceDir {
@@ -846,7 +864,7 @@ func TestGatewayLegCreate(t *testing.T) {
 	stores(t, func(t *testing.T, st *store.Store) {
 		e := setup(t, st)
 		tok, id := e.pair(e.a)
-		e.connectExec(e.a, tok)
+		e.holdExec(e.a, tok)
 		g := e.gatewayLeg(e.b, tok)
 		m := g.request("r1", "session.create", map[string]any{keyRequestID: "q1", keySource: sourceTUI, keyCWD: deviceDir,
 			"editor": map[string]any{"mcp_servers": []any{"x"}, keyName: "vim"}})
