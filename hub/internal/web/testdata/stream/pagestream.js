@@ -18,7 +18,7 @@ const make = (opt) => {
   const w = load(process.argv.slice(2), { document, window });
   const got = [];
   const h = {};
-  for (const k of ["hello", "sessions.list", "claude.pool"]) h[k] = (d) => got.push([k, d]);
+  for (const k of ["hello", "sessions.list", "claude.pool", "activity.state"]) h[k] = (d) => got.push([k, d]);
   const ps = w.win.HubPageStream({ feeds: ["scheduled", "claude"], build: () => "v1" }, h, opt);
   const last = () => w.sources[w.sources.length - 1];
   const open = () => { last().open(); w.advance(2100); };
@@ -69,6 +69,24 @@ const make = (opt) => {
   p.advance(250);
   old.send("", JSON.stringify({ kind: "claude.pool", data: { backend: "pc", session: "s0" } }));
   assert.deepStrictEqual(p.got, []);
+}
+
+// A chat's activity carries no name of its chat, so one the old stream pushes in
+// the moments after the view moved on (before the new stream opens) is not handed
+// on: it would show the chat left as the activity of the chat opened.
+{
+  const p = make();
+  p.ps.setView("pc", "s1", "");
+  p.advance(250);
+  p.open();
+  const old = p.last();
+  p.ps.setView("pc", "s2", "");
+  old.send("", JSON.stringify({ kind: "activity.state", data: { todos: ["s1"] } }));
+  assert.deepStrictEqual(p.got, [], "the old chat's activity is dropped once the view moved");
+  p.advance(250);
+  p.open();
+  p.last().send("", JSON.stringify({ kind: "activity.state", data: { todos: ["s2"] } }));
+  assert.deepStrictEqual(p.got.map((x) => x[1].todos[0]), ["s2"], "the new stream's activity is handed on");
 }
 
 // A hidden tab keeps the stream for a moment, then closes it (the hub then

@@ -40,7 +40,7 @@ window.HubPageStream = (ctx, h, o) => {
 
   function open() {
     if (closed || st) return;
-    const mine = { hello: false, s: null };
+    const mine = { hello: false, s: null, view };
     mine.s = window.HubStream(url(), {
       message: (m) => {
         if (st !== mine) return;
@@ -49,6 +49,9 @@ window.HubPageStream = (ctx, h, o) => {
         if (!e || !e.kind) return;
         if (e.kind === "hub.reconnect") { mine.s.moving(); return; }
         if (e.kind === "hello") mine.hello = true;
+        // A chat's activity names no chat: from a stream opened for another view
+        // it is the activity of the chat the page left.
+        if (e.kind === "activity.state" && mine.view !== view) return;
         got.add(e.kind);
         const f = h[e.kind];
         if (f) f(e.data);
