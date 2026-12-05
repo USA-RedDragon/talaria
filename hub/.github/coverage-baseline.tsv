@@ -104,7 +104,7 @@ internal/origin/fallback.go	76	74
 internal/origin/joined.go	36	33
 internal/origin/origin.go	249	220
 internal/origin/skill.go	27	27
-internal/pdf/pdf.go	185	164
+internal/pdf/pdf.go	185	165
 internal/pdf/pdftest/pdftest.go	32	32
 internal/scheduled/client.go	110	89
 internal/scheduled/clock.go	75	66
@@ -112,7 +112,7 @@ internal/scheduled/scheduledtest/scheduledtest.go	183	171
 internal/scheduled/service.go	503	445
 internal/secretbox/secretbox.go	37	31
 internal/server/server.go	40	0
-internal/service/activity.go	179	153
+internal/service/activity.go	179	155
 internal/service/actpush.go	43	40
 internal/service/agents.go	212	196
 internal/service/attach.go	108	95
@@ -120,7 +120,7 @@ internal/service/claude.go	41	34
 internal/service/cmdq.go	181	134
 internal/service/compose.go	273	234
 internal/service/files.go	118	90
-internal/service/handover.go	162	141
+internal/service/handover.go	162	135
 internal/service/hold.go	238	207
 internal/service/inputs.go	10	9
 internal/service/listpush.go	231	192
@@ -136,7 +136,7 @@ internal/service/pdf.go	74	55
 internal/service/review.go	75	55
 internal/service/rows.go	22	21
 internal/service/seenimages.go	29	21
-internal/service/service.go	1154	1068
+internal/service/service.go	1154	1071
 internal/service/stagecache.go	36	30
 internal/service/stopsend.go	93	77
 internal/service/subagentlog.go	204	172
