@@ -5,12 +5,17 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
 	"github.com/USA-RedDragon/talaria/hub/internal/service"
 )
 
-const sStop = "s-stop"
+const (
+	sStop        = "s-stop"
+	queuedFirst  = "first queued"
+	queuedSecond = "second queued"
+)
 
 // stopSetup attaches to a running turn with two messages queued behind it
 // from this client.
@@ -26,7 +31,7 @@ func stopSetup(t *testing.T, forward bool) (*env, func()) {
 		t.Fatal(err)
 	}
 	next(t, ch)
-	for _, text := range []string{"first queued", "second queued"} {
+	for _, text := range []string{queuedFirst, queuedSecond} {
 		if _, err := e.svc.Prompt(ctx, userAlice, backendPC, sStop, text); err != nil {
 			t.Fatal(err)
 		}
@@ -39,7 +44,7 @@ func stopSetup(t *testing.T, forward bool) (*env, func()) {
 }
 
 func texts(w []hub.Withdrawn) []string {
-	out := []string{}
+	out := make([]string, 0, len(w))
 	for _, x := range w {
 		out = append(out, x.Text)
 	}
@@ -55,11 +60,11 @@ func TestInterruptReturnsTheWithdrawnQueuedMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"first queued", "second queued"}; !slices.Equal(texts(got), want) {
+	if want := []string{queuedFirst, queuedSecond}; !slices.Equal(texts(got), want) {
 		t.Fatalf("withdrawn = %v, want %v", texts(got), want)
 	}
 	for _, w := range got {
-		if w.Kind != "queued" || w.ID == "" {
+		if w.Kind != gateway.AdmissionQueued || w.ID == "" {
 			t.Fatalf("withdrawn entry %+v lacks its kind or admission", w)
 		}
 	}
@@ -76,7 +81,7 @@ func TestInterruptReturnsAMessageTheHubNeverSaw(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"first queued", "second queued", "typed on the phone"}; !slices.Equal(texts(got), want) {
+	if want := []string{queuedFirst, queuedSecond, "typed on the phone"}; !slices.Equal(texts(got), want) {
 		t.Fatalf("withdrawn = %v, want %v", texts(got), want)
 	}
 }
@@ -92,7 +97,7 @@ func TestInterruptAfterAHandoverStillReturnsTheQueuedMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"first queued", "second queued"}; !slices.Equal(texts(got), want) {
+	if want := []string{queuedFirst, queuedSecond}; !slices.Equal(texts(got), want) {
 		t.Fatalf("withdrawn = %v, want %v", texts(got), want)
 	}
 	if s, _ := e.gw.Session(sStop); len(s.Pending) != 0 {

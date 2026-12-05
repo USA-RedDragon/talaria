@@ -1538,7 +1538,7 @@ func (g *Gateway) hInterrupt(_ *conn, p map[string]any) (any, string, func()) {
 		// Hermes takes every queued message back with the Stop and runs none.
 		withdrawn := []map[string]any{}
 		for _, a := range queued {
-			withdrawn = append(withdrawn, map[string]any{"kind": "queued", "admission_id": a.AdmissionID, "submission_id": a.InputID, kText: a.Text, "at": nil})
+			withdrawn = append(withdrawn, map[string]any{"kind": gateway.AdmissionQueued, "admission_id": a.AdmissionID, "submission_id": a.InputID, kText: a.Text, "at": nil})
 		}
 		if g.ForwardStops {
 			// A Stop forwarded to the previous gateway (a carried turn) lists nothing and the queue stays.

@@ -796,12 +796,12 @@ func (s *Service) Interrupt(ctx context.Context, user, backendID, sessionID stri
 	return s.interrupt(ctx, user, backendID, sessionID, true)
 }
 
-// interrupt stops the turn. recover adds to the answer each queued message the
+// interrupt stops the turn. repair adds to the answer each queued message the
 // hub knew that the gateway's answer lacks, taken off the queue here: a Stop a
 // gateway forwards to the one before it (a carried turn) lists nothing and
 // leaves its queue, so the message would run after the Stop and be lost to
 // the user's message box.
-func (s *Service) interrupt(ctx context.Context, user, backendID, sessionID string, recover bool) ([]hub.Withdrawn, error) {
+func (s *Service) interrupt(ctx context.Context, user, backendID, sessionID string, repair bool) ([]hub.Withdrawn, error) {
 	b, err := s.backend(ctx, user, backendID)
 	if err != nil {
 		return nil, err
@@ -814,7 +814,7 @@ func (s *Service) interrupt(ctx context.Context, user, backendID, sessionID stri
 	ls.mu.Lock()
 	gen := ls.generation
 	var known []gateway.PendingAdmission
-	if recover {
+	if repair {
 		for _, p := range ls.inputs {
 			if p.Status == gateway.AdmissionQueued && p.Text != "" && gateway.Producer(p.InputID) == "" {
 				known = append(known, p)

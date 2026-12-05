@@ -49,7 +49,7 @@ func stopRestoresEverything(t *testing.T, bin string) {
 	}
 	sc := bufio.NewScanner(out)
 	for sc.Scan() {
-		if sc.Text() == "ready" {
+		if sc.Text() == "page-waits" {
 			break
 		}
 	}

@@ -35,7 +35,7 @@ const { proc, connect } = kind === "firefox" ? require("../bidi.js").launch(bin,
   await until(`document.querySelectorAll("#log .queued").length >= 1`, "the message to wait");
   const lines = require("readline").createInterface({ input: process.stdin })[Symbol.asyncIterator]();
   // The gateway queues a message no page has heard of.
-  console.log("ready");
+  console.log("page-waits");
   await lines.next();
   // A second client posts a message to the chat.
   await ev(`fetch("/api/me").then((r) => r.json()).then((m) => fetch("/api/sessions/pc/run/prompt", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": m.csrf }, body: JSON.stringify({ text: "message from a second tab" }) })).then((r) => r.status)`);
