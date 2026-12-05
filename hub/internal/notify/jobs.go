@@ -26,6 +26,9 @@ type cronJob struct {
 	// where its results go and who made it.
 	Results string `json:"talaria_results"`
 	Owner   string `json:"talaria_owner"`
+	// RunSilent says the last run delivered nothing (the model answered
+	// [SILENT], or a script gate skipped it).
+	RunSilent bool `json:"last_run_silent"`
 }
 
 // maxJobsBody bounds the job list the hub reads.
@@ -88,6 +91,10 @@ func (n *Notifier) checkJob(ctx context.Context, backendID string, j cronJob) {
 	}
 	switch j.LastStatus {
 	case "ok":
+		if j.RunSilent {
+			// Nothing was delivered, so there is no result to announce.
+			return
+		}
 		nt.Kind, nt.Detail = hub.NoticeJob, "Scheduled job "+name+" finished."
 	case "error":
 		nt.Kind, nt.Detail = hub.NoticeFailure, jobFailure(name, j.LastError)

@@ -449,6 +449,27 @@ func TestScheduledJobResultsChoice(t *testing.T) {
 	}
 }
 
+// A run that answered [SILENT] delivered nothing: it is no result to announce,
+// even for a job whose results go to Telegram.
+func TestScheduledJobSilentRunSendsNoNotice(t *testing.T) {
+	t.Parallel()
+	e := setup(t, nil)
+	_ = e.st.SetNotifySettings(context.Background(), alice, hub.NotifySettings{Failures: true, Telegram: true, Push: true})
+	run := func(at, silent string) {
+		e.jobs.set(`[{"id":"t","name":"Check","last_run_at":"` + at + `","last_status":"ok","talaria_results":"topic","last_run_silent":` + silent + `}]`)
+		e.n.PollJobsNow(context.Background())
+	}
+	run("2026-11-10T03:00:00", "false")
+	run("2026-11-11T03:00:00", "false")
+	if len(e.tg.sent) != 1 || len(e.push.sent) != 1 {
+		t.Fatalf("a real result: telegram %d, push %d", len(e.tg.sent), len(e.push.sent))
+	}
+	run("2026-11-12T03:00:00", "true")
+	if len(e.tg.sent) != 1 || len(e.push.sent) != 1 {
+		t.Fatalf("a silent run sent notices: telegram %d, push %d", len(e.tg.sent), len(e.push.sent))
+	}
+}
+
 func TestQuietHours(t *testing.T) {
 	t.Parallel()
 	s := hub.NotifySettings{QuietStart: "22:00", QuietEnd: "07:00", TimeZone: chicago}
