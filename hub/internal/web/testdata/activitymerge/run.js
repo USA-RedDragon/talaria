@@ -116,8 +116,25 @@ const { connect } = open;
   // Stop on the running command still works.
   await tap('.row[data-act="proc_mid"] .row-head');
   await until(`document.querySelector('.row[data-act="proc_mid"] .danger-text')`, "Stop on the command");
-  await tap('.row[data-act="proc_mid"] .danger-text');
-  await until(`(() => { const r = document.querySelector('.row[data-act="proc_mid"]'); const s = Array.from(document.querySelectorAll("#actbody > .sec")).map((n) => n.textContent); return r && /Stopped/.test(r.innerText) && s.join() === "Running1,Finished3"; })()`, "the command to move to Finished as stopped", 30000);
+  // The panel redraws as the hub pushes the activity, and a row that is open is built
+  // again each time, so a click placed from a box measured just before can land beside
+  // the button on a slow machine. Press Stop again until the command is stopped: a Stop
+  // that went through is disabled or gone, and a second press never reaches the hub.
+  const stopped = `(() => { const r = document.querySelector('.row[data-act="proc_mid"]'); const s = Array.from(document.querySelectorAll("#actbody > .sec")).map((n) => n.textContent); return r && /Stopped/.test(r.innerText) && s.join() === "Running1,Finished3"; })()`;
+  const end = Date.now() + 30000;
+  for (;;) {
+    if (await ev(stopped)) break;
+    if (Date.now() > end) throw new Error("timed out waiting for the command to move to Finished as stopped; rows " + (await ev(`document.getElementById("actbody").innerText`)));
+    // The box is read and the button found in one step; none left means Stop went through.
+    const at = await ev(`(() => { const n = document.querySelector('.row[data-act="proc_mid"] .danger-text'); if (!n || n.disabled) return null; n.scrollIntoView({ block: "center" }); const r = n.getBoundingClientRect(); return { x: r.x + Math.min(r.width / 2, 60), y: r.y + r.height / 2 }; })()`);
+    if (at && firefox) await c.click(at.x, at.y);
+    else if (at) {
+      await c.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at.x, y: at.y }] });
+      await sleep(40);
+      await c.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    }
+    await sleep(400);
+  }
   assert.strictEqual(await ev(`document.getElementById("actcount").textContent`), "1");
   console.log("ok");
   c.close();
