@@ -121,7 +121,27 @@ func (b *backend) checkPush(c *gateway.Client) {
 	b.push.on = c
 	b.push.mu.Unlock()
 	b.svc.listChanged()
-	b.refreshList(b.svc.ctx)
+}
+
+// turnEnded clears a chat's running flag at the end of its turn, from whichever
+// gateway streamed it: a later push or read says the chat runs again if it does.
+func (b *backend) turnEnded(id string) {
+	b.push.mu.Lock()
+	delete(b.push.running, id)
+	delete(b.push.readRun, id)
+	if b.push.activeAt == nil {
+		b.push.activeAt = map[string]time.Time{}
+	}
+	b.push.activeAt[id] = time.Now()
+	b.push.mu.Unlock()
+	// The list the hub holds says it runs until the next read: it does not.
+	b.listMu.Lock()
+	for i := range b.listed {
+		if b.listed[i].ID == id {
+			b.listed[i].Running = false
+		}
+	}
+	b.listMu.Unlock()
 }
 
 // forgetPushed drops what the pushes and reads of an earlier connection said

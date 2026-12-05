@@ -565,6 +565,7 @@ func (ls *live) turnNotices(ev gateway.Event) {
 			ls.turnStart = time.Now()
 		}
 	case hub.KindMessageComplete:
+		ls.b.turnEnded(ls.id)
 		var p struct {
 			Status string `json:"status"`
 		}
