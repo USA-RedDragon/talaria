@@ -55,8 +55,8 @@ func dupCard(t *testing.T, bin string) {
 	}()
 	t.Cleanup(func() { close(starts) })
 	// The hub recorded the message when it was sent; its card shows the hop from that record.
-	if err := e.store.AddAgentMessage(t.Context(), hub.AgentMessage{ID: "am_d172eeaa890fc59d", BackendID: "pc", FromSession: "relift",
-		FromRoot: "relift", ToSession: "agentdup", Hop: 2, CreatedAt: time.Now()}); err != nil {
+	if err := e.store.AddAgentMessage(t.Context(), hub.AgentMessage{ID: "am_d172eeaa890fc59d", BackendID: "pc", FromSession: "chat-relift",
+		FromRoot: "chat-relift", ToSession: "agentdup", Hop: 2, CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	poke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
