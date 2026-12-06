@@ -121,7 +121,8 @@ func nonNil(l []string) []string {
 }
 
 func (g *Gateway) companionOff(method string) (string, bool) {
-	if g.noCompanion {
+	// A fake with no Companion set up is an agent from before it.
+	if g.noCompanion || g.companion == nil {
 		return "unknown method: " + method, true
 	}
 	return "", false
