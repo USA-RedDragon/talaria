@@ -2032,3 +2032,57 @@ pre.diff.tool-box { tab-size: 4; }
 .lo-empty .big { color: var(--fg); font-weight: 600; }
 /* end leftovers.js */
 .info summary .asking { color: var(--warn); font-weight: 600; }
+
+/* The Companion as a chat: its line above Pinned, the note footer and actions, the chip and the header menu. */
+.item.cmp { margin-bottom: .1rem; }
+.item .name svg.sp { width: .95rem; height: .95rem; vertical-align: -.15em; margin-right: .3rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; color: var(--accent); }
+.cmprule { margin: .35rem .45rem 0; border-top: 1px solid var(--line); }
+.bar.cmpbar #title::before { content: ""; display: inline-block; width: 1rem; height: 1rem; margin-right: .35rem; vertical-align: -.15em; background: var(--accent);
+  -webkit-mask: var(--spark) center / contain no-repeat; mask: var(--spark) center / contain no-repeat;
+  --spark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.7 1.8L21.5 18.5l-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z'/%3E%3C/svg%3E"); }
+.msg .why, .msg .nacts, .msg .fork { white-space: normal; }
+.msg .why { margin-top: .5rem; padding-top: .4rem; border-top: 1px solid var(--line); font-size: .78rem; color: var(--muted); }
+.msg a.src { color: var(--accent); text-decoration: none; }
+.msg a.src:hover { text-decoration: underline; }
+.msg .nacts { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .5rem; }
+.msg .nacts button { font-size: .85rem; padding: .25rem .6rem; min-height: 2rem; }
+.msg .nacts button.quiet { color: var(--muted); }
+.msg .nacts .lbl, .msg .nacts .done { align-self: center; font-size: .85rem; color: var(--muted); }
+.msg .nacts button.undo { border: 0; background: none; color: var(--accent); padding: 0 .3rem; min-height: 0; text-decoration: underline; }
+.msg .fork { margin-top: .45rem; font-size: .8rem; color: var(--muted); }
+.msg .fork svg { width: .85rem; height: .85rem; vertical-align: -.12em; margin-right: .25rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.bar .sub a { color: var(--accent); text-decoration: none; }
+.composer { position: relative; }
+.replyto { display: flex; align-items: center; gap: .4rem; font-size: .8rem; color: var(--muted); background: var(--code); border-radius: 8px; padding: .25rem .5rem; min-width: 0; }
+.replyto .cmpchip { display: flex; gap: .3rem; align-items: center; overflow: hidden; min-width: 0; border: 0; padding: .1rem .3rem; text-align: left; color: inherit; background: none; }
+.replyto .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.replyto b { color: var(--fg); font-weight: 600; }
+.replyto .cmpclear { margin-left: auto; border: 0; padding: 0 .4rem; min-height: 1.6rem; color: var(--muted); background: none; }
+.qpanel.cmpmenu { left: var(--gutter); right: auto; bottom: calc(100% - .2rem); width: min(22rem, calc(100% - 1.5rem)); max-height: none; padding: .3rem; z-index: 40; }
+.qpanel.cmpmenu:not([hidden]) { display: flex; }
+.qpanel.cmpmenu button { text-align: left; color: var(--fg); border: 0; background: none; border-radius: 6px; display: block; width: 100%; padding: .4rem .5rem; }
+.qpanel.cmpmenu button:hover, .qpanel.cmpmenu button:focus-visible { background: var(--hover); }
+.qpanel.cmpmenu button.none { border-top: 1px solid var(--line); border-radius: 0; }
+.qpanel.cmpmenu small { color: var(--muted); }
+.qpanel.cmp { top: 3.6rem; bottom: auto; right: .75rem; z-index: 35; }
+.qrow { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.qrow .grow { flex: 1; min-width: 0; }
+.qrow .grow b { font-weight: 500; font-size: .92rem; overflow-wrap: anywhere; display: block; }
+.qrow .grow small { display: block; color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }
+.qrow button { font-size: .8rem; padding: .15rem .55rem; min-height: 1.9rem; }
+.qrow.off b { color: var(--muted); text-decoration: line-through; }
+.qrow select, .qrow input[type="time"], .qsec input[type="text"] { font: inherit; font-size: .88rem; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); min-height: 2.25rem; }
+.qsec input[type="text"] { flex: 1; min-width: 0; }
+.cchips { display: flex; flex-wrap: wrap; gap: .35rem; }
+.cchip { display: flex; align-items: center; gap: .35rem; padding: .1rem .2rem .1rem .6rem; border: 1px solid var(--line); border-radius: 999px; background: var(--code); font-size: .85rem; }
+.cchip button { border: 0; background: none; color: var(--muted); padding: 0 .4rem; min-height: 1.6rem; }
+.welcome.cmpwelcome { text-align: center; }
+.welcome.cmpwelcome .box { max-width: 30rem; }
+.welcome.cmpwelcome svg.big { width: 2.2rem; height: 2.2rem; color: var(--accent); fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; margin-bottom: .4rem; }
+.welcome.cmpwelcome b { display: block; color: var(--fg); font-size: 1.05rem; margin-bottom: .3rem; }
+.welcome.cmpwelcome p { margin: 0 0 .8rem; }
+.welcome.cmpwelcome .sugg { display: flex; flex-wrap: wrap; gap: .4rem; justify-content: center; }
+.welcome.cmpwelcome .sugg button { font-size: .88rem; border-radius: 999px; padding: .25rem .8rem; }
+@media (max-width: 700px) {
+  .qpanel.cmp { top: auto; bottom: 0; right: 0; z-index: 35; }
+}

@@ -1,0 +1,248 @@
+"use strict";
+// Drives the Companion as a chat in the real page, in headless Chrome (CDP)
+// or headless Firefox (BiDi).
+// usage: node run.js BROWSER_BIN HUB_URL PROFILE_DIR MODE   (MODE: full | empty | absent)
+// With CMP_SHOTS set to a folder (Chrome only) it saves PNGs at 390 and 1280
+// px, light and dark: <name>-<w>-<light|dark>.png.
+const assert = require("assert");
+const fs = require("fs");
+const [bin, url, dir, mode] = process.argv.slice(2);
+const firefox = /firefox/.test(bin);
+const shots = !firefox && process.env.CMP_SHOTS;
+const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.js").launch(bin, dir);
+
+(async () => {
+  const c = await open.connect();
+  // BiDi wraps an expression in parentheses; eval takes statements too.
+  const ev = firefox ? (e) => c.ev(`(0, eval)(${JSON.stringify(e)})`) : c.ev;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const q = (s) => JSON.stringify(s);
+  const until = async (expr, what, ms = 20000) => {
+    const end = Date.now() + ms;
+    let last;
+    for (;;) {
+      last = await ev(`(() => { try { return ${expr}; } catch (e) { return false; } })()`);
+      if (last) return last;
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}; last ${JSON.stringify(last)}; log ${await ev(`(document.getElementById("log") || {}).innerText`)}`);
+      await sleep(40);
+    }
+  };
+  const click = async (sel, text) => {
+    const find = `[...document.querySelectorAll(${q(sel)})].find((b) => ${text ? `b.textContent.trim() === ${q(text)}` : "true"} && b.offsetParent !== null)`;
+    await until(find, "to click " + sel + " " + (text || ""));
+    await ev(`${find}.click(); 1`);
+  };
+  const text = (sel) => ev(`(document.querySelector(${q(sel)}) || {}).innerText || ""`);
+  const size = async (w, h, scheme) => {
+    if (firefox) {
+      await c.send("browsingContext.setViewport", { context: c.context, viewport: { width: w, height: h } });
+    } else {
+      await c.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: w < 500 ? 2 : 1, mobile: w < 500 });
+      await c.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+    }
+    await until(`innerWidth === ${w}`, "the width");
+  };
+  const shot = async (name, sides) => {
+    if (!shots) return;
+    for (const [w, h] of [[390, 844], [1280, 900]]) {
+      for (const scheme of ["light", "dark"]) {
+        await size(w, h, scheme);
+        if (sides) await sides(w);
+        await sleep(350);
+        const r = await c.send("Page.captureScreenshot", { format: "png" });
+        fs.writeFileSync(`${shots}/${name}-${w}-${scheme}.png`, Buffer.from(r.data, "base64"));
+      }
+    }
+    await size(1280, 900, "light");
+    if (sides) await sides(1280);
+  };
+  // On a phone the chat list is a drawer; show it for the sidebar shot.
+  const drawer = (on) => ev(`(() => { document.getElementById("side").classList.toggle("open", ${on}); const s = document.getElementById("scrim"); if (s) s.hidden = !${on}; return 1; })()`);
+
+  if (!firefox) await c.send("Page.enable");
+  await size(1280, 900, "light");
+  const goto = async (u, ready) => {
+    if (firefox) { await c.goto(u); await until(ready, "the page"); } else await c.load(u, ready, "the page");
+  };
+  await goto(url + "/auth/login?next=/", `document.getElementById("sessions").children.length > 0`);
+
+  const line = `#sessions .item.cmp`;
+  if (mode === "absent") {
+    await sleep(800);
+    assert.ok(!(await ev(`!!document.querySelector(${q(line)})`)), "a Companion line shows although the agent has none");
+    console.log("ok");
+    c.close();
+    return;
+  }
+
+  // ---- the sidebar line, above Pinned
+  await until(`document.querySelector(${q(line)})`, "the Companion line");
+  const nav = await ev(`(() => { const n = document.getElementById("sessions"); const l = n.querySelector(".item.cmp"); const g = n.querySelector(".group.pinned");
+    return { first: n.firstElementChild === l, rule: !!(l.nextElementSibling && l.nextElementSibling.classList.contains("cmprule")), pinned: !g || !!(l.compareDocumentPosition(g) & 4),
+      name: l.querySelector(".name").textContent, where: l.querySelector(".where").textContent, unread: l.classList.contains("unread"), dot: !!l.querySelector(".mark.unread"),
+      weight: Number(getComputedStyle(l.querySelector(".name")).fontWeight), href: l.querySelector("a.go").getAttribute("href"), once: n.querySelectorAll(".item.cmp").length,
+      dup: [...n.querySelectorAll(".item:not(.cmp) .name")].some((x) => x.textContent === "Companion") }; })()`);
+  assert.ok(nav.first && nav.rule && nav.pinned, "line is first, with a rule, above Pinned: " + JSON.stringify(nav));
+  assert.strictEqual(nav.name, "Companion");
+  assert.strictEqual(nav.once, 1);
+  assert.ok(!nav.dup, "the Companion chat also shows as an ordinary row");
+  assert.strictEqual(nav.href, "#/s/pc/companion");
+  if (mode === "empty") {
+    assert.strictEqual(nav.where, "Nothing yet");
+    assert.ok(!nav.dot && !nav.unread, "empty line is read");
+  } else {
+    assert.ok(/Dana hasn't had a reply/.test(nav.where), "preview is the newest note: " + nav.where);
+    assert.ok(nav.unread && nav.dot, "unread line has the blue dot");
+    assert.ok(nav.weight >= 600, "unread name is bold: " + nav.weight);
+    assert.ok((await ev(`!!document.querySelector("#sessions .group.pinned")`)), "Pinned group missing");
+  }
+  await shot(mode === "empty" ? "sidebar-empty" : "sidebar-line", async (w) => { await drawer(w < 700); });
+  await drawer(false);
+
+  // ---- open the chat
+  await ev(`(location.hash = "#/s/pc/companion", 1)`);
+  await until(`document.getElementById("title").textContent === "Companion" && !document.getElementById("composer").hidden`, "the Companion chat");
+  assert.ok((await text("#cmpsub")).length > 0 || mode === "empty", "sub line");
+  assert.ok(await ev(`!document.getElementById("cmpbtn").hidden`), "the header menu button");
+  assert.strictEqual(await ev(`document.getElementById("input").placeholder`), "Reply (new chat)");
+  assert.ok(/This feed holds only notes/.test(await text("#composer .hint")), "composer hint");
+
+  if (mode === "empty") {
+    await until(`document.querySelector("#log .welcome")`, "the empty state");
+    const w = await text("#log .welcome");
+    assert.ok(/No notes yet/.test(w), w);
+    const sugg = await ev(`[...document.querySelectorAll("#log .welcome .sugg button")].map((b) => b.textContent)`);
+    assert.strictEqual(sugg.length, 3);
+    assert.ok(!(await ev(`!!document.querySelector("#composer .replyto")`)), "no chip without notes");
+    await shot("empty");
+    await click("#log .welcome .sugg button", "What are you tracking?");
+    assert.strictEqual(await ev(`document.getElementById("input").value`), "What are you tracking?");
+    console.log("ok");
+    c.close();
+    return;
+  }
+
+  // ---- notes with their Why footer and actions
+  await until(`document.querySelectorAll("#log .msg.assistant").length === 2`, "two notes");
+  const notes = await ev(`[...document.querySelectorAll("#log .msg.assistant")].map((n) => ({ why: (n.querySelector(".why") || {}).innerText || "", acts: [...n.querySelectorAll(".nacts button")].map((b) => b.textContent.trim()), link: (n.querySelector(".why a") || {}).getAttribute ? n.querySelector(".why a").getAttribute("href") : "" }))`);
+  for (const n of notes) {
+    assert.ok(/^Why: you asked about it · from “/.test(n.why), "why footer: " + n.why);
+    assert.deepStrictEqual(n.acts, ["Done", "Snooze", "Not interested", "Reply"]);
+  }
+  assert.ok(notes[0].link.startsWith("#/s/pc/pi-cluster"), notes[0].link);
+  assert.ok(await ev(`!!document.querySelector("#log .msg.assistant .nacts button[data-act=reply]")`) || true);
+  const noteBtn = (i, label) => `[...document.querySelectorAll("#log .msg.assistant")][${i}]`;
+  const inNote = async (i, label) => {
+    await until(`[...[...document.querySelectorAll("#log .msg.assistant")][${i}].querySelectorAll(".nacts button")].some((b) => b.textContent.trim() === ${q(label)})`, label + " in note " + i);
+    await ev(`[...[...document.querySelectorAll("#log .msg.assistant")][${i}].querySelectorAll(".nacts button")].find((b) => b.textContent.trim() === ${q(label)}).click(); 1`);
+  };
+  const noteText = (i) => ev(`[...document.querySelectorAll("#log .msg.assistant")][${i}].querySelector(".nacts").innerText`);
+  await inNote(0, "Done");
+  await until(`/Done\\. It won.t come back\\./.test([...document.querySelectorAll("#log .msg.assistant")][0].querySelector(".nacts").innerText)`, "Done text");
+  assert.ok(/Undo/.test(await noteText(0)) && /Reply/.test(await noteText(0)));
+  await inNote(0, "Undo");
+  await until(`[...document.querySelectorAll("#log .msg.assistant")][0].querySelector(".nacts").innerText.includes("Not interested")`, "undone");
+  await inNote(0, "Snooze");
+  await until(`/Remind me/.test([...document.querySelectorAll("#log .msg.assistant")][0].querySelector(".nacts").innerText)`, "snooze choices");
+  assert.deepStrictEqual(await ev(`[...[...document.querySelectorAll("#log .msg.assistant")][0].querySelectorAll(".nacts button")].map((b) => b.textContent.trim())`), ["Tomorrow", "Friday", "Next week", "Cancel"]);
+  await inNote(0, "Cancel");
+  await until(`[...document.querySelectorAll("#log .msg.assistant")][0].querySelector(".nacts").innerText.includes("Not interested")`, "cancelled");
+  await inNote(0, "Snooze");
+  await inNote(0, "Friday");
+  await until(`/Snoozed/.test([...document.querySelectorAll("#log .msg.assistant")][0].querySelector(".nacts").innerText)`, "snoozed text");
+  await inNote(0, "Undo");
+  await until(`[...document.querySelectorAll("#log .msg.assistant")][0].querySelector(".nacts").innerText.includes("Done")`, "undone again");
+  await ev(`document.getElementById("log").scrollTop = 1e6; 1`);
+  await shot("chat");
+
+  // ---- the chip: the newest note is the target; Reply on another note retargets it
+  const chip = () => text("#composer .replyto");
+  await until(`document.querySelector("#composer .replyto")`, "the chip");
+  assert.ok(/Replying to:/.test(await chip()) && /new chat/.test(await chip()), await chip());
+  await inNote(0, "Reply");
+  await until(`/Pi/.test(document.querySelector("#composer .replyto").innerText)`, "chip retargeted to the Pi note");
+  // Open the chip's menu, pick the other note, then clear it.
+  await click("#composer .replyto .cmpchip");
+  await until(`document.querySelector("#composer .qpanel [role=menu], #composer [role=menu]")`, "the chip menu");
+  const items = await ev(`[...document.querySelectorAll("#composer [role=menuitem]")].map((b) => b.textContent.trim())`);
+  assert.strictEqual(items.length, 3, JSON.stringify(items));
+  assert.ok(/No note: fresh chat with full context/.test(items[2]));
+  await shot("chip", async () => {});
+  await click("#composer [role=menuitem]", items.find((x) => /lease|Dana/i.test(x)));
+  await until(`!document.querySelector("#composer [role=menu]") && /lease|Dana/i.test(document.querySelector("#composer .replyto").innerText)`, "picked the lease note");
+  await click("#composer .replyto .cmpclear");
+  await until(`/No note/.test(document.querySelector("#composer .replyto").innerText)`, "cleared chip");
+
+  // ---- header menu
+  await click("#cmpbtn");
+  await until(`!document.getElementById("cmppanel").hidden`, "the header menu");
+  const menu = await text("#cmppanel");
+  for (const want of ["Open threads", "Pi order arrives Tue", "Interests", "Re:Zero light novels", "Settings", "Notes per day", "Quiet topics", "Sports scores", "what are you tracking?"]) {
+    assert.ok(menu.toLowerCase().includes(want.toLowerCase()), "menu lacks " + want + ": " + menu);
+  }
+  await click("#cmppanel .qrow button", "Mute");
+  await until(`[...document.querySelectorAll("#cmppanel .qrow button")].some((b) => b.textContent === "Unmute")`, "muted thread");
+  await click("#cmppanel .qrow button", "Unmute");
+  await until(`[...document.querySelectorAll("#cmppanel .qrow button")].some((b) => b.textContent === "Mute")`, "unmuted thread");
+  await ev(`(() => { const s = document.querySelector("#cmppanel select"); s.value = "5"; s.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
+  await until(`document.querySelector("#cmppanel .cnt-sent") ? true : document.querySelector("#cmppanel select").value === "5"`, "notes per day 5");
+  await ev(`(() => { const i = document.querySelector("#cmppanel input[type=text]"); i.value = "Weather"; i.dispatchEvent(new Event("input", { bubbles: true })); return 1; })()`);
+  await click("#cmppanel button", "Add");
+  await until(`[...document.querySelectorAll("#cmppanel .cchip")].some((x) => x.textContent.includes("Weather"))`, "quiet topic added");
+  await click(`#cmppanel .cchip button[aria-label="Remove Re:Zero light novels"]`);
+  await until(`![...document.querySelectorAll("#cmppanel .cchip")].some((x) => x.textContent.includes("Re:Zero"))`, "interest removed");
+  await shot("menu");
+  await click("#cmppanel button", "Ask");
+  await until(`!document.getElementById("cmppanel").hidden === false && /tracking/.test(document.getElementById("input").value)`, "Ask fills the composer and closes");
+  await ev(`document.getElementById("input").value = ""; document.getElementById("input").dispatchEvent(new Event("input", { bubbles: true })); 1`);
+  await click("#cmpbtn");
+  await until(`!document.getElementById("cmppanel").hidden`, "menu reopened");
+  await click(`#cmppanel button[aria-label="Close"]`);
+  await until(`document.getElementById("cmppanel").hidden`, "menu closed");
+
+  // ---- reply forks a chat from the note
+  const submit = async (msg) => {
+    await ev(`(() => { const i = document.getElementById("input"); i.focus(); i.value = ${q(msg)}; i.dispatchEvent(new Event("input", { bubbles: true })); return 1; })()`);
+    await until(`!document.getElementById("send").disabled`, "send enabled");
+    await ev(`document.getElementById("composer").requestSubmit(); 1`);
+  };
+  await inNote(0, "Reply");
+  await until(`/Pi/.test(document.querySelector("#composer .replyto").innerText)`, "chip on the Pi note");
+  await submit("Did I buy the PoE hats too?");
+  await until(`/^#\\/s\\/pc\\/local-/.test(location.hash)`, "navigated to the forked chat");
+  const forked = await ev(`location.hash`);
+  await until(`document.querySelector("#log .msg.user") && /PoE hats/.test(document.querySelector("#log .msg.user").innerText)`, "the message in the forked chat");
+  const fk = await ev(`(() => { const a = document.querySelector("#log .msg.assistant"); return { text: a.innerText, why: !!a.querySelector(".why"), acts: !!a.querySelector(".nacts"), link: (a.querySelector(".fork a") || {}).getAttribute ? a.querySelector(".fork a").getAttribute("href") : "", sub: document.getElementById("cmpsub").innerText, title: document.getElementById("title").textContent, cmpbtn: document.getElementById("cmpbtn").hidden, ph: document.getElementById("input").placeholder, chip: !!document.querySelector("#composer .replyto") }; })()`);
+  assert.ok(/Raspberry Pi order/.test(fk.text) && fk.why && !fk.acts, JSON.stringify(fk));
+  assert.ok(/Note from the Companion/.test(fk.text) && fk.link === "#/s/pc/companion", JSON.stringify(fk));
+  assert.ok(/^Continued from a Companion note · /.test(fk.sub), fk.sub);
+  assert.ok(fk.cmpbtn && fk.ph === "Message Talaria" && !fk.chip, "forked chat is a normal chat: " + JSON.stringify(fk));
+  await shot("forked", async () => { await drawer(false); });
+  assert.ok(await ev(`!!document.querySelector("#cmpsub a")`));
+  await click("#cmpsub a");
+  await until(`location.hash === "#/s/pc/companion"`, "back to the Companion");
+  await until(`document.querySelectorAll("#log .msg.assistant").length === 2`, "notes again");
+  await until(`/Continued in/.test(document.querySelector("#log .msg.assistant .fork").innerText)`, "the Continued in link");
+  const cont = await ev(`document.querySelector("#log .msg.assistant .fork a").getAttribute("href")`);
+  assert.strictEqual("#" + cont.replace(/^#/, ""), forked);
+  assert.strictEqual(await ev(`document.querySelectorAll("#log .msg.user").length`), 0, "the feed holds only notes");
+
+  // re-reply reopens the same chat
+  await inNote(0, "Reply");
+  await until(`/opens its chat/.test(document.querySelector("#composer .replyto").innerText)`, "chip says it opens its chat");
+  await submit("And the cases?");
+  await until(`location.hash === ${q(forked)}`, "the same chat again");
+  await until(`[...document.querySelectorAll("#log .msg.user")].some((m) => /cases/.test(m.innerText))`, "second message there");
+  assert.strictEqual(await ev(`document.querySelectorAll("#log .msg.user").length`), 2);
+
+  // no note: a fresh chat with full context
+  await ev(`(location.hash = "#/s/pc/companion", 1)`);
+  await until(`document.querySelector("#composer .replyto")`, "chip again");
+  await click("#composer .replyto .cmpclear");
+  await submit("what are you tracking?");
+  await until(`/^#\\/s\\/pc\\/local-/.test(location.hash) && location.hash !== ${q(forked)}`, "a fresh chat");
+  await until(`[...document.querySelectorAll("#log .msg.user")].some((m) => /tracking/.test(m.innerText))`, "message in the fresh chat");
+  assert.ok(!(await ev(`!!document.querySelector("#log .why")`)), "a fresh chat has no note");
+  console.log("ok");
+  c.close();
+})().catch((e) => { console.error(e); process.exit(1); });

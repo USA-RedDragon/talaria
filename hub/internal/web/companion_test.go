@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
@@ -29,7 +30,7 @@ func companionRow(id, text, chat string) map[string]any {
 // companionFixture is the Companion session with two notes, and the state
 // the gateway keeps for them.
 func companionFixture(e *hubEnv) {
-	e.gw.AddSession(&gatewaytest.Session{ID: cmpID, Title: "Companion", Live: true, StartedAt: 800,
+	e.gw.AddSession(&gatewaytest.Session{ID: cmpID, Title: "Companion", Live: true, StartedAt: float64(time.Now().Add(time.Hour).Unix()),
 		Messages: []map[string]any{companionRow(cmpNoteOne, cmpTextPi, "pi-cluster"), companionRow(cmpNoteTwo, cmpTextLse, "apartment-lease")}})
 	e.gw.SetCompanion(gatewaytest.Companion{
 		Threads:   []gateway.CompanionThread{{ID: "t1", Title: "Pi order arrives Tue", Sub: "from pi-cluster · Nov 28"}},

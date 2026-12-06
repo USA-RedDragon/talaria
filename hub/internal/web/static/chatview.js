@@ -695,10 +695,14 @@ window.HubChatView = (() => {
         if (r) { this.reasoning(r, true); this.ui.closeUnlessKept(this.turn.reasoning); }
         if (text) {
           this.assistantText(text);
+          const bubble = this.turn.text;
           if (Number.isInteger(rid) && !this.turn.text.dataset.row) this.turn.text.dataset.row = rid;
           // A reply stored in pieces cut inside a fenced block goes on in
           // the same bubble, so its page block stays whole.
           if (!window.HubPageBlocks.open(this.turn.raw)) this.turn.text = null;
+          // A note of the Companion (or the note a chat was forked from) gets its Why footer and actions.
+          const note = window.HubCompanion && window.HubCompanion.meta(m.display_metadata);
+          if (note) window.HubCompanion.note(bubble, note, m, this.base);
         }
         return;
       }

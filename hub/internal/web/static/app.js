@@ -247,6 +247,7 @@
       // which job a run belongs to is in before the list is drawn.
       await jobRows.ensure(sessions);
       lastList = { backends, sessions };
+      window.HubCompanion.listed(sessions);
       if (pushedPlaces) {
         for (const x of pushedPlaces) places.set(placeKey(x.backend_id, x.session_id), x.place);
         const p = view && !page && places.get(placeKey(view.backend, view.session));
@@ -375,7 +376,7 @@
   // pinned before pins had an order, and ties, go by recent activity.
   function pinnedChats() {
     if (!lastList) return [];
-    return lastList.sessions.filter((s) => s.pinned && !s.archived).sort((x, y) =>
+    return lastList.sessions.filter((s) => s.pinned && !s.archived && !window.HubCompanion.isCompanion(s)).sort((x, y) =>
       ((x.pin_pos || 0) - (y.pin_pos || 0)) || (Date.parse(y.updated_at) - Date.parse(x.updated_at)));
   }
 
@@ -427,11 +428,14 @@
     $("newchat").disabled = false;
     const q = $("search").value.trim().toLowerCase();
     const match = (s) => !q || (s.title || t("newchat")).toLowerCase().includes(q);
-    const shown = (s) => s.running || s.message_count > 0 || isCurrent(s);
+    const shown = (s) => !window.HubCompanion.isCompanion(s) && (s.running || s.message_count > 0 || isCurrent(s));
     const order = (x, y) => (y.running - x.running) || (Date.parse(y.updated_at) - Date.parse(x.updated_at));
     const many = backends.length > 1;
     let found = 0;
     const pinned = pinnedChats().filter(match);
+    // The Companion's own line sits above Pinned, a chat row of its own kind.
+    const cmpLine = window.HubCompanion.line(q, !!current && current.s === "companion");
+    if (cmpLine) out.append(...cmpLine);
     if (pinned.length) {
       const group = el("div", "group pinned");
       const h = el("div", "group-head");
@@ -468,7 +472,7 @@
       if (!q) pinOrder.enable(group);
       out.append(group);
     }
-    if (q && !found) out.append(el("p", "none", "No chat titles match."));
+    if (q && !found && !cmpLine) out.append(el("p", "none", "No chat titles match."));
     const open = sessions.find(isCurrent);
     if (open) chats.seen(open);
     search.draw(out);
@@ -2861,6 +2865,8 @@
     const input = $("input");
     const text = input.value.trim();
     if ((!text && !attachments.list.length) || !view) return;
+    // The Companion's chat holds only notes: a reply goes to a chat forked from one.
+    if (window.HubCompanion.active()) return window.HubCompanion.send(ev);
     const chat = view;
     const bgCmd = text.match(/^\/(?:bg|background)(?:\s+([\s\S]*))?$/i);
     if (bgCmd && !attachments.list.length) {
@@ -3405,7 +3411,7 @@
   drawList = perf.wrap("drawList", drawList);
   // The chat in view is the page stream's view: it follows each route.
   const routeBase = route;
-  route = function () { const r = routeBase.apply(this, arguments); syncView(); return r; };
+  route = function () { const r = routeBase.apply(this, arguments); syncView(); window.HubCompanion.sync(); return r; };
   if (window.hubMarkdown) window.hubMarkdown.render = perf.wrap("markdown", window.hubMarkdown.render);
   if (window.hljs) window.hljs.highlight = perf.wrap("highlight", window.hljs.highlight);
 
@@ -3469,6 +3475,17 @@
       $("who").textContent = me.display || me.user || "";
     } catch (_) { return; }
     vreport.loaded(me.version);
+    window.HubCompanion.setup({ api, el, chatHash, view: () => view, openSide, redraw: () => drawList(), mark: (s) => chats.mark(s), ago, banner,
+      focusInput: () => focusInput(), clearInput: () => { $("input").value = ""; grow(); composer.update(); },
+      setInput: (text) => { $("input").value = text; grow(); composer.update(); },
+      deliver: (chat, text) => chat.deliver(text, [], undefined),
+      openChat: async (b, s) => {
+        location.hash = chatHash(b, s);
+        for (const end = Date.now() + 8000; Date.now() < end; await new Promise((r) => setTimeout(r, 40))) {
+          if (view && view.backend === b && view.session === s && view.loaded) return view;
+        }
+        throw new Error("the chat did not open");
+      } });
     $("menu").onclick = () => openSide(true);
     $("qpbtn").onclick = () => quickPanel($("qpanel").hidden);
     $("qpscrim").onclick = () => quickPanel(false);

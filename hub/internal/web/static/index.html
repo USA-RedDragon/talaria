@@ -60,6 +60,7 @@
 <script src="/static/composer.js" defer></script>
 <script src="/static/msgacts.js" defer></script>
 <script src="/static/chatlist.js" defer></script>
+<script src="/static/companion.js" defer></script>
 <script src="/static/pinorder.js" defer></script>
 <script src="/static/jobrows.js" defer></script>
 <script src="/static/send.js" defer></script>
@@ -104,8 +105,9 @@
   <section class="main">
     <header class="bar">
       <button id="menu" class="ghost ib menu" type="button" aria-label="Show chats" title="Chats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
-      <div class="title"><span id="title">Talaria</span><span class="subrow"><span id="subtitle" class="sub"></span><button id="place" class="place" type="button" hidden></button><span id="cwdline" class="sub cwd" hidden></span></span></div>
+      <div class="title"><span id="title">Talaria</span><span class="subrow"><span id="subtitle" class="sub"></span><button id="place" class="place" type="button" hidden></button><span id="cwdline" class="sub cwd" hidden></span><span id="cmpsub" class="sub" hidden></span></span></div>
       <div id="tok" class="tok" title="Tokens of this chat's own turns. Subagents and background prompts count apart, in Activity." hidden><span id="tokturn"></span><span id="toksub" class="tsub"></span></div>
+      <button id="cmpbtn" class="ghost ib" type="button" hidden title="Threads, interests and settings" aria-label="Companion settings" aria-haspopup="dialog" aria-expanded="false" aria-controls="cmppanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M16 6a2 2 0 1 0 0 .01M10 12a2 2 0 1 0 0 .01M18 18a2 2 0 1 0 0 .01"/></svg></button>
       <button id="filesbtn" class="ghost ib" type="button" hidden title="Files: this chat's folder and what Talaria changed" aria-label="Files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
       <button id="exportbtn" class="ghost ib" type="button" hidden title="Export as Markdown (Ctrl+Shift+E)" aria-label="Export as Markdown"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg></button>
       <button id="actbtn" class="ghost ib actbtn" type="button" aria-expanded="false" aria-controls="act" aria-label="Activity" title="Activity: plan, subagents and background tasks (Ctrl+.)" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg><span id="actcount" class="count" hidden>0</span></button>
@@ -136,6 +138,8 @@
     <div class="tbhold"><button id="tobottom" class="tobottom" type="button" title="Jump to latest" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12l7 7 7-7"/></svg><span class="lbl">Jump to latest</span></button></div>
     <div id="qpscrim" class="qpscrim" hidden></div>
     <div class="qanchor"><div id="qpanel" class="qpanel" role="dialog" aria-labelledby="qp-title" hidden></div></div>
+    <div id="cmpscrim" class="qpscrim" hidden></div>
+    <div id="cmppanel" class="qpanel cmp" role="dialog" aria-label="Companion" hidden></div>
     <button id="todostrip" class="todostrip" type="button" aria-controls="act" hidden></button>
     <form id="composer" class="composer" hidden>
       <div id="pop" class="pop" role="listbox" aria-label="Suggestions" hidden></div>

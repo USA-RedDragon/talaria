@@ -1502,6 +1502,10 @@ func (g *Gateway) hPromptSubmit(c *conn, p map[string]any) (any, string, func())
 	if r := g.refuse[s.ID]; r != "" {
 		return nil, r, nil
 	}
+	// The Companion's chat holds only notes: replies go to forked chats.
+	if s.ID == gateway.CompanionSessionID && g.companion != nil {
+		return nil, "companion_read_only", nil
+	}
 	key := s.ID + "\x00" + str(p, kSubmission)
 	if old, ok := g.submissions[key]; ok {
 		if old.text != str(p, kText) {
