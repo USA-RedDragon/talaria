@@ -81,6 +81,8 @@ const { proc, connect } = driver();
   const settled = async (what) => {
     await frames(6);
     assert.strictEqual(await cardCount(), 1, `${kind}: ${what}: the agent message shows as one card`);
+    // The surviving card keeps its hop badge.
+    await until(`Array.from(document.querySelectorAll("#log [data-ukey^='n:']")).some((n) => n.innerText.includes("hop 2 of 6"))`, `${what}: the hop badge`);
   };
   const open = async (id, title) => {
     await ev(`(() => { location.hash = "#/s/pc/${id}"; return 1; })()`);
@@ -99,6 +101,12 @@ const { proc, connect } = driver();
   await until(`document.querySelector("#log .msg.user") !== null`, "the chat to be drawn");
   await frames(8);
   await settled("after the turn started with it");
+  if (shotPrefix) {
+    await ev(`(() => { const l = document.getElementById("log"); l.scrollTop = l.scrollHeight; return 1; })()`);
+    await frames(6);
+    const r = await c.send("Page.captureScreenshot", { format: "png" });
+    fs.writeFileSync(`${shotPrefix}dupcard-412.png`, Buffer.from(r.data, "base64"));
+  }
   await ev(`(window.__old = true)`);
   await c.reload();
   await until(`!window.__old && document.getElementById("title").textContent === "Agent dup chat" && !document.querySelector("#log .loading") && document.querySelectorAll("#log [data-ukey^='n:']").length >= 1`, "the chat after a reload");

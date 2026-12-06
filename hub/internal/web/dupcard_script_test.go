@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
+	"github.com/USA-RedDragon/talaria/hub/internal/hub"
 )
 
 // A message from another chat, which arrived while the chat was busy and
@@ -52,6 +54,11 @@ func dupCard(t *testing.T, bin string) {
 		}
 	}()
 	t.Cleanup(func() { close(starts) })
+	// The hub recorded the message when it was sent; its card shows the hop from that record.
+	if err := e.store.AddAgentMessage(t.Context(), hub.AgentMessage{ID: "am_d172eeaa890fc59d", BackendID: "pc", FromSession: "relift",
+		FromRoot: "relift", ToSession: "agentdup", Hop: 2, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
 	poke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
 		if len(parts) != 3 || parts[0] != pokeStart {
