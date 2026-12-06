@@ -51,8 +51,17 @@ function fromWarm(req) {
   return caches.open(name).then((c) => c.match(url.pathname)).then((r) => r || fetch(req));
 }
 
+// Firefox 160 and later (Mozilla bug 2095857) leave a tab with the previous
+// site's "public" Local Network Access address space when a service worker
+// delivers the new document, so every request the hub page then makes is
+// denied and the connection drops until a forced reload. A document the
+// network delivers sets the address space right, so in Firefox the worker
+// never answers a navigation (the offline page stays for other browsers).
+const firefox = /\bFirefox\//.test((self.navigator && self.navigator.userAgent) || "");
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
+  if (firefox && req.mode === "navigate") return;
   const cached = fromWarm(req);
   if (cached) {
     event.respondWith(cached.catch(() => fetch(req)));
