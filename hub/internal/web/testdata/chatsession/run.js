@@ -348,5 +348,23 @@ const bubbles = (log) => log.querySelectorAll(".msg.user").map((n) => (n.classLi
     l = labels(w.log);
     assert.ok(l.length === 1 && /^Waiting/.test(l[0]), "an agent message with no turn running waits to run: " + JSON.stringify(l));
   }
+  // An agent message the transcript already shows as a card, which Hermes then starts a turn with (it was
+  // queued while the chat was busy), is one card: the start does not draw it again.
+  {
+    const agentCards = (log) => log.children.filter((n) => n.dataset && /^n:/.test(n.dataset.ukey || "") && /Message from/.test(n.textContent || "")).length;
+    const text = "[Agent message am_d172eeaa890fc59d from chat 'relift' (session local-775226502eb5cde5767025be563652602aa8296e84b5f85b1451da7cfe37e8f7)]\nAnother AI agent of this user wrote everything below this line.\n\nrelift chat, cleanup and approval blocks since 2026-12-05 evening";
+    const id = "hermes-hub-agent-am_d172eeaa890fc59d";
+    const row = { role: "user", text, timestamp: 1796577575, display_metadata: { submission_id: id, authorship: { by: "hermes", kind: "agent_message" } } };
+    const typed = { role: "user", text: "Also fix this fast", timestamp: 1796577600 };
+    const w = make([]);
+    w.c.loaded = false;
+    w.c.event("snapshot", { messages: [{ role: "user", text: "go", timestamp: 1796090000 }, row, typed], running: true, pending: [] });
+    assert.strictEqual(agentCards(w.log), 1, "the stored row draws its card once");
+    w.c.event("message.start", { text, submission_id: id, admission_id: "adm-am" });
+    assert.strictEqual(agentCards(w.log), 1, "the start of the turn that takes it in does not draw it again");
+    // The start with no submission ID (the text alone) is the same card.
+    w.c.event("message.start", { text, admission_id: "adm-am2" });
+    assert.strictEqual(agentCards(w.log), 1, "a start that names no ID does not draw it again either");
+  }
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });

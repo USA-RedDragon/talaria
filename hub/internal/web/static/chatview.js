@@ -195,6 +195,7 @@ window.HubChatView = (() => {
       this.status = null;
       this.calls = new Map();
       this.agentWaiting = new Map();
+      this.agentShown = new Set();
       this.asks = [];
       for (const u of this.urls || []) if (!this.keep || !this.keep.has(u)) URL.revokeObjectURL(u);
       this.urls = [];
@@ -428,6 +429,13 @@ window.HubChatView = (() => {
         if (shown.waitLabel) shown.waitLabel.remove();
         window.HubNotice.stamp(shown, this.at, { el });
         return true;
+      }
+      // An agent message is one card: the row that stored it and the start of the turn that took it in
+      // (queued while the chat was busy) are the same message, whichever comes second.
+      if (!this.agentShown) this.agentShown = new Set();
+      if (n.kind === "agent" && n.id) {
+        if (this.agentShown.has(n.id)) return true;
+        this.agentShown.add(n.id);
       }
       const box = window.HubNotice.card(n, text, { el, toast, at: waiting ? 0 : this.at });
       box.dataset.ukey = "n:" + this.ui.hash(text);
