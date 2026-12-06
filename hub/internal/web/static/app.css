@@ -2086,3 +2086,16 @@ pre.diff.tool-box { tab-size: 4; }
 @media (max-width: 700px) {
   .qpanel.cmp { top: auto; bottom: 0; right: 0; z-index: 35; }
 }
+.item.cmp .when { align-self: center; margin-top: 0; padding-right: .4rem; }
+.composer.cmp .hint .keyonly { display: none; }
+#cmphint { flex: 1; min-width: 0; }
+.composer.cmp .hint .grow { display: none; }
+.qpanel.cmp { max-height: calc(100dvh - 5rem); }
+.qrow input[type="time"] { width: 7.6rem; }
+@media (max-width: 700px) { .qpanel.cmp { max-height: 82dvh; } }
+.qrow.hrs .grow { flex-basis: 100%; }
+.qpanel.cmpmenu small { white-space: nowrap; }
+.qpanel.cmpmenu button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 700px) {
+  .qpanel.cmpmenu { position: absolute; left: var(--gutter); right: var(--gutter); bottom: calc(100% - .2rem); top: auto; width: auto; max-height: 50dvh; border-radius: 12px; border-bottom: 1px solid var(--line); padding: .3rem; }
+}

@@ -12,6 +12,8 @@ import (
 )
 
 const (
+	cmpNote    = "note_id"
+	cmpZone    = "America/Chicago"
 	cmpID      = "companion"
 	cmpNoteOne = "n-pi"
 	cmpNoteTwo = "n-lease"
@@ -23,8 +25,8 @@ const (
 // display_metadata.companion names the note and why it was sent.
 func companionRow(id, text, chat string) map[string]any {
 	return map[string]any{kRole: roleAssistant, kText: text, kTimestamp: float64(1700000000),
-		"display_metadata": map[string]any{"companion": map[string]any{"note_id": id, "items": []any{},
-			"why": map[string]any{"reason": "you asked about it", "session_id": "pi-cluster", "title": chat, "date": "Nov 28"}}}}
+		keyDisplayMeta: map[string]any{"companion": map[string]any{cmpNote: id, "items": []any{},
+			"why": map[string]any{"reason": "you asked about it", keySession: "pi-cluster", "title": chat, "date": "Nov 28"}}}}
 }
 
 // companionFixture is the Companion session with two notes, and the state
@@ -36,7 +38,7 @@ func companionFixture(e *hubEnv) {
 		Threads:   []gateway.CompanionThread{{ID: "t1", Title: "Pi order arrives Tue", Sub: "from pi-cluster · Nov 28"}},
 		Interests: []string{"Re:Zero light novels", "Home cluster upkeep"},
 		Quiet:     []string{"Sports scores"},
-		Settings:  gateway.CompanionSettings{DailyCap: 3, ActiveStartHour: 8, ActiveEndHour: 21, Timezone: "America/Chicago"},
+		Settings:  gateway.CompanionSettings{DailyCap: 3, ActiveStartHour: 8, ActiveEndHour: 21, Timezone: cmpZone},
 		SentToday: 2, Watching: 1,
 	})
 }
@@ -103,20 +105,20 @@ func TestCompanionActUndoAndReply(t *testing.T) {
 		State     string `json:"state"`
 		StateText string `json:"state_text"`
 	}
-	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/act", map[string]any{"note_id": cmpNoteOne, "action": "done"}, &note); code != http.StatusOK || note.State != "done" {
+	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/act", map[string]any{cmpNote: cmpNoteOne, fieldAction: qDone}, &note); code != http.StatusOK || note.State != qDone {
 		t.Fatalf("done = %d %+v", code, note)
 	}
-	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/act", map[string]any{"note_id": cmpNoteOne, "action": "snooze", "until": "friday"}, &note); code != http.StatusOK || note.State != "snoozed" {
+	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/act", map[string]any{cmpNote: cmpNoteOne, fieldAction: "snooze", "until": "friday"}, &note); code != http.StatusOK || note.State != "snoozed" {
 		t.Fatalf("snooze = %d %+v", code, note)
 	}
-	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/act", map[string]any{"note_id": cmpNoteOne, "action": "undo"}, &note); code != http.StatusOK || note.State != "open" {
+	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/act", map[string]any{cmpNote: cmpNoteOne, fieldAction: "undo"}, &note); code != http.StatusOK || note.State != "open" {
 		t.Fatalf("undo = %d %+v", code, note)
 	}
 	var bad map[string]any
-	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/act", map[string]any{"note_id": cmpNoteOne, "action": "explode"}, &bad); code != http.StatusBadRequest {
+	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/act", map[string]any{cmpNote: cmpNoteOne, fieldAction: "explode"}, &bad); code != http.StatusBadRequest {
 		t.Fatalf("bad action = %d", code)
 	}
-	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/act", map[string]any{"action": "done"}, &bad); code != http.StatusBadRequest {
+	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/act", map[string]any{fieldAction: qDone}, &bad); code != http.StatusBadRequest {
 		t.Fatalf("no note = %d", code)
 	}
 	var r1, r2 struct {
@@ -125,10 +127,10 @@ func TestCompanionActUndoAndReply(t *testing.T) {
 		Title     string `json:"title"`
 		Created   bool   `json:"created"`
 	}
-	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/reply", map[string]any{"note_id": cmpNoteOne}, &r1); code != http.StatusOK || !r1.Created || r1.SessionID == "" || r1.Backend == "" {
+	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/reply", map[string]any{cmpNote: cmpNoteOne}, &r1); code != http.StatusOK || !r1.Created || r1.SessionID == "" || r1.Backend == "" {
 		t.Fatalf("reply = %d %+v", code, r1)
 	}
-	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/reply", map[string]any{"note_id": cmpNoteOne}, &r2); code != http.StatusOK || r2.Created || r2.SessionID != r1.SessionID {
+	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/reply", map[string]any{cmpNote: cmpNoteOne}, &r2); code != http.StatusOK || r2.Created || r2.SessionID != r1.SessionID {
 		t.Fatalf("second reply = %d %+v (first %+v)", code, r2, r1)
 	}
 	// The forked chat's first row is the note, with its metadata and origin.
@@ -136,7 +138,10 @@ func TestCompanionActUndoAndReply(t *testing.T) {
 	if !ok || len(s.Messages) == 0 {
 		t.Fatalf("forked session = %+v", s)
 	}
-	first, _ := json.Marshal(s.Messages[0])
+	first, err := json.Marshal(s.Messages[0])
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(string(first), cmpNoteOne) || !strings.Contains(string(first), `"origin_session":"companion"`) {
 		t.Fatalf("first row = %s", first)
 	}

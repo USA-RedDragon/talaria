@@ -48,6 +48,8 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
       for (const scheme of ["light", "dark"]) {
         await size(w, h, scheme);
         if (sides) await sides(w);
+        // The Activity panel is the hub's own and says nothing here: shut it for the picture.
+        await ev(`(() => { const a = document.getElementById("app"); a.classList.remove("act-open"); a.classList.add("act-closed"); return 1; })()`);
         await sleep(350);
         const r = await c.send("Page.captureScreenshot", { format: "png" });
         fs.writeFileSync(`${shots}/${name}-${w}-${scheme}.png`, Buffer.from(r.data, "base64"));

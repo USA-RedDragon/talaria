@@ -107,6 +107,12 @@ func (g *Gateway) companionState() map[string]any {
 		"settings": d.Settings, "sent_today": d.SentToday, "watching": d.Watching}
 }
 
+// noteState is one note's state as companion.state shows it.
+func (g *Gateway) noteState(id string) gateway.CompanionNote {
+	n, _ := g.companionState()["notes"].(map[string]gateway.CompanionNote)
+	return n[id]
+}
+
 func nonNil(l []string) []string {
 	if l == nil {
 		return []string{}
@@ -128,9 +134,11 @@ func (g *Gateway) hCompanionState(_ *conn, _ map[string]any) (any, string, func(
 	return g.companionState(), "", nil
 }
 
+const stDone = "done"
+
 func stateText(state, until string) string {
 	switch state {
-	case "done":
+	case stDone:
 		return "Done. It won't come back."
 	case "muted":
 		return "Muted this topic. It won't come back."
@@ -146,13 +154,13 @@ func (g *Gateway) hCompanionAct(_ *conn, p map[string]any) (any, string, func())
 	}
 	d := g.companionData()
 	id, action := str(p, "note_id"), str(p, "action")
-	if _, rows := g.companionRows(); rows[id] == nil || !slices.Contains([]string{"done", "snooze", "mute", "undo"}, action) {
+	if _, rows := g.companionRows(); rows[id] == nil || !slices.Contains([]string{stDone, "snooze", "mute", "undo"}, action) {
 		return nil, errInvalidParams, nil
 	}
 	n := d.Notes[id]
 	switch action {
-	case "done":
-		n.State, n.StateText = "done", stateText("done", "")
+	case stDone:
+		n.State, n.StateText = stDone, stateText(stDone, "")
 	case "snooze":
 		n.State, n.StateText = "snoozed", stateText("snoozed", str(p, "until"))
 	case "mute":
@@ -161,8 +169,7 @@ func (g *Gateway) hCompanionAct(_ *conn, p map[string]any) (any, string, func())
 		n.State, n.StateText = "open", ""
 	}
 	d.Notes[id] = n
-	out := g.companionState()["notes"].(map[string]gateway.CompanionNote)[id]
-	return out, "", nil
+	return g.noteState(id), "", nil
 }
 
 func (g *Gateway) hCompanionReply(_ *conn, p map[string]any) (any, string, func()) {
@@ -185,7 +192,8 @@ func (g *Gateway) hCompanionReply(_ *conn, p map[string]any) (any, string, func(
 		title = string(r[:40])
 	}
 	first := maps.Clone(row)
-	md := maps.Clone(first["display_metadata"].(map[string]any))
+	meta, _ := first["display_metadata"].(map[string]any)
+	md := maps.Clone(meta)
 	md["origin_session"] = gateway.CompanionSessionID
 	first["display_metadata"] = md
 	s := &Session{ID: "local-" + randHex()[:16], Title: title, Live: true, StartedAt: float64(time.Now().Unix()), epoch: randHex(),

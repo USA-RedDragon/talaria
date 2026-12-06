@@ -280,7 +280,7 @@ window.HubCompanion = (() => {
         m.type = "button";
         m.setAttribute("role", "menuitem");
         const st = notes()[id];
-        m.append((t === id ? "✓ " : "") + shortOf(r.node.raw) + " ", ctx.el("small", "", "· " + day(r.at, true) + (st && st.chat_id ? " · continued" : "")));
+        m.append((t === id ? "✓ " : "") + shortOf(r.node.raw) + " ", ctx.el("small", "", "· " + day(r.at, false) + (st && st.chat_id ? " · continued" : "")));
         m.onclick = () => retarget(id);
         menu.append(m);
       }
@@ -343,6 +343,7 @@ window.HubCompanion = (() => {
     const btnEl = $("cmpbtn");
     if (btnEl) btnEl.hidden = !on;
     document.querySelector(".bar").classList.toggle("cmpbar", on);
+    $("composer").classList.toggle("cmp", on);
     if (on && !S.was) { S.target = undefined; S.chip = false; load(S.version); observe(true); }
     if (!on && S.was) { observe(false); closeMenu(); const b = $("cmpchip"); if (b) b.remove(); if ($("input").placeholder === "Reply (new chat)") $("input").placeholder = "Message Talaria"; const h = $("cmphint"); if (h) h.remove(); }
     S.was = on;
@@ -487,7 +488,7 @@ window.HubCompanion = (() => {
     sel.value = String((st.settings || {}).daily_cap || 3);
     sel.onchange = () => change({ daily_cap: Number(sel.value) });
     cap.append(g1, sel);
-    const hrs = ctx.el("div", "qrow");
+    const hrs = ctx.el("div", "qrow hrs");
     const g2 = ctx.el("div", "grow");
     g2.append(ctx.el("b", "", "Active hours"), ctx.el("small", "", (st.settings || {}).timezone || ""));
     const hour = (h) => String(h).padStart(2, "0") + ":00";

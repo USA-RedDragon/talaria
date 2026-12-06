@@ -46,20 +46,21 @@ func companionUI(t *testing.T, bin string, empty bool) {
 		t.Skip("node is not installed")
 	}
 	e := setup(t)
+	const modeEmpty = "empty"
 	mode := "full"
 	if empty {
-		mode = "empty"
+		mode = modeEmpty
 		e.gw.AddSession(&gatewaytest.Session{ID: cmpID, Title: "Companion", Live: true, StartedAt: 800})
-		e.gw.SetCompanion(gatewaytest.Companion{Settings: gateway.CompanionSettings{DailyCap: 3, ActiveStartHour: 8, ActiveEndHour: 21, Timezone: "America/Chicago"}})
+		e.gw.SetCompanion(gatewaytest.Companion{Settings: gateway.CompanionSettings{DailyCap: 3, ActiveStartHour: 8, ActiveEndHour: 21, Timezone: cmpZone}})
 	} else {
 		companionFixture(e)
 		// The Companion has a note newer than anything the user has read.
 		e.gw.AddSession(&gatewaytest.Session{ID: "p1", Title: "rezero-theories", Live: true, StartedAt: 700,
-			Messages: []map[string]any{{kRole: roleUser, kText: "hi"}, {kRole: roleAssistant, kText: "hello"}}})
+			Messages: []map[string]any{{kRole: roleUser, kText: "hi"}, {kRole: roleAssistant, kText: textHello}}})
 		e.gw.AddSession(&gatewaytest.Session{ID: "p2", Title: "home-cluster", Live: true, StartedAt: 650,
-			Messages: []map[string]any{{kRole: roleUser, kText: "hi"}, {kRole: roleAssistant, kText: "hello"}}})
+			Messages: []map[string]any{{kRole: roleUser, kText: "hi"}, {kRole: roleAssistant, kText: textHello}}})
 		e.gw.AddSession(&gatewaytest.Session{ID: "r1", Title: "Switch recomp notes", Live: true, StartedAt: 600,
-			Messages: []map[string]any{{kRole: roleUser, kText: "hi"}, {kRole: roleAssistant, kText: "hello"}}})
+			Messages: []map[string]any{{kRole: roleUser, kText: "hi"}, {kRole: roleAssistant, kText: textHello}}})
 		c := client(t)
 		m := login(t, e, c)
 		for _, id := range []string{"p1", "p2"} {

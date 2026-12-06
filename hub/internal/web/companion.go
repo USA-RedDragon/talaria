@@ -14,10 +14,14 @@ import (
 )
 
 // companionActions are the companion.act actions the page may send.
-var companionActions = []string{"done", "snooze", "mute", "undo"}
+func companionActions() []string { return []string{"done", "snooze", "mute", "undo"} }
 
 // companionSettingKeys are the companion.settings keys the page may send.
-var companionSettingKeys = []string{"daily_cap", "active_start_hour", "active_end_hour", "quiet_add", "quiet_remove", "interest_remove", "thread_mute"}
+func companionSettingKeys() []string {
+	return []string{"daily_cap", "active_start_hour", "active_end_hour", "quiet_add", "quiet_remove", "interest_remove", "thread_mute"}
+}
+
+const errKey = "error"
 
 // latestNote is the newest note of the Companion, the preview of its line in
 // the chat list. The gateway may send it with companion.state; when it does
@@ -65,7 +69,7 @@ func (c *latestCache) put(key, version string, n *latestNote) {
 func (s *Server) companion(w http.ResponseWriter) (hub.Companion, bool) {
 	c, ok := s.svc.(hub.Companion)
 	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]any{"error": "this hub has no Companion", "unsupported": true})
+		writeJSON(w, http.StatusNotFound, map[string]any{errKey: "this hub has no Companion", "unsupported": true})
 	}
 	return c, ok
 }
@@ -74,7 +78,7 @@ func (s *Server) companion(w http.ResponseWriter) (hub.Companion, bool) {
 // it came from added; a backend with no Companion is a 404 that says so.
 func (s *Server) companionAnswer(w http.ResponseWriter, backend string, raw json.RawMessage, err error, extra map[string]any) {
 	if errors.Is(err, hub.ErrNoCompanion) {
-		writeJSON(w, http.StatusNotFound, map[string]any{"error": "this agent has no Companion yet", "unsupported": true})
+		writeJSON(w, http.StatusNotFound, map[string]any{errKey: "this agent has no Companion yet", "unsupported": true})
 		return
 	}
 	if err != nil {
@@ -199,8 +203,8 @@ func (s *Server) handleCompanionAct(w http.ResponseWriter, r *http.Request) {
 	}
 	note, _ := body["note_id"].(string)
 	action, _ := body["action"].(string)
-	if note == "" || !slices.Contains(companionActions, action) {
-		errorJSON(w, http.StatusBadRequest, "name a note and one of: "+strings.Join(companionActions, ", "))
+	if note == "" || !slices.Contains(companionActions(), action) {
+		errorJSON(w, http.StatusBadRequest, "name a note and one of: "+strings.Join(companionActions(), ", "))
 		return
 	}
 	params := map[string]any{"note_id": note, "action": action}
@@ -253,7 +257,7 @@ func (s *Server) handleCompanionSettings(w http.ResponseWriter, r *http.Request)
 	}
 	params := map[string]any{}
 	for k, v := range body {
-		if !slices.Contains(companionSettingKeys, k) {
+		if !slices.Contains(companionSettingKeys(), k) {
 			errorJSON(w, http.StatusBadRequest, "unknown setting "+k)
 			return
 		}
