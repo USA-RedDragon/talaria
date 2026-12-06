@@ -153,7 +153,9 @@ type Server struct {
 	snaps snapCache
 	// transfers are the file downloads in progress, for /media/info and
 	// /media/stop.
-	transfers    transfers
+	transfers transfers
+	// latest keeps each user's newest Companion note (see handleCompanionState).
+	latest       latestCache
 	svc          hub.Service
 	links        hub.Links
 	tokens       hub.TokenStore
@@ -487,6 +489,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/sessions/{backend}/{session}/release", s.api(s.handleRelease))
 	mux.Handle("GET /api/sessions/{backend}/{session}/activity", s.api(s.lastAnswer(s.handleActivity)))
 	mux.Handle("GET /api/sessions/{backend}/{session}/todos", s.api(s.handleTodos))
+	mux.Handle("GET /api/companion/state", s.api(s.handleCompanionState))
+	mux.Handle("POST /api/companion/act", s.api(s.handleCompanionAct))
+	mux.Handle("POST /api/companion/reply", s.api(s.handleCompanionReply))
+	mux.Handle("POST /api/companion/fresh", s.api(s.handleCompanionFresh))
+	mux.Handle("POST /api/companion/settings", s.api(s.handleCompanionSettings))
 	mux.Handle("GET /api/sessions/{backend}/{session}/subagents/{subagent}/tail", s.api(s.handleSubagentTail))
 	mux.Handle("GET /api/sessions/{backend}/{session}/subagents/{subagent}/events", s.api(s.handleSubagentEvents))
 	mux.Handle("GET /api/sessions/{backend}/{session}/subagents/{subagent}/stream", s.api(s.handleSubagentStream))

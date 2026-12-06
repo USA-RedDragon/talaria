@@ -198,6 +198,10 @@ type Gateway struct {
 
 	// noTodos makes session.todos an unknown method, as on a Hermes from before patch 0126.
 	noTodos bool
+	// noCompanion makes the companion.* methods unknown, and companion is
+	// the Companion's state (see companion.go).
+	noCompanion bool
+	companion   *companionData
 
 	mux      *http.ServeMux
 	mu       sync.Mutex
@@ -1226,6 +1230,16 @@ func (g *Gateway) dispatch(c *conn, method string, p map[string]any) (any, strin
 			return nil, "unknown method: " + method, nil
 		}
 		h = g.hSessionTodos
+	case gateway.MethodCompanionState:
+		h = g.hCompanionState
+	case gateway.MethodCompanionAct:
+		h = g.hCompanionAct
+	case gateway.MethodCompanionReply:
+		h = g.hCompanionReply
+	case gateway.MethodCompanionFresh:
+		h = g.hCompanionFresh
+	case gateway.MethodCompanionSettings:
+		h = g.hCompanionSettings
 	default:
 		if h = g.agentHandler(method); h == nil {
 			return nil, "unknown method: " + method, nil

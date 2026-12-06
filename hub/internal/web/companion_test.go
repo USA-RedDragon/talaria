@@ -1,0 +1,187 @@
+package web_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
+	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
+)
+
+const (
+	cmpID      = "companion"
+	cmpNoteOne = "n-pi"
+	cmpNoteTwo = "n-lease"
+	cmpTextPi  = "Your Raspberry Pi order left the depot on Dec 3. It arrives Tuesday."
+	cmpTextLse = "The lease renewal is due Dec 15 and Dana hasn't had a reply yet."
+)
+
+// companionRow is one note: an assistant row of the companion session whose
+// display_metadata.companion names the note and why it was sent.
+func companionRow(id, text, chat string) map[string]any {
+	return map[string]any{kRole: roleAssistant, kText: text, kTimestamp: float64(1700000000),
+		"display_metadata": map[string]any{"companion": map[string]any{"note_id": id, "items": []any{},
+			"why": map[string]any{"reason": "you asked about it", "session_id": "pi-cluster", "title": chat, "date": "Nov 28"}}}}
+}
+
+// companionFixture is the Companion session with two notes, and the state
+// the gateway keeps for them.
+func companionFixture(e *hubEnv) {
+	e.gw.AddSession(&gatewaytest.Session{ID: cmpID, Title: "Companion", Live: true, StartedAt: 800,
+		Messages: []map[string]any{companionRow(cmpNoteOne, cmpTextPi, "pi-cluster"), companionRow(cmpNoteTwo, cmpTextLse, "apartment-lease")}})
+	e.gw.SetCompanion(gatewaytest.Companion{
+		Threads:   []gateway.CompanionThread{{ID: "t1", Title: "Pi order arrives Tue", Sub: "from pi-cluster · Nov 28"}},
+		Interests: []string{"Re:Zero light novels", "Home cluster upkeep"},
+		Quiet:     []string{"Sports scores"},
+		Settings:  gateway.CompanionSettings{DailyCap: 3, ActiveStartHour: 8, ActiveEndHour: 21, Timezone: "America/Chicago"},
+		SentToday: 2, Watching: 1,
+	})
+}
+
+func companionCall(t *testing.T, e *hubEnv, c *http.Client, m me, method, path string, body any, out any) int {
+	t.Helper()
+	return apiJSON(t, c, method, e.url+path, m.CSRF, body, out)
+}
+
+type cmpState struct {
+	Backend string `json:"backend"`
+	Notes   map[string]struct {
+		State     string  `json:"state"`
+		StateText string  `json:"state_text"`
+		ChatID    *string `json:"chat_id"`
+		ChatTitle *string `json:"chat_title"`
+	} `json:"notes"`
+	Threads   []gateway.CompanionThread `json:"threads"`
+	Interests []string                  `json:"interests"`
+	Quiet     []string                  `json:"quiet"`
+	Settings  gateway.CompanionSettings `json:"settings"`
+	SentToday int                       `json:"sent_today"`
+	Watching  int                       `json:"watching"`
+	Latest    *struct {
+		NoteID string `json:"note_id"`
+		Text   string `json:"text"`
+	} `json:"latest"`
+}
+
+func TestCompanionStateAndSettings(t *testing.T) {
+	t.Parallel()
+	e := setup(t)
+	companionFixture(e)
+	c := client(t)
+	m := login(t, e, c)
+	var st cmpState
+	if code := companionCall(t, e, c, m, http.MethodGet, "/api/companion/state", nil, &st); code != http.StatusOK {
+		t.Fatalf("state = %d", code)
+	}
+	if st.Backend == "" || st.SentToday != 2 || st.Watching != 1 || len(st.Threads) != 1 || st.Settings.DailyCap != 3 || len(st.Interests) != 2 {
+		t.Fatalf("state = %+v", st)
+	}
+	// The newest note is the line's preview: the hub reads it from the session.
+	if st.Latest == nil || st.Latest.NoteID != cmpNoteTwo || st.Latest.Text != cmpTextLse {
+		t.Fatalf("latest = %+v", st.Latest)
+	}
+	var after cmpState
+	body := map[string]any{"daily_cap": 5, "quiet_add": "Weather", "interest_remove": "Home cluster upkeep", "thread_mute": map[string]any{"id": "t1", "muted": true}}
+	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/settings", body, &after); code != http.StatusOK {
+		t.Fatalf("settings = %d", code)
+	}
+	if after.Settings.DailyCap != 5 || !strings.Contains(strings.Join(after.Quiet, ","), "Weather") || len(after.Interests) != 1 || !after.Threads[0].Muted {
+		t.Fatalf("after settings = %+v", after)
+	}
+}
+
+func TestCompanionActUndoAndReply(t *testing.T) {
+	t.Parallel()
+	e := setup(t)
+	companionFixture(e)
+	c := client(t)
+	m := login(t, e, c)
+	var note struct {
+		State     string `json:"state"`
+		StateText string `json:"state_text"`
+	}
+	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/act", map[string]any{"note_id": cmpNoteOne, "action": "done"}, &note); code != http.StatusOK || note.State != "done" {
+		t.Fatalf("done = %d %+v", code, note)
+	}
+	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/act", map[string]any{"note_id": cmpNoteOne, "action": "snooze", "until": "friday"}, &note); code != http.StatusOK || note.State != "snoozed" {
+		t.Fatalf("snooze = %d %+v", code, note)
+	}
+	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/act", map[string]any{"note_id": cmpNoteOne, "action": "undo"}, &note); code != http.StatusOK || note.State != "open" {
+		t.Fatalf("undo = %d %+v", code, note)
+	}
+	var bad map[string]any
+	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/act", map[string]any{"note_id": cmpNoteOne, "action": "explode"}, &bad); code != http.StatusBadRequest {
+		t.Fatalf("bad action = %d", code)
+	}
+	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/act", map[string]any{"action": "done"}, &bad); code != http.StatusBadRequest {
+		t.Fatalf("no note = %d", code)
+	}
+	var r1, r2 struct {
+		Backend   string `json:"backend"`
+		SessionID string `json:"session_id"`
+		Title     string `json:"title"`
+		Created   bool   `json:"created"`
+	}
+	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/reply", map[string]any{"note_id": cmpNoteOne}, &r1); code != http.StatusOK || !r1.Created || r1.SessionID == "" || r1.Backend == "" {
+		t.Fatalf("reply = %d %+v", code, r1)
+	}
+	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/reply", map[string]any{"note_id": cmpNoteOne}, &r2); code != http.StatusOK || r2.Created || r2.SessionID != r1.SessionID {
+		t.Fatalf("second reply = %d %+v (first %+v)", code, r2, r1)
+	}
+	// The forked chat's first row is the note, with its metadata and origin.
+	s, ok := e.gw.Session(r1.SessionID)
+	if !ok || len(s.Messages) == 0 {
+		t.Fatalf("forked session = %+v", s)
+	}
+	first, _ := json.Marshal(s.Messages[0])
+	if !strings.Contains(string(first), cmpNoteOne) || !strings.Contains(string(first), `"origin_session":"companion"`) {
+		t.Fatalf("first row = %s", first)
+	}
+	var st cmpState
+	companionCall(t, e, c, m, http.MethodGet, "/api/companion/state", nil, &st)
+	if got := st.Notes[cmpNoteOne]; got.ChatID == nil || *got.ChatID != r1.SessionID {
+		t.Fatalf("note state after reply = %+v", got)
+	}
+	var fresh struct {
+		Backend   string `json:"backend"`
+		SessionID string `json:"session_id"`
+	}
+	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/fresh", map[string]any{}, &fresh); code != http.StatusOK || fresh.SessionID == "" || fresh.SessionID == r1.SessionID {
+		t.Fatalf("fresh = %d %+v", code, fresh)
+	}
+}
+
+// A hub rolled before the Companion fork gets method-not-found: the hub
+// answers 404 with unsupported, which the page takes as "no Companion line".
+func TestCompanionUnsupported(t *testing.T) {
+	t.Parallel()
+	e := setup(t)
+	e.gw.NoCompanionSupport()
+	c := client(t)
+	m := login(t, e, c)
+	var out map[string]any
+	if code := companionCall(t, e, c, m, http.MethodGet, "/api/companion/state", nil, &out); code != http.StatusNotFound {
+		t.Fatalf("state = %d %v", code, out)
+	}
+	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/fresh", map[string]any{}, &out); code != http.StatusNotFound {
+		t.Fatalf("fresh = %d", code)
+	}
+	if out["unsupported"] != true {
+		t.Fatalf("body = %v", out)
+	}
+}
+
+func TestCompanionNeedsSignIn(t *testing.T) {
+	t.Parallel()
+	e := setup(t)
+	c := client(t)
+	if resp, _ := get(t, c, e.url+"/api/companion/state"); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anonymous state = %d", resp.StatusCode)
+	}
+	m := login(t, e, c)
+	if resp, _ := post(t, c, e.url+"/api/companion/fresh", "", "", map[string]any{}); resp.StatusCode == http.StatusOK {
+		t.Fatalf("fresh without a CSRF token = %d (token %q)", resp.StatusCode, m.CSRF)
+	}
+}
