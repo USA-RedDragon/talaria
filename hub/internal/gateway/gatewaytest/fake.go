@@ -1432,6 +1432,10 @@ func (g *Gateway) hConfigSet(_ *conn, p map[string]any) (any, string, func()) {
 	if s != nil && str(p, "key") == gateway.ReasoningKey {
 		return g.setReasoning(s, p)
 	}
+	if s != nil && str(p, "key") == gateway.KeyYolo {
+		s.Yolo = str(p, "value") == "on"
+		return map[string]any{kKey: gateway.KeyYolo, kValue: str(p, "value"), kScope: kSession}, "", nil
+	}
 	if s == nil || !onlyKeys(p, kSessionID, "profile", "key", "value") || str(p, "key") != "show_reasoning" {
 		return nil, errInvalidParams, nil
 	}

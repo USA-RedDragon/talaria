@@ -150,6 +150,8 @@ const (
 	swrFreshLeftovers = 20 * time.Second
 	// swrExpire is how long a kept list may stand in for a slow read.
 	swrExpire = 10 * time.Minute
+	// swrPanelExpire is the same for the chat panel's tools and safety.
+	swrPanelExpire = time.Hour
 )
 
 // swrCaches are the hub's kept answers of the lists that rarely change but
@@ -163,6 +165,11 @@ type swrCaches struct {
 	runChats    *swrCache[hub.Jobs]
 	memory      *swrCache[[]hub.MemoryBackend]
 	devices     *swrCache[[]deviceJSON]
+	// agentSummary and yolo are the chat's Tools, skills and safety panel:
+	// five reads of the agent and one of the chat, any of which waits
+	// behind a busy agent.
+	agentSummary *swrCache[map[string]any]
+	yolo         *swrCache[bool]
 }
 
 func newSWRCaches() swrCaches {
@@ -174,6 +181,10 @@ func newSWRCaches() swrCaches {
 		runChats:    newSWRCache[hub.Jobs](swrFresh, swrExpire),
 		memory:      newSWRCache[[]hub.MemoryBackend](swrFresh, swrExpire),
 		devices:     newSWRCache[[]deviceJSON](swrFresh, swrExpire),
+		// Every change made through the hub drops them, so they may stand
+		// long; the panel reads them again each time it opens.
+		agentSummary: newSWRCache[map[string]any](swrFresh, swrPanelExpire),
+		yolo:         newSWRCache[bool](swrFresh, swrPanelExpire),
 	}
 }
 
@@ -194,5 +205,9 @@ func (c *swrCaches) invalidateFor(user, path string) {
 		c.memory.invalidate(user)
 	case has("/api/devices"):
 		c.devices.invalidate(user)
+	case has("/api/agent"):
+		c.agentSummary.invalidate(user)
+	case strings.HasPrefix(path, "/api/sessions/") && strings.HasSuffix(path, "/yolo"):
+		c.yolo.invalidate(user)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/agentcfg"
+	"golang.org/x/sync/errgroup"
 )
 
 // ChatYolo reads and sets a chat's approval bypass. *service.Service is one.
@@ -138,33 +139,40 @@ func (s *Server) handleAgentSummary(w http.ResponseWriter, r *http.Request) {
 		s.agentFail(w, err)
 		return
 	}
+	// The agent answers late while it is busy, so the panel gets the last
+	// answer at once and the next one is read in the background.
+	out, err := s.swr.agentSummary.get(ctx, user, backend, func(ctx context.Context) (map[string]any, bool, error) {
+		out, err := s.readAgentSummary(ctx, user, backend)
+		return out, err == nil, err
+	})
+	if err != nil {
+		s.agentFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// readAgentSummary asks the agent for what the panel shows, all at once.
+func (s *Server) readAgentSummary(ctx context.Context, user, backend string) (map[string]any, error) {
 	admin := s.agentAdminOf(ctx, user, backend)
-	out := map[string]any{"admin": admin}
-	st, err := s.agent.AgentSettings(ctx, user, backend)
-	if err != nil {
-		s.agentFail(w, err)
-		return
+	var (
+		st     agentcfg.Settings
+		tools  []agentcfg.Toolset
+		skills []agentcfg.Skill
+		conns  []agentcfg.Connection
+		wg     errgroup.Group
+	)
+	wg.Go(func() (err error) { st, err = s.agent.AgentSettings(ctx, user, backend); return })
+	wg.Go(func() (err error) { tools, err = s.agent.Toolsets(ctx, user, backend); return })
+	wg.Go(func() (err error) { skills, err = s.agent.Skills(ctx, user, backend); return })
+	wg.Go(func() (err error) { conns, err = s.agent.Connections(ctx, user, backend); return })
+	if err := wg.Wait(); err != nil {
+		return nil, err
 	}
-	out["approvals_mode"], out["live"] = st.ApprovalsMode, st.Live
-	tools, err := s.agent.Toolsets(ctx, user, backend)
-	if err != nil {
-		s.agentFail(w, err)
-		return
-	}
-	skills, err := s.agent.Skills(ctx, user, backend)
-	if err != nil {
-		s.agentFail(w, err)
-		return
-	}
-	conns, err := s.agent.Connections(ctx, user, backend)
-	if err != nil {
-		s.agentFail(w, err)
-		return
-	}
+	out := map[string]any{"admin": admin, "approvals_mode": st.ApprovalsMode, "live": st.Live}
 	if admin {
 		out["locked"], out["tools"], out["skills"], out["connections"] = st.Locked, tools, skills, conns
-		writeJSON(w, http.StatusOK, out)
-		return
+		return out, nil
 	}
 	ts, ss, cs := []summaryItem{}, []summaryItem{}, []summaryItem{}
 	for _, t := range tools {
@@ -183,7 +191,7 @@ func (s *Server) handleAgentSummary(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out["tools"], out["skills"], out["connections"] = ts, ss, cs
-	writeJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 func (s *Server) handleAgentSettings(w http.ResponseWriter, r *http.Request) {
@@ -478,7 +486,21 @@ func (s *Server) handleYolo(w http.ResponseWriter, r *http.Request) {
 		}
 		set = &b.Enabled
 	}
-	on, err := y.Yolo(r.Context(), userFrom(r), r.PathValue("backend"), r.PathValue("session"), set)
+	user, backend, session := userFrom(r), r.PathValue("backend"), r.PathValue("session")
+	if set != nil {
+		on, err := y.Yolo(r.Context(), user, backend, session, set)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"enabled": on})
+		return
+	}
+	// A busy chat answers late: the panel gets the last answer at once.
+	on, err := s.swr.yolo.get(r.Context(), user, backend+"/"+session, func(ctx context.Context) (bool, bool, error) {
+		on, err := y.Yolo(ctx, user, backend, session, nil)
+		return on, err == nil, err
+	})
 	if err != nil {
 		s.fail(w, err)
 		return

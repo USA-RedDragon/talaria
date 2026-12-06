@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Agent is a fake agent. It keeps its settings in memory.
@@ -31,6 +32,9 @@ type Agent struct {
 	Bodies []string
 	// Down makes every request fail.
 	Down bool
+	// Delay holds every request for that long (until the caller gives up),
+	// as a busy agent answers late.
+	Delay time.Duration
 	// Archive is the backup archive's content.
 	Archive []byte
 	// SkillBodies hold each skill's SKILL.md and linked files by name (a
@@ -81,10 +85,17 @@ func (a *Agent) Request(ctx context.Context, method, path string, body []byte) (
 	if body != nil {
 		a.Bodies = append(a.Bodies, string(body))
 	}
-	down := a.Down
+	down, delay := a.Down, a.Delay
 	a.mu.Unlock()
 	if down {
 		return nil, io.ErrUnexpectedEOF
+	}
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(body))
 	rec := httptest.NewRecorder()

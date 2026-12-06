@@ -2017,6 +2017,7 @@
     line.append(asking);
     line.append(el("span", "who2", me.display || me.user || ""));
     $("qpbtn").hidden = !(view && me.agent);
+    if (view && me.agent) warmQuickPanel(view);
     mirrorTokens();
     const p = view ? view.place : null;
     let cwd = info.cwd;
@@ -3345,6 +3346,17 @@
   // connections and safety. A narrow window gets it as a sheet from the
   // bottom; Esc or a click outside closes it.
   let qpFor = "";
+  // warmQuickPanel has the hub read the panel's lists while the chat opens,
+  // so the panel shows them at once when it is opened.
+  let qpWarm = "";
+  function warmQuickPanel(v) {
+    const k = v.backend + "/" + v.session;
+    if (qpWarm === k) return;
+    qpWarm = k;
+    const b = "/api/agent/" + encodeURIComponent(v.backend);
+    api("GET", b + "/summary").catch(() => {});
+    api("GET", "/api/sessions/" + encodeURIComponent(v.backend) + "/" + encodeURIComponent(v.session) + "/yolo").catch(() => {});
+  }
   function quickPanel(on) {
     const box = $("qpanel");
     if (!box) return;
