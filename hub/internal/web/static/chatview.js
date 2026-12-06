@@ -195,7 +195,6 @@ window.HubChatView = (() => {
       this.status = null;
       this.calls = new Map();
       this.agentWaiting = new Map();
-      this.agentShown = new Set();
       this.asks = [];
       for (const u of this.urls || []) if (!this.keep || !this.keep.has(u)) URL.revokeObjectURL(u);
       this.urls = [];
@@ -430,13 +429,6 @@ window.HubChatView = (() => {
         window.HubNotice.stamp(shown, this.at, { el });
         return true;
       }
-      // An agent message is one card: the row that stored it and the start of the turn that took it in
-      // (queued while the chat was busy) are the same message, whichever comes second.
-      if (!this.agentShown) this.agentShown = new Set();
-      if (n.kind === "agent" && n.id) {
-        if (this.agentShown.has(n.id)) return true;
-        this.agentShown.add(n.id);
-      }
       const box = window.HubNotice.card(n, text, { el, toast, at: waiting ? 0 : this.at });
       box.dataset.ukey = "n:" + this.ui.hash(text);
       if (n.id) box.title = n.id;
@@ -661,7 +653,12 @@ window.HubChatView = (() => {
       if (m.role === "user") {
         this.turn = null;
         const v = window.HubOrigin.classify(m);
-        if (this.originCard(v, text)) return;
+        if (this.originCard(v, text)) {
+          // A card-only row (an agent message) names its submission too: the start of the turn that took it in is it.
+          const csub = window.HubOrigin.row(m).submission_id;
+          if (csub && this.subs) this.subs.add(csub);
+          return;
+        }
         const b = this.userText(v.text, false, undefined, seenImages(seenOf(m.display_metadata)));
         if (b && Number.isInteger(rid)) b.dataset.row = rid;
         // Where each user bubble came from, and its submission ID: a bubble drawn twice shows in the DOM.

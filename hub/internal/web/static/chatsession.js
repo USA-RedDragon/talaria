@@ -404,6 +404,8 @@ window.HubChatSession = (() => {
         // A producer's input (note, such as cron) is named the way Hermes names it.
         const v = window.HubOrigin.classify({ text, display_kind: start.display_kind, display_text: start.display_text, authorship: start.authorship,
           submission_id: note ? JSON.stringify([note]) : id });
+        // A card the stored row already shows (its submission ID) is not drawn again by the turn's start.
+        if (id && this.subs && this.subs.has(id) && v.show === "card") return;
         if (this.originCard(v, text)) return;
         let i = id || admission ? this.pending.findIndex((x) => (x.id && (x.id === id || x.id === admission)) || (x.adm && x.adm === admission)) : 0;
         if (i < 0 && text) {

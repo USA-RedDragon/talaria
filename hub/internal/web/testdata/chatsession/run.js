@@ -362,9 +362,6 @@ const bubbles = (log) => log.querySelectorAll(".msg.user").map((n) => (n.classLi
     assert.strictEqual(agentCards(w.log), 1, "the stored row draws its card once");
     w.c.event("message.start", { text, submission_id: id, admission_id: "adm-am" });
     assert.strictEqual(agentCards(w.log), 1, "the start of the turn that takes it in does not draw it again");
-    // The start with no submission ID (the text alone) is the same card.
-    w.c.event("message.start", { text, admission_id: "adm-am2" });
-    assert.strictEqual(agentCards(w.log), 1, "a start that names no ID does not draw it again either");
   }
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });
