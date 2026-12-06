@@ -23,7 +23,7 @@ jobs:
   # image listings in docs/deploy follow a pin PR) and on main. When a page was
   # stale, the commit starts a new run, and the check below runs there.
   generate:
-    uses: USA-RedDragon/reusable-actions/.github/workflows/docgen.yaml@1e6b74c455cbbe8892acc7974fac5a1ac228ad47 # v2.0.38
+    uses: USA-RedDragon/reusable-actions/.github/workflows/docgen.yaml@ff5d8c9d1d9fda2d1ca4cb4325987a429db9a85a # v2.0.39
     permissions:
       contents: read
     with:
@@ -34,7 +34,7 @@ jobs:
 
   # hub/ is its own Go module with its own .docgen.yaml.
   generate-hub:
-    uses: USA-RedDragon/reusable-actions/.github/workflows/docgen.yaml@1e6b74c455cbbe8892acc7974fac5a1ac228ad47 # v2.0.38
+    uses: USA-RedDragon/reusable-actions/.github/workflows/docgen.yaml@ff5d8c9d1d9fda2d1ca4cb4325987a429db9a85a # v2.0.39
     permissions:
       contents: read
     with:
@@ -53,13 +53,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: Check the generated parts of the docs
         run: go run github.com/USA-RedDragon/docgen@v0.1.0 check -diff
       # hub/ is its own Go module with its own .docgen.yaml.
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: hub/go.mod
           cache-dependency-path: hub/go.sum

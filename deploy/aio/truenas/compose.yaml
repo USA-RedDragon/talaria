@@ -2,7 +2,7 @@
 # file, change the lines marked CHANGE, and save. See https://usa-reddragon.github.io/talaria/deploy/truenas.html
 services:
   talaria:
-    image: ghcr.io/usa-reddragon/talaria-aio:latest
+    image: ghcr.io/usa-reddragon/talaria-aio:latest@sha256:dd1251e5a3662261b871d41324ce54841066254bf90c54803f50ed97150ee32d
     restart: unless-stopped
     stop_grace_period: 2m
     ports:
