@@ -568,7 +568,7 @@ window.HubToolCard = (() => {
     node.replaceChildren(...parts.map((p) => {
       if (typeof p === "string") return p;
       if (p.code !== undefined) return el("code", "tcode", p.code);
-      if (p.chip !== undefined) return el("span", "tchip", p.chip);
+      if (p.chip !== undefined) return el("span", "tchip" + (p.tone === "warn" ? " notice-wait" : ""), p.chip);
       if (p.link !== undefined) {
         const a = el("a", "tlink", p.text);
         a.href = p.link;
@@ -733,7 +733,7 @@ window.HubToolCard = (() => {
           body.append(li);
         }
       } else if (b.kind === "kv") {
-        body = el("dl", "tool-kv");
+        body = el("dl", "tool-kv" + (b.cls ? " " + b.cls : ""));
         for (const r of b.rows) {
           const dd = el("dd", r.mono ? "mono" : "");
           drawParts(el, dd, partsOf(r.v));

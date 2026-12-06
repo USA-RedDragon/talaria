@@ -1776,6 +1776,11 @@ button.link svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; s
 .tool-kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .15rem .8rem; margin: 0; font-size: .88rem; }
 .tool-kv dt { color: var(--muted); }
 .tool-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+/* A subagent list: the goal on its own full-width line (two lines at most), its state pill and steps under it. */
+.tool-kv.subs { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.tool-kv.subs dt { color: var(--fg); margin-top: .5rem; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.tool-kv.subs dt:first-child { margin-top: 0; }
+.tool-kv.subs dd { color: var(--muted); font-size: .8rem; margin-top: .15rem; }
 .tool-list { display: flex; flex-direction: column; gap: .15rem; font-size: .88rem; }
 .tool-li { min-width: 0; overflow-wrap: anywhere; }
 .tool-li.dim { color: var(--muted); }

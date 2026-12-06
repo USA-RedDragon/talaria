@@ -40,8 +40,8 @@
   // stateWords is a subagent's state in a list, in words.
   function stateWords(s) {
     const t = str(s).toLowerCase().replace(/_/g, " ");
-    if (t === "stalling") return { tone: "warn", text: "stalling" };
-    return t || "running";
+    if (t === "stalling") return { chip: "stalling", tone: "warn" };
+    return { chip: t || "running" };
   }
 
   function delegate(c) {
@@ -66,6 +66,7 @@
         if (names.length) out.lines.push({ parts: names.join(", "), dim: true, closed: true });
         out.blocks.push({
           kind: "kv",
+          cls: "subs",
           rows: rows.map((r) => {
             const bits = [stateWords(r.status)];
             if (typeof r.tool_count === "number" && r.tool_count > 0) bits.push(plural(r.tool_count, "step"));
@@ -73,7 +74,7 @@
             if (route) bits.push(route);
             const v = [];
             bits.forEach((b, i) => {
-              if (i) v.push(", ");
+              if (i) v.push(" · ");
               v.push(b);
             });
             return { k: short(str(r.goal)) || "a subagent", v };
