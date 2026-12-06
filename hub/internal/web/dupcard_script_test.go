@@ -42,16 +42,23 @@ func dupCard(t *testing.T, bin string) {
 		Messages: []map[string]any{
 			{kRole: roleUser, kText: "earlier"}, {kRole: roleAssistant, kText: "earlier answer"},
 			{kRole: roleUser, kText: text, keyDisplayMeta: map[string]any{"submission_id": input,
-				keyAuthorship: map[string]any{"by": "hermes", "kind": "agent_message"}}},
+				keyAuthorship: map[string]any{"by": "hermes", kKind: "agent_message"}}},
 			{kRole: roleUser, kText: "Also fix this fast"},
 		}})
+	starts := make(chan [2]string)
+	go func() {
+		for a := range starts {
+			e.gw.StartElsewhere(a[0], a[1], text, false, false)
+		}
+	}()
+	t.Cleanup(func() { close(starts) })
 	poke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
 		if len(parts) != 3 || parts[0] != pokeStart {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		e.gw.StartElsewhere(parts[1], parts[2], text, false, false)
+		starts <- [2]string{parts[1], parts[2]}
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(poke.Close)
