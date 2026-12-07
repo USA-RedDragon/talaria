@@ -33,7 +33,7 @@ func (g *gwInsights) Rewound(_ context.Context, user, _, sid string) (hub.Rewoun
 	var out hub.Rewound
 	var group hub.RewoundGroup
 	for _, m := range g.gw.RewoundRows(sid) {
-		raw, err := json.Marshal(map[string]any{"row_kind": rowKindMessage, keyRowID: m[keyRowID], kRole: m[kRole], keyText: m[kText], "timestamp": 1.7e9})
+		raw, err := json.Marshal(map[string]any{"row_kind": rowKindMessage, keyRowID: m[keyRowID], kRole: m[kRole], keyText: m[kText], kTimestamp: 1.7e9})
 		if err != nil {
 			return hub.Rewound{}, err
 		}

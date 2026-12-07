@@ -35,7 +35,7 @@ func clarifyLive(t *testing.T, bin string) {
 	}
 	e := setup(t)
 	q1, q2, who := "Switch stick clicks (L3 and R3), which some games use?", "Anything else to map?", "check the mapping"
-	e.gw.AddSession(&gatewaytest.Session{ID: "ask", Title: "Asking", Live: true, Running: true, StartedAt: 900,
+	e.gw.AddSession(&gatewaytest.Session{ID: askID, Title: askingTitle, Live: true, Running: true, StartedAt: 900,
 		Messages: []map[string]any{
 			{kRole: roleUser, kText: "plan the controls"},
 			{kRole: roleAssistant, kText: "", kCalls: []map[string]any{{"id": "c1", fnKey: map[string]any{fieldName: gateway.PromptClarify, ilArgs: `{"questions": [{"question": "` + q1 + `", "choices": ["yes", "no", "later"]}]}`}}}},

@@ -122,7 +122,7 @@ func (s *Server) view(ctx context.Context, user string, b *backend) (view, error
 	defer cancel()
 	conns, err := b.plugin.Devices(cctx)
 	if err != nil {
-		s.logPluginError("list connected devices", b.cfg.ID, err)
+		s.logPluginError(ctx, "list connected devices", b.cfg.ID, err)
 		return v, nil
 	}
 	v.online = map[string]ConnectedDevice{}
@@ -223,7 +223,7 @@ func (s *Server) Computers(ctx context.Context, user string) ([]hub.Computer, er
 			list, err := b.plugin.Devices(cctx)
 			cancel()
 			if err != nil {
-				s.logPluginError("list connected devices", b.cfg.ID, err)
+				s.logPluginError(ctx, "list connected devices", b.cfg.ID, err)
 			}
 			for _, c := range list {
 				conns[c.DeviceID] = c
@@ -353,12 +353,12 @@ func (s *Server) Places(ctx context.Context, user string, sessions []hub.Session
 func (s *Server) backendPlaces(ctx context.Context, user string, b *backend, sids []string) map[string]hub.Place {
 	v, err := s.view(ctx, user, b)
 	if err != nil {
-		s.logPluginError("look up devices for places", b.cfg.ID, err)
+		s.logPluginError(ctx, "look up devices for places", b.cfg.ID, err)
 		return nil
 	}
 	bindings, err := b.plugin.Bindings(ctx)
 	if err != nil {
-		s.logPluginError("list bindings", b.cfg.ID, err)
+		s.logPluginError(ctx, "list bindings", b.cfg.ID, err)
 		return nil
 	}
 	own := make(map[string]Binding, len(bindings))
@@ -781,10 +781,10 @@ func (s *Server) Release(ctx context.Context, user, backendID, sessionID string)
 // logPluginError logs a failed plugin call. A call that ended because its
 // caller went away (a browser left the page) is no fault of the plugin and
 // logs at Debug; any other failure warns.
-func (s *Server) logPluginError(msg, backend string, err error) {
+func (s *Server) logPluginError(ctx context.Context, msg, backend string, err error) {
 	level := slog.LevelWarn
 	if errors.Is(err, context.Canceled) {
 		level = slog.LevelDebug
 	}
-	s.log.Log(context.Background(), level, msg, "backend", backend, "error", err.Error())
+	s.log.Log(ctx, level, msg, "backend", backend, "error", err.Error())
 }

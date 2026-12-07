@@ -37,13 +37,13 @@ func subagentAnswer(t *testing.T, bin string) {
 	}
 	e := setup(t)
 	qSub, qMain, who := "Which lane runs first?", "Ship the build now?", "run the lanes"
-	e.gw.AddSession(&gatewaytest.Session{ID: "ask", Title: "Asking", Live: true, Running: true, StartedAt: 900, Generation: 2,
+	e.gw.AddSession(&gatewaytest.Session{ID: askID, Title: askingTitle, Live: true, Running: true, StartedAt: 900, Generation: 2,
 		Messages: []map[string]any{
 			{kRole: roleUser, kText: "start the lanes"},
 			{kRole: roleAssistant, kText: "", kCalls: []map[string]any{{"id": "c1", fnKey: map[string]any{fieldName: gateway.PromptClarify, ilArgs: `{"questions": [{"question": "` + qMain + `", "choices": ["ship", "hold"]}]}`}}}},
 		},
 		Prompts: []gateway.Prompt{
-			{Kind: gateway.PromptClarify, PromptID: "sub-1", ExecutionGeneration: 1, Question: &qSub, Choices: []string{"lane-a", "lane-b"}, Subagent: &who},
+			{Kind: gateway.PromptClarify, PromptID: promptSub1, ExecutionGeneration: 1, Question: &qSub, Choices: []string{"lane-a", "lane-b"}, Subagent: &who},
 			{Kind: gateway.PromptClarify, PromptID: "main-2", ExecutionGeneration: 2, Question: &qMain, Choices: []string{"ship", "hold"}},
 		}})
 	prof, err := os.MkdirTemp("", "subagentanswer-profile-")
@@ -72,7 +72,7 @@ func subagentAnswer(t *testing.T, bin string) {
 			gens[id] = c.Params["execution_generation"]
 		}
 	}
-	if want := map[string]any{"sub-1": float64(1), "main-2": float64(2)}; !reflect.DeepEqual(gens, want) {
+	if want := map[string]any{promptSub1: float64(1), "main-2": float64(2)}; !reflect.DeepEqual(gens, want) {
 		t.Fatalf("generations answered = %v, want %v", gens, want)
 	}
 }

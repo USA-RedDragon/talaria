@@ -71,3 +71,10 @@ func withCards(t *testing.T, files []string) []string {
 	}
 	return out
 }
+
+// chatScriptsHead is the run of scripts every chat-session script test loads
+// first, before the ones that test adds.
+func chatScriptsHead() []string {
+	return []string{"times.js", fileAttach, "peer.js", fileNotice, "origin.js", fileToolCard, "toolgroup.js", "uistate.js", "stick.js",
+		"pageblocks.js", "pagesend.js", "plain.js", "reconcile.js"}
+}

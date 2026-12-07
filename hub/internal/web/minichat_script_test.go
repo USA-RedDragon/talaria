@@ -17,8 +17,7 @@ func TestMiniChatScript(t *testing.T) {
 	if err != nil {
 		t.Skip("node is not installed")
 	}
-	files := withCards(t, []string{"times.js", "attach.js", "peer.js", "notice.js", "origin.js", fileToolCard, "toolgroup.js", "uistate.js", "stick.js",
-		"pageblocks.js", "pagesend.js", "plain.js", "reconcile.js", "approvals.js", "eventstream.js", "chatview.js", "chatsession.js", "composer.js", "todo.js", "activity.js"})
+	files := withCards(t, append(chatScriptsHead(), "approvals.js", "eventstream.js", fileChatView, fileChatSession, "composer.js", "todo.js", "activity.js"))
 	args := make([]string, 0, 1+len(files))
 	args = append(args, filepath.Join("testdata", "minichat", "run.js"))
 	for _, f := range files {

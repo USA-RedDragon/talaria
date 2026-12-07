@@ -15,8 +15,7 @@ func TestAnsweredSubagentQuestionKeepsItsPlaceScript(t *testing.T) {
 	if err != nil {
 		t.Skip("node is not installed")
 	}
-	files := withCards(t, []string{"times.js", "attach.js", "peer.js", "notice.js", "origin.js", fileToolCard, "toolgroup.js", "uistate.js", "stick.js",
-		"pageblocks.js", "pagesend.js", "plain.js", "reconcile.js", "questioncard.js", "approvals.js", "chatview.js", "chatsession.js"})
+	files := withCards(t, append(chatScriptsHead(), "questioncard.js", "approvals.js", fileChatView, fileChatSession))
 	args := make([]string, 0, 1+len(files))
 	args = append(args, filepath.Join("testdata", "questionplace", "run.js"))
 	for _, f := range files {

@@ -26,14 +26,14 @@ func TestAnsweredSubagentQuestionSettlesInTimelineChrome(t *testing.T) {
 	e := setup(t)
 	q, who := "relift lane windows-m4 needs to edit four tracked files in its own worktree. Allow these edits?", "subagent"
 	ts := func(d time.Duration) float64 { return float64(time.Now().Add(d).Unix()) }
-	e.gw.AddSession(&gatewaytest.Session{ID: "ask", Title: "Asking", Live: true, Running: true, StartedAt: 900,
+	e.gw.AddSession(&gatewaytest.Session{ID: askID, Title: askingTitle, Live: true, Running: true, StartedAt: 900,
 		Messages: []map[string]any{
-			{kRole: roleUser, kText: "start the lanes", "timestamp": ts(-3 * time.Hour)},
-			{kRole: roleAssistant, kText: "working on it", "timestamp": ts(-2 * time.Hour)},
-			{kRole: roleAssistant, kText: "newer one", "timestamp": ts(time.Hour)},
-			{kRole: roleAssistant, kText: "newest one", "timestamp": ts(2 * time.Hour)},
+			{kRole: roleUser, kText: "start the lanes", kTimestamp: ts(-3 * time.Hour)},
+			{kRole: roleAssistant, kText: "working on it", kTimestamp: ts(-2 * time.Hour)},
+			{kRole: roleAssistant, kText: "newer one", kTimestamp: ts(time.Hour)},
+			{kRole: roleAssistant, kText: "newest one", kTimestamp: ts(2 * time.Hour)},
 		},
-		Prompts: []gateway.Prompt{{Kind: gateway.PromptClarify, PromptID: "sub-1", Question: &q, Subagent: &who,
+		Prompts: []gateway.Prompt{{Kind: gateway.PromptClarify, PromptID: promptSub1, Question: &q, Subagent: &who,
 			Choices: []string{"Yes, edit those four files in wt-tables (Recommended)", "No"}}}})
 	e.gw.SetCapabilities(gateway.CapClarifyCard)
 	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "questionplacebrowser", "run.js"), bin, e.url, t.TempDir(), q)
