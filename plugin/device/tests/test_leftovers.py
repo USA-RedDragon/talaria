@@ -150,7 +150,18 @@ class LeftoversTests(unittest.TestCase):
         self.assertFalse(Path(made).exists())
         self.assertEqual(self.client.get("/api/plugins/device/leftovers").json()["items"], [])
         r = self.client.post("/api/plugins/device/leftovers/delete", json={"chat": "chat-1", "path": made})
+        self.assertEqual((r.status_code, r.json()), (200, {"deleted": True}))
+        r = self.client.post("/api/plugins/device/leftovers/delete", json={"chat": "chat-1", "path": "/never/recorded"})
         self.assertEqual(r.status_code, 404)
+
+    def test_delete_of_a_path_the_agent_removed_itself_is_a_noop_success(self):
+        import shutil
+        made = self.make("selfrm", 10)
+        shutil.rmtree(made)
+        cp.refresh(_agent(), lambda script: (0, "DONE\n"), [e for e in cp.load("chat-1")["entries"] if e["path"] == made])
+        r = self.client.post("/api/plugins/device/leftovers/delete", json={"chat": "chat-1", "path": made})
+        self.assertEqual((r.status_code, r.json()), (200, {"deleted": True}))
+        self.assertEqual(self.client.get("/api/plugins/device/leftovers").json()["items"], [])
 
     def test_tidy_asks_for_a_review_turn_of_an_injected_kind(self):
         r = self.client.post("/api/plugins/device/leftovers/tidy", json={"chat": "chat-1"})

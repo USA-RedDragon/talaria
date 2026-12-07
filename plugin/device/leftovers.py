@@ -275,11 +275,11 @@ def list_items(session_id: str = "", refresh: bool = True) -> dict:
     return {"items": items, "total_size": sum(it["size"] for it in items)}
 
 
-def _entry(store, chat: str, path: str) -> dict:
+def _entry(store, chat: str, path: str, allow_gone: bool = False) -> dict:
     if not isinstance(chat, str) or not chat or not isinstance(path, str) or not path:
         raise Refused(400, "bad_request", "chat and path are required")
     for e in store.load(chat)["entries"]:
-        if e.get("path") == path and e.get("exists", True):
+        if e.get("path") == path and (allow_gone or e.get("exists", True)):
             return e
     raise Refused(404, "unknown_path", f"{path} is not a path this chat's agents created")
 
@@ -288,7 +288,10 @@ def delete(chat: str, path: str) -> dict:
     store = _store()
     if store is None:
         raise Refused(404, "unknown_path", "this Hermes keeps no record of created paths")
-    _entry(store, chat, path)
+    entry = _entry(store, chat, path, allow_gone=True)
+    if entry.get("exists", True) is False:
+        # Already settled as gone (an agent removed it, or an earlier delete): nothing to remove, nothing to refuse.
+        return {"deleted": True}
     machine = _Machine(chat)
     if path.startswith(VOLUME_PREFIX):
         name = path[len(VOLUME_PREFIX):]
