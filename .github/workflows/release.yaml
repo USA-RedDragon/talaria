@@ -150,7 +150,7 @@ jobs:
     needs: [release, macos-plan, macos-sign]
     if: ${{ !cancelled() && needs.release.result == 'success' && needs.macos-plan.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.macos-sign.result) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 240
     permissions:
       contents: write
     env:
@@ -254,7 +254,22 @@ jobs:
         env:
           WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
           WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
-        run: npx --yes "$WEB_EXT" sign --channel unlisted --source-dir "$EXT_DIR" --artifacts-dir "$SIGNED_DIR"
+        # web-ext waits for approval only 15 minutes by default, and AMO's
+        # validation and review can take longer. The version stays on AMO, so
+        # upload it once (not waiting), then poll for it by number and fetch
+        # the signed file. A re-run finds the version already there and only
+        # polls and downloads.
+        run: |
+          id=$(jq -r .browser_specific_settings.gecko.id "$EXT_DIR/manifest.json")
+          version=${TAG#v}
+          fetch=(python3 scripts/amo-signed-xpi.py "$id" "$version" "$SIGNED_DIR")
+          rc=0
+          "${fetch[@]}" 0 || rc=$?
+          if [ "$rc" -eq 2 ]; then
+            npx --yes "$WEB_EXT" sign --channel unlisted --approval-timeout=0 --source-dir "$EXT_DIR" --artifacts-dir "$SIGNED_DIR/web-ext" || echo "web-ext stopped before approval; polling AMO for the version"
+            rc=0
+          fi
+          [ "$rc" -eq 0 ] || "${fetch[@]}" 10800
 
       - name: Publish the signed extension and updates.json
         if: steps.plan.outputs.sign == 'true' && steps.carry.outputs.carry != 'true'

@@ -1,0 +1,128 @@
+name: Firefox extension recovery
+
+# Finishes the Firefox extension of a release whose signing step ran out of
+# time waiting for addons.mozilla.org. The version is already on AMO, so this
+# only waits for it, downloads the signed file and publishes it with
+# updates.json and the checksums. It signs nothing new.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, for example v0.32.35
+        required: true
+      wait_seconds:
+        description: How long to wait for AMO to sign the version
+        default: "10800"
+
+jobs:
+  recover:
+    name: Recover the signed extension
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      EXT_DIR: ${{ github.workspace }}/firefox-extension
+      SIGNED_DIR: ${{ github.workspace }}/firefox-signed
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+
+      - name: Check the release
+        id: v
+        run: |
+          version=${TAG#v}
+          grep -Eq '^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){0,3}$' <<<"$version" || { echo "::error::$TAG is not a final release"; exit 1; }
+          if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx updates.json; then
+            echo "::error::$TAG already has updates.json"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build the extension manifest
+        run: go run . browser extension --out "$EXT_DIR" --ext-version "${{ steps.v.outputs.version }}"
+
+      - name: Wait for AMO and download the signed file
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          id=$(jq -r .browser_specific_settings.gecko.id "$EXT_DIR/manifest.json")
+          python3 scripts/amo-signed-xpi.py "$id" "${{ steps.v.outputs.version }}" "$SIGNED_DIR" "${{ inputs.wait_seconds }}"
+
+      - name: Publish the signed extension and updates.json
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          shopt -s nullglob
+          signed=("$SIGNED_DIR"/*.xpi)
+          if [ "${#signed[@]}" -ne 1 ]; then
+            echo "::error::expected one signed .xpi in $SIGNED_DIR, found ${#signed[@]}"
+            exit 1
+          fi
+          name="talaria-firefox-$VERSION.xpi"
+          out="$RUNNER_TEMP/release"
+          mkdir -p "$out"
+          cp "${signed[0]}" "$out/$name"
+          unzip -l "$out/$name" | grep -Eq 'META-INF/(cose\.sig|mozilla\.rsa)' || { echo "::error::$name has no Mozilla signature"; exit 1; }
+          got=$(unzip -p "$out/$name" manifest.json | jq -r .version)
+          [ "$got" = "$VERSION" ] || { echo "::error::$name has version $got, want $VERSION"; exit 1; }
+          id=$(jq -r .browser_specific_settings.gecko.id "$EXT_DIR/manifest.json")
+          hash=$(sha256sum "$out/$name" | cut -d' ' -f1)
+          jq -n --arg id "$id" --arg version "$VERSION" \
+            --arg link "https://github.com/$GH_REPO/releases/download/$TAG/$name" \
+            --arg hash "sha256:$hash" \
+            '{addons: {($id): {updates: [{version: $version, update_link: $link, update_hash: $hash}]}}}' \
+            > "$out/updates.json"
+          cat "$out/updates.json"
+          gh release upload "$TAG" "$out/$name" "$out/updates.json" --clobber
+
+      - name: Write the checksum files over all release files
+        run: |
+          dir="$RUNNER_TEMP/sums"
+          mkdir -p "$dir"
+          cd "$dir"
+          gh release download "$TAG" --pattern '*.tar.gz' --pattern '*.zip' --pattern '*.xpi'
+          shopt -s nullglob
+          files=(*.tar.gz *.zip *.xpi)
+          xpis=(*.xpi)
+          [ "${#xpis[@]}" -gt 0 ] || echo "::notice title=No extension::$TAG has no .xpi, so the checksums cover the archives only."
+          version=${TAG#v}
+          sums="talaria_${version}_checksums.txt"
+          sha256sum -- "${files[@]}" > "$sums"
+          cat "$sums"
+          cp "$sums" "hermes-device_${version}_checksums.txt"
+          gh release upload "$TAG" "$sums" "hermes-device_${version}_checksums.txt" --clobber
+
+      - name: Note the extension version in the release notes
+        run: |
+          xpi=$(gh release view "$TAG" --json assets --jq '[.assets[].name | select(endswith(".xpi"))][0] // empty')
+          [ -n "$xpi" ] || exit 0
+          marker='<!-- firefox-extension-note -->'
+          body=$(gh release view "$TAG" --json body --jq .body)
+          case "$body" in *"$marker"*) exit 0 ;; esac
+          ext=${xpi#talaria-firefox-}
+          ext=${ext%.xpi}
+          notes="$RUNNER_TEMP/notes.md"
+          printf '%s\n\n%s\n**Firefox extension:** this release has `%s` (extension version %s). The extension version can be older than the Talaria version: it is bumped only when the extension changes, and a release whose extension did not change reuses the last signed file. It works with this release.\n' "$body" "$marker" "$xpi" "$ext" > "$notes"
+          gh release edit "$TAG" --notes-file "$notes"
+
+      - name: Attest the extension and checksum files
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/release/*.xpi
+            ${{ runner.temp }}/sums/talaria_*_checksums.txt
