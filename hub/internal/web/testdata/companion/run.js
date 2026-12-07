@@ -229,7 +229,10 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
   assert.strictEqual("#" + cont.replace(/^#/, ""), forked);
   assert.strictEqual(await ev(`document.querySelectorAll("#log .msg.user").length`), 0, "the feed holds only notes");
 
-  // re-reply reopens the same chat
+  // re-reply reopens the same chat. Sends are slowed down, as on a loaded
+  // server: going back to the Companion before the answer comes must not
+  // leave its composer locked.
+  await ev(`(() => { const p = window.HubSend.post; window.HubSend.post = async (...a) => { await new Promise((r) => setTimeout(r, 4000)); return p.apply(window.HubSend, a); }; return 1; })()`);
   await inNote(0, "Reply");
   await until(`/opens its chat/.test(document.querySelector("#composer .replyto").innerText)`, "chip says it opens its chat");
   await submit("And the cases?");

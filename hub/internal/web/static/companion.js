@@ -311,13 +311,15 @@ window.HubCompanion = (() => {
         : await ctx.api("POST", "/api/companion/fresh", { backend: S.backend });
       ctx.clearInput();
       const chat = await ctx.openChat(r.backend || S.backend, r.session_id);
-      await ctx.deliver(chat, text);
+      // The message is that chat's now: its own composer shows and retries it,
+      // so the Companion is free again before the answer comes.
+      S.sending = false;
       S.target = undefined;
       load(S.version);
+      ctx.deliver(chat, text);
     } catch (e) {
-      ctx.banner("Could not start the chat: " + e.message, true);
-    } finally {
       S.sending = false;
+      ctx.banner("Could not start the chat: " + e.message, true);
     }
   }
 
