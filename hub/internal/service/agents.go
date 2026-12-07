@@ -135,10 +135,10 @@ func (b *backend) deepList(ctx context.Context) ([]hub.Session, error) {
 			return stale, errDeepStale
 		}
 		if b.deepRead == nil {
-			b.deepRead = make(chan struct{})
+			b.deepRead = &deepCall{done: make(chan struct{})}
 			go b.readDeep(ctx, b.deepRead)
 		}
-		done := b.deepRead
+		call := b.deepRead
 		b.deepMu.Unlock()
 		// Wait for the read, as long as the caller does and, with an older
 		// read to show, no longer than a page waits for a list.
@@ -147,7 +147,12 @@ func (b *backend) deepList(ctx context.Context) ([]hub.Session, error) {
 			fast = time.After(b.svc.opts.ListFast)
 		}
 		select {
-		case <-done:
+		case <-call.done:
+			// The read this caller waited for is its answer, however old it
+			// is by now: asking again could never end on a loaded machine.
+			if call.err == nil {
+				return call.list, nil
+			}
 		case <-fast:
 			waited = true
 		case <-ctx.Done():
@@ -156,12 +161,20 @@ func (b *backend) deepList(ctx context.Context) ([]hub.Session, error) {
 	}
 }
 
+// deepCall is one deep read in flight; list and err are set before done closes.
+type deepCall struct {
+	done chan struct{}
+	list []hub.Session
+	err  error
+}
+
 // readDeep is the read behind deepList, on a context of its own.
-func (b *backend) readDeep(ctx context.Context, done chan struct{}) {
+func (b *backend) readDeep(ctx context.Context, call *deepCall) {
 	list, err := b.listN(context.WithoutCancel(ctx), deepPage)
 	b.deepMu.Lock()
 	defer b.deepMu.Unlock()
-	defer close(done)
+	defer close(call.done)
+	call.list, call.err = list, err
 	b.deepRead = nil
 	if err != nil {
 		b.deepErr, b.deepErrAt = err, time.Now()

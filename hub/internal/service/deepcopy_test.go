@@ -226,3 +226,21 @@ func TestFindServesTheLastLookupWhileHermesIsSilent(t *testing.T) {
 		}
 	}
 }
+
+// A caller that waited for a deep read gets that read, even when it has aged
+// past DeepFor by the time the caller runs again (a loaded machine): it is
+// not told to take an older copy, and does not start another read.
+func TestFindSessionsTakesTheDeepReadItWaitedFor(t *testing.T) {
+	t.Parallel()
+	e := deepEnv(t, service.Options{DeepFor: time.Nanosecond})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	got, err := find(ctx, e.svc)
+	if err != nil || len(got) != 1 || got[0].ID != oldChat {
+		t.Fatalf("deep read = %+v, %v", got, err)
+	}
+	// One deep read is three session.list calls (stored, live with hidden, live).
+	if deep, _ := listCalls(e); deep != 3 {
+		t.Fatalf("the caller's read was thrown away: %d deep list calls, want 3 (one read)", deep)
+	}
+}

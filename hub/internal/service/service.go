@@ -1237,7 +1237,7 @@ type backend struct {
 	// in flight (closed when it ends), guarded by deepMu.
 	olderRead   *olderCall
 	olderStored bool
-	deepRead    chan struct{}
+	deepRead    *deepCall
 	// listTouched is when a chat's turn started or ended or its title
 	// changed: a list from before it is out of date.
 	listTouched time.Time
