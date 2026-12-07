@@ -221,8 +221,21 @@ window.HubChatView = (() => {
       return this.putNode(node, this.waiting() || this.statusLine());
     }
 
-    ask(box) {
+    // ask draws a card of a question at the end of the log, above the status
+    // line. A question that is over (at, its time in ms) settles where the
+    // chat was when it ended: after the last message stamped no later than
+    // at, not at the end, where a reload would pile every old one.
+    ask(box, at) {
       if (this.sink) return this.sink.appendChild(box);
+      if (window.HubTimes.valid(at)) {
+        const lines = [...this.log.children].filter((n) => n.classList.contains("when") && n.dataset.at);
+        const next = lines.find((n) => Number(n.dataset.at) > at);
+        if (next) {
+          const before = lines.filter((n) => Number(n.dataset.at) <= at).pop();
+          return this.putNode(box, before ? before.nextSibling : this.log.firstChild);
+        }
+        return this.putNode(box, this.statusLine());
+      }
       (this.asks = this.asks || []).push(box);
       return this.putNode(box, this.statusLine());
     }

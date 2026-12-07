@@ -478,7 +478,7 @@ window.HubApprovals = (() => {
       if (!rec || cards.has("done:" + rec.id)) return;
       const box = Q.view({ el, clock }, rec);
       cards.set("done:" + rec.id, { id: rec.id, box, state: "settled", clarify: true, prompt: data, restored: true });
-      add(box);
+      add(box, rec.at || Number(data.at) || 0);
     }
 
     // retire takes away the cards of the chat's own questions that are over:
