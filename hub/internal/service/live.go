@@ -895,7 +895,7 @@ func (ls *live) attach(sinceSeq int64) (<-chan hub.Event, func()) {
 		// fresh snapshot waits for Hermes, a second on a big chat.
 		if ls.snapshot.Kind == hub.KindSnapshot {
 			held := ls.snapshotWithPrompts()
-			v.ch <- hub.Event{Kind: hub.KindSnapshot, Data: held.Data, At: held.At, Provisional: true}
+			v.ch <- hub.Event{Kind: hub.KindSnapshot, Data: withoutPending(held.Data), At: held.At, Provisional: true}
 		}
 		ls.resnapshotLocked()
 	default:
@@ -1244,4 +1244,25 @@ func droppedReplies(tail []gateway.Event, stored []string) map[int]bool {
 	}
 	flush(-1)
 	return drop
+}
+
+// withoutPending is a held snapshot's data with its pending list emptied. A
+// provisional snapshot is the chat as it was: the inputs it lists waiting
+// may be gone (a Stop took them back into the message box), and a page that
+// draws them keeps their bubbles when the fresh snapshot, which lacks them,
+// replaces it. Only the top-level keys are parsed, not the rows.
+func withoutPending(data json.RawMessage) json.RawMessage {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(data, &top); err != nil {
+		return data
+	}
+	if _, ok := top["pending"]; !ok {
+		return data
+	}
+	top["pending"] = json.RawMessage(`[]`)
+	out, err := json.Marshal(top)
+	if err != nil {
+		return data
+	}
+	return out
 }
