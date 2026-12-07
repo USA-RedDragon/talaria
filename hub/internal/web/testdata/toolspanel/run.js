@@ -2,12 +2,16 @@
 // Drives the real hub page in headless Chrome (a Pixel-sized phone, touch) or
 // headless Firefox (WebDriver BiDi, a desktop window): the agent and the chat
 // answer 3 s late, and the Tools, skills and safety panel must still show its
-// lists within PANEL_MS of the tap, from what the hub kept.
+// lists from what the hub kept, without waiting for them. PANEL_MS is not a
+// speed target: a cached open takes tens of ms, a network wait takes the whole
+// SLOW_MS, so half of SLOW_MS separates the two and leaves a loaded runner's
+// paint and scheduling noise (a few hundred ms) well inside it.
 // usage: node run.js BROWSER_BIN HUB_URL PROFILE_DIR
 const assert = require("assert");
 const [bin, url, dir] = process.argv.slice(2);
 const firefox = /firefox/.test(bin);
-const PANEL_MS = 200;
+const SLOW_MS = 3000; // the delay the test sets on the agent (toolspanel_browser_test.go)
+const PANEL_MS = SLOW_MS / 2;
 const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.js").launch(bin, dir);
 
 (async () => {
@@ -52,10 +56,10 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
     await sleep(40);
     await c.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   }
-  await until(`window.__shown > 0`, "the panel to show its lists", 8000);
+  await until(`window.__shown > 0`, "the panel to show its lists", 20000);
   const ms = await ev(`window.__shown - window.__tap`);
   const text = await ev(`document.getElementById("qpanel").textContent`);
-  assert.ok(ms < PANEL_MS, `panel took ${Math.round(ms)} ms with a slow backend, want under ${PANEL_MS}`);
+  assert.ok(ms < PANEL_MS, `panel took ${Math.round(ms)} ms with a slow backend, want under ${PANEL_MS}, the panel is waiting on the slow agent instead of the kept lists`);
   assert.ok(/Before risky commands/.test(text) && /Tools/.test(text) && /Skills/.test(text), "panel text: " + text);
   console.log("ok " + Math.round(ms) + " ms");
   c.close();
