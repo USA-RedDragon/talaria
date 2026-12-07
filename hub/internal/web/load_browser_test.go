@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -97,8 +96,10 @@ func bigAccountPage(t *testing.T, bin string) {
 	api.Store(0)
 	streams.Store(0)
 	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "load", "run.js"), bin, e.url, t.TempDir(), poke.URL)
-	// A frozen page must fail the test, not hang it: no call waits long.
-	cmd.Env = append(os.Environ(), "CDP_TIMEOUT_MS=5000")
+	// No CDP_TIMEOUT_MS override: every call keeps the shared bound (30 s, or
+	// the CI value). A frozen page still fails the test, with the browser's
+	// stderr tail, but a cold browser start under load is not a freeze; a 5 s
+	// cap here failed the launch and the first BiDi/CDP calls on busy runners.
 	out, err := cmd.CombinedOutput()
 	t.Logf("%s", out)
 	if err != nil {
