@@ -478,7 +478,7 @@ window.HubCompanion = (() => {
     const set = sec("Settings");
     const cap = ctx.el("div", "qrow");
     const g1 = ctx.el("div", "grow");
-    g1.append(ctx.el("b", "", "Notes per day"), ctx.el("small", "", (st.sent_today || 0) + " sent so far today"));
+    g1.append(ctx.el("b", "", "Notes per day"), ctx.el("small", "", (st.sent_today || 0) + " of " + ((st.settings || {}).daily_cap || 0) + " extra notes today; the morning digest doesn't count"));
     const sel = ctx.el("select");
     sel.setAttribute("aria-label", "Notes per day");
     const caps = Array.from(new Set([1, 2, 3, 5, (st.settings || {}).daily_cap].filter(Boolean))).sort((a, b) => a - b);

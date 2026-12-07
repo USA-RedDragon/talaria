@@ -182,6 +182,8 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
   for (const want of ["Open threads", "Pi order arrives Tue", "Interests", "Re:Zero light novels", "Settings", "Notes per day", "Quiet topics", "Sports scores", "what are you tracking?"]) {
     assert.ok(menu.toLowerCase().includes(want.toLowerCase()), "menu lacks " + want + ": " + menu);
   }
+  assert.ok(menu.includes("2 of 3 extra notes today") && menu.includes("morning digest doesn't count"),
+    "the counter says what it counts: " + menu);
   await click("#cmppanel .qrow button", "Mute");
   await until(`[...document.querySelectorAll("#cmppanel .qrow button")].some((b) => b.textContent === "Unmute")`, "muted thread");
   await click("#cmppanel .qrow button", "Unmute");
