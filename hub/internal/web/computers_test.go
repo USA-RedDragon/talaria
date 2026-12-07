@@ -197,6 +197,16 @@ func startChats(t *testing.T, e *computersEnv, c *http.Client, csrf string) (str
 	if s := apiJSON(t, c, http.MethodPost, e.url+"/api/sessions", csrf, map[string]string{keyBackendID: "pc"}, &plain); s != http.StatusCreated {
 		t.Fatalf("plain new chat = %d", s)
 	}
+	var synth startedJSON
+	if s := apiJSON(t, c, http.MethodPost, e.url+"/api/sessions", csrf, map[string]any{keyBackendID: "pc", "synthetic": true}, &synth); s != http.StatusCreated {
+		t.Fatalf("synthetic new chat = %d", s)
+	}
+	if row, _ := e.gw.Session(synth.ID); !row.Synthetic {
+		t.Fatalf("synthetic chat reached the gateway unmarked: %+v", row)
+	}
+	if row, _ := e.gw.Session(plain.ID); row.Synthetic {
+		t.Fatalf("plain chat reached the gateway marked synthetic")
+	}
 	var places placesJSON
 	refs := []hub.SessionRef{{BackendID: "pc", SessionID: started.ID}, {BackendID: "pc", SessionID: plain.ID}, {BackendID: backendHome, SessionID: "s1"}}
 	if s := apiJSON(t, c, http.MethodPost, e.url+"/api/places", csrf, map[string]any{"sessions": refs}, &places); s != http.StatusOK || len(places) != 2 {

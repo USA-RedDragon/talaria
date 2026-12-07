@@ -17,6 +17,20 @@ const (
 	NeedsQuestion = "question"
 )
 
+type syntheticKey struct{}
+
+// WithSynthetic marks the session a create makes as made by a test or e2e
+// harness: the gateway keeps the flag so the companion skips the chat.
+func WithSynthetic(ctx context.Context) context.Context {
+	return context.WithValue(ctx, syntheticKey{}, true)
+}
+
+// Synthetic reports whether WithSynthetic is set on ctx.
+func Synthetic(ctx context.Context) bool {
+	v, _ := ctx.Value(syntheticKey{}).(bool)
+	return v
+}
+
 type steerKey struct{}
 
 // WithSteer makes Prompt hand its text to the session's running turn when

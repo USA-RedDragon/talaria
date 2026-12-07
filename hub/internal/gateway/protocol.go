@@ -218,6 +218,9 @@ type CreateParams struct {
 	Source    string `json:"source"`
 	CWD       string `json:"cwd,omitempty"`
 	RowCWD    string `json:"row_cwd,omitempty"`
+	// Synthetic marks a chat a test or e2e harness made, which the
+	// companion skips; it stays a normal chat in every list.
+	Synthetic bool `json:"synthetic,omitempty"`
 }
 
 // ResumeParams is session.resume's params.

@@ -1715,7 +1715,7 @@ func (b *backend) create(ctx context.Context, cwd, rowCWD string) (hub.Session, 
 	defer cancel()
 	var snap gateway.Snapshot
 	if err := c.Call(cctx, gateway.MethodSessionCreate, gateway.CreateParams{
-		RequestID: uuid.NewString(), Source: gateway.SourceGUI, CWD: cwd, RowCWD: rowCWD,
+		RequestID: uuid.NewString(), Source: gateway.SourceGUI, CWD: cwd, RowCWD: rowCWD, Synthetic: hub.Synthetic(ctx),
 	}, &snap); err != nil {
 		var rerr *gateway.RPCError
 		if errors.As(err, &rerr) && rerr.Message == gateway.ReasonNoModel {

@@ -177,9 +177,13 @@ func (s *Server) handleNewSession(w http.ResponseWriter, r *http.Request) {
 		BackendID string `json:"backend_id"`
 		DeviceID  string `json:"device_id"`
 		Dir       string `json:"dir"`
+		Synthetic bool   `json:"synthetic"`
 	}
 	if !decode(w, r, &body) {
 		return
+	}
+	if body.Synthetic {
+		r = r.WithContext(hub.WithSynthetic(r.Context()))
 	}
 	if body.DeviceID != "" {
 		s.startOn(w, r, body.DeviceID, body.Dir)

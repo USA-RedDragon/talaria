@@ -128,6 +128,8 @@ type Session struct {
 	CWD      string
 	// RowCWD is the row_cwd session.create named.
 	RowCWD string
+	// Synthetic is the synthetic flag session.create named.
+	Synthetic bool
 	// RequestID is the request_id session.create named.
 	RequestID string
 	// Source is the surface that started the session; "" lists as "acp".
@@ -1370,7 +1372,7 @@ func (g *Gateway) hSessionCreate(c *conn, p map[string]any) (any, string, func()
 	}
 	s := &Session{ID: "local-" + randHex()[:16], Live: true, StartedAt: float64(time.Now().Unix()), epoch: randHex(),
 		prompts: map[string]gateway.Prompt{}, subs: map[*conn]string{}, Model: kSmall, Provider: kLocal,
-		CWD: str(p, "cwd"), RowCWD: str(p, "row_cwd"), RequestID: str(p, "request_id"), Source: str(p, "source")}
+		CWD: str(p, "cwd"), RowCWD: str(p, "row_cwd"), Synthetic: p["synthetic"] == true, RequestID: str(p, "request_id"), Source: str(p, "source")}
 	g.sessions[s.ID] = s
 	return g.snapshotLocked(c, s), "", nil
 }
