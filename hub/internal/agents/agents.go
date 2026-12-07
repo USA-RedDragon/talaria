@@ -360,6 +360,39 @@ func owner(b config.Backend) string {
 	return ""
 }
 
+// sortPeers orders chats: pinned (in pin order), running, live, newest.
+func sortPeers(list []hub.Session, pinned func(hub.Session) hub.ChatMark) {
+	sort.SliceStable(list, func(i, j int) bool {
+		if pi, pj := pinned(list[i]), pinned(list[j]); pi.Pinned != pj.Pinned {
+			return pi.Pinned
+		} else if pi.Pinned && pi.PinPos != pj.PinPos {
+			return pi.PinPos < pj.PinPos
+		}
+		if list[i].Running != list[j].Running {
+			return list[i].Running
+		}
+		if list[i].Live != list[j].Live {
+			return list[i].Live
+		}
+		return list[i].UpdatedAt.After(list[j].UpdatedAt)
+	})
+}
+
+// peerSubagents lists the caller's parent and the other agents of its tree.
+func peerSubagents(c device.AgentCaller) []peerSubagent {
+	var subs []peerSubagent
+	if c.SubagentID != "" && c.ParentSubagentID == "" {
+		subs = append(subs, peerSubagent{SubagentID: toParent, Relation: "parent (the chat that delegated to you)"})
+	}
+	for _, s := range c.Tree {
+		if s.SessionID == c.SessionID {
+			continue
+		}
+		subs = append(subs, peerSubagent{SubagentID: s.SubagentID, Relation: relation(c, s), Goal: label(s.Goal)})
+	}
+	return subs
+}
+
 func (r *Router) peers(ctx context.Context, b config.Backend, c device.AgentCaller, raw json.RawMessage) (any, error) {
 	var qa struct {
 		Query string `json:"query"`
@@ -396,20 +429,7 @@ func (r *Router) peers(ctx context.Context, b config.Backend, c device.AgentCall
 		}
 		list = append(list, s)
 	}
-	sort.SliceStable(list, func(i, j int) bool {
-		if pi, pj := pinned(list[i]), pinned(list[j]); pi.Pinned != pj.Pinned {
-			return pi.Pinned
-		} else if pi.Pinned && pi.PinPos != pj.PinPos {
-			return pi.PinPos < pj.PinPos
-		}
-		if list[i].Running != list[j].Running {
-			return list[i].Running
-		}
-		if list[i].Live != list[j].Live {
-			return list[i].Live
-		}
-		return list[i].UpdatedAt.After(list[j].UpdatedAt)
-	})
+	sortPeers(list, pinned)
 	refs := make([]hub.SessionRef, 0, len(list))
 	for _, s := range list {
 		refs = append(refs, hub.SessionRef{BackendID: b.ID, SessionID: s.ID})
@@ -436,16 +456,7 @@ func (r *Router) peers(ctx context.Context, b config.Backend, c device.AgentCall
 		}
 		chats = append(chats, pc)
 	}
-	var subs []peerSubagent
-	if c.SubagentID != "" && c.ParentSubagentID == "" {
-		subs = append(subs, peerSubagent{SubagentID: toParent, Relation: "parent (the chat that delegated to you)"})
-	}
-	for _, s := range c.Tree {
-		if s.SessionID == c.SessionID {
-			continue
-		}
-		subs = append(subs, peerSubagent{SubagentID: s.SubagentID, Relation: relation(c, s), Goal: label(s.Goal)})
-	}
+	subs := peerSubagents(c)
 	if you == nil {
 		you = map[string]any{keySessionID: c.RootSessionID}
 		if c.CronJob != nil {

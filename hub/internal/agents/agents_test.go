@@ -38,6 +38,8 @@ const (
 	statusDelivered = "delivered"
 	foundIt         = "found it"
 	doneText        = "done"
+	docgenID        = "docgen1"
+	gamestopID      = "gs1"
 )
 
 type submit struct{ session, id, text string }
@@ -1090,9 +1092,9 @@ func TestPeersListEveryChatPinnedFirst(t *testing.T) {
 			Title: fmt.Sprintf("Bulk %02d", i), Source: gui, UpdatedAt: e.now.Add(-time.Duration(i+1) * time.Hour)})
 	}
 	e.sessions.sessions = append(e.sessions.sessions,
-		hub.Session{ID: "docgen1", BackendID: "b1", Title: "docgen", Source: gui, UpdatedAt: e.now.Add(-40 * 24 * time.Hour)},
-		hub.Session{ID: "gs1", BackendID: "b1", Title: "gamestop", Source: gui, UpdatedAt: e.now.Add(-90 * 24 * time.Hour)})
-	for _, id := range []string{"docgen1", "gs1"} {
+		hub.Session{ID: docgenID, BackendID: "b1", Title: "docgen", Source: gui, UpdatedAt: e.now.Add(-40 * 24 * time.Hour)},
+		hub.Session{ID: gamestopID, BackendID: "b1", Title: "gamestop", Source: gui, UpdatedAt: e.now.Add(-90 * 24 * time.Hour)})
+	for _, id := range []string{docgenID, gamestopID} {
 		if err := e.store.SetPinned(context.Background(), alice, "b1", id, true); err != nil {
 			t.Fatal(err)
 		}
@@ -1101,7 +1103,7 @@ func TestPeersListEveryChatPinnedFirst(t *testing.T) {
 	if total != len(chats) || len(chats) < 55 {
 		t.Fatalf("shown %d of %d", len(chats), total)
 	}
-	if chats[0]["session_id"] != "gs1" && chats[0]["session_id"] != "docgen1" || chats[1]["session_id"] == "s2" {
+	if chats[0]["session_id"] != gamestopID && chats[0]["session_id"] != docgenID || chats[1]["session_id"] == "s2" {
 		t.Fatalf("pinned not first: %v %v", chats[0], chats[1])
 	}
 	if !strings.Contains(note, fmt.Sprintf("%d of %d chats are shown", total, total)) {
@@ -1109,16 +1111,17 @@ func TestPeersListEveryChatPinnedFirst(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, c := range chats {
-		seen[c["session_id"].(string)] = true
+		sid, _ := c["session_id"].(string)
+		seen[sid] = true
 	}
-	for _, id := range []string{"docgen1", "gs1", "bulk49", "old"} {
+	for _, id := range []string{docgenID, gamestopID, "bulk49", "old"} {
 		if !seen[id] {
 			t.Errorf("%s is not listed", id)
 		}
 	}
 	// A query finds a chat by title and by folder.
 	found, _, _ := peerList(t, e, map[string]string{"query": "DocGen"})
-	if len(found) != 1 || found[0]["session_id"] != "docgen1" {
+	if len(found) != 1 || found[0]["session_id"] != docgenID {
 		t.Fatalf("query: %v", found)
 	}
 	found, _, _ = peerList(t, e, map[string]string{"query": "/home/alice/src"})
@@ -1129,7 +1132,7 @@ func TestPeersListEveryChatPinnedFirst(t *testing.T) {
 	if a := e.do("send", chat("s1"), map[string]string{"to": "docgen", keyText: "hi"}); a.code != "" {
 		t.Fatal(a.msg)
 	}
-	if got := e.sessions.submitted; len(got) != 1 || got[0].session != "docgen1" {
+	if got := e.sessions.submitted; len(got) != 1 || got[0].session != docgenID {
 		t.Fatalf("submitted %+v", got)
 	}
 }
