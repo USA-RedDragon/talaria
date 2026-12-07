@@ -13,8 +13,8 @@ docker.io/ollama/ollama:0.40.16
 docker.io/searxng/searxng:2026.11.13-8a53a6aa5
 ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t61
 ghcr.io/usa-reddragon/talaria-hub:v0.26.181
-ghcr.io/usa-reddragon/talaria-sandbox:v0.32.34
-ghcr.io/usa-reddragon/talaria:v0.32.34
+ghcr.io/usa-reddragon/talaria-sandbox:v0.32.35
+ghcr.io/usa-reddragon/talaria:v0.32.35
 ```
 <!-- /docgen:output -->
 
