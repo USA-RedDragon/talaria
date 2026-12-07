@@ -23,14 +23,38 @@ var (
 )
 
 // SessionsOf lists one backend's sessions without a user check. It is for
-// the hub's own agent messages, which never come from a user.
+// the hub's own agent messages, which never come from a user. It has every
+// chat Hermes has, not only the newest page: scheduled runs fill that page,
+// and an agent must find an old pinned chat as the sidebar does. The newest
+// page's rows win, since they carry what runs now; the deep read adds the
+// rest, waiting at most agentDeepWait for it when the hub has no copy yet.
 func (s *Service) SessionsOf(ctx context.Context, backendID string) ([]hub.Session, error) {
 	b, ok := s.backends[backendID]
 	if !ok {
 		return nil, hub.ErrUnknownBackend
 	}
-	return b.list(ctx)
+	list, err := b.list(ctx)
+	if err != nil {
+		return nil, err
+	}
+	dctx, cancel := context.WithTimeout(ctx, agentDeepWait)
+	defer cancel()
+	deep, _ := b.deepList(dctx)
+	have := make(map[string]bool, len(list))
+	for _, x := range list {
+		have[x.ID] = true
+	}
+	for _, x := range deep {
+		if !have[x.ID] {
+			have[x.ID] = true
+			list = append(list, x)
+		}
+	}
+	return list, nil
 }
+
+// agentDeepWait is how long an agent's list waits for a first deep read.
+const agentDeepWait = 10 * time.Second
 
 // SubmitAgent sends an agent message as the next input of a session, under
 // the submission ID id, without a user check. It refuses while the

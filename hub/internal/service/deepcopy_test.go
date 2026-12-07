@@ -244,3 +244,22 @@ func TestFindSessionsTakesTheDeepReadItWaitedFor(t *testing.T) {
 		t.Fatalf("the caller's read was thrown away: %d deep list calls, want 3 (one read)", deep)
 	}
 }
+
+// Agents list and message every chat, not only the newest page: an old
+// pinned chat past the 200 newest rows (cron runs fill that page) is in
+// SessionsOf.
+func TestSessionsOfReachesChatsPastTheNewestPage(t *testing.T) {
+	t.Parallel()
+	e := deepEnv(t, service.Options{})
+	list, err := e.svc.SessionsOf(context.Background(), backendPC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for _, s := range list {
+		seen[s.ID]++
+	}
+	if seen[oldChat] != 1 || seen["n000"] != 1 || seen["n259"] != 1 {
+		t.Fatalf("old %d, n000 %d, n259 %d of %d chats", seen[oldChat], seen["n000"], seen["n259"], len(list))
+	}
+}
