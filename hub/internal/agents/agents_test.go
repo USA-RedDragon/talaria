@@ -168,7 +168,7 @@ func newEnv(t *testing.T) *env {
 			}
 			return nil
 		},
-		Sessions: e.sessions, Places: fakePlaces{}, Store: st, Now: func() time.Time { return e.now },
+		Sessions: e.sessions, Places: fakePlaces{}, Store: st, Marks: st, Now: func() time.Time { return e.now },
 	})
 	done := make(chan struct{})
 	go func() { r.Run(ctx); close(done) }()
@@ -451,7 +451,7 @@ func TestNamesAndPeers(t *testing.T) {
 			t.Errorf("s2 = %+v", c)
 		}
 	}
-	if ids["s1"] || ids["old"] || ids["tg"] || ids["nosrc"] || !ids["s2"] || !ids["loc"] {
+	if ids["s1"] || !ids["old"] || ids["tg"] || ids["nosrc"] || !ids["s2"] || !ids["loc"] {
 		t.Fatalf("chats %v", ids)
 	}
 	if len(got.Subagents) != 2 || got.Subagents[0]["subagent_id"] != parent || got.Subagents[1]["relation"] != "sibling" {
@@ -1065,5 +1065,71 @@ func TestSubagentToParentKeepsTheHopLimit(t *testing.T) {
 	}
 	if ans := e.do("send", from, map[string]string{"to": dest, keyText: keyPing}); ans.code != codeHops {
 		t.Fatalf("code %q, want too_many_hops", ans.code)
+	}
+}
+
+func peerList(t *testing.T, e *env, args map[string]string) (chats []map[string]any, total int, note string) {
+	t.Helper()
+	a := e.do("peers", chat("s1"), args)
+	var got struct {
+		Chats []map[string]any `json:"chats"`
+		Total int              `json:"total_chats"`
+		Note  string           `json:"note"`
+	}
+	if err := json.Unmarshal(mustJSON(t, a.result), &got); err != nil {
+		t.Fatal(err)
+	}
+	return got.Chats, got.Total, got.Note
+}
+
+func TestPeersListEveryChatPinnedFirst(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	for i := range 50 {
+		e.sessions.sessions = append(e.sessions.sessions, hub.Session{ID: fmt.Sprintf("bulk%02d", i), BackendID: "b1",
+			Title: fmt.Sprintf("Bulk %02d", i), Source: gui, UpdatedAt: e.now.Add(-time.Duration(i+1) * time.Hour)})
+	}
+	e.sessions.sessions = append(e.sessions.sessions,
+		hub.Session{ID: "docgen1", BackendID: "b1", Title: "docgen", Source: gui, UpdatedAt: e.now.Add(-40 * 24 * time.Hour)},
+		hub.Session{ID: "gs1", BackendID: "b1", Title: "gamestop", Source: gui, UpdatedAt: e.now.Add(-90 * 24 * time.Hour)})
+	for _, id := range []string{"docgen1", "gs1"} {
+		if err := e.store.SetPinned(context.Background(), alice, "b1", id, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chats, total, note := peerList(t, e, map[string]string{})
+	if total != len(chats) || len(chats) < 55 {
+		t.Fatalf("shown %d of %d", len(chats), total)
+	}
+	if chats[0]["session_id"] != "gs1" && chats[0]["session_id"] != "docgen1" || chats[1]["session_id"] == "s2" {
+		t.Fatalf("pinned not first: %v %v", chats[0], chats[1])
+	}
+	if !strings.Contains(note, fmt.Sprintf("%d of %d chats are shown", total, total)) {
+		t.Fatalf("note %q", note)
+	}
+	seen := map[string]bool{}
+	for _, c := range chats {
+		seen[c["session_id"].(string)] = true
+	}
+	for _, id := range []string{"docgen1", "gs1", "bulk49", "old"} {
+		if !seen[id] {
+			t.Errorf("%s is not listed", id)
+		}
+	}
+	// A query finds a chat by title and by folder.
+	found, _, _ := peerList(t, e, map[string]string{"query": "DocGen"})
+	if len(found) != 1 || found[0]["session_id"] != "docgen1" {
+		t.Fatalf("query: %v", found)
+	}
+	found, _, _ = peerList(t, e, map[string]string{"query": "/home/alice/src"})
+	if len(found) != len(chats) {
+		t.Fatalf("folder query: %d", len(found))
+	}
+	// Send reaches a chat that the list leaves out of a query.
+	if a := e.do("send", chat("s1"), map[string]string{"to": "docgen", keyText: "hi"}); a.code != "" {
+		t.Fatal(a.msg)
+	}
+	if got := e.sessions.submitted; len(got) != 1 || got[0].session != "docgen1" {
+		t.Fatalf("submitted %+v", got)
 	}
 }

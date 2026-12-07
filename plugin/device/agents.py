@@ -356,7 +356,9 @@ def _run(op: str, args: dict, session_id: str) -> str:
 
 
 def _peers(args: dict, task_id: str = "", session_id: str = "", **_kwargs) -> str:
-    return _run(OP_PEERS, {}, session_id)
+    query = args.get("query") if isinstance(args, dict) else None
+    out = {"query": query.strip()[:MAX_NAME * 2]} if isinstance(query, str) and query.strip() else {}
+    return _run(OP_PEERS, out, session_id)
 
 
 def _send(args: dict, task_id: str = "", session_id: str = "", **_kwargs) -> str:
@@ -392,7 +394,9 @@ SCHEMAS = {
             "(name, title, computer and folder, and whether each is working now) and the subagents of your own "
             "delegation tree (your parent, children and siblings). Messages go through the Talaria hub, so it does not "
             "matter which computer a chat runs its commands on."),
-        "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        "parameters": {"type": "object", "properties": {"query": {"type": "string", "description": (
+            "Only chats whose name, title, session id or computer and folder contain this text")}},
+            "additionalProperties": False},
     },
     "agent_send": {
         "name": "agent_send",

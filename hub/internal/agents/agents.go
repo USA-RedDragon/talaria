@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -76,13 +77,14 @@ const (
 	toParent     = "parent"
 	keySessionID = "session_id"
 
-	pollWait     = 25 * time.Second
-	pollSlack    = 15 * time.Second
-	callTimeout  = 20 * time.Second
-	maxHandlers  = 8
-	maxPeerChats = 30
-	peerAge      = 7 * 24 * time.Hour
-	maxLabel     = 80
+	pollWait    = 25 * time.Second
+	pollSlack   = 15 * time.Second
+	callTimeout = 20 * time.Second
+	maxHandlers = 8
+	// fullPeerChats chats carry every field; later ones drop where and
+	// started_by to keep the list compact. No chat is left out.
+	fullPeerChats = 60
+	maxLabel      = 80
 
 	// cronRoot prefixes the sender identity of a scheduled job's runs in the
 	// message log and the limits: "cron:<job id>".
@@ -101,6 +103,11 @@ type Places interface {
 	Places(ctx context.Context, user string, sessions []hub.SessionRef) map[hub.SessionRef]hub.Place
 }
 
+// Marks reads what a user marked on chats. *store.Store is one.
+type Marks interface {
+	ChatMarks(ctx context.Context, user string) (map[hub.SessionRef]hub.ChatMark, time.Time, error)
+}
+
 // Plugin is the device plugin of one backend. *device.Plugin is one.
 type Plugin interface {
 	Info(ctx context.Context) (device.Info, error)
@@ -116,8 +123,10 @@ type Options struct {
 	Sessions Sessions
 	Places   Places
 	Store    hub.AgentStore
-	Logger   *slog.Logger
-	Now      func() time.Time
+	// Marks tells which chats the user pinned, so they list first. Optional.
+	Marks  Marks
+	Logger *slog.Logger
+	Now    func() time.Time
 }
 
 // Router serves the agent message requests of every backend that has
@@ -265,7 +274,7 @@ func (r *Router) handle(ctx context.Context, b config.Backend, p Plugin, req dev
 	case (req.Op == opPeers || req.Op == opName) && !r.lim.allow(b.ID+"\x00"+c.RootSessionID, r.opts.Now()):
 		err = refuse("rate_limited", "too many agent_peers and agent_set_name calls; wait a few minutes")
 	case req.Op == opPeers:
-		result, err = r.peers(hctx, b, c)
+		result, err = r.peers(hctx, b, c, req.Args)
 	case req.Op == opSend:
 		result, err = r.send(hctx, b, p, c, req.Args)
 	case req.Op == opName:
@@ -304,6 +313,8 @@ type peerChat struct {
 	// Partner: the user marked this chat as working with yours, so the
 	// two may exchange longer chains.
 	Partner bool `json:"partner,omitempty"`
+	// Pinned: the user pinned this chat.
+	Pinned bool `json:"pinned,omitempty"`
 }
 
 type peerSubagent struct {
@@ -349,7 +360,12 @@ func owner(b config.Backend) string {
 	return ""
 }
 
-func (r *Router) peers(ctx context.Context, b config.Backend, c device.AgentCaller) (any, error) {
+func (r *Router) peers(ctx context.Context, b config.Backend, c device.AgentCaller, raw json.RawMessage) (any, error) {
+	var qa struct {
+		Query string `json:"query"`
+	}
+	_ = json.Unmarshal(raw, &qa)
+	query := strings.ToLower(strings.TrimSpace(qa.Query))
 	sessions, err := r.opts.Sessions.SessionsOf(ctx, b.ID)
 	if err != nil {
 		return nil, err
@@ -362,19 +378,30 @@ func (r *Router) peers(ctx context.Context, b config.Backend, c device.AgentCall
 	for _, s := range c.Tree {
 		inTree[s.SessionID] = true
 	}
-	now := r.opts.Now()
+	var marks map[hub.SessionRef]hub.ChatMark
+	if r.opts.Marks != nil && owner(b) != "" {
+		if marks, _, err = r.opts.Marks.ChatMarks(ctx, owner(b)); err != nil {
+			return nil, err
+		}
+	}
+	pinned := func(s hub.Session) hub.ChatMark { return marks[hub.SessionRef{BackendID: b.ID, SessionID: s.ID}] }
 	var you map[string]any
 	var list []hub.Session
 	for _, s := range sessions {
 		if s.ID == c.RootSessionID {
 			you = map[string]any{keySessionID: s.ID, "name": names[s.ID], "title": s.Title}
 		}
-		if inTree[s.ID] || s.Archived || !peerSource(s.Source) || (!s.Live && now.Sub(s.UpdatedAt) > peerAge) {
+		if inTree[s.ID] || s.Archived || !peerSource(s.Source) {
 			continue
 		}
 		list = append(list, s)
 	}
 	sort.SliceStable(list, func(i, j int) bool {
+		if pi, pj := pinned(list[i]), pinned(list[j]); pi.Pinned != pj.Pinned {
+			return pi.Pinned
+		} else if pi.Pinned && pi.PinPos != pj.PinPos {
+			return pi.PinPos < pj.PinPos
+		}
 		if list[i].Running != list[j].Running {
 			return list[i].Running
 		}
@@ -383,7 +410,6 @@ func (r *Router) peers(ctx context.Context, b config.Backend, c device.AgentCall
 		}
 		return list[i].UpdatedAt.After(list[j].UpdatedAt)
 	})
-	list = list[:min(len(list), maxPeerChats)]
 	refs := make([]hub.SessionRef, 0, len(list))
 	for _, s := range list {
 		refs = append(refs, hub.SessionRef{BackendID: b.ID, SessionID: s.ID})
@@ -397,10 +423,18 @@ func (r *Router) peers(ctx context.Context, b config.Backend, c device.AgentCall
 		return nil, err
 	}
 	chats := make([]peerChat, 0, len(list))
+	total := len(list)
 	for _, s := range list {
-		chats = append(chats, peerChat{SessionID: s.ID, Name: names[s.ID], Title: label(s.Title), Running: s.Running,
-			Partner:   partners[s.ID],
-			StartedBy: s.Source, Where: where(places[hub.SessionRef{BackendID: b.ID, SessionID: s.ID}])})
+		w := where(places[hub.SessionRef{BackendID: b.ID, SessionID: s.ID}])
+		if query != "" && !strings.Contains(strings.ToLower(names[s.ID]+"\x00"+s.Title+"\x00"+s.ID+"\x00"+w), query) {
+			continue
+		}
+		pc := peerChat{SessionID: s.ID, Name: names[s.ID], Title: label(s.Title), Running: s.Running,
+			Partner: partners[s.ID], Pinned: pinned(s).Pinned}
+		if len(chats) < fullPeerChats {
+			pc.StartedBy, pc.Where = s.Source, w
+		}
+		chats = append(chats, pc)
 	}
 	var subs []peerSubagent
 	if c.SubagentID != "" && c.ParentSubagentID == "" {
@@ -421,11 +455,13 @@ func (r *Router) peers(ctx context.Context, b config.Backend, c device.AgentCall
 	if c.SubagentID != "" {
 		you["subagent_id"] = c.SubagentID
 	}
-	return map[string]any{
-		"you": you, "chats": chats, "subagents": subs,
-		"note": "Send with agent_send, to a session id, a name, an exact title, a subagent id or parent. " +
-			"Chats are the user's other chats on this server; it does not matter which computer they run on.",
-	}, nil
+	note := "Send with agent_send, to a session id, a name, an exact title, a subagent id or parent. " +
+		"Chats are the user's other chats on this server (pinned first); it does not matter which computer they run on. " +
+		fmt.Sprintf("%d of %d chats are shown", len(chats), total)
+	if query != "" {
+		note += " (query " + strconv.Quote(label(qa.Query)) + ")"
+	}
+	return map[string]any{"you": you, "chats": chats, "subagents": subs, "total_chats": total, "note": note + "."}, nil
 }
 
 // peerSources are the surfaces whose sessions are the user's own chats.

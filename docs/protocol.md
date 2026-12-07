@@ -1174,7 +1174,7 @@ The plugin registers three tools in the toolset `device-agents`, so the user's a
 
 | Tool | Args | Does |
 |---|---|---|
-| `agent_peers` | none | Lists the user's other chats on this Hermes (session id, short name, title, computer and folder, whether a turn runs, who started it) and the live subagents of the caller's delegation tree with their relation (parent, child, sibling) |
+| `agent_peers` | optional `query` (text in name, title, id or folder) | Lists the user's other chats on this Hermes (session id, short name, title, computer and folder, whether a turn runs, who started it) and the live subagents of the caller's delegation tree with their relation (parent, child, sibling) |
 | `agent_send` | `to`, `text`, `reply_to`? | Sends `text` (at most 8000 characters) to `to`: a session id, a short name, an exact chat title, a subagent id (`sa-...`) or `parent` |
 | `agent_set_name` | `name` | Gives the calling chat a short name for `to` (1 to 40 of `A-Za-z0-9_-`, unique per backend); `""` removes it |
 
