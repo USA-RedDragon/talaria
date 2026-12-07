@@ -244,6 +244,9 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
   await submit("what are you tracking?");
   await until(`/^#\\/s\\/pc\\/local-/.test(location.hash) && location.hash !== ${q(forked)}`, "a fresh chat");
   await until(`[...document.querySelectorAll("#log .msg.user")].some((m) => /tracking/.test(m.innerText))`, "message in the fresh chat");
+  // The log may still be swapping from the Companion's notes on a slow runner: wait, then check it stays so.
+  await until(`!document.querySelector("#log .why")`, "a fresh chat has no note");
+  await new Promise((r) => setTimeout(r, 300));
   assert.ok(!(await ev(`!!document.querySelector("#log .why")`)), "a fresh chat has no note");
   console.log("ok");
   c.close();
