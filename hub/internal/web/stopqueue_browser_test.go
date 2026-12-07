@@ -34,7 +34,7 @@ func TestStopKeepsQueuedMessagesChrome(t *testing.T) {
 					chrome := chromePath(t)
 					e := setup(t)
 					e.gw.QueueWhileRunning, e.gw.WithdrawOnStop = true, withdraw
-					e.gw.AddSession(&gatewaytest.Session{ID: "run", Title: "Long turn", Live: true, StartedAt: 900})
+					e.gw.AddSession(&gatewaytest.Session{ID: "run", Title: "Queued behind a turn", Live: true, StartedAt: 900})
 					out, err := browserCmd(t.Context(), t, node, filepath.Join("testdata", "stopqueue", "run.js"), chrome, e.url, t.TempDir(), layout, reload).CombinedOutput()
 					if err != nil {
 						t.Fatalf("%v\n%s", err, out)
