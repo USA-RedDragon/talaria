@@ -12,7 +12,7 @@ name: talaria
 x-images:
   hub: &hub-image ghcr.io/usa-reddragon/talaria-hub:v0.26.182@sha256:89f9d07105946fc3835ca9be79f3c0bcb50a2abd92c131873e51494f4749fd9a
   # Talaria Hermes: Hermes Agent with the Talaria patches (https://usa-reddragon.github.io/talaria/deploy/images.html)
-  hermes: &hermes-image ${TALARIA_HERMES_IMAGE:-ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t63@sha256:94035cbf74a66502a28daff4e6c5ab74a5929f9192b5b7b45f70c33a85a7aea8}
+  hermes: &hermes-image ${TALARIA_HERMES_IMAGE:-ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t64@sha256:b9bad6b3c41b75bab0e4594e93f37a4c253de29465f09fb94fab86defe065ca3}
   device: &device-image ghcr.io/usa-reddragon/talaria:v0.32.35@sha256:487dee3f4fe06bd80830b8d1bb52e6cf39777d51bd2bfd2d66e969612ba67961
   sandbox: &sandbox-image ghcr.io/usa-reddragon/talaria-sandbox:v0.32.35@sha256:ad309f76c1290abcae572b4bd61fc519335dd7ce3a738fdccb88d8422eb34793
   # SearXNG, the agent's web search (https://docs.searxng.org)
