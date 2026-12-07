@@ -9,6 +9,9 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 )
 
+// stopChat is the running chat the Stop-queue browser tests share.
+const stopChat = "run"
+
 // Stop never loses messages queued behind the running turn: three sent
 // behind it come back in the message box in the order sent, once each, on
 // the desktop and the phone layout, with or without a reload between the
@@ -34,13 +37,13 @@ func TestStopKeepsQueuedMessagesChrome(t *testing.T) {
 					chrome := chromePath(t)
 					e := setup(t)
 					e.gw.QueueWhileRunning, e.gw.WithdrawOnStop = true, withdraw
-					e.gw.AddSession(&gatewaytest.Session{ID: "run", Title: "Queued behind a turn", Live: true, StartedAt: 900})
+					e.gw.AddSession(&gatewaytest.Session{ID: stopChat, Title: "Queued behind a turn", Live: true, StartedAt: 900})
 					out, err := browserCmd(t.Context(), t, node, filepath.Join("testdata", "stopqueue", "run.js"), chrome, e.url, t.TempDir(), layout, reload).CombinedOutput()
 					if err != nil {
 						t.Fatalf("%v\n%s", err, out)
 					}
 					time.Sleep(200 * time.Millisecond)
-					s, _ := e.gw.Session("run")
+					s, _ := e.gw.Session(stopChat)
 					for _, m := range s.Messages {
 						if txt, _ := m[kText].(string); txt == "queued one" || txt == "queued two" || txt == "queued three" {
 							t.Fatalf("Hermes ran a message the user took back: %v", m)

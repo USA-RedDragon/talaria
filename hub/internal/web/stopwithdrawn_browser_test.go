@@ -32,7 +32,7 @@ func stopRestoresEverything(t *testing.T, bin string) {
 	}
 	e := setup(t)
 	e.gw.QueueWhileRunning, e.gw.WithdrawOnStop = true, true
-	e.gw.AddSession(&gatewaytest.Session{ID: "run", Title: "Long turn", Live: true, Running: true, StartedAt: 900,
+	e.gw.AddSession(&gatewaytest.Session{ID: stopChat, Title: "Long turn", Live: true, Running: true, StartedAt: 900,
 		Messages: []map[string]any{{kRole: roleUser, kText: "Work on it for a while."}}})
 	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "stopwithdrawn", "run.js"), bin, e.url, t.TempDir())
 	in, err := cmd.StdinPipe()
@@ -53,7 +53,7 @@ func stopRestoresEverything(t *testing.T, bin string) {
 			break
 		}
 	}
-	e.gw.QueueSilently("run", "sub-phone", "typed on the phone")
+	e.gw.QueueSilently(stopChat, "sub-phone", "typed on the phone")
 	_, _ = in.Write([]byte("go\n"))
 	for sc.Scan() {
 	}
@@ -61,7 +61,7 @@ func stopRestoresEverything(t *testing.T, bin string) {
 		t.Fatalf("%v", err)
 	}
 	time.Sleep(200 * time.Millisecond)
-	s, _ := e.gw.Session("run")
+	s, _ := e.gw.Session(stopChat)
 	if s.Running || len(s.Pending) != 0 {
 		t.Fatalf("after Stop: running %v, pending %v", s.Running, s.Pending)
 	}
