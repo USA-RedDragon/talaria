@@ -127,7 +127,9 @@ func TestFindSessionsLooksChatsUpByID(t *testing.T) {
 // the lookup again.
 func TestFindSessionsFallsBackToTheDeepReadWithoutTheIDLookup(t *testing.T) {
 	t.Parallel()
-	e := deepEnv(t, service.Options{DeepFor: 10 * time.Millisecond})
+	// ListFast is how long a caller with an older read waits for a new one before it takes the older
+	// and an error saying so (that is the test above); an hour keeps a loaded machine from ending the wait.
+	e := deepEnv(t, service.Options{DeepFor: 10 * time.Millisecond, ListFast: time.Hour})
 	for range 3 {
 		got, err := find(context.Background(), e.svc)
 		if err != nil || len(got) != 1 || got[0].ID != oldChat {
