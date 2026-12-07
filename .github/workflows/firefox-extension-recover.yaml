@@ -36,6 +36,13 @@ jobs:
           ref: ${{ inputs.tag }}
           persist-credentials: false
 
+      - name: Checkout the recovery script from the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: recovery
+          sparse-checkout: scripts/amo-signed-xpi.py
+          persist-credentials: false
+
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -61,7 +68,7 @@ jobs:
           WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
         run: |
           id=$(jq -r .browser_specific_settings.gecko.id "$EXT_DIR/manifest.json")
-          python3 scripts/amo-signed-xpi.py "$id" "${{ steps.v.outputs.version }}" "$SIGNED_DIR" "${{ inputs.wait_seconds }}"
+          python3 recovery/scripts/amo-signed-xpi.py "$id" "${{ steps.v.outputs.version }}" "$SIGNED_DIR" "${{ inputs.wait_seconds }}"
 
       - name: Publish the signed extension and updates.json
         env:
