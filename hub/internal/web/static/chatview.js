@@ -663,6 +663,14 @@ window.HubChatView = (() => {
       const text = m.text != null ? m.text : (typeof m.content === "string" ? m.content : "");
       const rid = Number.isInteger(m.row_id) ? m.row_id : m._row_id;
       this.at = window.HubTimes.valid(m.timestamp * 1000) ? Math.round(m.timestamp * 1000) : 0;
+      if (m.row_kind === "compaction") {
+        // A compaction a page of earlier rows holds: the card it is where it happened.
+        const n = { kind: "compaction", title: "Earlier messages were summarized", result: text };
+        if (m.compacted_messages > 0) n.meta = [m.compacted_messages === 1 ? "1 message before this point" : m.compacted_messages + " messages before this point"];
+        this.turn = null;
+        this.add(window.HubNotice.card(n, text, { el, toast, at: this.at }));
+        return;
+      }
       if (m.role === "user") {
         this.turn = null;
         const v = window.HubOrigin.classify(m);

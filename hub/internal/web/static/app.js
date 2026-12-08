@@ -811,7 +811,7 @@
   // Only the reader's own scroll toward the top renders older rows: a top
   // the page caused (a log emptied and drawn again) is not the reader
   // reading up, and rows rendered above it strand the reader there.
-  $("log").addEventListener("scroll", () => { if (view && view.older.length && stick.hearing()) view.topUp(); }, { passive: true });
+  $("log").addEventListener("scroll", () => { if (view && (view.older.length || view.hasEarlier()) && stick.hearing()) view.topUp(); }, { passive: true });
   document.addEventListener("keydown", (e) => {
     const k = (e.key || "").toLowerCase();
     if (view && view.older.length && (((e.ctrlKey || e.metaKey) && !e.altKey && (k === "f" || k === "g")) || e.key === "F3")) view.fillOlder();

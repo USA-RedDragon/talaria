@@ -3,9 +3,11 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +26,7 @@ func (s *Server) composeRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/sessions/{backend}/{session}/read", s.api(s.handleRead))
 	mux.Handle("GET /api/sessions/{backend}/{session}/commands", s.api(s.handleCommands))
 	mux.Handle("GET /api/sessions/{backend}/{session}/transcript", s.api(s.handleTranscript))
+	mux.Handle("GET /api/sessions/{backend}/{session}/earlier", s.api(s.handleEarlier))
 	mux.Handle("POST /api/sessions/{backend}/{session}/rewind", s.api(s.handleRewind))
 	mux.Handle("POST /api/sessions/{backend}/{session}/branch", s.api(s.handleBranch))
 }
@@ -490,6 +493,26 @@ func (s *Server) handleTranscript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, t)
+}
+
+// handleEarlier answers one page of the rows before those a chat opened
+// with (?before= the oldest row it shows, ?cursor= the page after the last).
+func (s *Server) handleEarlier(w http.ResponseWriter, r *http.Request) {
+	a, ok := s.actions(w)
+	if !ok {
+		return
+	}
+	before, err := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	if err != nil || before < 0 {
+		s.fail(w, fmt.Errorf("%w: before is a row ID", hub.ErrBadValue))
+		return
+	}
+	page, err := a.Earlier(r.Context(), userFrom(r), r.PathValue("backend"), r.PathValue("session"), before, r.URL.Query().Get("cursor"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
 }
 
 type rewindJSON struct {

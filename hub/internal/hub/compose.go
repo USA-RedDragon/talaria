@@ -92,6 +92,14 @@ type Transcript struct {
 	Messages []json.RawMessage `json:"messages"`
 }
 
+// EarlierRows is a page of a session's older rows, oldest first. Cursor
+// names the page before it; More is false when this is the oldest page.
+type EarlierRows struct {
+	Rows   []json.RawMessage `json:"rows"`
+	Cursor string            `json:"cursor"`
+	More   bool              `json:"more"`
+}
+
 // Command is one slash command a session can run from the hub. Args is a
 // hint of its arguments, "" when it takes none or Hermes gave none.
 // Aliases are the other names that run it, each with its slash. Skill is
@@ -126,6 +134,11 @@ type ChatActions interface {
 	Branch(ctx context.Context, user, backendID, sessionID string, rowID int64, title string) (Session, error)
 	// Transcript reads a session's whole stored transcript.
 	Transcript(ctx context.Context, user, backendID, sessionID string) (Transcript, error)
+	// Earlier reads one page of the rows before the newest ones that
+	// session.resume left out of its budget, from the stored transcript:
+	// the page before the row beforeRow (the oldest row the page shows) for
+	// an empty cursor, else the page the cursor names.
+	Earlier(ctx context.Context, user, backendID, sessionID string, beforeRow int64, cursor string) (EarlierRows, error)
 	// Commands lists the slash commands a session can run from the hub.
 	Commands(ctx context.Context, user, backendID, sessionID string) ([]Command, error)
 }

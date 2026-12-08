@@ -373,6 +373,63 @@ func (s *Service) Transcript(ctx context.Context, user, backendID, sessionID str
 	return out, nil
 }
 
+// earlierWalk bounds the pages read to find the row a first page starts
+// before: the rows the resume sent, about a byte budget of them.
+const earlierWalk = 20
+
+// Earlier pages back through a session's stored transcript, newest first,
+// for the rows that session.resume left out of its byte budget. The first
+// call (no cursor) reads past the rows the page shows, up to the row
+// beforeRow, and returns the rows before it; the cursor of each page reads
+// the next. It reads one bounded page at a time, never the whole transcript.
+func (s *Service) Earlier(ctx context.Context, user, backendID, sessionID string, beforeRow int64, cursor string) (hub.EarlierRows, error) {
+	b, err := s.backend(ctx, user, backendID)
+	if err != nil {
+		return hub.EarlierRows{}, err
+	}
+	out := hub.EarlierRows{Rows: []json.RawMessage{}}
+	walking := cursor == ""
+	for range earlierWalk {
+		var r gateway.TranscriptResult
+		err := b.readConn(ctx, gateway.MethodTranscript, gateway.TranscriptParams{SessionID: sessionID, Cursor: cursor,
+			Limit: gateway.MaxTranscriptPage, Order: gateway.OrderLatest}, &r)
+		if err != nil {
+			return hub.EarlierRows{}, refusal(err)
+		}
+		rows := r.Rows
+		if walking {
+			at := -1
+			for i, row := range rows {
+				var id struct {
+					RowID *int64 `json:"row_id"`
+				}
+				if json.Unmarshal(row, &id) == nil && id.RowID != nil && *id.RowID == beforeRow {
+					at = i
+					break
+				}
+			}
+			if at >= 0 {
+				rows, walking = rows[:at], false
+			} else {
+				rows = nil
+			}
+		}
+		if r.NextCursor != nil {
+			cursor = *r.NextCursor
+		} else {
+			cursor = ""
+		}
+		if !walking {
+			out.Rows, out.Cursor, out.More = rows, cursor, cursor != ""
+			return out, nil
+		}
+		if cursor == "" {
+			break
+		}
+	}
+	return out, nil
+}
+
 // hubCommands are the registry commands slash.exec runs for a local
 // session (gateway/session_commands.py: _READ_COMMANDS, _CONTROL_COMMANDS,
 // _HANDLER_CONTROLS, _PROMPT_COMMANDS, _SETTING_COMMANDS, _INFO_READS and

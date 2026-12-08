@@ -26,6 +26,9 @@ window.HubChatSession = (() => {
   // before, but no frame waits for them), olderBatch and olderBatchChars
   // the size of one batch.
   const olderIdle = Infinity;
+  // earlierScreens is how near the top of the log a reader must be for the
+  // next page of earlier rows to be fetched.
+  const earlierScreens = 3;
   const olderBatch = 16;
   const olderBatchChars = 16000;
 
@@ -181,6 +184,7 @@ window.HubChatSession = (() => {
         this.older = [];
         this.olderBox = null;
         this.olderGen = (this.olderGen || 0) + 1;
+        this.earlier = null;
         if (this.cards) this.cards.dispose();
         this.cards = window.HubApprovals.create({ el, api, base: this.base, words: t, banner: this.host.banner, add: (box, at) => this.ask(box, at),
           proc: (id) => (this.known ? this.known.proc(id) : "") });
@@ -678,6 +682,7 @@ window.HubChatSession = (() => {
           const msgs = s.messages || [];
           const cut = olderCut(msgs, msgs.length, firstRows, firstChars);
           this.older = msgs.slice(0, cut);
+          this.markEarlier(msgs[0]);
           // A split snapshot sends its older rows next (snapshot.older).
           this.olderWait = Number.isInteger(s.older) && s.older > 0;
           this.afterOlder = undefined;
@@ -804,6 +809,7 @@ window.HubChatSession = (() => {
         this.olderWait = false;
         const idle = !this.older.length;
         this.older = (p.messages || []).concat(this.older);
+        this.markEarlier((p.messages || [])[0]);
         if (this.afterOlder !== undefined) {
           const kept = this.afterOlder;
           this.afterOlder = undefined;
@@ -862,6 +868,45 @@ window.HubChatSession = (() => {
         if (this.shown()) this.host.decorate();
       }
 
+      // markEarlier notes that the chat has rows before its first: Hermes
+      // leaves the oldest ones out of a snapshot that would be too big and
+      // flags its first row. They come from the hub a page at a time
+      // (fetchEarlier), into the same timeline.
+      markEarlier(first) {
+        if (this.ref.subagent || !first || first.archived_truncated !== true) return;
+        const before = Number.isInteger(first.row_id) ? first.row_id : first._row_id;
+        if (Number.isInteger(before)) this.earlier = { before, cursor: "", busy: false, done: false };
+      }
+
+      // hasEarlier is whether rows before the ones the log holds are still
+      // to be fetched.
+      hasEarlier() { return !!this.earlier && !this.earlier.done; }
+
+      // fetchEarlier reads the next page of rows before the oldest one,
+      // when the reader is within earlierScreens screens of the top and
+      // nothing older waits to render.
+      async fetchEarlier() {
+        const e = this.earlier;
+        if (!e || e.done || e.busy || this.older.length || !this.shown() || this.log.hidden) return;
+        if (this.log.scrollTop > earlierScreens * this.log.clientHeight) return;
+        e.busy = true;
+        const gen = this.olderGen;
+        try {
+          const r = await api("GET", this.base + "/earlier?before=" + e.before + (e.cursor ? "&cursor=" + encodeURIComponent(e.cursor) : ""));
+          if (gen !== this.olderGen) return;
+          e.cursor = r.cursor || "";
+          e.done = !r.more;
+          if (r.rows && r.rows.length) this.older = r.rows;
+        } catch (err) {
+          // A page that did not come is tried again at the next scroll.
+          if (gen === this.olderGen) this.host.vreport.note("earlier:err");
+          return;
+        } finally {
+          if (gen === this.olderGen) e.busy = false;
+        }
+        this.topUp();
+      }
+
       // topUp keeps older rows ready above the reader. Rows render in small
       // batches in idle time while the reader is within olderIdle screens
       // of the top of what the log shows; only a reader within a screen of
@@ -869,7 +914,7 @@ window.HubChatSession = (() => {
       // the reader, not all of it: a long chat kept tens of thousands of
       // nodes in the page, and each change laid them out and styled them.
       topUp() {
-        if (!this.older.length) return;
+        if (!this.older.length) { this.fetchEarlier(); return; }
         const log = this.log;
         if (log.scrollTop <= log.clientHeight) this.upNow();
         else this.upIdle();

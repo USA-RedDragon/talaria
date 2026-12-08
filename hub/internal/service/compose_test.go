@@ -484,6 +484,53 @@ func TestTranscript(t *testing.T) {
 	}
 }
 
+// Earlier pages back through the rows before the one a chat opened at,
+// 500 at a time and never the whole transcript at once, each row once.
+func TestEarlierPagesBackFromTheOpeningRow(t *testing.T) {
+	t.Parallel()
+	e := setup(t, service.Options{})
+	ctx := context.Background()
+	msgs := make([]map[string]any, 1203)
+	for i := range msgs {
+		msgs[i] = map[string]any{kRole: roleUser, kText: fmt.Sprint("m", i)}
+	}
+	e.gw.AddSession(&gatewaytest.Session{ID: sessionNew, Title: titleLong, StartedAt: 10, Messages: msgs})
+	var ids []int64
+	cursor, pages := "", 0
+	for {
+		p, err := e.svc.Earlier(ctx, userAlice, backendPC, sessionNew, 1100, cursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.Rows) > gateway.MaxTranscriptPage {
+			t.Fatalf("a page of %d rows", len(p.Rows))
+		}
+		for i := len(p.Rows) - 1; i >= 0; i-- {
+			var r struct {
+				RowID int64 `json:"row_id"`
+			}
+			if err := json.Unmarshal(p.Rows[i], &r); err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, r.RowID)
+		}
+		pages++
+		if !p.More {
+			break
+		}
+		cursor = p.Cursor
+	}
+	if len(ids) != 1099 || ids[0] != 1099 || ids[len(ids)-1] != 1 || pages != 3 {
+		t.Fatalf("earlier rows = %d (first %d, last %d) in %d pages", len(ids), ids[0], ids[len(ids)-1], pages)
+	}
+	if calls(e, gateway.MethodSessionResume) != 0 {
+		t.Fatal("the read subscribed to the session")
+	}
+	if p, err := e.svc.Earlier(ctx, userAlice, backendPC, sessionNew, 99999, ""); err != nil || len(p.Rows) != 0 || p.More {
+		t.Fatalf("a row that is not there = %d rows, more %v, %v", len(p.Rows), p.More, err)
+	}
+}
+
 func TestTranscriptWaitsOutARestart(t *testing.T) {
 	t.Parallel()
 	e := setup(t, service.Options{})

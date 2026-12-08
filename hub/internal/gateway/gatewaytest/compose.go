@@ -369,6 +369,13 @@ func (g *Gateway) hTranscript(_ *conn, p map[string]any) (any, string, func()) {
 				r[k] = v
 			}
 		}
+		// A compaction handoff is a row of its own kind: the summary a
+		// reader sees and how many messages it stands for.
+		if n, ok := m["compacted_messages"]; ok {
+			r["row_kind"], r[kRole], r[kText], r["compacted_messages"] = "compaction", "system", m["summary"], n
+			delete(r, "summary")
+			delete(r, "archived")
+		}
 		rows = append(rows, r)
 	}
 	cursor, set := p[kCursor].(string)

@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -101,6 +102,11 @@ type Session struct {
 	Running   bool
 	StartedAt float64
 	Messages  []map[string]any
+	// ResumeWindow, when set, makes session.resume send only the newest
+	// ResumeWindow rows, each with its row_id and the first with
+	// archived_truncated, as Hermes does when its byte budget leaves older
+	// rows out; session.transcript still serves every row.
+	ResumeWindow int
 	// Rewound are the rows a rewind took back, in the order they had, with
 	// the row id each had: Hermes keeps them with active = 0.
 	Rewound       []map[string]any
@@ -1127,6 +1133,19 @@ func (g *Gateway) snapshotLocked(c *conn, s *Session) map[string]any {
 	msgs := s.Messages
 	if msgs == nil {
 		msgs = []map[string]any{}
+	}
+	if w := s.ResumeWindow; w > 0 && len(msgs) > w {
+		from := len(msgs) - w
+		cut := make([]map[string]any, 0, w)
+		for i, m := range msgs[from:] {
+			r := maps.Clone(m)
+			r[kRowID] = rowID(m, from+i)
+			if i == 0 {
+				r["archived_truncated"] = true
+			}
+			cut = append(cut, r)
+		}
+		msgs = cut
 	}
 	pending := s.Pending
 	if pending == nil {
