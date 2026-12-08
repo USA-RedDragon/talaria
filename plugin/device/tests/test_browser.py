@@ -1364,7 +1364,7 @@ class ToolTests(BrowserBase):
     def test_actions_on_autologin_login_page_ask_the_user_each_time(self):
         """A sign-in page of an autologin host was a hard refusal; now each action is a person-only card."""
         self.login_page()
-        self.fake.inspect["target"] = {"kind": "other", "label": "w3id Password"}
+        self.fake.inspect["target"] = {"kind": "other", "label": "w3id Password", "pw_form": True}
         out = self.run_tool("browser_click", tab_id=7, ref="e3")
         self.assertNotIn("error", out)
         text = self.confirmed.call_args[0][0]
@@ -1387,8 +1387,37 @@ class ToolTests(BrowserBase):
             self.assertIn("error", out, tool)
         self.assertEqual(len([r for r in self.fake.requests if r["op"] in ("type", "click", "press")]), before)
 
+    def test_click_on_a_sign_in_method_button_needs_no_person_even_in_a_job(self):
+        """A method button or account entry is clicked by the agent, with no card, in scheduled runs too."""
+        self.login_page()
+        self.fake.inspect["target"] = {"kind": "other", "label": "w3id Password"}
+        self.confirmed.reset_mock()
+        with mock.patch.object(browser, "no_user", lambda: True), mock.patch.object(browser, "approved", NORMAL):
+            out = self.run_tool("browser_click", tab_id=7, ref="e3")
+        self.assertNotIn("error", out)
+        self.confirmed.assert_not_called()
+        guard = self.last("click")["args"]["guard"]
+        self.assertTrue(guard["login_click"])
+        self.assertFalse(guard.get("login_page"))
+        self.assertFalse(guard["sensitive"])
+
+    def test_click_on_a_sign_in_page_stays_person_only_where_a_password_could_go(self):
+        self.login_page()
+        for target in ({"kind": "field", "field": "password"}, {"kind": "submit", "host": "login.example.com", "pw_form": True}):
+            self.fake.inspect["target"] = target
+            with mock.patch.object(browser, "no_user", lambda: True), mock.patch.object(browser, "approved", NORMAL):
+                out = self.run_tool("browser_click", tab_id=7, ref="e3")
+            self.assertIn("error", out, target)
+            self.assertFalse([r for r in self.fake.requests if r["op"] == "click"])
+        # An other secret field on the page (a one-time code) keeps the card too.
+        self.fake.inspect.update(sensitive=["password", "one_time_code"], target={"kind": "other"})
+        with mock.patch.object(browser, "no_user", lambda: True), mock.patch.object(browser, "approved", NORMAL):
+            out = self.run_tool("browser_click", tab_id=7, ref="e3")
+        self.assertIn("error", out)
+
     def test_actions_on_autologin_login_page_without_a_user_are_blocked(self):
         self.login_page()
+        self.fake.inspect["target"] = {"kind": "field", "field": "password"}
         with mock.patch.object(browser, "no_user", lambda: True), mock.patch.object(browser, "approved", NORMAL):
             out = self.run_tool("browser_click", tab_id=7, ref="e3")
         self.assertEqual(self.decision["action"], "block")

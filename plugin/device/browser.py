@@ -1590,6 +1590,13 @@ def decide(tool_name: str, args: dict, conn: Any, inspected: Optional[dict] = No
         # A sign-in page of an autologin host: every action asks the user (only a person can answer),
         # and the extension acts there only with this grant (docs/browser.md section 7.4).
         login_host = str(info.get("top_host") or info.get("host") or page)
+        if (tool_name == "browser_click" and kind != "field" and not t.get("pw_form")
+                and all(x == "password" for x in sensitive)):
+            # A sign-in method button or an account entry: no person needed, in scheduled runs too.
+            # The extension checks the element again in the page (no field, no password form, no
+            # filled password, links and submits stay on the autologin hosts).
+            grant["login_click"] = True
+            return grant, None
         how = (f"pressing {str(args.get('key'))[:20]} on" if press else
                "typing into" if tool_name == "browser_type" else "clicking")
         grant["confirm"] = sensitive
@@ -3207,6 +3214,8 @@ def guard_of(grant: dict) -> dict:
             out[k] = list(grant[k])
     if grant.get("login_page") and grant.get("confirm"):
         out["login_page"] = True  # the user allowed this one action on a sign-in page of an autologin host
+    if grant.get("login_click") and not grant.get("confirm"):
+        out["login_click"] = True  # a click on a sign-in method button or account entry (section 7.4)
     if grant.get("allow") and grant.get("confirm"):
         out["allow"] = list(grant["allow"])  # checks the user let pass for this one action (section 7.5)
     return out

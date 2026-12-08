@@ -19,6 +19,8 @@ const MAX_WAIT_MS = 30000;
 const MAX_SHOT_HEIGHT = 16384;
 const MAX_SHOT_PIXELS = 16 * 1024 * 1024;
 const LOGIN_FILL_MS = 15000;
+const SETTLE_MAX_MS = 20000;
+const SETTLE_QUIET_MS = 1200;
 const MAX_LOGIN_FILL_MS = 60000;
 
 // Salesforce hosts are "protected sites" (docs/browser.md section 7.1):
@@ -940,6 +942,30 @@ async function settle(tabId) {
   return tab.status === "loading" ? waitComplete(tabId) : tab;
 }
 
+// settleNav waits, up to maxMs, until the tab stops navigating: its status is
+// complete and its address has not changed for quietMs. A sign-in goes through
+// several redirects (an account chooser, then the identity provider, then back
+// to the site), and a page read in between is a transient one. It returns the
+// last tab it saw, whether or not it settled.
+async function settleNav(tabId, maxMs, quietMs) {
+  const deadline = Date.now() + (maxMs || SETTLE_MAX_MS);
+  const quiet = quietMs || SETTLE_QUIET_MS;
+  let tab = await browser.tabs.get(tabId);
+  let url = tab.url;
+  let since = Date.now();
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 150));
+    tab = await browser.tabs.get(tabId);
+    if (tab.url !== url || tab.status === "loading" || tab.url === "about:blank") {
+      url = tab.url;
+      since = Date.now();
+    } else if (Date.now() - since >= quiet) {
+      return tab;
+    }
+  }
+  return tab;
+}
+
 // loadIn navigates an agent tab for the agent. A tab that ran a script
 // first goes to about:blank, which needs no request, so the scripted page
 // is gone before its limits end; then the new page loads without them.
@@ -1125,11 +1151,15 @@ async function prepare(tabId, ref, kind, guard) {
     { kind: "click", host: siteOf(hostOf(tab.url)) });
   }
   const sensitive = await tabSensitive(tabId);
-  if (sensitive.includes("password") && (autologinHost(hostOf(tab.url)) || autologinHost(frameHost)) && !g.login_page) {
+  // A click on a sign-in method button or account entry needs no person: the page
+  // function checks the element (not a field, no password form, no filled password).
+  const loginClick = Boolean(g.login_click) && kind === "click" && sensitive.every((x) => x === "password");
+  if (sensitive.includes("password") && (autologinHost(hostOf(tab.url)) || autologinHost(frameHost)) && !g.login_page &&
+    !loginClick) {
     throw new Refused("this is a login page on a host in browser.autologin-hosts; clicks, typing and key presses here " +
       "need the user's OK on each action, and the plugin passed none (an older plugin). Use browser_login, or update Talaria");
   }
-  if (sensitive.length && !g.sensitive && !allows(g, "sensitive", hostOf(tab.url))) {
+  if (sensitive.length && !g.sensitive && !loginClick && !allows(g, "sensitive", hostOf(tab.url))) {
     throw new Refused("this page has " + sensitive.join(", ") + " fields; the user must confirm each action here",
       { kind: "sensitive", host: hostOf(tab.url) });
   }
@@ -2101,6 +2131,9 @@ function installHelpers() {
     if (name) {
       target.label = name;
     }
+    if (form && form.querySelector("input[type=password]")) {
+      target.pw_form = true;
+    }
     return Object.assign(out, { target });
   }
 
@@ -2110,11 +2143,26 @@ function installHelpers() {
   // the plugin asked cannot slip an action past the user.
   function guardCheck(info, action, submit, guard) {
     const g = guard || {};
-    if ((g.autologin_hosts || []).includes(info.host) && info.sensitive.includes("password") && !g.login_page) {
+    // login_click: a click on a method button or account entry of a sign-in page of an
+    // autologin host. Never a field, never a form with a password field, never while any
+    // password field holds text, and a link or submit stays on the autologin hosts.
+    let loginClick = false;
+    if (g.login_click && action === "click" && info.sensitive.every((x) => x === "password")) {
+      const t0 = info.target || { kind: "other" };
+      const filled = [...document.querySelectorAll("input[type=password]")].some((e) => e.value !== "");
+      if (t0.kind === "field" || t0.pw_form || filled) {
+        return "a click here could send a password; only the user may click on this part of a sign-in page";
+      }
+      if ((t0.kind === "link" || t0.kind === "submit") && t0.host && !(g.autologin_hosts || []).includes(t0.host)) {
+        return "the sign-in click leads to " + t0.host + ", which is not in browser.autologin-hosts";
+      }
+      loginClick = true;
+    }
+    if (!loginClick && (g.autologin_hosts || []).includes(info.host) && info.sensitive.includes("password") && !g.login_page) {
       return "this is a login page on a host in browser.autologin-hosts; clicks, typing and key presses here need the " +
         "user's OK on each action. Use browser_login";
     }
-    if (info.sensitive.length && !g.sensitive) {
+    if (info.sensitive.length && !g.sensitive && !loginClick) {
       return "this page has " + info.sensitive.join(", ") + " fields; the user must confirm each action here";
     }
     const t = info.target || { kind: "other" };
@@ -3115,11 +3163,18 @@ const OPS = {
   },
   async click({ tab_id, ref, guard }) {
     const { frameId, local } = await prepare(tab_id, String(ref), "click", guard);
+    const was = await browser.tabs.get(tab_id);
     const res = await inFrame(tab_id, frameId, pageAct, ["click", local, "", false, pageGuard(guard)], true);
     if (res.refused) {
       throw new Refused(res.refused);
     }
-    return Object.assign(res, tabInfo(await settle(tab_id)));
+    // A click that starts a redirect chain (an account chooser, a sign-in method) reports where
+    // the tab landed, not a transient address.
+    const out = await settle(tab_id);
+    if (out.url !== was.url || autologinHost(hostOf(was.url))) {
+      return Object.assign(res, tabInfo(await settleNav(tab_id)));
+    }
+    return Object.assign(res, tabInfo(out));
   },
   async type({ tab_id, ref, text, submit, guard }) {
     const { frameId, local } = await prepare(tab_id, String(ref), submit ? "submit" : "type", guard);
@@ -3396,13 +3451,13 @@ const OPS = {
         await Promise.race([loaded, new Promise((r) => setTimeout(r, LOAD_TIMEOUT_MS))]);
         tab = await browser.tabs.get(tabId);
       }
-      if (tab.status === "loading") {
-        tab = await waitComplete(tabId);
-      }
+      // A tab that is still redirecting shows a transient address: wait until
+      // it stops, then judge where it landed.
+      tab = await settleNav(tabId);
       let host = hostOf(tab.url);
       if (!/^https:/.test(tab.url || "") || !autologinHost(host)) {
         throw new Refused("browser_login works only on an https page whose host is in this device's " +
-          "browser.autologin-hosts; tab " + tabId + " shows " + (host || "no page"));
+          "browser.autologin-hosts; tab " + tabId + " settled on " + (tab.url ? tab.url.split(/[?#]/)[0] : "no page"));
       }
       if (!approved.has(host)) {
         throw new Refused("browser_login on " + host + " needs the user's approval");
