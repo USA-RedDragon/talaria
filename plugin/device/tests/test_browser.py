@@ -765,8 +765,21 @@ class ToolTests(BrowserBase):
         self.run_tool("browser_eval", tab_id=7, frame="f3", script="return 1")
         self.assertEqual(self.last("inspect")["args"], {"tab_id": 7, "frame": "f3"})
         self.assertEqual(self.last("eval")["args"]["frame"], "f3")
-        self.assertEqual(self.run_tool("browser_eval", tab_id=7, frame="top", script="return 1")["code"], "bad_arguments")
+        self.assertEqual(self.run_tool("browser_eval", tab_id=7, frame="x" * 501, script="return 1")["code"], "bad_arguments")
         self.assertEqual(self.run_tool("browser_eval", tab_id=7, script="  ")["code"], "bad_arguments")
+
+    def test_eval_and_snapshot_target_a_frame_by_url_or_selector(self):
+        self.run_tool("browser_eval", tab_id=7, frame="report.app", script="return 1")
+        self.assertEqual(self.last("eval")["args"]["frame"], "report.app")
+        self.run_tool("browser_eval", tab_id=7, frame="iframe[title='Report']", script="return 1")
+        self.assertEqual(self.last("eval")["args"]["frame"], "iframe[title='Report']")
+        self.run_tool("browser_snapshot", tab_id=7, frame="#report")
+        self.assertEqual(self.last("snapshot")["args"]["frame"], "#report")
+        self.assertEqual(self.run_tool("browser_snapshot", tab_id=7, frame="f1", selector="a")["code"], "bad_arguments")
+
+    def test_a_gone_frame_error_says_to_snapshot_again(self):
+        step = browser.next_step("browser_eval", "error", "frame f1 (https://x/report.app) is gone: the page replaced it", 7)
+        self.assertIn("browser_snapshot", step)
 
     def test_eval_write_asks_its_own_rule(self):
         self.run_tool("browser_eval", tab_id=7, script="await fetch('/x', {method: 'PUT'}); return 1", allow_writes=True)

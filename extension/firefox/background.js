@@ -435,29 +435,137 @@ function frameNum(tabId, frameId) {
   return n;
 }
 
-// frameIdOf turns a frame name from a snapshot ("f2", or "" for the top
-// frame) into Firefox's frame id.
-function frameIdOf(tabId, name) {
+// frameKey is the stable part of a frame's address: the URL without its query
+// and fragment.
+function frameKey(url) {
+  const s = String(url || "");
+  const i = s.search(/[?#]/);
+  return i < 0 ? s : s.slice(0, i);
+}
+
+// probeFrames lists the tab's live frames as [{frameId, url}].
+async function probeFrames(tabId) {
+  const res = await browser.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => location.href });
+  return res.filter((r) => r && !r.error && typeof r.result === "string").map((r) => ({ frameId: r.frameId, url: r.result }));
+}
+
+// syncFrames reads the tab's live frames and keeps the numbers of the
+// snapshots (f1, f2, ...) on the frames they were given to. A frame that a page
+// replaced (Lightning re-renders its report iframe) gets a new Firefox frame id;
+// when a numbered frame's id is gone and one new frame has the same address
+// (query and fragment aside), the number moves to it. It also records each
+// numbered frame's address and its place among the frames of that address.
+async function syncFrames(tabId) {
+  const live = await probeFrames(tabId);
+  const m = frameNums.get(tabId);
+  if (!m) {
+    return live;
+  }
+  if (!m.keys) {
+    m.keys = new Map();
+  }
+  const liveIds = new Set(live.map((f) => f.frameId));
+  const ordOf = new Map();
+  const seenKeys = new Map();
+  for (const f of live.slice().sort((a, b) => a.frameId - b.frameId)) {
+    const k = frameKey(f.url);
+    const o = seenKeys.get(k) || 0;
+    seenKeys.set(k, o + 1);
+    ordOf.set(f.frameId, o);
+  }
+  for (const [n, id] of [...m.byNum]) {
+    const key = m.keys.get(n);
+    if (liveIds.has(id)) {
+      const f = live.find((x) => x.frameId === id);
+      m.keys.set(n, { url: frameKey(f.url), ord: ordOf.get(id) });
+      continue;
+    }
+    if (!key) {
+      continue;
+    }
+    const fresh = live.filter((f) => f.frameId && !m.byId.has(f.frameId) && frameKey(f.url) === key.url);
+    if (!fresh.length) {
+      continue;
+    }
+    const pick = fresh.find((f) => ordOf.get(f.frameId) === key.ord) || fresh[0];
+    m.byId.delete(id);
+    m.byId.set(pick.frameId, n);
+    m.byNum.set(n, pick.frameId);
+    m.keys.set(n, { url: frameKey(pick.url), ord: ordOf.get(pick.frameId) });
+  }
+  return live;
+}
+
+// frameIdOf turns a frame name into Firefox's frame id, now: "" is the top
+// frame; "f2" is the frame the snapshot called f2, found again by its address
+// when the page replaced it; anything else is part of a frame's URL or a CSS
+// selector of its iframe in the page.
+async function frameIdOf(tabId, name) {
   if (!name) {
     return 0;
   }
-  const m = /^f(\d{1,6})$/.exec(String(name));
-  const ids = frameNums.get(tabId);
-  const id = m && ids ? ids.byNum.get(Number(m[1])) : undefined;
-  if (id === undefined) {
-    throw new Refused("unknown frame " + String(name).slice(0, 20) + "; take a new snapshot");
+  const spec = String(name).trim();
+  const fm = /^f(\d{1,6})$/.exec(spec);
+  if (fm) {
+    const ids = frameNums.get(tabId);
+    const num = Number(fm[1]);
+    if (!ids || !ids.byNum.has(num)) {
+      throw new Refused("unknown frame " + spec.slice(0, 20) + "; take a new snapshot");
+    }
+    const live = await syncFrames(tabId);
+    const id = ids.byNum.get(num);
+    if (live.some((f) => f.frameId === id)) {
+      return id;
+    }
+    const key = ids.keys && ids.keys.get(num);
+    throw new Refused("frame " + spec + (key ? " (" + key.url + ")" : "") + " is gone: the page replaced or removed it; " +
+      "take a new snapshot");
   }
+  if (spec.length > 500) {
+    throw new Refused("frame is too long; use a frame name such as f2, part of its URL, or a CSS selector");
+  }
+  const bySelector = async () => {
+    const res = await inAllFrames(tabId, (sel) => {
+      try {
+        const el = document.querySelector(sel);
+        if (el && (el.tagName === "IFRAME" || el.tagName === "FRAME")) {
+          return { id: globalThis.__hermesFrameId(el) };
+        }
+      } catch (e) {
+        // not a selector, or a frame Firefox cannot name
+      }
+      return { id: null };
+    }, [spec], true);
+    const hit = res.find((r) => r.result && r.result.id);
+    return hit ? hit.result.id : 0;
+  };
+  const byUrl = async () => {
+    const hits = (await probeFrames(tabId)).filter((f) => f.frameId && f.url.toLowerCase().includes(spec.toLowerCase()));
+    if (hits.length > 1) {
+      throw new Refused("frame " + JSON.stringify(spec.slice(0, 60)) + " matches " + hits.length + " frames (" +
+        hits.slice(0, 5).map((f) => frameKey(f.url)).join(", ") + "); use more of the URL or a CSS selector");
+    }
+    return hits.length ? hits[0].frameId : 0;
+  };
+  const selectorFirst = /^(iframe|frame|#|\[|\.)/i.test(spec);
+  const id = selectorFirst ? (await bySelector()) || (await byUrl()) : (await byUrl()) || (await bySelector());
+  if (!id) {
+    throw new Refused("no frame matches " + JSON.stringify(spec.slice(0, 60)) + " as a frame name, part of a URL or a CSS " +
+      "selector of an iframe; take a new snapshot");
+  }
+  frameNum(tabId, id);
+  await syncFrames(tabId);
   return id;
 }
 
 // parseRef splits a ref such as "e12" or "f2e12" into its frame and the
 // frame's own ref.
-function parseRef(tabId, ref) {
+async function parseRef(tabId, ref) {
   const m = /^@?(f\d{1,6})?(e\d{1,6})$/.exec(String(ref || ""));
   if (!m) {
     throw new Refused("bad ref " + String(ref).slice(0, 20) + "; use a ref from the last snapshot, such as e12 or f1e3");
   }
-  return { frameId: frameIdOf(tabId, m[1]), ref: m[2] };
+  return { frameId: await frameIdOf(tabId, m[1]), ref: m[2] };
 }
 
 // parseKey reads a key such as "Enter", "Shift+Tab" or "Control+a".
@@ -1186,7 +1294,7 @@ async function prepare(tabId, ref, kind, guard) {
     throw new Refused("this tab ran a script that could have changed the page's helpers, so clicks, typing and key " +
       "presses in it need the user's OK until browser_navigate loads a page again", { kind: "scripted", host: hostOf(tab.url) });
   }
-  const { frameId, ref: local } = ref ? parseRef(tabId, ref) : { frameId: 0, ref: "" };
+  const { frameId, ref: local } = ref ? await parseRef(tabId, ref) : { frameId: 0, ref: "" };
   if (kind === "hover") {
     return { frameId, local };
   }
@@ -1689,11 +1797,22 @@ const NOT_FILLED = "Firefox did not fill the login form. Likely causes: no login
 // number (f2e5). With a selector or a ref it outlines only the matching
 // elements (and the frames inside them), and keeps the refs that earlier
 // snapshots gave out.
-async function composeSnapshot(tabId, interactiveOnly, selector, ref) {
+async function composeSnapshot(tabId, interactiveOnly, selector, ref, frame) {
+  if (frame && (selector || ref)) {
+    throw new Refused("give frame without selector or ref; a ref already names its frame");
+  }
+  await syncFrames(tabId);
+  const rootFrame = frame ? await frameIdOf(tabId, frame) : 0;
+  const out = await composeSnapshotIn(tabId, interactiveOnly, selector, ref, rootFrame);
+  await syncFrames(tabId).catch(() => {});
+  return out;
+}
+
+async function composeSnapshotIn(tabId, interactiveOnly, selector, ref, rootFrame) {
   const tab = await browser.tabs.get(tabId);
   let scope = null;
   if (ref) {
-    const r = parseRef(tabId, ref);
+    const r = await parseRef(tabId, ref);
     scope = { frame: r.frameId, ref: r.ref };
   } else if (selector) {
     scope = { selector: String(selector).slice(0, 500) };
@@ -1733,7 +1852,10 @@ async function composeSnapshot(tabId, interactiveOnly, selector, ref) {
     }
   };
   if (!scope) {
-    emit(0, 0);
+    if (rootFrame && !byFrame.has(rootFrame)) {
+      throw new Refused("frame " + rootFrame + " cannot be read; take a new snapshot");
+    }
+    emit(rootFrame, 0);
     return { title: top.title, url: top.url, snapshot: lines.concat(capNotes).join("\n"), element_count: count };
   }
   // A scoped frame outlines only its matches; the others outline everything,
@@ -1760,6 +1882,13 @@ async function composeSnapshot(tabId, interactiveOnly, selector, ref) {
 // composeText joins the text of the tab's frames, each frame's text after
 // its parent's under a "[frame f2: host]" line.
 async function composeText(tabId) {
+  await syncFrames(tabId);
+  const out = await composeTextIn(tabId);
+  await syncFrames(tabId).catch(() => {});
+  return out;
+}
+
+async function composeTextIn(tabId) {
   const res = await inAllFrames(tabId, pageText, [], true);
   const byFrame = new Map(res.map((r) => [r.frameId, r.result]));
   const top = byFrame.get(0);
@@ -3262,9 +3391,9 @@ const OPS = {
     }
     return out;
   },
-  async snapshot({ tab_id, interactive_only, selector, ref, sessions }) {
+  async snapshot({ tab_id, interactive_only, selector, ref, frame, sessions }) {
     await agentTab(tab_id, false, sessions);
-    return composeSnapshot(tab_id, interactive_only, selector, ref);
+    return composeSnapshot(tab_id, interactive_only, selector, ref, frame);
   },
   async inspect({ tab_id, ref, url, frame, focus }) {
     const out = {};
@@ -3277,7 +3406,7 @@ const OPS = {
       return out;
     }
     const tab = await agentTab(tab_id);
-    const { frameId, ref: local } = ref ? parseRef(tab_id, ref) : { frameId: frameIdOf(tab_id, frame), ref: "" };
+    const { frameId, ref: local } = ref ? await parseRef(tab_id, ref) : { frameId: await frameIdOf(tab_id, frame), ref: "" };
     const info = await inFrame(tab_id, frameId, pageInspect, [local, Boolean(focus)], true);
     if (!info) {
       throw new Refused("the frame does not show an http or https page");
@@ -3344,10 +3473,10 @@ const OPS = {
     if (!direction && !ref && !to_text) {
       throw new Refused("give a direction, a ref to scroll into view, or to_text");
     }
-    let frameId = frameIdOf(tab_id, frame);
+    let frameId = await frameIdOf(tab_id, frame);
     let local = "";
     if (ref) {
-      ({ frameId, ref: local } = parseRef(tab_id, ref));
+      ({ frameId, ref: local } = await parseRef(tab_id, ref));
     } else if (to_text) {
       const found = (await inAllFrames(tab_id, pageFind, [String(to_text)], true)).filter((r) => r.result.found);
       if (!found.length) {
@@ -3428,7 +3557,7 @@ const OPS = {
       throw new Refused("this tab was opened from another tab, which a script could reach, so a script here needs the " +
         "user's OK; a page opened in a new agent tab with browser_navigate does not", { kind: "opener", host: hostOf(tab.url) });
     }
-    const frameId = frameIdOf(tab_id, frame);
+    const frameId = await frameIdOf(tab_id, frame);
     if (frameId && scripted.has(tab_id) && !allows(g, "scripted", hostOf(tab.url))) {
       throw new Refused("a script already ran in this tab, so a script in its frames needs the user's OK until " +
         "browser_navigate loads a page in it again", { kind: "scripted", host: hostOf(tab.url) });

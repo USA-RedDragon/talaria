@@ -2304,7 +2304,8 @@ def next_step(tool: str, code: str, message: str, tab: Optional[int]) -> str:
     """What the model should do after a failed browser call, or "" when the error says it."""
     at = f"tab_id={tab}" if tab is not None else "tab_id"
     m = message.lower()
-    if "stale ref" in m or "bad ref" in m or "unknown frame" in m or "the frame is gone" in m:
+    if "stale ref" in m or "bad ref" in m or "unknown frame" in m or "the frame is gone" in m \
+            or ("frame f" in m and "is gone" in m):
         return f"Call browser_snapshot with {at}, then use a ref from that result."
     if "not in the hermes tab group" in m or "no tab with id" in m or "invalid tab id" in m:
         return "Call browser_tabs to list the agent's tabs, or browser_navigate with url to open a new tab."
@@ -3106,7 +3107,10 @@ def _outline(args: dict, conn: Any, tab: int, mode: str, offset: int, sid: str) 
     ref = _need_ref(args) if str(args.get("ref") or "").strip() else ""
     if selector and ref:
         raise ValueError("give selector or ref, not both")
-    shape = (mode, bool(args.get("interactive_only")), selector, ref)
+    frame = str(args.get("frame") or "").strip()
+    if frame and (selector or ref):
+        raise ValueError("give frame without selector or ref; a ref already names its frame")
+    shape = (mode, bool(args.get("interactive_only")), selector, ref, frame)
     with _SNAPS_LOCK:
         cached = _SNAPS.get((conn.device_id, tab))
     if offset and cached and cached["shape"] == shape and cached["sid"] == sid:
@@ -3117,6 +3121,8 @@ def _outline(args: dict, conn: Any, tab: int, mode: str, offset: int, sid: str) 
         req["selector"] = selector
     if ref:
         req["ref"] = ref
+    if frame:
+        req["frame"] = frame
     snap = call(conn, "snapshot", req)
     snap = snap if isinstance(snap, dict) else {}
     if (selector or ref) and not snap.get("scope"):
@@ -3418,8 +3424,9 @@ def _eval(args: dict, conn: Any, sid: str) -> Any:
         req["guard"]["taint_hosts"] = lifted
     frame = str(args.get("frame") or "").strip()
     if frame:
-        if not re.fullmatch(r"f\d{1,6}", frame):
-            raise ValueError("frame must be a frame name from browser_snapshot, such as f2")
+        if len(frame) > 500:
+            raise ValueError("frame must be a frame name from browser_snapshot (f2), part of the frame's URL, or a CSS "
+                             "selector of its iframe")
         req["frame"] = frame
     res = call(conn, "eval", req, EVAL_TIMEOUT_S)
     res = res if isinstance(res, dict) else {}
@@ -3728,6 +3735,7 @@ SCHEMAS = {
                                  "text), both (outline and text)"},
          "selector": {"type": "string", "description": "Outline only elements that match this CSS selector"},
          "ref": {"type": "string", "description": "Outline only this element and what is inside it"},
+         "frame": {"type": "string", "description": "Outline only this frame: a name such as f1, part of its URL, or a CSS selector of its iframe"},
          "offset": {"type": "integer", "description": "next_offset from the last result, to read on"},
          "max_chars": {"type": "integer", "description": f"Size of the result (default {SNAPSHOT_MAX_CHARS})"},
          **_WAIT},
@@ -3773,7 +3781,7 @@ SCHEMAS = {
                         "properties": {"skill": {"type": "string"}, "file": {"type": "string"}},
                         "required": ["skill", "file"]},
          "args": {"type": "object", "description": "Inputs, set as const ARGS before the script"},
-         "frame": {"type": "string", "description": "Frame to run in, such as f1"},
+         "frame": {"type": "string", "description": "Frame to run in: a name from browser_snapshot such as f1 (found again if the page replaced the iframe), part of the frame's URL, or a CSS selector of its iframe"},
          "allow_writes": {"type": "boolean", "description": "Allow POST, PUT, DELETE (separate approval)"},
          "max_chars": {"type": "integer", "description": "Longest JSON result (default 100000)"},
          **_WAIT},
