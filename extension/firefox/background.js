@@ -2018,7 +2018,7 @@ function pageSnapshot(interactiveOnly, hideValues, hideHosts, scope) {
     LI: "listitem", NAV: "navigation", MAIN: "main", FORM: "form", TABLE: "table", DIALOG: "dialog",
   };
   const inputRoles = { checkbox: "checkbox", radio: "radio", submit: "button", button: "button", reset: "button", range: "slider", search: "searchbox" };
-  const roles = new Set(["link", "button", "textbox", "searchbox", "combobox", "checkbox", "radio", "slider", "tab",
+  const roles = new Set(["link", "button", "textbox", "searchbox", "combobox", "checkbox", "radio", "slider", "spinbutton", "tab",
     "menuitem", "option", "switch", "heading", "img", "paragraph", "listitem", "navigation", "main", "form", "table",
     "dialog", "listbox", "menu", "tablist", "tabpanel", "alert", "banner", "contentinfo", "region", "search"]);
   const role = (el) => {
@@ -2058,7 +2058,7 @@ function pageSnapshot(interactiveOnly, hideValues, hideHosts, scope) {
       return clean(el.labels[0].textContent);
     }
     if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
-      return clean(el.getAttribute("placeholder"));
+      return clean(el.getAttribute("placeholder")) || clean(el.getAttribute("name")) || clean(el.id);
     }
     return clean(el.innerText || el.textContent);
   };
@@ -2080,7 +2080,7 @@ function pageSnapshot(interactiveOnly, hideValues, hideHosts, scope) {
     const sr = el.openOrClosedShadowRoot || el.shadowRoot;
     return sr ? [...sr.children] : [...el.children];
   };
-  const interactive = new Set(["link", "button", "textbox", "searchbox", "combobox", "checkbox", "radio", "slider", "tab", "menuitem", "option", "switch"]);
+  const interactive = new Set(["link", "button", "textbox", "searchbox", "combobox", "checkbox", "radio", "slider", "spinbutton", "tab", "menuitem", "option", "switch"]);
   const entries = [];
   // The walk stops at a cap of elements or time, so a huge page returns what
   // it has (the plugin cuts that into parts with an offset) instead of

@@ -104,6 +104,12 @@ func framePages(cross string, rec *recorder) http.HandlerFunc {
 				`<iframe src="`+cross+`/inner" title="cross" width="400" height="120"></iframe>`+
 				`<div id="host"></div><script>document.getElementById("host").attachShadow({mode: "open"}).innerHTML =`+
 				` '<button onclick="this.textContent=\'clicked shadow\'">Shadow button</button><p>shadow text</p>';</script>`+
+				// LWC synthetic shadow: light-DOM slots with display:contents, and
+				// unnamed spinbutton inputs that only have a placeholder and a name.
+				`<div id="lwc"><lightning-input><slot style="display: contents"><div><slot style="display: contents">`+
+				`<input role="spinbutton" type="text" inputmode="decimal" placeholder="HH" name="toTimeHours">`+
+				`<input role="spinbutton" type="text" inputmode="decimal" placeholder="MM" name="toTimeMinutes">`+
+				`<input role="spinbutton" type="text" name="toTimeSeconds"></slot></div></slot></lightning-input></div>`+
 				`<input id="k" aria-label="keys"><script>document.getElementById("k").addEventListener("keydown",`+
 				` (e) => { document.title = "key:" + e.key; });</script>`+
 				`<button id="hv" onmouseover="document.getElementById('card').hidden = false">hover me</button>`+
@@ -178,6 +184,18 @@ func frameFlow(ctx context.Context, t *testing.T, b *broker.Broker, tabID int) (
 		len(buttons) != 2 || !strings.HasPrefix(buttons[0], "f") || !strings.HasPrefix(buttons[1], "f") ||
 		buttons[0][:2] == buttons[1][:2] || shadow == "" || strings.HasPrefix(shadow, "f") {
 		t.Fatalf("snapshot lacks the frames or the shadow button: buttons=%q shadow=%q", buttons, shadow)
+	}
+	for _, want := range []string{`spinbutton "HH"`, `spinbutton "MM"`, `spinbutton "toTimeSeconds"`} {
+		if refByName(snap.Snapshot, strings.TrimPrefix(want, "spinbutton ")) == "" || !strings.Contains(snap.Snapshot, want) {
+			t.Fatalf("snapshot lacks %s:\n%s", want, snap.Snapshot)
+		}
+	}
+	for name, val := range map[string]string{`"HH"`: "12", `"MM"`: "34"} {
+		call(ctx, t, b, "type", map[string]any{keyTab: tabID, keyRef: refByName(snap.Snapshot, name), keyText: val}, nil)
+	}
+	call(ctx, t, b, "snapshot", map[string]any{keyTab: tabID}, &snap)
+	if !strings.Contains(snap.Snapshot, `spinbutton "HH" value="12"`) || !strings.Contains(snap.Snapshot, `spinbutton "MM" value="34"`) {
+		t.Fatalf("typing into the spinbuttons did not set them:\n%s", snap.Snapshot)
 	}
 	inner, crossBtn := buttons[0], buttons[1]
 	scopedFlow(ctx, t, b, tabID, shadow, inner, crossBtn)
