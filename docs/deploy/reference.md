@@ -99,7 +99,7 @@ type: application
 version: 0.4.1
 # The talaria-hub release that images.hub pins, without its v (deploy/hack/check-sync.sh checks it; deploy/hack/pin.sh
 # and the release workflows move both)
-appVersion: "0.26.185"
+appVersion: "0.26.186"
 home: https://github.com/USA-RedDragon/talaria
 sources:
   - https://github.com/USA-RedDragon/talaria
@@ -174,7 +174,7 @@ telegram:
   existingSecret: ""
 
 images:
-  hub: ghcr.io/usa-reddragon/talaria-hub:v0.26.185@sha256:7a0972be0c28bf787029394a55dc9df22dc2c33d637bf72cda28458c88ddcb8a
+  hub: ghcr.io/usa-reddragon/talaria-hub:v0.26.186@sha256:932ccc80049b018030ec5f94e85d9303af24666294dd36151b079d7111884dd2
   # -- Talaria Hermes: Hermes Agent with the Talaria patches (https://usa-reddragon.github.io/talaria/deploy/images.html)
   hermes: ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t76@sha256:b03688b4f4f75021d10527dcd1c910ad5e5b053853a0f2849a24cf234594420c
   device: ghcr.io/usa-reddragon/talaria:v0.32.36@sha256:f0b26c1e791e29b2ac358bb23a99c936d95a1d2323d102f9a18a28ec227c3656
@@ -323,7 +323,7 @@ docker.io/library/caddy:2.10-alpine
 docker.io/ollama/ollama:0.40.16
 docker.io/searxng/searxng:2026.11.13-8a53a6aa5
 ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t76
-ghcr.io/usa-reddragon/talaria-hub:v0.26.185
+ghcr.io/usa-reddragon/talaria-hub:v0.26.186
 ghcr.io/usa-reddragon/talaria-sandbox:v0.32.36
 ghcr.io/usa-reddragon/talaria:v0.32.36
 ```
