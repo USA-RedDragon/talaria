@@ -32,7 +32,7 @@ from typing import Any, Callable, Iterable, Optional
 logger = logging.getLogger("hermes_device")
 
 PLUGIN_ID = "device"
-PLUGIN_VERSION = "0.32.36"
+PLUGIN_VERSION = "0.32.37"
 
 PROTOCOL_VERSION = 3
 MIN_PROTOCOL_VERSION = 2
