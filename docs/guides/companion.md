@@ -101,10 +101,10 @@ Each source is an adapter in `cron/companion_sources/`. An adapter returns feed 
 | Source | Default | Interval | What it reports |
 |---|---|---|---|
 | `loops` | On | Each run | Your open loops that are due within `due_soon_days` or overdue by up to a day. Due today or tomorrow is urgent. |
-| `github` | On | 3 hours | Open issues and pull requests by other people on your repositories, review requests to you, your own pull requests that were sent back for changes, star and fork spikes, failing CI on the default branch, high and critical Dependabot alerts, new releases of Go modules that several of your repositories use. |
+| `github` | On, but does nothing until `github_user` is set | 3 hours | Open issues and pull requests by other people on your repositories, review requests to you, your own pull requests that were sent back for changes, star and fork spikes, failing CI on the default branch, high and critical Dependabot alerts, new releases of Go modules that several of your repositories use. |
 | `hn` | On | 1.5 hours | Hacker News front page and best stories that strongly match an interest, name one of your projects, or have 800 or more points. |
 | `arxiv` | On | 20 hours | New papers whose title or abstract strongly match an interest. |
-| `local_news` | On | 1.5 hours | Items from two regional news feeds that name a place on a fixed list. |
+| `local_news` | On, but does nothing until `local_news` is set | 1.5 hours | Items from the RSS feeds you list that name one of the places you list. |
 | `homelab` | Off | 6 hours | Alertmanager alerts that fired for 12 hours or more. |
 | `wire` | Off | 2 hours | World news from three outlets. |
 
@@ -116,7 +116,7 @@ The `github` adapter reads the REST API with a read-only token that it reads fro
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `github_user` | The code author's account | The account whose repositories to watch. Set it on every other instance. |
+| `github_user` | None | The account whose repositories to watch. The source stays off until it is set. |
 | `github_token_file` | `/var/run/secrets/companion/github-token` | A file holding the token. |
 
 With no token the adapter reads public data only, at 60 requests an hour, and sees neither private repositories nor Dependabot alerts. With a token it also sees your private repositories and, if the token may read them, Dependabot alerts. The adapter only reads, so a read-only token is enough.
@@ -135,7 +135,16 @@ A resolved thread is recorded as closed and never returns, even if the item is o
 
 - **`hn`** reads the top and best lists (60 stories each) and looks up at most 25 stories per run. It never fetches comments. A project name is the folder name of a non-work project under a `Projects` folder.
 - **`arxiv`** picks categories from the words of your interests (a built-in keyword table covers radio, machine learning, compilers, systems, audio and security) plus any list in `arxiv_categories`. A paper needs a whole phrase of an interest or three distinct words. At most 8 categories.
-- **`local_news`** reads two fixed regional RSS feeds and keeps an item that names a place from a fixed list in `local_news.py`. Neither the feeds nor the places are settings, so on another instance it describes the wrong region until you edit the module or turn it off with `"local_news": false`.
+- **`local_news`** reads the RSS feeds in `settings.local_news.feeds` and keeps an item that names a place from `settings.local_news.places`. No feeds or places are shipped: with either one missing, the source does nothing.
+
+  ```json
+  "local_news": {
+    "feeds": {"Example Daily": "https://news.example.com/rss"},
+    "places": ["springfield", "shelbyville county", "route 9"]
+  }
+  ```
+
+  A place matches as a whole word, in any case. An item that also matches an interest or an open loop ranks higher.
 - **`homelab`** needs `homelab_alertmanager_url` (the base of the Alertmanager v2 API, reachable from the agent's pod). It ignores `Watchdog` and `InfoInhibitor`. Alertmanager already pages you, so only alerts that fire for `homelab_min_hours` (default 12) or longer become items.
 - **`wire`** reads three public world news feeds. A story that two or more outlets carry, or that matches an interest, can reach the digest. It has no digest section of its own.
 - The check's agent can also look things up on its own and file the result with the `companion` tool (`find`). It enters the feed as source `agent`.
@@ -211,11 +220,16 @@ You need a Talaria agent image from this release line, the hub, and the Hermes c
        "daily_cap": 3,
        "check_job_id": "<check job id>",
        "digest_job_id": "<digest job id>",
+       "user_name": "Alice",
        "github_user": "alice",
+       "local_news": {"feeds": {"Example Daily": "https://news.example.com/rss"}, "places": ["springfield"]},
+       "covered_topics": ["weather"],
        "sources": {"homelab": false, "wire": false, "local_news": false}
      }
    }
    ```
+
+   `user_name` is how the prompts address you; without it they say "you". `covered_topics` lists topics another chat of yours already covers; the digest leaves them out. `github_user` and `local_news` have no defaults.
 
    `check_job_id` and `digest_job_id` are how the code finds its jobs to move their schedules and to tell digest notes from check notes.
 
