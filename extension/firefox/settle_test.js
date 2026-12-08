@@ -218,3 +218,27 @@ test("a tab that got a new id keeps its old id and its script limits", () => {
   k.noteIdChange(50, 500);
   assert.strictEqual(k.resolveAlias(5), 500);
 });
+
+// scriptDeadline over real timers: a script that never settles is given up on, one that
+// returns keeps its value (the case page of 2026-12-08 stayed broken behind a hung script).
+function deadline() {
+  return new Function(slice("const SCRIPT_OVERRAN = ", ";\n") + "\n" + slice("function scriptDeadline(", "\n}\n") +
+    "\nreturn { scriptDeadline, SCRIPT_OVERRAN };")();
+}
+
+test("a script that never returns is given up on at its deadline", async () => {
+  const { scriptDeadline, SCRIPT_OVERRAN } = deadline();
+  const t0 = Date.now();
+  assert.strictEqual(await scriptDeadline(new Promise(() => {}), 200), SCRIPT_OVERRAN);
+  assert.ok(Date.now() - t0 < 2000);
+  assert.deepStrictEqual(await scriptDeadline(Promise.resolve([{ ok: true }]), 200), [{ ok: true }]);
+  await assert.rejects(scriptDeadline(Promise.reject(new Error("gone")), 200), /gone/);
+});
+
+test("eval holds the agent's script to the deadline and still loads the page again", () => {
+  const body = slice("  async eval({ tab_id, frame, script", "\n  },\n");
+  assert.match(body, /scriptDeadline\(browser\.tabs\.executeScript\(/);
+  assert.match(body, /if \(overran\) \{/);
+  const cap = src.match(/const SCRIPT_MAX_MS = (\d+);/);
+  assert.ok(cap && Number(cap[1]) <= 60000, "the script cap must leave room for the reload within the plugin's 120 s");
+});

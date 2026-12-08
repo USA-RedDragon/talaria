@@ -287,6 +287,20 @@ const scripted = new Set();
 const unsealed = new Set();
 let scriptGraceUntil = 0;
 const SCRIPT_GRACE_MS = 2000;
+// SCRIPT_MAX_MS bounds an agent script's run. With the wait before it and the
+// page load after it, browser_eval stays inside the plugin's 120 s.
+const SCRIPT_MAX_MS = 55000;
+const SCRIPT_OVERRAN = Symbol("overran");
+
+// scriptDeadline resolves with p's value, or with SCRIPT_OVERRAN when p has
+// not settled within ms.
+function scriptDeadline(p, ms) {
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(SCRIPT_OVERRAN), ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
 // everScripted holds tabs that ran a script at any time. They may not go
 // back, so a page that ran agent code is never restored from the history
 // cache without its limits.
@@ -3781,10 +3795,21 @@ const OPS = {
     unsealed.add(tab_id);
     let res;
     let resetError = "";
+    let overran = false;
     try {
       const blocked = allows(g, "login_script", loginHostHere) ? [] : [...autologinHosts];
-      [res] = await browser.tabs.executeScript(tab_id, { code: evalCode(script, site, blocked, allows(g, "filled_password", host)),
-        frameId });
+      // A script that does not return in time (a long sleep in a background
+      // tab whose timers Firefox throttles, a promise that never settles)
+      // must not keep the page under its limits: the page's own requests
+      // stay cancelled until the reset below, and Lightning shows "Sorry to
+      // interrupt" for good.
+      const ran = await scriptDeadline(browser.tabs.executeScript(tab_id, {
+        code: evalCode(script, site, blocked, allows(g, "filled_password", host)), frameId }), SCRIPT_MAX_MS);
+      if (ran === SCRIPT_OVERRAN) {
+        overran = true;
+      } else {
+        [res] = ran;
+      }
     } finally {
       scriptGraceUntil = Date.now() + SCRIPT_GRACE_MS;
       // A script that did not report its seal (it threw before, the frame
@@ -3804,6 +3829,12 @@ const OPS = {
           resetError = String(e && e.message ? e.message : e);
         }
       }
+    }
+    if (overran) {
+      throw new Error("the script did not return within " + Math.round(SCRIPT_MAX_MS / 1000) + " s, so it was stopped" +
+        (allow_writes ? "; the tab keeps the script's limits until browser_navigate loads a page in it"
+          : resetError ? " (loading the page again failed: " + resetError + ")" : " and the page was loaded again") +
+        ". Wait for the page with wait_for or wait_selector instead of a long sleep in the script");
     }
     if (!res || typeof res !== "object") {
       throw new Error("the script did not finish");

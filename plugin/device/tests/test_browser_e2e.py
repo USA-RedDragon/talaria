@@ -12,6 +12,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -217,6 +218,35 @@ class PluginEndToEnd(unittest.TestCase):
         notes = " ".join(out.get("blocked_requests_note") or [])
         self.assertNotIn("127.0.0.1", notes, "the page's own host was blocked")
         self.assertNotIn("127.0.0.2", notes, "the page's static host was blocked")
+
+    @unittest.skipUnless(os.environ.get("HERMES_BROWSER_E2E_HUNG"), "run by TestFirefoxHungScriptHeals, which serves the page")
+    def test_hung_script_page_heals(self):
+        """The case page of 2026-12-08: an inline read-only script that never returns is stopped
+        before the tool's own limit, the result says so, and the page loads again without the
+        script's limits, so its own POSTs go through (TestFirefoxHungScriptHeals serves it)."""
+        for _ in range(100):
+            if self.conn.browser.get("connected"):
+                break
+            threading.Event().wait(0.1)
+        self.assertTrue(self.conn.browser.get("connected"))
+        self.hub.bind("e2e", "d_e2e", ROOT)
+        always = {"browser:visit:127.0.0.1", "browser:script:127.0.0.1"}
+        with mock.patch.object(browser, "no_user", lambda: True), \
+                mock.patch.object(browser, "approved", lambda k: k in always):
+            tab = self.tool("browser_navigate", "browser:visit:127.0.0.1", url=PAGES + "/poll")["tab_id"]
+            seen = self.tool("browser_snapshot", "", tab_id=tab, mode="text", wait_for="aura AURA-OK", wait_seconds=15)
+            self.assertIn("aura AURA-OK", seen.get("text", ""), seen)
+            start = time.monotonic()
+            out = self.tool("browser_eval", "browser:script:127.0.0.1", tab_id=tab,
+                            script="await new Promise(() => {}); return 1;")
+            took = time.monotonic() - start
+            self.assertLess(took, browser.EVAL_TIMEOUT_S - 5, out)
+            self.assertIn("did not return within", json.dumps(out), out)
+            threading.Event().wait(3)
+            now = self.tool("browser_snapshot", "", tab_id=tab, mode="text", wait_for="aura AURA-OK", wait_seconds=15)
+            self.tool("browser_tabs", action="close", tab_id=tab)
+        self.assertNotIn("own host blocked", now.get("text", ""), now)
+        self.assertIn("aura AURA-OK", now.get("text", ""), now)
 
     @unittest.skipUnless(SITE, "run by TestFirefoxWriteScriptSiblingHost, which serves the form and its backend")
     def test_write_script_reaches_sibling_host(self):
