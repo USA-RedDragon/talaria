@@ -57,7 +57,7 @@ TALARIA_SEARXNG=1
 
 # --- Images ---
 # Another agent image, such as one you built or loaded (the default is pinned by digest)
-# TALARIA_HERMES_IMAGE=ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t75
+# TALARIA_HERMES_IMAGE=ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t76
 
 # --- Time zone of schedules and the agent's clock (IANA name, such as Europe/Berlin). Empty: UTC
 TZ=
@@ -176,7 +176,7 @@ telegram:
 images:
   hub: ghcr.io/usa-reddragon/talaria-hub:v0.26.185@sha256:7a0972be0c28bf787029394a55dc9df22dc2c33d637bf72cda28458c88ddcb8a
   # -- Talaria Hermes: Hermes Agent with the Talaria patches (https://usa-reddragon.github.io/talaria/deploy/images.html)
-  hermes: ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t75@sha256:040cd1b843dfadf29a66976e071a47c991db2fd95582a6a03e1e6127a2f93a15
+  hermes: ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t76@sha256:b03688b4f4f75021d10527dcd1c910ad5e5b053853a0f2849a24cf234594420c
   device: ghcr.io/usa-reddragon/talaria:v0.32.35@sha256:487dee3f4fe06bd80830b8d1bb52e6cf39777d51bd2bfd2d66e969612ba67961
   # -- The binary's file name at the root of the device image, for the image volume; "hermes-device" before v0.26.0
   deviceBinary: talaria
@@ -322,7 +322,7 @@ Every install pulls these, pinned by digest. [Images](images.md) says what each 
 docker.io/library/caddy:2.10-alpine
 docker.io/ollama/ollama:0.40.16
 docker.io/searxng/searxng:2026.11.13-8a53a6aa5
-ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t75
+ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t76
 ghcr.io/usa-reddragon/talaria-hub:v0.26.185
 ghcr.io/usa-reddragon/talaria-sandbox:v0.32.35
 ghcr.io/usa-reddragon/talaria:v0.32.35
