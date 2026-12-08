@@ -96,7 +96,7 @@ internal/fstrack/tracer.go	52	50
 internal/hermesbuild/hermesbuild.go	222	177
 internal/hermesbuild/launch.go	65	62
 internal/hermesbuild/relocate.go	38	31
-internal/hubapi/hubapi.go	92	83
+internal/hubapi/hubapi.go	92	82
 internal/legacy/legacy.go	8	8
 internal/mcp/mcp.go	519	453
 internal/mcp/mcptest/fake.go	136	113
