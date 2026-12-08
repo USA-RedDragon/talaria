@@ -79,7 +79,11 @@ A topic is an interest when it recurs. The rule in the code:
 
 - It came up in at least `interest_min_weeks` (2) different weeks, and
 - either in two or more separate chats, or across at least `interest_span_weeks` (3) weeks. One chat open for a fortnight is still one errand.
-- Or it is owned: you commit to a repository for it, or two or more of your skills belong to it.
+- A single chat you kept open for `interest_span_weeks` weeks (first to last message) is a span on its own, when the topic is at least `interest_chat_span_share` (25%) of what you wrote in it. A chore asked once inside a long chat does not borrow the chat's span.
+- Or it is owned: you work on a repository for it (commits on at least `interest_repo_min_days` (3) distinct days spread over at least `interest_min_weeks` weeks; two commits in one sitting are a one-off script), or two or more of your skills belong to it.
+- A chat in which your agents loaded one of an interest's skills at least `interest_skill_chat_loads` (2) times backs that interest too, so one chat can back several interests (a radio-software chat that also does board design backs both).
+
+An interest that has skills but no chat label is stored under a label made from its skills, and a grouping run that forgets it never merges it away while the skills or repository still hold. No interest is stored or shown without a name and a label.
 
 Anything else gets the status `task`. A task is not listed in the menu, is never checked for news and gets no durable floor weight, however many messages it took. One burst of chats about an order, a bill or a support case is a task.
 
