@@ -423,6 +423,16 @@ class SafetyTests(TabBase):
         self.assertIn("snapshot", seen["r"])
         self.assertIn(a, self.fake.tabs)
 
+    def test_a_call_on_a_tab_cleanup_closed_says_so(self):
+        self.turn()
+        a = self.open()
+        self.end()
+        self.clock.advance(121)
+        self.assertEqual(self.sweep(), 1)
+        res = self.run_tool("browser_navigate", tab_id=a, url="https://example.com/b")
+        self.assertIn("closed by automatic cleanup", res["error"])
+        self.assertIn("keep=true", res["error"])
+
     def test_a_tab_firefox_no_longer_lists_is_forgotten_not_closed(self):
         a = self.open()
         del self.fake.tabs[a]

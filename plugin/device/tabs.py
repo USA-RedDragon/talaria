@@ -81,6 +81,9 @@ class Ledger:
         self._sessions: dict[str, dict] = {}
         self._calls: dict[str, int] = {}
         self._tab_calls: dict[tuple[str, int], int] = {}
+        # Tabs this ledger closed itself: (device, tab) -> (why, when). A later call that names
+        # one gets told, instead of an unexplained "Invalid tab ID".
+        self._gone: dict[tuple[str, int], tuple[str, float]] = {}
 
     # --- recording ------------------------------------------------------------------------------
 
@@ -98,6 +101,7 @@ class Ledger:
         with self._lock:
             sess = self._session(sid)
             sess["seen"] = now
+            self._gone.pop((device, tab), None)
             self._tabs[(device, tab)] = {
                 "session": sid, "turn": turn or sess.get("turn", ""), "opened": now, "used": now,
                 "keep": bool(keep), "reason": reason if keep else "", "expire": False, "fails": 0, "pid": self._pid,
@@ -263,8 +267,19 @@ class Ledger:
                     out.append((device, tab, "turn ended"))
         return out
 
-    def closed(self, device: str, tab: int) -> None:
+    def closed(self, device: str, tab: int, why: str = "") -> None:
+        with self._lock:
+            if why:
+                self._gone[(device, tab)] = (why, self._clock())
+                while len(self._gone) > 200:
+                    del self._gone[next(iter(self._gone))]
         self.forget(device, tab)
+
+    def why_gone(self, device: str, tab: int) -> str:
+        """Why cleanup closed this tab, or "" when it did not (the user, Firefox or the page did)."""
+        with self._lock:
+            hit = self._gone.get((device, tab))
+        return hit[0] if hit else ""
 
     def failed(self, device: str, tab: int) -> None:
         with self._lock:

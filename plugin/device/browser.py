@@ -415,7 +415,7 @@ def sweep_tabs(led: Any) -> int:
                 continue
             core.logger.info("device-browser: closed tab %s on %s (%s)", tab, device, why)
             _forget_last(device, tab)
-            led.closed(device, tab)
+            led.closed(device, tab, why)
             closed += 1
     return closed
 
@@ -2325,6 +2325,15 @@ def next_step(tool: str, code: str, message: str, tab: Optional[int]) -> str:
     return ""
 
 
+def _gone_note(exc: Any, device: str, tab: Optional[int]) -> str:
+    """When the tab is gone because automatic cleanup closed it, say so and how to prevent it."""
+    if tab is None or not device or not any(m in str(exc).lower() for m in _TAB_GONE):
+        return ""
+    why = ledger().why_gone(device, tab)
+    return (f" (tab {tab} was closed by automatic cleanup: {why}; open pages with keep=true to hold them)"
+            if why else "")
+
+
 def _fail(tool: str, message: str, code: str, tab: Optional[int]) -> str:
     out = {"error": message, "code": code}
     hint = next_step(tool, code, message, tab)
@@ -2466,7 +2475,7 @@ def _tool(fn: Callable[[dict, Any, str], Any], name: str) -> Callable[..., Any]:
         except Unavailable as exc:
             return _err(str(exc), "unavailable")
         except _core().BrowserError as exc:
-            return _with_target(_fail(name, f"browser: {exc}", exc.code, tab), who)
+            return _with_target(_fail(name, f"browser: {exc}{_gone_note(exc, device, tab)}", exc.code, tab), who)
         except ValueError as exc:
             return _with_target(_fail(name, str(exc), "bad_arguments", tab), who)
         finally:
