@@ -16,6 +16,7 @@ This page lists the pages of the docs site in reading order, by section; the sit
   - [Approvals and trust](guides/approvals-and-trust.md)
   - [Subagents, agent messages and goals](guides/subagents-and-lanes.md)
   - [Scheduled jobs and background work](guides/scheduled-jobs.md)
+  - [The Companion](guides/companion.md)
   - [Files agents create, and file tracking](guides/file-tracking.md)
   - [Use Talaria on a phone](guides/pair-a-phone.md)
   - [Add a computer](start/add-a-computer.md)
