@@ -35,6 +35,8 @@ IDLE_S = 1800.0
 KEEP_S = 86400.0
 SWEEP_S = 15.0
 FAILS_MAX = 20
+# The reason due() gives for a tab closed because its turn ended: the one a chat gets back.
+REOPEN_WHY = "turn ended"
 VERSION = 1
 # Longest wait for tabs.json.lock. A save or adopt that cannot get it is skipped (the records stay
 # in memory and the next save writes them), so a browser call never waits on the file.
@@ -84,6 +86,12 @@ class Ledger:
         # Tabs this ledger closed itself: (device, tab) -> (why, when). A later call that names
         # one gets told, instead of an unexplained "Invalid tab ID".
         self._gone: dict[tuple[str, int], tuple[str, float]] = {}
+        # What a chat needs to get back a tab that cleanup closed between its turns: (device, tab) ->
+        # (chat, url). A reopened tab: (device, old id) -> (chat, new id).
+        self._reopen: dict[tuple[str, int], tuple[str, str]] = {}
+        self._moved: dict[tuple[str, int], tuple[str, int]] = {}
+        # Tabs removed by the user, Firefox or a page: (device, tab) -> cause text.
+        self._lost: dict[tuple[str, int], str] = {}
 
     # --- recording ------------------------------------------------------------------------------
 
@@ -102,6 +110,9 @@ class Ledger:
             sess = self._session(sid)
             sess["seen"] = now
             self._gone.pop((device, tab), None)
+            self._lost.pop((device, tab), None)
+            self._reopen.pop((device, tab), None)
+            self._moved.pop((device, tab), None)
             self._tabs[(device, tab)] = {
                 "session": sid, "turn": turn or sess.get("turn", ""), "opened": now, "used": now,
                 "keep": bool(keep), "reason": reason if keep else "", "expire": False, "fails": 0, "pid": self._pid,
@@ -267,13 +278,59 @@ class Ledger:
                     out.append((device, tab, "turn ended"))
         return out
 
-    def closed(self, device: str, tab: int, why: str = "") -> None:
+    def closed(self, device: str, tab: int, why: str = "", url: str = "") -> None:
         with self._lock:
             if why:
                 self._gone[(device, tab)] = (why, self._clock())
                 while len(self._gone) > 200:
                     del self._gone[next(iter(self._gone))]
+                rec = self._tabs.get((device, tab))
+                if why == REOPEN_WHY and url and rec is not None and rec["session"]:
+                    self._reopen[(device, tab)] = (rec["session"], url)
+                    while len(self._reopen) > 200:
+                        del self._reopen[next(iter(self._reopen))]
         self.forget(device, tab)
+
+    def reopen_url(self, device: str, tab: int, sid: str) -> str:
+        """The page of a tab that cleanup closed after its turn ended, when ``sid`` is the chat it
+        belonged to; else "". The tab is gone either way, so the caller opens a new one."""
+        with self._lock:
+            hit = self._reopen.get((device, tab))
+        return hit[1] if hit and hit[0] == sid else ""
+
+    def reopened(self, device: str, old: int, sid: str, new: int) -> None:
+        """The chat got the tab back as ``new``: ``old`` is its alias from now on."""
+        with self._lock:
+            self._reopen.pop((device, old), None)
+            self._moved[(device, old)] = (sid, new)
+            while len(self._moved) > 200:
+                del self._moved[next(iter(self._moved))]
+
+    def current_id(self, device: str, tab: int, sid: str) -> int:
+        """The id a reopened tab has now (``tab`` itself when it was not reopened for ``sid``)."""
+        with self._lock:
+            for _ in range(8):
+                hit = self._moved.get((device, tab))
+                if not hit or hit[0] != sid:
+                    break
+                tab = hit[1]
+        return tab
+
+    def removed(self, device: str, tab: int, cause: str) -> None:
+        """The user, Firefox or a page removed the tab (the extension saw it): later calls name it."""
+        with self._lock:
+            self._lost[(device, tab)] = cause
+            while len(self._lost) > 200:
+                del self._lost[next(iter(self._lost))]
+        self.forget(device, tab)
+
+    def why_lost(self, device: str, tab: int) -> str:
+        with self._lock:
+            return self._lost.get((device, tab), "")
+
+    def devices(self) -> set[str]:
+        with self._lock:
+            return {d for d, _ in self._tabs}
 
     def why_gone(self, device: str, tab: int) -> str:
         """Why cleanup closed this tab, or "" when it did not (the user, Firefox or the page did)."""

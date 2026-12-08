@@ -158,3 +158,63 @@ test("the snapshot walk is capped and wait reports what it waited on", () => {
   assert.match(src, /capped = "after " \+ maxNodes/);
   assert.match(src, /did not show within/);
 });
+
+// removals: who removed an agent tab, the error of a call on a tab that is gone, and the alias of a tab
+// whose id changed.
+function removalKit() {
+  const agentTabs = new Set([5, 6]);
+  const maps = Object.fromEntries(["taints", "tabPermits", "frameNums", "loginGuards"].map((n) => [n, new Map()]));
+  const sets = Object.fromEntries(["scripted", "unsealed", "everScripted", "taintLifted"].map((n) => [n, new Set()]));
+  const body = slice("const REMOVALS_MAX", "if (browser.tabs.onReplaced)").replace(/if \(browser\.tabs\.onReplaced\)$/, "") +
+    "return { removals, selfRemoving, noteRemoval, removalError, noteIdChange, resolveAlias, tabAlias };";
+  const kit = new Function("agentTabs", "taints", "tabPermits", "frameNums", "loginGuards", "scripted", "unsealed",
+    "everScripted", "taintLifted", body)(agentTabs, maps.taints, maps.tabPermits, maps.frameNums, maps.loginGuards,
+    sets.scripted, sets.unsealed, sets.everScripted, sets.taintLifted);
+  return Object.assign(kit, { agentTabs, maps, sets });
+}
+
+test("a removal that the extension did not start is said not to be Talaria's", () => {
+  const k = removalKit();
+  const rec = k.noteRemoval(5, { windowId: 3, isWindowClosing: false }, true);
+  assert.strictEqual(rec.by, "other");
+  assert.match(rec.why, /not closed by Talaria: the user, Firefox or a page/);
+  const w = k.noteRemoval(6, { windowId: 3, isWindowClosing: true }, true);
+  assert.match(w.why, /together with its window/);
+  assert.strictEqual(w.window_closing, true);
+});
+
+test("a tab the extension closes names the op, and a tab that was never an agent tab is not recorded", () => {
+  const k = removalKit();
+  k.selfRemoving.set(5, "tab_close");
+  const rec = k.noteRemoval(5, {}, true);
+  assert.strictEqual(rec.by, "talaria");
+  assert.strictEqual(rec.op, "tab_close");
+  assert.match(rec.why, /closed by Talaria \(tab_close\)/);
+  assert.strictEqual(k.selfRemoving.has(5), false);
+  assert.strictEqual(k.noteRemoval(99, {}, false), null);
+  assert.strictEqual(k.removals.length, 1);
+});
+
+test("the error for a tab that is gone says why, and keeps the words the plugin matches", () => {
+  const k = removalKit();
+  k.noteRemoval(5, { isWindowClosing: false }, true);
+  const e = k.removalError(5, new Error("Invalid tab ID: 5"));
+  assert.match(e.message, /^Invalid tab ID: 5 \(tab 5 was not closed by Talaria/);
+  const unseen = k.removalError(8, new Error("Invalid tab ID: 8"));
+  assert.match(unseen.message, /no close of tab 8 was seen/);
+  const other = new Error("something else");
+  assert.strictEqual(k.removalError(5, other), other);
+});
+
+test("a tab that got a new id keeps its old id and its script limits", () => {
+  const k = removalKit();
+  k.maps.taints.set(5, { sites: new Map() });
+  k.sets.scripted.add(5);
+  k.noteIdChange(5, 50);
+  assert.strictEqual(k.resolveAlias(5), 50);
+  assert.strictEqual(k.agentTabs.has(50), true);
+  assert.strictEqual(k.maps.taints.has(50), true);
+  assert.strictEqual(k.sets.scripted.has(50), true);
+  k.noteIdChange(50, 500);
+  assert.strictEqual(k.resolveAlias(5), 500);
+});

@@ -388,12 +388,62 @@ def sweep_tabs(led: Any) -> int:
     for device, tab, why in due:
         by_device.setdefault(device, []).append((tab, why))
     closed = 0
+    try:
+        closed = _sweep_due(led, core, by_device)
+    finally:
+        for device in sorted(led.devices() | set(by_device)):
+            try:
+                _poll_removals(led, core, device)
+            except Exception:
+                core.logger.debug("device-browser: tab removals of %s not read", device, exc_info=True)
+    return closed
+
+
+# The newest tab_removals number read per device, and the devices whose extension is too old to have the op.
+_REMOVAL_SEQ: dict[str, int] = {}
+_NO_REMOVALS: set[str] = set()
+
+
+def _poll_removals(led: Any, core: Any, device: str) -> None:
+    """Log a close line for each agent tab the extension saw go away, with who did it (the user,
+    Firefox or a page, a window closing, or Talaria). A tab that cleanup closed already has its line."""
+    conn = core.hub().device(device)
+    if device in _NO_REMOVALS or conn is None or not conn.browser.get("connected"):
+        return
+    for _ in range(2):
+        since = _REMOVAL_SEQ.get(device, 0)
+        try:
+            res = call(conn, "tab_removals", {"since": since}) or {}
+        except core.BrowserError as exc:
+            if "unknown op" in str(exc).lower():
+                _NO_REMOVALS.add(device)
+            return
+        if isinstance(res.get("seq"), int) and res["seq"] < since:
+            _REMOVAL_SEQ[device] = 0  # the extension restarted and numbers from 1 again
+            continue
+        break
+    for rec in res.get("removals") or []:
+        if not isinstance(rec, dict) or not isinstance(rec.get("tab_id"), int):
+            continue
+        tab, why = rec["tab_id"], str(rec.get("why") or "removed")
+        _REMOVAL_SEQ[device] = max(_REMOVAL_SEQ.get(device, 0), int(rec.get("seq") or 0))
+        if rec.get("by") == "talaria":
+            if not led.why_gone(device, tab):
+                core.logger.info("device-browser: tab %s on %s removed: %s", tab, device, why)
+            continue
+        core.logger.info("device-browser: tab %s on %s removed: %s", tab, device, why)
+        led.removed(device, tab, why)
+
+
+def _sweep_due(led: Any, core: Any, by_device: dict[str, list[tuple[int, str]]]) -> int:
+    closed = 0
     for device, items in by_device.items():
         conn = core.hub().device(device)
         if conn is None or not conn.browser.get("connected"):
             continue
         try:
-            listed = {int(t.get("tab_id")) for t in (call(conn, "tabs_list", {}) or {}).get("tabs", [])}
+            listing = (call(conn, "tabs_list", {}) or {}).get("tabs", [])
+            listed = {int(t.get("tab_id")): str(t.get("url") or "") for t in listing}
         except Exception:
             continue
         for tab, why in items:
@@ -415,7 +465,7 @@ def sweep_tabs(led: Any) -> int:
                 continue
             core.logger.info("device-browser: closed tab %s on %s (%s)", tab, device, why)
             _forget_last(device, tab)
-            led.closed(device, tab, why)
+            led.closed(device, tab, why, listed.get(tab, ""))
             closed += 1
     return closed
 
@@ -2330,8 +2380,10 @@ def _gone_note(exc: Any, device: str, tab: Optional[int]) -> str:
     if tab is None or not device or not any(m in str(exc).lower() for m in _TAB_GONE):
         return ""
     why = ledger().why_gone(device, tab)
-    return (f" (tab {tab} was closed by automatic cleanup: {why}; open pages with keep=true to hold them)"
-            if why else "")
+    if why:
+        return f" (tab {tab} was closed by automatic cleanup: {why}; open pages with keep=true to hold them)"
+    lost = ledger().why_lost(device, tab)
+    return f" (tab {tab} was removed: {lost})" if lost and lost not in str(exc) else ""
 
 
 def _fail(tool: str, message: str, code: str, tab: Optional[int]) -> str:
@@ -2431,6 +2483,7 @@ def _tool(fn: Callable[[dict, Any, str], Any], name: str) -> Callable[..., Any]:
         who: Optional[dict] = None
         in_handler = _IN_HANDLER.set(True)
         notes_token = _BLOCKED_NOTES.set([])
+        fresh_token = _FRESH_TAB.set(None)
         try:
             _, conn = target(session_id)
             device = conn.device_id
@@ -2446,6 +2499,8 @@ def _tool(fn: Callable[[dict, Any, str], Any], name: str) -> Callable[..., Any]:
                     _take_grant(_grant_key(sid, name, args))
                     return refused
                 _put_grant(_grant_key(sid, name, args), {k: v for k, v in waiting.items() if k != "job_wait"})
+            args, reopened = _reopen_closed(name, args, conn, sid, session_id)
+            tab = _tab_id(args)
             if name in TARGET_TOOLS:
                 who = _batch().ref_target(device, tab, args.get("ref"))
             if cleanup_enabled():
@@ -2467,7 +2522,7 @@ def _tool(fn: Callable[[dict, Any, str], Any], name: str) -> Callable[..., Any]:
                     start_reaper()
             if name in _CHANGES_PAGE and tab is not None:
                 forget_snapshot(conn.device_id, tab)
-            return _with_notes(_with_target(result, who))
+            return _with_notes(_with_reopened(_with_target(result, who), reopened))
         except _Refused as exc:
             return str(exc)
         except Started as exc:
@@ -2481,10 +2536,63 @@ def _tool(fn: Callable[[dict, Any, str], Any], name: str) -> Callable[..., Any]:
         finally:
             _IN_HANDLER.reset(in_handler)
             _BLOCKED_NOTES.reset(notes_token)
+            _FRESH_TAB.reset(fresh_token)
             if counted:
                 ledger().end_call(sid, device, tab)
     handler.__name__ = fn.__name__
     return handler
+
+
+_FRESH_TAB: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar("hermes_device_fresh_tab", default=None)
+_REOPEN_NOTE = ("Automatic cleanup closed this tab after the turn that used it ended, so it was reopened at its last "
+                "page (a new tab, so scroll position and form input are gone). Use tab_id {new} from now on; the old "
+                "id still works. Pass keep=true when opening a page to hold it across turns.")
+
+
+def _reopen_closed(name: str, args: dict, conn: Any, sid: str, session_id: str) -> tuple[dict, Optional[dict]]:
+    """A call on a tab that cleanup closed between two turns of this chat: open the page again and
+    point the call at the new tab, or (browser_navigate) let it open its page in a tab of its own.
+    ``(args, info)``; info goes into the result as tab_reopened. Calls on any other gone tab are
+    left to fail with the reason."""
+    tab = _tab_id(args)
+    if tab is None or name == "browser_tabs" or not cleanup_enabled() or not sid:
+        return args, None
+    led, device = ledger(), conn.device_id
+    now = led.current_id(device, tab, sid)
+    if now != tab:
+        return dict(args, tab_id=now), None
+    url = led.reopen_url(device, tab, sid)
+    if not url:
+        return args, None
+    note = _REOPEN_NOTE
+    if name == "browser_navigate":
+        # The page to load is the call's own: it opens in a tab of its own (see _navigate).
+        _FRESH_TAB.set(tab)
+        return args, {"from": tab, "url": url, "note": note.replace(" Use tab_id {new} from now on; the old id still works.", "")}
+    core = _core()
+    try:
+        guard = _visit_guard("browser_navigate", {"url": url}, session_id, conn)
+        page = _page(call(conn, "tab_open", {"url": url, "guard": guard}))
+    except (core.BrowserError, _Refused):
+        return args, None
+    new = _tab_id(page) if isinstance(page, dict) else None
+    if new is None:
+        return args, None
+    led.opened(sid, device, new)
+    led.reopened(device, tab, sid, new)
+    forget_snapshot(device, tab)
+    return dict(args, tab_id=new), {"from": tab, "tab_id": new, "url": url, "note": note.format(new=new)}
+
+
+def _with_reopened(result: Any, info: Optional[dict]) -> Any:
+    """``result`` with ``tab_reopened`` when the call ran on a tab that was reopened for it."""
+    if not info or not isinstance(result, str):
+        return result
+    out = _parsed(result)
+    if out is None or "error" in out:
+        return result
+    out["tab_reopened"] = dict(info, tab_id=info.get("tab_id", out.get("tab_id")))
+    return json.dumps(out, ensure_ascii=False)
 
 
 def _need_tab(args: dict) -> int:
@@ -3005,6 +3113,8 @@ def _navigate(args: dict, conn: Any, sid: str) -> str:
     guard = _visit_guard("browser_navigate", args, sid, conn)
     tab = _tab_id(args)
     core = _core()
+    if tab is not None and tab == _FRESH_TAB.get():
+        tab = None  # cleanup closed that tab between turns: the page opens in a new one
     if tab is None and not _wants_new_tab(args) and cleanup_enabled():
         reuse = reusable_tab(sid, conn.device_id)
         if reuse is not None:

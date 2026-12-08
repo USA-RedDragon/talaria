@@ -217,6 +217,9 @@ async function onMessage(msg) {
     return;
   }
   const handler = OPS[msg.op];
+  if (msg.args && typeof msg.args === "object" && typeof msg.args.tab_id === "number") {
+    msg.args.tab_id = resolveAlias(msg.args.tab_id);
+  }
   let reply;
   inflight++;
   setStatus("working: " + msg.op, "...");
@@ -292,7 +295,8 @@ const everScripted = new Set();
 // (f1, f2, ...), which stay the same for a frame while the tab lives.
 const frameNums = new Map();
 
-browser.tabs.onRemoved.addListener((tabId) => {
+browser.tabs.onRemoved.addListener((tabId, removeInfo) => {
+  noteRemoval(tabId, removeInfo, agentTabs.has(tabId));
   agentTabs.delete(tabId);
   taints.delete(tabId);
   scripted.delete(tabId);
@@ -302,6 +306,99 @@ browser.tabs.onRemoved.addListener((tabId) => {
   frameNums.delete(tabId);
   loginGuards.delete(tabId);
 });
+
+// removals keeps why each agent tab went away, newest last, so the plugin
+// can log a close line for every tab (the tab_removals op) and a later call
+// that names the tab says who closed it instead of a bare "Invalid tab ID".
+// selfRemoving holds the tabs this extension is closing and the op doing it;
+// any other removal came from the user, Firefox or a page.
+const REMOVALS_MAX = 100;
+const removals = [];
+let removalSeq = 0;
+const selfRemoving = new Map();
+
+function describeRemoval(rec) {
+  if (rec.by === "talaria") {
+    return "closed by Talaria (" + rec.op + ")";
+  }
+  return "not closed by Talaria: the user, Firefox or a page closed it" +
+    (rec.window_closing ? " together with its window" : "");
+}
+
+function noteRemoval(tabId, removeInfo, wasAgent) {
+  const op = selfRemoving.get(tabId);
+  selfRemoving.delete(tabId);
+  if (!wasAgent) {
+    return null;
+  }
+  const rec = {
+    seq: ++removalSeq, tab_id: tabId, at: Date.now(),
+    window_id: removeInfo && removeInfo.windowId !== undefined ? removeInfo.windowId : null,
+    window_closing: !!(removeInfo && removeInfo.isWindowClosing),
+    by: op ? "talaria" : "other", op: op || "",
+  };
+  rec.why = describeRemoval(rec);
+  removals.push(rec);
+  while (removals.length > REMOVALS_MAX) {
+    removals.shift();
+  }
+  return rec;
+}
+
+// removalError is the error for a tab that tabs.get could not find: Firefox's
+// own message, with who closed the tab when this extension saw it go.
+function removalError(tabId, e) {
+  const msg = String(e && e.message ? e.message : e);
+  if (!/invalid tab id|no tab with id/i.test(msg)) {
+    return e;
+  }
+  let rec = null;
+  for (let i = removals.length - 1; i >= 0 && !rec; i--) {
+    rec = removals[i].tab_id === tabId ? removals[i] : null;
+  }
+  if (!rec) {
+    return new Error(msg + " (no close of tab " + tabId + " was seen: it was not an agent tab, or the extension restarted since)");
+  }
+  return new Error(msg + " (tab " + tabId + " was " + rec.why + ", " + Math.round((Date.now() - rec.at) / 1000) + " s ago)");
+}
+
+// tabAlias maps a tab id that Firefox replaced (a tab it swapped for another
+// one, or one that a window move gave a new id) to the id that took over, so
+// the agent keeps using the id it has. noteIdChange carries the tab's script
+// limits over: they must not be lost with the old id.
+const tabAlias = new Map();
+function noteIdChange(oldId, newId) {
+  if (oldId === newId || oldId === undefined || newId === undefined) {
+    return;
+  }
+  tabAlias.set(oldId, newId);
+  if (agentTabs.has(oldId)) {
+    agentTabs.add(newId);
+  }
+  for (const m of [taints, tabPermits, frameNums, loginGuards]) {
+    if (m.has(oldId)) {
+      m.set(newId, m.get(oldId));
+    }
+  }
+  for (const set of [scripted, unsealed, everScripted, taintLifted]) {
+    if (set.has(oldId)) {
+      set.add(newId);
+    }
+  }
+  while (tabAlias.size > 200) {
+    tabAlias.delete(tabAlias.keys().next().value);
+  }
+}
+function resolveAlias(id) {
+  let n = 0;
+  while (tabAlias.has(id) && n++ < 8) {
+    id = tabAlias.get(id);
+  }
+  return id;
+}
+if (browser.tabs.onReplaced) {
+  browser.tabs.onReplaced.addListener((added, removed) => noteIdChange(removed, added));
+}
 
 // A tab that a scripted tab opens inherits its limits.
 browser.tabs.onCreated.addListener((tab) => {
@@ -631,9 +728,17 @@ function inGroup(tab) {
 // session and its ancestors), a tab the page chat granted to one of them
 // also counts; only reads pass sessions.
 async function agentTab(tabId, anyURL, sessions) {
-  const tab = await browser.tabs.get(tabId);
+  let tab;
+  try {
+    tab = await browser.tabs.get(tabId);
+  } catch (e) {
+    throw removalError(tabId, e);
+  }
   if (!inGroup(tab) && !(Array.isArray(sessions) && sessions.some((s) => typeof s === "string" && granted(s, tab)))) {
     throw new Refused("tab " + tabId + " is not in the Talaria tab group");
+  }
+  if (inGroup(tab)) {
+    agentTabs.add(tab.id);
   }
   if (!anyURL && !/^https?:/.test(tab.url || "")) {
     throw new Refused("tab " + tabId + " shows " + String(tab.url).split(":")[0] + ": content, which the agent may not use");
@@ -1367,6 +1472,20 @@ async function visibleSoon(tabId, ms) {
   }
 }
 
+// keepIdAfterMove makes the agent's tab id keep working when a window move
+// gave the tab a new one (Firefox keeps the id when it moves a tab; this
+// covers a Firefox that does not): the only tab of the new window is it.
+async function keepIdAfterMove(oldId, windowId) {
+  try {
+    const tabs = await browser.tabs.query({ windowId });
+    if (tabs.length === 1 && tabs[0].id !== oldId) {
+      noteIdChange(oldId, tabs[0].id);
+    }
+  } catch (e) {
+    // A window that is gone has no tab to follow.
+  }
+}
+
 // activate shows tab in its window, and the window when it is minimized,
 // and returns what restore needs to put things back. On Wayland Firefox is
 // not told when the compositor minimizes its window (windows.get still says
@@ -1399,6 +1518,7 @@ async function activate(tab) {
   }
   const { index } = await browser.tabs.get(tab.id);
   const own = await browser.windows.create({ tabId: tab.id, focused: true });
+  await keepIdAfterMove(tab.id, own.id);
   before.moved = { index, windowId: own.id };
   before.shown = "window";
   await visibleSoon(tab.id, 3000);
@@ -1413,7 +1533,12 @@ async function restore(before) {
   let restored = false;
   try {
     if (before.moved) {
-      await browser.tabs.move(before.tabId, { windowId: before.windowId, index: before.moved.index });
+      before.tabId = resolveAlias(before.tabId);
+      const [back] = await browser.tabs.move(before.tabId, { windowId: before.windowId, index: before.moved.index });
+      if (back && back.id !== before.tabId) {
+        noteIdChange(before.tabId, back.id);
+        before.tabId = back.id;
+      }
       await addToGroup(before.tabId);
       if (before.prev !== null) {
         await browser.tabs.update(before.prev, { active: true });
@@ -3352,8 +3477,20 @@ const OPS = {
   },
   async tab_close({ tab_id }) {
     await agentTab(tab_id, true);
-    await browser.tabs.remove(tab_id);
+    selfRemoving.set(tab_id, "tab_close");
+    try {
+      await browser.tabs.remove(tab_id);
+    } catch (e) {
+      selfRemoving.delete(tab_id);
+      throw e;
+    }
     return { closed: tab_id };
+  },
+  // tab_removals lists why agent tabs went away (see removals), those after
+  // since. seq is the newest number, which lets the caller notice a restart.
+  async tab_removals({ since }) {
+    const after = typeof since === "number" ? since : 0;
+    return { seq: removalSeq, removals: removals.filter((r) => r.seq > after) };
   },
   async navigate({ tab_id, url, guard }) {
     const tab = await agentTab(tab_id, true);

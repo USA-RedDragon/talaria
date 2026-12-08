@@ -34,6 +34,7 @@ class TabBrowser(FakeBrowser):
         super().__init__()
         self.next_id = 10
         self.closed: list[int] = []
+        self.removals: list[dict] = []
 
     def answer(self, msg):
         op, args = msg["op"], msg.get("args") or {}
@@ -45,6 +46,11 @@ class TabBrowser(FakeBrowser):
             self.tabs[self.next_id] = tab
             self.next_id += 1
             return {"ok": True, "result": tab}
+        if op == "tab_removals":
+            self.requests.append(msg)
+            since = args.get("since") or 0
+            return {"ok": True, "result": {"seq": max([r["seq"] for r in self.removals] or [0]),
+                                           "removals": [r for r in self.removals if r["seq"] > since]}}
         if op == "tab_close":
             self.requests.append(msg)
             if args["tab_id"] not in self.tabs:
@@ -73,6 +79,10 @@ class TabBase(BrowserBase):
         p = mock.patch.object(browser, "_LEDGER", self.led)
         p.start()
         self.addCleanup(p.stop)
+        for name in ("_REMOVAL_SEQ", "_NO_REMOVALS"):
+            p = mock.patch.object(browser, name, type(getattr(browser, name))())
+            p.start()
+            self.addCleanup(p.stop)
 
     def sweep(self) -> int:
         return browser.sweep_tabs(self.led)
@@ -426,8 +436,7 @@ class SafetyTests(TabBase):
     def test_a_call_on_a_tab_cleanup_closed_says_so(self):
         self.turn()
         a = self.open()
-        self.end()
-        self.clock.advance(121)
+        self.clock.advance(1801)
         self.assertEqual(self.sweep(), 1)
         res = self.run_tool("browser_navigate", tab_id=a, url="https://example.com/b")
         self.assertIn("closed by automatic cleanup", res["error"])
@@ -607,3 +616,143 @@ class PersistTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RemovalTests(TabBase):
+    """Every agent tab leaves a close line in the gateway log, and a call on a tab that is gone says who
+    removed it. The cause comes from the extension (tab_removals): the plugin cannot see Firefox."""
+
+    def lose(self, tab, why, seq=1):
+        """Firefox removes the tab behind the plugin's back, and the extension records why."""
+        del self.fake.tabs[tab]
+        self.fake.removals.append({"seq": seq, "tab_id": tab, "by": "other", "op": "", "why": why, "window_closing": False})
+
+    def test_a_tab_removed_by_someone_else_gets_a_close_line_with_the_cause(self):
+        self.turn()
+        a = self.open()
+        self.lose(a, "not closed by Talaria: the user, Firefox or a page closed it")
+        with self.assertLogs("hermes_device", level="INFO") as logs:
+            self.sweep()
+        self.assertTrue(any(f"tab {a} " in m and "not closed by Talaria" in m for m in logs.output), logs.output)
+
+    def test_the_same_removal_is_logged_once(self):
+        self.turn()
+        a = self.open()
+        self.lose(a, "x")
+        with self.assertLogs("hermes_device", level="INFO") as logs:
+            self.sweep()
+            self.sweep()
+        self.assertEqual(len([m for m in logs.output if f"tab {a} " in m and "removed" in m]), 1)
+
+    def test_a_call_on_such_a_tab_names_the_cause(self):
+        self.turn()
+        a = self.open()
+        self.lose(a, "not closed by Talaria: the user, Firefox or a page closed it")
+        self.sweep()
+        res = self.run_tool("browser_navigate", tab_id=a, url="https://example.com/b")
+        self.assertIn("not closed by Talaria", res["error"])
+        self.assertNotIn("automatic cleanup", res["error"])
+
+    def test_a_tab_cleanup_closed_is_logged_as_cleanup_not_twice(self):
+        self.turn()
+        a = self.open()
+        self.end()
+        self.clock.advance(121)
+        self.fake.removals.append({"seq": 1, "tab_id": a, "by": "talaria", "op": "tab_close", "why": "closed by Talaria (tab_close)"})
+        with self.assertLogs("hermes_device", level="INFO") as logs:
+            self.assertEqual(self.sweep(), 1)
+        self.assertEqual(len([m for m in logs.output if f"tab {a} " in m]), 1, logs.output)
+
+    def test_an_extension_without_the_op_is_not_asked_again(self):
+        self.turn()
+        self.open()
+        self.fake.fail["tab_removals"] = ("failed", "unknown op tab_removals")
+        self.sweep()
+        self.sweep()
+        self.assertEqual(len([r for r in self.fake.requests if r["op"] == "tab_removals"]), 1)
+
+
+class ReopenTests(TabBase):
+    """A tab that cleanup closed between two turns of its chat comes back at its last page when that
+    chat uses the id again, instead of failing with Invalid tab ID."""
+
+    def setUp(self):
+        super().setUp()
+        # The chat visited the site with an approval for the session (or always), as a chat that opened it did.
+        p = mock.patch.object(browser, "approved", return_value=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_a_site_the_chat_has_no_approval_for_is_not_reopened(self):
+        a = self.close_between_turns()
+        with mock.patch.object(browser, "approved", return_value=False):
+            res = self.run_tool("browser_snapshot", tab_id=a)
+        self.assertNotIn("tab_reopened", res)
+        self.assertEqual(len([r for r in self.fake.requests if r["op"] == "tab_open"]), 1)
+
+    def close_between_turns(self, url="https://example.com/page"):
+        self.turn()
+        a = self.open(url)
+        self.fake.tabs[a]["url"] = url
+        self.end()
+        self.clock.advance(121)
+        self.assertEqual(self.sweep(), 1)
+        self.turn(turn="t2")
+        return a
+
+    def test_the_same_chat_gets_its_tab_back_at_its_last_url(self):
+        a = self.close_between_turns()
+        res = self.run_tool("browser_snapshot", tab_id=a)
+        self.assertNotIn("error", res)
+        new = res["tab_reopened"]["tab_id"]
+        self.assertNotEqual(new, a)
+        self.assertEqual(res["tab_reopened"]["from"], a)
+        self.assertEqual(res["tab_reopened"]["url"], "https://example.com/page")
+        self.assertIn("reopened", res["tab_reopened"]["note"])
+        self.assertEqual(self.fake.tabs[new]["url"], "https://example.com/page")
+        self.assertEqual(self.led.get("d_pc", new)["session"], self.session)
+        self.assertEqual(self.fake.requests[-1]["args"]["tab_id"], new)
+
+    def test_the_old_id_keeps_working_in_later_calls(self):
+        a = self.close_between_turns()
+        first = self.run_tool("browser_snapshot", tab_id=a)["tab_reopened"]["tab_id"]
+        again = self.run_tool("browser_snapshot", tab_id=a)
+        self.assertNotIn("error", again)
+        self.assertEqual(len([r for r in self.fake.requests if r["op"] == "tab_open"]), 2, "one open for the tab, one at the start")
+        self.assertEqual(self.fake.requests[-1]["args"]["tab_id"], first)
+
+    def test_navigate_to_a_closed_tab_opens_the_new_page_in_a_new_tab(self):
+        a = self.close_between_turns()
+        res = self.run_tool("browser_navigate", tab_id=a, url="https://example.com/next")
+        self.assertNotIn("error", res)
+        self.assertEqual(res["tab_reopened"]["from"], a)
+        self.assertEqual(self.fake.tabs[res["tab_id"]]["url"], "https://example.com/next")
+
+    def test_another_chat_does_not_get_the_tab(self):
+        a = self.close_between_turns()
+        self.assertEqual(self.led.reopen_url("d_pc", a, "sess-other"), "")
+        self.assertEqual(self.led.reopen_url("d_pc", a, self.session), "https://example.com/page")
+        with mock.patch.object(core, "current_session_id", lambda: "sess-other"):
+            out = self.registry.dispatch("browser_snapshot", {"tab_id": a}, task_id="t", session_id="sess-other")
+        res = out if isinstance(out, dict) else json.loads(out)
+        self.assertNotIn("tab_reopened", res)
+        self.assertEqual(len([r for r in self.fake.requests if r["op"] == "tab_open"]), 1)
+
+    def test_a_tab_closed_for_another_reason_is_not_reopened(self):
+        self.turn()
+        a = self.open()
+        self.fake.tabs[a]["url"] = "https://example.com/page"
+        self.clock.advance(1801)
+        self.assertEqual(self.sweep(), 1)
+        res = self.run_tool("browser_snapshot", tab_id=a)
+        self.assertNotIn("tab_reopened", res)
+        self.assertEqual(len([r for r in self.fake.requests if r["op"] == "tab_open"]), 1)
+
+    def test_a_tab_the_chat_closed_is_not_reopened(self):
+        self.turn()
+        a = self.open()
+        self.run_tool("browser_tabs", action="close", tab_id=a)
+        res = self.run_tool("browser_snapshot", tab_id=a)
+        self.assertNotIn("tab_reopened", res)
+        self.assertEqual(len([r for r in self.fake.requests if r["op"] == "tab_open"]), 1)
+        self.assertEqual(len([r for r in self.fake.requests if r["op"] == "tab_open"]), 1)
