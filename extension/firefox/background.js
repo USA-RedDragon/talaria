@@ -13,6 +13,7 @@ let hostIndex = 0;
 const GROUP_TITLE = "Talaria";
 const RETRY_MS = 5000;
 const LOAD_TIMEOUT_MS = 30000;
+const LOAD_PROBE_MS = 500;
 const MAX_TEXT = 100000;
 const MAX_EVAL_RESULT = 1000000;
 const MAX_WAIT_MS = 30000;
@@ -899,12 +900,21 @@ async function downloadBlocked(details) {
 
 // waitComplete resolves when the tab finishes loading an http(s) page.
 // With fresh set it ignores the tab's current state and waits for the next
-// load; register it before starting the navigation.
-function waitComplete(tabId, fresh) {
+// load; register it before starting the navigation. A page whose status
+// stays "loading" (Salesforce Lightning keeps long-polls and streams open)
+// does not hold it: once the new document is interactive (origin is the
+// time origin of the document before, so the old page does not count) it
+// resolves. On a timeout the error says what it waited on.
+function waitComplete(tabId, fresh, origin) {
   return new Promise((resolve, reject) => {
+    let last = null;
+    let probing = false;
     const timer = setTimeout(() => {
       done();
-      reject(new Error("page load timed out"));
+      const seen = last ? " (" + (last.url || "no address").split(/[?#]/)[0] + ", status " + last.status + ", document " +
+        (last.ready || "not readable") + ")" : "";
+      reject(new Error("page load timed out after " + Math.round(LOAD_TIMEOUT_MS / 1000) + " s waiting for the tab to " +
+        "finish loading" + seen));
     }, LOAD_TIMEOUT_MS);
     const listener = (id, change, tab) => {
       if (id === tabId && change.status === "complete" && tab.url !== "about:blank") {
@@ -912,8 +922,37 @@ function waitComplete(tabId, fresh) {
         resolve(tab);
       }
     };
+    const probe = setInterval(async () => {
+      if (probing) {
+        return;
+      }
+      probing = true;
+      try {
+        const tab = await browser.tabs.get(tabId);
+        last = { url: tab.url, status: tab.status };
+        if (tab.status === "complete" && tab.url !== "about:blank") {
+          done();
+          resolve(tab);
+          return;
+        }
+        if (tab.status !== "loading" || !/^https?:/.test(tab.url || "")) {
+          return;
+        }
+        const doc = await documentState(tabId);
+        last.ready = doc && doc.ready;
+        if (doc && doc.ready !== "loading" && (origin === undefined || origin === null || doc.origin !== origin)) {
+          done();
+          resolve(tab);
+        }
+      } catch (e) {
+        // The tab is changing documents; look again.
+      } finally {
+        probing = false;
+      }
+    }, LOAD_PROBE_MS);
     const done = () => {
       clearTimeout(timer);
+      clearInterval(probe);
       browser.tabs.onUpdated.removeListener(listener);
     };
     browser.tabs.onUpdated.addListener(listener);
@@ -933,6 +972,19 @@ function waitComplete(tabId, fresh) {
       },
     );
   });
+}
+
+// documentState reads the top document's readyState and time origin (which
+// differs between two documents), or null where no script can run.
+async function documentState(tabId) {
+  try {
+    const [r] = await browser.tabs.executeScript(tabId, {
+      code: "({ ready: document.readyState, origin: performance.timeOrigin })", frameId: 0, runAt: "document_start",
+    });
+    return r && typeof r === "object" ? r : null;
+  } catch (e) {
+    return null;
+  }
 }
 
 // settle waits for a navigation that an action may have started.
@@ -987,7 +1039,8 @@ async function loadIn(tabId, url) {
     scripted.delete(tabId);
     unsealed.delete(tabId);
   }
-  const loaded = waitComplete(tabId, true);
+  const before = await documentState(tabId);
+  const loaded = waitComplete(tabId, true, before ? before.origin : null);
   await browser.tabs.update(tabId, { url });
   return loaded;
 }
@@ -1659,6 +1712,8 @@ async function composeSnapshot(tabId, interactiveOnly, selector, ref) {
   const lines = [];
   const seen = new Set();
   let count = 0;
+  const capNotes = res.filter((r) => r.result.capped).map((r) => "- [snapshot stopped " + r.result.capped + (r.frameId ?
+    " in frame f" + frameNum(tabId, r.frameId) : "") + "; the rest of the page is not listed: use selector or ref to read a part]");
   const emit = (frameId, base) => {
     seen.add(frameId);
     const prefix = frameId ? "f" + frameNum(tabId, frameId) : "";
@@ -1679,7 +1734,7 @@ async function composeSnapshot(tabId, interactiveOnly, selector, ref) {
   };
   if (!scope) {
     emit(0, 0);
-    return { title: top.title, url: top.url, snapshot: lines.join("\n"), element_count: count };
+    return { title: top.title, url: top.url, snapshot: lines.concat(capNotes).join("\n"), element_count: count };
   }
   // A scoped frame outlines only its matches; the others outline everything,
   // for when a match holds their iframe.
@@ -1698,7 +1753,7 @@ async function composeSnapshot(tabId, interactiveOnly, selector, ref) {
       emit(0, 0);
     }
   }
-  return { title: top.title, url: top.url, snapshot: lines.join("\n"), element_count: count,
+  return { title: top.title, url: top.url, snapshot: lines.concat(capNotes).join("\n"), element_count: count,
     scope: scope.ref !== undefined ? "ref" : "selector", matched: res.reduce((n, r) => n + (r.result.matched || 0), 0) };
 }
 
@@ -1898,8 +1953,28 @@ function pageSnapshot(interactiveOnly, hideValues, hideHosts, scope) {
   };
   const interactive = new Set(["link", "button", "textbox", "searchbox", "combobox", "checkbox", "radio", "slider", "tab", "menuitem", "option", "switch"]);
   const entries = [];
+  // The walk stops at a cap of elements or time, so a huge page returns what
+  // it has (the plugin cuts that into parts with an offset) instead of
+  // running past the call's timeout. This function is sent to the page alone,
+  // so the caps are local.
+  const maxNodes = 40000;
+  const maxMs = 15000;
+  const stopAt = Date.now() + maxMs;
+  let visited = 0;
+  let capped = "";
   const walk = (list, depth) => {
     for (const el of list) {
+      if (capped) {
+        return;
+      }
+      if (++visited > maxNodes) {
+        capped = "after " + maxNodes + " elements";
+        return;
+      }
+      if (visited % 256 === 0 && Date.now() > stopAt) {
+        capped = "after " + maxMs + " ms";
+        return;
+      }
       if (el.tagName === "IFRAME" || el.tagName === "FRAME") {
         if (visible(el)) {
           let frame = null;
@@ -1947,11 +2022,17 @@ function pageSnapshot(interactiveOnly, hideValues, hideHosts, scope) {
     }
   };
   const out = { title: document.title, url: location.href, entries };
+  const finish = () => {
+    if (capped) {
+      out.capped = capped;
+    }
+    return out;
+  };
   if (!scope) {
     if (document.body) {
       walk(kids(document.body), 0);
     }
-    return out;
+    return finish();
   }
   let matches = [];
   let self = null;
@@ -1983,7 +2064,7 @@ function pageSnapshot(interactiveOnly, hideValues, hideHosts, scope) {
     walk(kids(document.body), 0);
   }
   out.matched = matches.length;
-  return out;
+  return finish();
 }
 
 // installHelpers defines the classification helpers in the page's isolated
@@ -2010,6 +2091,40 @@ function installHelpers() {
     };
     visit(root);
     return out;
+  }
+
+  // textHas looks for text inside one text node of the page, shadow trees
+  // included, without laying the page out. It returns true on a hit, false
+  // when the whole page was walked, and null when the time cap (ms) ended it.
+  function textHas(text, ms) {
+    const stop = Date.now() + ms;
+    const skip = new Set(["STYLE", "SCRIPT", "TEMPLATE", "NOSCRIPT"]);
+    let n = 0;
+    const scan = (root) => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+        acceptNode: (node) => (node.nodeType === 1 && skip.has(node.tagName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+      });
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (++n % 512 === 0 && Date.now() > stop) {
+          return null;
+        }
+        if (node.nodeType === 3) {
+          if (node.data.includes(text)) {
+            return true;
+          }
+          continue;
+        }
+        const sr = shadowOf(node);
+        if (sr) {
+          const r = scan(sr);
+          if (r !== false) {
+            return r;
+          }
+        }
+      }
+      return false;
+    };
+    return document.body ? scan(document.body) : false;
   }
 
   // textOf is the page's visible text, with the text of shadow trees that
@@ -2404,7 +2519,7 @@ function installHelpers() {
     return shows() ? "paste" : "none";
   }
 
-  globalThis.__hermesHelpers = { pageClassify, guardCheck, elementFor, textOf, findText, deepActive, allElements, typeRich, editorLines, lineMismatch };
+  globalThis.__hermesHelpers = { pageClassify, guardCheck, elementFor, textOf, textHas, findText, deepActive, allElements, typeRich, editorLines, lineMismatch };
 }
 
 function pageInspect(ref, focus) {
@@ -2758,7 +2873,7 @@ function pageScroll(ref, direction, pages, toText) {
   return out;
 }
 
-function pageHas(text, selector, blocked) {
+function pageHas(text, selector, blocked, fullEveryMs) {
   if (!/^https?:$/.test(location.protocol)) {
     return null;
   }
@@ -2774,8 +2889,22 @@ function pageHas(text, selector, blocked) {
       return { error: "bad CSS selector: " + e.message };
     }
   }
-  if (text && globalThis.__hermesHelpers.textOf().includes(text)) {
-    return { found: true };
+  if (text) {
+    // A walk over the text nodes (shadow trees too) that stops at the first
+    // hit and at a time cap: cheap on a huge page. A text that spans several
+    // nodes is found by the slower full read, which runs at most every
+    // fullEveryMs for this page.
+    const quick = globalThis.__hermesHelpers.textHas(text, 1500);
+    if (quick === true) {
+      return { found: true };
+    }
+    const w = globalThis.__hermesWait || (globalThis.__hermesWait = { last: 0 });
+    if (Date.now() - w.last >= fullEveryMs) {
+      w.last = Date.now();
+      if (globalThis.__hermesHelpers.textOf().includes(text)) {
+        return { found: true };
+      }
+    }
   }
   return { found: false };
 }
@@ -3245,9 +3374,28 @@ const OPS = {
     }
     const limit = Math.max(0, Math.min(Number(timeout_ms) || 10000, MAX_WAIT_MS));
     const start = Date.now();
+    const what = (text ? "the text " + JSON.stringify(String(text).slice(0, 80)) : "") + (text && selector ? " or " : "") +
+      (selector ? "the selector " + JSON.stringify(String(selector).slice(0, 80)) : "");
+    let polls = 0;
+    let slow = 0;
     for (;;) {
-      const res = await inAllFrames(tab_id, pageHas, [text ? String(text) : "", selector ? String(selector) : "",
-        loginOK ? [] : [...autologinHosts]], true);
+      // A frame that never answers (a page busy in a script) must not hold the
+      // wait past its limit: give up on the poll when the time is up.
+      const left = Math.max(1000, limit - (Date.now() - start) + 2000);
+      let timer = null;
+      const stuck = new Promise((r) => {
+        timer = setTimeout(() => r(null), left);
+      });
+      const pollStart = Date.now();
+      const res = await Promise.race([inAllFrames(tab_id, pageHas, [text ? String(text) : "", selector ? String(selector) : "",
+        loginOK ? [] : [...autologinHosts], 2000], true), stuck]);
+      clearTimeout(timer);
+      polls++;
+      slow = Math.max(slow, Date.now() - pollStart);
+      if (res === null) {
+        return { found: false, waited_ms: Date.now() - start, waiting_for: what, polls,
+          reason: "the page did not answer a check for " + what + " (a script on the page is busy)" };
+      }
       const bad = res.find((r) => r.result.error);
       if (bad) {
         throw new Refused(bad.result.error);
@@ -3261,7 +3409,11 @@ const OPS = {
         return out;
       }
       if (Date.now() - start >= limit) {
-        return { found: false, waited_ms: Date.now() - start };
+        const now = await browser.tabs.get(tab_id).catch(() => null);
+        return { found: false, waited_ms: Date.now() - start, waiting_for: what, polls, slowest_check_ms: slow,
+          tab_status: now ? now.status : "gone", url: now && now.url ? now.url.split(/[?#]/)[0] : "",
+          reason: what + " did not show within " + Math.round(limit / 1000) + " s (page status " + (now ? now.status : "gone") +
+            ", " + polls + " checks, the slowest took " + slow + " ms)" };
       }
       await new Promise((r) => setTimeout(r, 300));
     }

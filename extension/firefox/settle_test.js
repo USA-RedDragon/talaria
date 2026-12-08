@@ -72,3 +72,89 @@ test("a sign-in click that leads off the autologin hosts is refused", () => {
   assert.strictEqual(check(info({ kind: "link", host: "login.example.com" }), "click", false, g), "");
   assert.notStrictEqual(check(info({ kind: "link", host: "evil.example.net" }), "click", false, g), "");
 });
+
+// waitComplete over a fake tab: Lightning keeps long-polls open, so the tab's status stays "loading".
+function loader(tabState, doc, timeoutMs) {
+  const listeners = new Set();
+  const browser = {
+    tabs: {
+      get: async () => tabState(),
+      onUpdated: { addListener: (f) => listeners.add(f), removeListener: (f) => listeners.delete(f) },
+      executeScript: async () => [doc()],
+    },
+  };
+  const make = new Function("browser", "LOAD_TIMEOUT_MS", "LOAD_PROBE_MS",
+    slice("function waitComplete(", "\n}\n") + "\n" + slice("async function documentState(", "\n}\n") + "\nreturn waitComplete;");
+  return { run: make(browser, timeoutMs, 20), listeners };
+}
+
+test("a page that stays loading but whose document is interactive does not hold waitComplete", async () => {
+  const { run, listeners } = loader(() => ({ id: 1, url: "https://x.lightning.force.com/a", status: "loading" }),
+    () => ({ ready: "interactive", origin: 200 }), 5000);
+  const tab = await run(1, true, 100);
+  assert.strictEqual(tab.url, "https://x.lightning.force.com/a");
+  assert.strictEqual(listeners.size, 0);
+});
+
+test("the old document does not count as the new page", async () => {
+  let n = 0;
+  const { run } = loader(() => ({ id: 1, url: "https://x.lightning.force.com/a", status: "loading" }),
+    () => ({ ready: "complete", origin: n++ < 3 ? 100 : 200 }), 5000);
+  await run(1, true, 100);
+  assert.ok(n > 3);
+});
+
+test("a page load timeout says what it waited on", async () => {
+  const { run } = loader(() => ({ id: 1, url: "https://x.lightning.force.com/a?b=1", status: "loading" }),
+    () => ({ ready: "loading", origin: 1 }), 150);
+  await assert.rejects(run(1, true, 1), (e) => /waiting for the tab to finish loading/.test(e.message) &&
+    /x\.lightning\.force\.com\/a \(|status loading/.test(e.message) && !/b=1/.test(e.message));
+});
+
+// textHas over a fake document of text nodes and one shadow host.
+function hasFn(tree) {
+  const shadowOf = (el) => el.shadow || null;
+  const walkerOf = (root) => {
+    const order = [];
+    const visit = (n) => {
+      for (const c of n.kids || []) {
+        order.push(c);
+        if (!(c.nodeType === 1 && ["STYLE", "SCRIPT", "TEMPLATE", "NOSCRIPT"].includes(c.tagName))) {
+          visit(c);
+        }
+      }
+    };
+    visit(root);
+    let i = 0;
+    return { nextNode: () => order[i++] || null };
+  };
+  const document = { body: tree, createTreeWalker: (root) => walkerOf(root) };
+  const NodeFilter = { SHOW_ELEMENT: 1, SHOW_TEXT: 4, FILTER_REJECT: 2, FILTER_ACCEPT: 1 };
+  return new Function("document", "NodeFilter", "shadowOf", "Date",
+    slice("function textHas(", "\n  }\n") + "\nreturn textHas;")(document, NodeFilter, shadowOf, Date);
+}
+const txt = (data) => ({ nodeType: 3, data });
+const el = (tagName, kids, shadow) => ({ nodeType: 1, tagName, kids, shadow });
+
+test("textHas finds text in the light tree and in a shadow tree, and skips scripts", () => {
+  const body = el("BODY", [el("DIV", [txt("hello")]), el("X-C", [], el("#root", [txt("in shadow")])), el("SCRIPT", [txt("secret")])]);
+  const has = hasFn(body);
+  assert.strictEqual(has("hello", 1000), true);
+  assert.strictEqual(has("in shadow", 1000), true);
+  assert.strictEqual(has("secret", 1000), false);
+  assert.strictEqual(has("absent", 1000), false);
+});
+
+test("textHas ends at its time cap with null on a huge page", () => {
+  const kids = [];
+  for (let i = 0; i < 5000; i++) {
+    kids.push(txt("x" + i));
+  }
+  const has = hasFn(el("BODY", kids));
+  assert.strictEqual(has("nope", -1), null);
+});
+
+test("the snapshot walk is capped and wait reports what it waited on", () => {
+  assert.match(src, /capped = "after " \+ maxNodes/);
+  assert.match(src, /did not show within/);
+});
