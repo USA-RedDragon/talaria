@@ -252,10 +252,12 @@ You need a Talaria agent image from this release line, the hub, and the Hermes c
    | Job | Script | Settings |
    |---|---|---|
    | Discovery | `companion-discover.py` | `no_agent: true`, nightly. It prints nothing on success, so the run is silent. |
-   | Check | `companion-gate.py` (pre-run) | Schedule from the active hours, `deliver: companion`, `approvals: strict`, `enabled_toolsets` with `companion`, a `budget`. Prompt: `cron/companion_prompts/check.md`. |
-   | Digest | `companion-digest.py` (pre-run) | Daily, `deliver: companion`, `approvals: strict`, a `budget`. Prompt: `cron/companion_prompts/digest.md`. |
+   | Check | `companion-gate.py` (pre-run) | Schedule from the active hours, `deliver: companion`, `approvals: strict`, `enabled_toolsets` with `companion`, a `budget`, `companion_prompt: check`. |
+   | Digest | `companion-digest.py` (pre-run) | Daily, `deliver: companion`, `approvals: strict`, a `budget`, `companion_prompt: digest`. |
 
-   The two prompt files are templates. They name one specific person and mention account checks that fit one setup, so copy their text into the job and edit those lines. A `budget` looks like `{"tokens": 60000, "seconds": 480, "tools": {"browser_navigate": 3}}`. `approvals` and `budget` are fields of the job itself.
+   `companion_prompt` names a prompt that ships with Hermes (`cron/companion_prompts/check.md` or `digest.md`). The job does not hold a copy: the text is read at each run, so every release updates it. Per-person wording comes from the settings (`user_name`, `covered_topics`), not from an edited copy. Set the field with the jobs API, for example `update_job("<id>", {"companion_prompt": "check"})` in the gateway container. To override a prompt on one instance, put your own file at `$HERMES_HOME/companion/prompts/check.md` (or `digest.md`); it is used only while that file exists. A job without `companion_prompt` runs its `prompt` field as before.
+
+   A `budget` looks like `{"tokens": 60000, "seconds": 480, "tools": {"browser_navigate": 3}}`. `approvals` and `budget` are fields of the job itself.
 
 4. **The GitHub token (optional).** Create a read-only token, store it in a Kubernetes Secret and mount that Secret as a file. The path must match `github_token_file`.
 
@@ -313,6 +315,7 @@ Check that `containers/0` is `gateway` in your rendered manifest (`helm template
 | Symptom | Where to look |
 |---|---|
 | The check never sends | Open the check job's latest run file. A run that the gate skipped says so, with a `Reason:` line such as `outside active hours (08:00-22:00 America/New_York; it is 23:10)`, `daily cap reached (3 of 3 today)`, `last message too recent (sent 14:00, gap 2 h)` or `no open loop, interest or feed item to review (...)`. |
+| A release did not change what the check or digest says | The job must have `companion_prompt` set; an old job holds a copy of the prompt in its `prompt` field instead. A file in `$HERMES_HOME/companion/prompts/` overrides the shipped prompt while it exists: rename it to use the shipped one again. |
 | The digest never sends | Its run file has a `Reason:` line: `outside active hours`, or `digest <date>: nothing notable`. |
 | It writes at the wrong hours | Check `timezone` and the hours with `show`, and the check job's schedule. A job whose id is missing from `check_job_id` or `digest_job_id` is not moved. A failed schedule rewrite is logged as "could not move the check/digest schedules". |
 | A source is silent | Run `feed`: it prints the newest 30 items, the last run of each adapter and its last error. |
