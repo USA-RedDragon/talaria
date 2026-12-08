@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -185,17 +186,20 @@ func frameFlow(ctx context.Context, t *testing.T, b *broker.Broker, tabID int) (
 		buttons[0][:2] == buttons[1][:2] || shadow == "" || strings.HasPrefix(shadow, "f") {
 		t.Fatalf("snapshot lacks the frames or the shadow button: buttons=%q shadow=%q", buttons, shadow)
 	}
-	for _, want := range []string{`spinbutton "HH"`, `spinbutton "MM"`, `spinbutton "toTimeSeconds"`} {
-		if refByName(snap.Snapshot, strings.TrimPrefix(want, "spinbutton ")) == "" || !strings.Contains(snap.Snapshot, want) {
-			t.Fatalf("snapshot lacks %s:\n%s", want, snap.Snapshot)
+	// Spinbutton refs came in 0.32.37; the floor job runs an older extension.
+	if os.Getenv("TALARIA_E2E_FLOOR_EXTENSION") == "" {
+		for _, want := range []string{`spinbutton "HH"`, `spinbutton "MM"`, `spinbutton "toTimeSeconds"`} {
+			if refByName(snap.Snapshot, strings.TrimPrefix(want, "spinbutton ")) == "" || !strings.Contains(snap.Snapshot, want) {
+				t.Fatalf("snapshot lacks %s:\n%s", want, snap.Snapshot)
+			}
 		}
-	}
-	for name, val := range map[string]string{`"HH"`: "12", `"MM"`: "34"} {
-		call(ctx, t, b, "type", map[string]any{keyTab: tabID, keyRef: refByName(snap.Snapshot, name), keyText: val}, nil)
-	}
-	call(ctx, t, b, "snapshot", map[string]any{keyTab: tabID}, &snap)
-	if !strings.Contains(snap.Snapshot, `spinbutton "HH" value="12"`) || !strings.Contains(snap.Snapshot, `spinbutton "MM" value="34"`) {
-		t.Fatalf("typing into the spinbuttons did not set them:\n%s", snap.Snapshot)
+		for name, val := range map[string]string{`"HH"`: "12", `"MM"`: "34"} {
+			call(ctx, t, b, "type", map[string]any{keyTab: tabID, keyRef: refByName(snap.Snapshot, name), keyText: val}, nil)
+		}
+		call(ctx, t, b, "snapshot", map[string]any{keyTab: tabID}, &snap)
+		if !strings.Contains(snap.Snapshot, `spinbutton "HH" value="12"`) || !strings.Contains(snap.Snapshot, `spinbutton "MM" value="34"`) {
+			t.Fatalf("typing into the spinbuttons did not set them:\n%s", snap.Snapshot)
+		}
 	}
 	inner, crossBtn := buttons[0], buttons[1]
 	scopedFlow(ctx, t, b, tabID, shadow, inner, crossBtn)
