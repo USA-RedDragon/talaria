@@ -254,9 +254,11 @@ def remember(device_id: str, tab: int, url: str, snapshot: str, scoped: bool = F
         else:
             _AGENT_LABELS.pop((device_id, tab), None)
         if scoped and old:
+            # The refs this snapshot lists are the truth: after a re-render the extension
+            # numbers elements from e1 again, and an older label of the same ref is stale.
             merged = dict(old["refs"])
             for ref, (role, name, nth, _count) in refs.items():
-                merged.setdefault(ref, (role, name, nth, None))
+                merged[ref] = (role, name, nth, None)
             refs, url = merged, old["url"]
         elif scoped:
             refs = {ref: (r, n, nth, None) for ref, (r, n, nth, _c) in refs.items()}

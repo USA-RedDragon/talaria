@@ -3135,6 +3135,16 @@ class BatchSteps(unittest.TestCase):
         batch.remember("d", 1, "http://x/two", '- textbox "First name" [ref=e1]')
         self.assertIsNone(batch.agent_labels("d", 1))
 
+    def test_scoped_snapshot_replaces_refs_the_page_numbered_again(self):
+        """After a click re-renders the page, a scoped snapshot numbers its elements from e1 again;
+        its refs are the truth, not the older labels of the same refs."""
+        batch.remember("d", 1, "http://x/two", '- button "Start Session Timer" [ref=e1]\n- button "Enter Time Manually" [ref=e2]',
+                       scoped=True)
+        batch.remember("d", 1, "http://x/two", '- button "Cancel" [ref=e1]\n- button "Submit" [ref=e2]\n- textbox [ref=e3]',
+                       scoped=True)
+        self.assertEqual(batch.ref_target("d", 1, "e1"), {"role": "button", "name": "Cancel"})
+        self.assertEqual(batch.ref_target("d", 1, "e2"), {"role": "button", "name": "Submit"})
+
 
 class BatchTool(BrowserBase):
     def setUp(self):
