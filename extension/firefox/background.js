@@ -2193,11 +2193,17 @@ function pageSnapshot(interactiveOnly, hideValues, hideHosts, scope) {
     if (clean(direct)) {
       return clean(direct);
     }
-    if (el.labels && el.labels.length) {
-      return clean(el.labels[0].textContent);
+    // The first label that has text: a framework can render an empty label
+    // (only slots) for an input that is named by its placeholder.
+    for (const l of el.labels || []) {
+      if (clean(l.textContent)) {
+        return clean(l.textContent);
+      }
     }
+    // Never aria-describedby text and never an id: a generated id such as
+    // "2786:0" names nothing.
     if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
-      return clean(el.getAttribute("placeholder")) || clean(el.getAttribute("name")) || clean(el.id);
+      return clean(el.getAttribute("placeholder")) || clean(el.getAttribute("name"));
     }
     return clean(el.innerText || el.textContent);
   };

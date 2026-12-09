@@ -105,12 +105,21 @@ func framePages(cross string, rec *recorder) http.HandlerFunc {
 				`<iframe src="`+cross+`/inner" title="cross" width="400" height="120"></iframe>`+
 				`<div id="host"></div><script>document.getElementById("host").attachShadow({mode: "open"}).innerHTML =`+
 				` '<button onclick="this.textContent=\'clicked shadow\'">Shadow button</button><p>shadow text</p>';</script>`+
-				// LWC synthetic shadow: light-DOM slots with display:contents, and
-				// unnamed spinbutton inputs that only have a placeholder and a name.
+				// Live Salesforce timer markup: LWC synthetic shadow (light-DOM slots with
+				// display:contents), spinbutton inputs whose <label for> holds only empty
+				// slots and whose aria-describedby names an empty help node, and an Aura
+				// date input whose aria-labelledby id does not exist and whose
+				// aria-describedby text is only the date format.
 				`<div id="lwc"><lightning-input><slot style="display: contents"><div><slot style="display: contents">`+
-				`<input role="spinbutton" type="text" inputmode="decimal" placeholder="HH" name="toTimeHours">`+
-				`<input role="spinbutton" type="text" inputmode="decimal" placeholder="MM" name="toTimeMinutes">`+
+				`<label class="slds-form-element__label slds-no-flex" for="input-188" part="label"><slot name="label-end"><slot name="label-end" slot="label-end"></slot></slot></label>`+
+				`<input class="slds-input" part="input" id="input-188" inputmode="decimal" name="toTimeHours" role="spinbutton" placeholder="HH" type="text" aria-describedby="help-message-188">`+
+				`<div class="slds-form-element__help slds-m-left_none" id="help-message-188" data-name="toTimeHours" data-help-message="" part="help-text" aria-live="polite"></div>`+
+				`<label class="slds-form-element__label slds-no-flex" for="input-189" part="label"><slot name="label-end"><slot name="label-end" slot="label-end"></slot></slot></label>`+
+				`<input class="slds-input" part="input" id="input-189" inputmode="decimal" name="toTimeMinutes" role="spinbutton" placeholder="MM" type="text" aria-describedby="help-message-189">`+
+				`<div class="slds-form-element__help slds-m-left_none" id="help-message-189" data-name="toTimeMinutes" data-help-message="" part="help-text" aria-live="polite"></div>`+
 				`<input role="spinbutton" type="text" name="toTimeSeconds"></slot></div></slot></lightning-input></div>`+
+				`<div class="input-icon-row"><input aria-labelledby="2786:0-label" aria-describedby="2786:0-dateformat" id="2786:0" type="text" class="slds-input input">`+
+				`<span id="2786:0-dateformat" class="assistiveText">Date format: MMM d, yyyy</span></div>`+
 				`<input id="k" aria-label="keys"><script>document.getElementById("k").addEventListener("keydown",`+
 				` (e) => { document.title = "key:" + e.key; });</script>`+
 				`<button id="hv" onmouseover="document.getElementById('card').hidden = false">hover me</button>`+
@@ -192,6 +201,10 @@ func frameFlow(ctx context.Context, t *testing.T, b *broker.Broker, tabID int) (
 			if refByName(snap.Snapshot, strings.TrimPrefix(want, "spinbutton ")) == "" || !strings.Contains(snap.Snapshot, want) {
 				t.Fatalf("snapshot lacks %s:\n%s", want, snap.Snapshot)
 			}
+		}
+		if !strings.Contains(snap.Snapshot, `textbox [ref=`) || strings.Contains(snap.Snapshot, "2786:0") ||
+			strings.Contains(snap.Snapshot, "Date format") || strings.Contains(snap.Snapshot, "help-message") {
+			t.Fatalf("the date input must be unnamed, never named by an id or its described-by text:\n%s", snap.Snapshot)
 		}
 		for name, val := range map[string]string{`"HH"`: "12", `"MM"`: "34"} {
 			call(ctx, t, b, "type", map[string]any{keyTab: tabID, keyRef: refByName(snap.Snapshot, name), keyText: val}, nil)
