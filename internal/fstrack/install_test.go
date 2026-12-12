@@ -147,3 +147,22 @@ func TestInstalledAndUninstall(t *testing.T) {
 		t.Errorf("a second uninstall: %v", err)
 	}
 }
+
+// The service reads /proc/<pid>/fd of other users' processes to prove which
+// systemd-run started a unit: without these capabilities every read is
+// refused and no piped unit is ever attributed.
+func TestUnitKeepsTheCapabilitiesToReadOthersProcFds(t *testing.T) {
+	t.Parallel()
+	in, _, _ := installer(t)
+	var caps string
+	for l := range strings.SplitSeq(in.Unit(), "\n") {
+		if v, ok := strings.CutPrefix(l, "CapabilityBoundingSet="); ok {
+			caps = v
+		}
+	}
+	for _, want := range []string{"CAP_SYS_PTRACE", "CAP_DAC_READ_SEARCH"} {
+		if !slices.Contains(strings.Fields(caps), want) {
+			t.Errorf("CapabilityBoundingSet=%q lacks %s", caps, want)
+		}
+	}
+}
