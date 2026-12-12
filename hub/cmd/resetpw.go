@@ -19,6 +19,9 @@ import (
 	"golang.org/x/term"
 )
 
+// publicURLEnv is the variable of the setting the hub requires.
+const publicURLEnv = "HUB_HTTP_PUBLIC_URL"
+
 // Errors of the reset-password command.
 var (
 	errNoAccount        = errors.New("no account has that name or email; run reset-password --list to see the names")
@@ -171,6 +174,11 @@ The password is asked twice on the terminal, or read from stdin with
 		}
 		if fromStdin && unlockOnly {
 			return errors.New("--unlock-only takes no password")
+		}
+		// The hub's config requires http.public_url, which this command never
+		// uses, and a container console does not have the hub's environment.
+		if _, ok := os.LookupEnv(publicURLEnv); !ok {
+			_ = os.Setenv(publicURLEnv, "http://localhost")
 		}
 		cfg, err := loader.Load()
 		if err != nil {

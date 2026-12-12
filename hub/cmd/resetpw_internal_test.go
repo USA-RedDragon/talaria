@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -180,4 +181,33 @@ func TestUnlockOnlyAndList(t *testing.T) {
 			t.Fatalf("list = %q", s)
 		}
 	})
+}
+
+// TestResetPasswordCommandNeedsNoPublicURL runs the command the way a
+// container console does: no public URL and no other hub setting but the
+// database path.
+func TestResetPasswordCommandNeedsNoPublicURL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	st, err := store.Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateAccount(context.Background(), store.Account{Name: "tucker", Email: "t@example.test", Admin: true}); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	t.Setenv("HUB_STORE_PATH", path)
+	t.Setenv("CONFIG", "")
+	_ = os.Unsetenv(publicURLEnv)
+	cmd := NewCommand("test", "test")
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"reset-password", "--list"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "tucker\tt@example.test\tadmin=true") {
+		t.Fatalf("output %q", out.String())
+	}
 }
