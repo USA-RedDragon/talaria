@@ -9,7 +9,7 @@ cmd/chat.go	36	7
 cmd/cmd.go	37	32
 cmd/copyself.go	27	18
 cmd/fstrack.go	124	19
-cmd/fstrack_linux.go	26	0
+cmd/fstrack_linux.go	37	0
 cmd/headless.go	39	0
 cmd/login.go	45	36
 cmd/logingrants.go	33	0
@@ -29,11 +29,11 @@ extension/firefox/embed.go	63	54
 internal/acpbridge/acpbridge.go	489	427
 internal/acpbridge/inline.go	38	35
 internal/acpbridge/place.go	160	146
-internal/acphost/acphost.go	291	231
+internal/acphost/acphost.go	291	232
 internal/acphost/proc_unix.go	3	1
 internal/acphost/rewrite.go	260	237
 internal/acphost/sweep.go	30	28
-internal/acphost/sweep_linux.go	49	36
+internal/acphost/sweep_linux.go	49	35
 internal/allowlist/allowlist.go	27	26
 internal/attest/attest.go	141	123
 internal/attest/bundle.go	248	212
@@ -80,7 +80,7 @@ internal/device/trace_unix.go	3	2
 internal/device/transfer.go	42	32
 internal/diskfree/diskfree_linux.go	7	5
 internal/executor/executor.go	141	127
-internal/executor/holder_unix.go	102	77
+internal/executor/holder_unix.go	102	85
 internal/executor/punch_linux.go	8	7
 internal/executor/scope.go	82	75
 internal/executor/spool_unix.go	337	282
@@ -92,7 +92,8 @@ internal/fstrack/client.go	66	53
 internal/fstrack/event.go	54	49
 internal/fstrack/install.go	48	37
 internal/fstrack/reduce.go	147	139
-internal/fstrack/server_linux.go	248	163
+internal/fstrack/selfupdate.go	29	24
+internal/fstrack/server_linux.go	251	163
 internal/fstrack/source_linux.go	96	0
 internal/fstrack/tracer.go	52	50
 internal/hermesbuild/hermesbuild.go	222	177
@@ -128,7 +129,7 @@ internal/setup/windows.go	76	63
 internal/splice/conn.go	306	264
 internal/splice/resolve.go	127	111
 internal/splice/rpc.go	97	83
-internal/splice/splice.go	225	204
+internal/splice/splice.go	225	201
 internal/tokenstore/tokenstore.go	104	72
 internal/userdir/userdir.go	3	2
 internal/winshell/winshell.go	52	42
