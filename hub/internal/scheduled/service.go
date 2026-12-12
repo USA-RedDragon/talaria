@@ -872,16 +872,13 @@ func (s *Service) UpdateJob(ctx context.Context, user, backendID, jobID string, 
 	return s.fullView(ctx, user, b, j, ch), nil
 }
 
-func (s *Service) act(ctx context.Context, user, backendID, jobID, verb string, locked bool) (hub.Job, error) {
+func (s *Service) act(ctx context.Context, user, backendID, jobID, verb string) (hub.Job, error) {
 	b, j, ch, err := s.find(ctx, user, backendID, jobID)
 	if err != nil {
 		return hub.Job{}, err
 	}
 	if isDraft(j) {
 		return hub.Job{}, hub.ErrUnknownJob
-	}
-	if locked && len(j.podFields()) > 0 {
-		return hub.Job{}, hub.ErrJobLocked
 	}
 	cctx, cancel := s.call(ctx)
 	j, err = b.c.action(cctx, jobID, verb)
@@ -894,12 +891,13 @@ func (s *Service) act(ctx context.Context, user, backendID, jobID, verb string, 
 
 // PauseJob pauses a job; a run in progress goes on.
 func (s *Service) PauseJob(ctx context.Context, user, backendID, jobID string) (hub.Job, error) {
-	return s.act(ctx, user, backendID, jobID, "pause", false)
+	return s.act(ctx, user, backendID, jobID, "pause")
 }
 
-// ResumeJob resumes a paused job.
+// ResumeJob resumes a paused job. A job that runs a script resumes too: it
+// only turns the schedule back on, like Pause.
 func (s *Service) ResumeJob(ctx context.Context, user, backendID, jobID string) (hub.Job, error) {
-	return s.act(ctx, user, backendID, jobID, "resume", true)
+	return s.act(ctx, user, backendID, jobID, "resume")
 }
 
 // RunJob starts a run now. Hermes answers its trigger only when the run

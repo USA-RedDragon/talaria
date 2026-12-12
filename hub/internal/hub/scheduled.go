@@ -14,7 +14,7 @@ var (
 	ErrUnknownJob = errors.New("that scheduled job no longer exists")
 	// ErrJobLocked is a change refused because the job has fields that
 	// run on the Hermes server itself, such as a script.
-	ErrJobLocked = errors.New("this job runs a script or other code on the server, so it can only be paused, stopped or deleted here")
+	ErrJobLocked = errors.New("this job runs a script or other code on the server, so it can only be paused, resumed, stopped or deleted here")
 )
 
 // Results-go-to choices of a scheduled job, kept on the Hermes job as
@@ -86,7 +86,7 @@ type Job struct {
 	ResultsText string   `json:"results_text"`
 	Prompt      string   `json:"prompt"`
 	// Locked is a job with fields that run on the Hermes server: only
-	// pause, stop and delete are allowed.
+	// pause, resume, stop and delete are allowed.
 	Locked bool     `json:"locked"`
 	Last   string   `json:"last,omitempty"`
 	Runs   []JobRun `json:"runs"`

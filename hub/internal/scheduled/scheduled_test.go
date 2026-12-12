@@ -338,7 +338,10 @@ func TestJobsThatRunCodeOnTheServerStayLocked(t *testing.T) {
 		if _, err := e.svc.UpdateJob(ctx, alice, backend, id, hub.JobInput{Name: str("x")}); !errors.Is(err, hub.ErrJobLocked) {
 			t.Fatalf("update %v = %v", f, err)
 		}
-		if _, err := e.svc.ResumeJob(ctx, alice, backend, id); !errors.Is(err, hub.ErrJobLocked) {
+		if _, err := e.svc.PauseJob(ctx, alice, backend, id); err != nil {
+			t.Fatalf("pause %v = %v", f, err)
+		}
+		if _, err := e.svc.ResumeJob(ctx, alice, backend, id); err != nil {
 			t.Fatalf("resume %v = %v", f, err)
 		}
 		if err := e.svc.RunJob(ctx, alice, backend, id); !errors.Is(err, hub.ErrJobLocked) {
@@ -351,7 +354,7 @@ func TestJobsThatRunCodeOnTheServerStayLocked(t *testing.T) {
 			t.Fatalf("delete %v = %v", f, err)
 		}
 	}
-	if e.dash.Count("PUT") != 0 || e.dash.Triggered != 0 || e.dash.Count("POST /api/cron/jobs/job001/resume") != 0 {
+	if e.dash.Count("PUT") != 0 || e.dash.Triggered != 0 {
 		t.Fatalf("a locked change reached Hermes: %v", e.dash.Calls)
 	}
 }

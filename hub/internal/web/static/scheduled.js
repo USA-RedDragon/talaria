@@ -229,7 +229,7 @@ window.HubScheduled = (ctx) => {
     add("Results go to", j.results_text);
     b.append(kv);
     if (j.prompt) b.append(el("div", "prompt", j.prompt));
-    if (j.locked) b.append(el("p", "hint", "This job runs a script or other code on the server, so whoever runs the server changes it there; here you can pause, stop or delete it."));
+    if (j.locked) b.append(el("p", "hint", "This job runs a script or other code on the server, so whoever runs the server changes it there; here you can pause, resume, stop or delete it."));
     const runs = el("div", "runs");
     runs.append(el("h3", "", "Recent runs"));
     if (!j.runs || !j.runs.length) runs.append(el("div", "empty", "Hasn't run yet."));
@@ -259,7 +259,7 @@ window.HubScheduled = (ctx) => {
     run.onclick = () => (j.state === "run" ? cancelRun(j, run) : runNow(j, run));
     const pause = el("button", "", j.state === "paused" && j.flag !== "Done" ? "Resume" : "Pause");
     pause.type = "button";
-    pause.disabled = (j.locked && pause.textContent === "Resume") || j.flag === "Done";
+    pause.disabled = j.flag === "Done";
     pause.onclick = () => toggle(j, pause);
     const ed = el("button", "", "Edit");
     ed.type = "button";
