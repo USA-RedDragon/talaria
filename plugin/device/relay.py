@@ -39,7 +39,7 @@ KEY_NAME = "carrier.json"
 KEY_VERSION = 1
 CLOSE_HANDOFF = 1001
 # How long a link tries to reach the next gateway, at its start and after a drop; then an idle leg ends (_give_up).
-CONNECT_WINDOW_S = 10.0
+CONNECT_WINDOW_S = 4.0
 CONNECT_TIMEOUT_S = 5.0
 SEND_TIMEOUT_S = 5.0
 # Device messages for the next gateway kept while its link reconnects; output past this is dropped
