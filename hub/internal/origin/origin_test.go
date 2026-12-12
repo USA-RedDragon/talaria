@@ -144,3 +144,45 @@ func TestScriptMatches(t *testing.T) {
 		t.Fatalf("origin.js: %v\n%s", err, out)
 	}
 }
+
+// TestNoMachineKindIsTheUsers is the class guard of "Hermes' text in the user's bubble": every authorship
+// kind Hermes stores for a user-role row it wrote (testdata/kinds.json, the KINDS of agent/authorship.py)
+// shows as a card or not at all, whatever the row looks like otherwise: bare, with a notice display kind,
+// with a typed display kind (a steer marker or skill invocation around machine text), with a submission ID,
+// and with text that reads like the user's. A new kind in Hermes needs its line in kinds.json.
+func TestNoMachineKindIsTheUsers(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("testdata", "kinds.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	if err := json.Unmarshal(raw, &kinds); err != nil || len(kinds) < 20 {
+		t.Fatalf("kinds.json: %v (%d kinds)", err, len(kinds))
+	}
+	texts := []string{
+		"[Continuing toward your standing goal]\nGoal: make it fast\n\nContinue working toward this goal.",
+		"please fix the build",
+		"fix the build\n\n[Continuing toward your standing goal]\nGoal: make it fast\n\nContinue working toward this goal.",
+	}
+	shapes := []origin.Row{
+		{},
+		{DisplayKind: "internal_notification"},
+		{DisplayKind: "steer"},
+		{DisplayKind: "skill_invocation"},
+		{SubmissionID: "web-typed-1"},
+		{SubmissionID: "hub:7d3c4a52-0000-4000-8000-000000000000"},
+	}
+	for _, kind := range kinds {
+		for _, text := range texts {
+			for _, shape := range shapes {
+				row := shape
+				row.Text = text
+				row.Authorship = &origin.Authorship{By: "hermes", Kind: kind}
+				if got := origin.Classify(row); got.Show == origin.ShowUser {
+					t.Errorf("kind %q, display %q, submission %q, text %.40q: shows as the user's bubble %q", kind, shape.DisplayKind, shape.SubmissionID, text, got.Text)
+				}
+			}
+		}
+	}
+}

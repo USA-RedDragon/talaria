@@ -363,5 +363,67 @@ const bubbles = (log) => log.querySelectorAll(".msg.user").map((n) => (n.classLi
     w.c.event("message.start", { text, submission_id: id, admission_id: "adm-am" });
     assert.strictEqual(agentCards(w.log), 1, "the start of the turn that takes it in does not draw it again");
   }
+  // A slash command and its result line sit where the user sent them. Hermes keeps no row for a command, so
+  // every snapshot the page draws again (a reconnect, the end of a turn) brings the page's own bubble and line
+  // back: they went to the end of the log, below messages that came hours later (2026-12-12, "/goal clear" and
+  // "Goal cleared." under a 1:59 PM reply).
+  {
+    const order = (log) => log.children
+      .filter((n) => n.classList && (n.classList.contains("msg") || n.classList.contains("result")))
+      .map((n) => (n.classList.contains("user") ? "user:" : n.classList.contains("result") ? "result:" : "reply:") + (n.rawText || n.textContent || "").trim());
+    const w = make([]);
+    const t0 = Math.floor(Date.now() / 1000) - 10800;
+    w.c.loaded = false;
+    w.c.event("snapshot", { messages: [{ role: "user", text: "work on it", timestamp: t0 }, { role: "assistant", text: "done", timestamp: t0 + 5 }], running: false, pending: [] });
+    w.c.transport.send = async () => ({ status: "command", output: "\u2713 Goal cleared." });
+    // The fake DOM calls every node connected; a node the log dropped is not, as in a browser.
+    const proto = Object.getPrototypeOf(w.log);
+    const was = Object.getOwnPropertyDescriptor(proto, "isConnected");
+    Object.defineProperty(proto, "isConnected", { configurable: true, get() { return this === w.log || !!this.parentNode; } });
+    await w.c.deliver("/goal clear", [], null, false);
+    assert.deepStrictEqual(order(w.log), ["user:work on it", "reply:done", "user:/goal clear", "result:\u2713 Goal cleared."], "the command just sent shows at the end");
+    // Replies that came after it (stored later than it was sent), then a fresh snapshot of the chat.
+    const later = Math.floor(Date.now() / 1000) + 60;
+    for (let i = 0; i < 2; i++) {
+      w.c.event("snapshot", { messages: [{ role: "user", text: "work on it", timestamp: t0 }, { role: "assistant", text: "done", timestamp: t0 + 5 },
+        { role: "user", text: "next job", timestamp: later }, { role: "assistant", text: "next done", timestamp: later + 5 }], running: false, pending: [] });
+      assert.deepStrictEqual(order(w.log), ["user:work on it", "reply:done", "user:/goal clear", "result:\u2713 Goal cleared.", "user:next job", "reply:next done"],
+        "snapshot " + (i + 1) + " keeps the command and its result where they were sent: " + JSON.stringify(order(w.log)));
+    }
+    Object.defineProperty(proto, "isConnected", was);
+  }
+  // The class guard of "Hermes' text in the user's bubble", on the page after a reload: a snapshot whose
+  // stored rows are written by each kind of machine author (origin/testdata/kinds.json, the KINDS of
+  // agent/authorship.py) draws no user bubble for them, whatever display kind or text the row has; the one
+  // row the person typed is the only bubble.
+  {
+    const kinds = JSON.parse(fs.readFileSync(require("path").join(__dirname, "..", "..", "..", "origin", "testdata", "kinds.json"), "utf8"));
+    assert.ok(kinds.length >= 20 && kinds.includes("goal") && kinds.includes("agent_message"));
+    const goal = "[Continuing toward your standing goal]\nGoal: make it fast\n\nContinue working toward this goal.";
+    let ts = 1796090000;
+    const rows = [{ role: "user", text: "please fix the build", timestamp: ts, display_metadata: { authorship: { by: "user" } } }];
+    for (const kind of kinds) {
+      for (const display of [undefined, "internal_notification", "steer"]) {
+        for (const text of [goal, "some words a person could have typed"]) {
+          rows.push({ role: "assistant", text: "ok", timestamp: ++ts });
+          const row = { role: "user", text, timestamp: ++ts, display_metadata: { authorship: { by: "hermes", kind } } };
+          if (display) row.display_kind = display;
+          rows.push(row);
+        }
+      }
+    }
+    const w = make([]);
+    w.c.loaded = false;
+    w.c.event("snapshot", { messages: rows, running: false, pending: [] });
+    assert.deepStrictEqual(bubbles(w.log), ["please fix the build"], "only what the person typed is a bubble after a reload");
+    // The same rows as inputs the running turn took in (status steering) and as queued inputs.
+    for (const status of ["steering", "queued"]) {
+      const v = make([]);
+      v.c.loaded = false;
+      v.c.event("snapshot", { messages: rows.slice(0, 1), running: status === "steering", pending: kinds.map((kind, i) => ({ id: "adm-" + i, status, text: goal,
+        submission_id: "", authorship: { by: "hermes", kind } })) });
+      assert.deepStrictEqual(bubbles(v.log), ["please fix the build"], status + " machine inputs are no bubble after a reload");
+    }
+  }
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });

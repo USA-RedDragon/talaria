@@ -15,7 +15,7 @@ func TestChatSessionPendingScript(t *testing.T) {
 	if err != nil {
 		t.Skip("node is not installed")
 	}
-	files := withCards(t, append(chatScriptsHead(), fileChatView, fileChatSession))
+	files := withCards(t, append(chatScriptsHead(), "cmdstatus.js", "eventstream.js", "send.js", fileChatView, fileChatSession))
 	args := make([]string, 0, 1+len(files))
 	args = append(args, filepath.Join("testdata", "chatsession", "run.js"))
 	for _, f := range files {

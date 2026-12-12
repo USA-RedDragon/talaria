@@ -752,7 +752,7 @@ window.HubChatSession = (() => {
           for (const p of s.prompts || []) this.approval(p);
           // A command's bubble and its progress or result line are the page's
           // own: the snapshot Hermes sends after the command does not hold them.
-          for (const n of this.cmdKeep || []) if (!n.isConnected) this.add(n);
+          this.placeKept();
         } catch (err) {
           this.filling = false;
           this.host.vreport.note("snap:err");
@@ -770,6 +770,37 @@ window.HubChatSession = (() => {
         } else this.placeReader(kept);
         if (this.onLoad) this.onLoad();
         this.onLoad = null;
+      }
+
+      // placeKept draws the page's own command bubbles and result lines again after a snapshot, each where
+      // it was sent: Hermes keeps no row for a command, so the snapshot has none of them, and at the end of
+      // the log they would sit below every message that came after, however long ago they were sent. A
+      // node goes after the last timed line no later than its send time (the way ask() places a question
+      // that is over); one sent after every line shown goes at the end. A bubble and its line keep their
+      // order.
+      placeKept() {
+        let prev = null;
+        for (const n of this.cmdKeep || []) {
+          if (n.isConnected) continue;
+          const at = Number(n.dataset && n.dataset.sentAt);
+          if (!window.HubTimes.valid(at)) {
+            this.add(n);
+            prev = null;
+            continue;
+          }
+          if (prev && prev.dataset.sentAt === n.dataset.sentAt && prev.parentNode === this.log) {
+            this.putNode(n, prev.nextSibling);
+            prev = n;
+            continue;
+          }
+          const lines = [...this.log.children].filter((x) => x.classList.contains("when") && x.dataset.at);
+          const next = lines.find((x) => Number(x.dataset.at) > at);
+          if (next) {
+            const before = lines.filter((x) => Number(x.dataset.at) <= at).pop();
+            this.putNode(n, before ? before.nextSibling : this.log.firstChild);
+          } else this.add(n);
+          prev = n;
+        }
       }
 
       // holdPlace hides the log while the page shows its end for the older
@@ -1597,6 +1628,7 @@ window.HubChatSession = (() => {
           // The end of a turn clears the line of a command that became one.
           if (!cmd.compress) line.endLine = endLine;
           if (mine) chat.pending = chat.pending.filter((x) => x !== mine);
+          bubble.dataset.sentAt = line.dataset.sentAt = String(Date.now());
           chat.cmdKeep = (chat.cmdKeep || []).concat([bubble, line]).slice(-10);
           // Hermes compresses only between turns. The hub takes the command
           // at once: it runs it now, or holds it until the turn ends and
