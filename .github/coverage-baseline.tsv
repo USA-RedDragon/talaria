@@ -80,13 +80,13 @@ internal/device/trace_unix.go	3	2
 internal/device/transfer.go	42	32
 internal/diskfree/diskfree_linux.go	7	5
 internal/executor/executor.go	141	127
-internal/executor/holder_unix.go	102	85
+internal/executor/holder_unix.go	102	77
 internal/executor/punch_linux.go	8	7
 internal/executor/scope.go	82	75
 internal/executor/spool_unix.go	337	282
 internal/filelock/filelock_unix.go	12	12
 internal/fstrack/adopt.go	55	39
-internal/fstrack/adopt_linux.go	202	114
+internal/fstrack/adopt_linux.go	211	122
 internal/fstrack/bpfobj/fstrack_bpfel.go	16	0
 internal/fstrack/client.go	66	53
 internal/fstrack/event.go	54	49
