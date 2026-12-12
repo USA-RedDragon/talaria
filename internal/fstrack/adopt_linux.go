@@ -74,6 +74,13 @@ func stdioLinked(a, b int) bool {
 	if err != nil {
 		return false
 	}
+	// A command's output often goes to a file: the unit then writes to the
+	// same file as the systemd-run that started it.
+	for fd := 0; fd <= 2; fd++ {
+		if l, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%d", a, fd)); err == nil && strings.HasPrefix(l, "/") && !strings.HasPrefix(l, "/dev/") {
+			mine[l] = true
+		}
+	}
 	for _, e := range ents {
 		l, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%s", a, e.Name()))
 		if err != nil {
