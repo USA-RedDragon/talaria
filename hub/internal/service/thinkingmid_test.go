@@ -124,6 +124,12 @@ func TestOpenAfterTheBufferOverflowsKeepsTheThinking(t *testing.T) {
 	until(t, first, hub.KindSnapshot)
 	e.gw.SetRunning("s-big", true)
 	thinkingTurn(e, "s-big", steps)
+	// The hub takes the events in on its own goroutine, and under -race that
+	// lags the test's publishing. Open the chat only once the first viewer
+	// has seen the turn's last event: by then the buffer has overflowed, which
+	// is the state this test is about. Opened sooner, the buffer still holds
+	// the whole turn and a viewer is replayed it with no fresh snapshot.
+	until(t, first, hub.KindMessageDelta)
 	stop1()
 	ch, stop, err := e.svc.Attach(context.Background(), userAlice, backendPC, "s-big", 0)
 	if err != nil {
