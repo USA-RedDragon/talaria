@@ -32,6 +32,7 @@ func fakeBin(t *testing.T) string {
 }
 
 func TestWatchBinaryReturnsOnceTheBinaryIsReplacedAndNoWatchRuns(t *testing.T) {
+	t.Parallel()
 	p := fakeBin(t)
 	w := &fstrack.BinaryWatch{Path: p, Poll: 5 * time.Millisecond, MaxWait: time.Minute, Active: func() int { return 0 }}
 	done := make(chan error, 1)
@@ -54,6 +55,7 @@ func TestWatchBinaryReturnsOnceTheBinaryIsReplacedAndNoWatchRuns(t *testing.T) {
 }
 
 func TestWatchBinaryWaitsForRunningWatchesThenGivesUpAtMaxWait(t *testing.T) {
+	t.Parallel()
 	p := fakeBin(t)
 	var active atomic.Int32
 	active.Store(2)
@@ -80,6 +82,7 @@ func TestWatchBinaryWaitsForRunningWatchesThenGivesUpAtMaxWait(t *testing.T) {
 }
 
 func TestWatchBinaryRestartsAtMaxWaitEvenWithWatches(t *testing.T) {
+	t.Parallel()
 	p := fakeBin(t)
 	w := &fstrack.BinaryWatch{Path: p, Poll: 5 * time.Millisecond, MaxWait: 80 * time.Millisecond, Active: func() int { return 3 }}
 	done := make(chan error, 1)
@@ -97,6 +100,7 @@ func TestWatchBinaryRestartsAtMaxWaitEvenWithWatches(t *testing.T) {
 }
 
 func TestWatchBinaryStopsWithItsContext(t *testing.T) {
+	t.Parallel()
 	w := &fstrack.BinaryWatch{Path: fakeBin(t), Poll: 5 * time.Millisecond}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -106,6 +110,7 @@ func TestWatchBinaryStopsWithItsContext(t *testing.T) {
 }
 
 func TestWatchBinaryIgnoresAMissingBinary(t *testing.T) {
+	t.Parallel()
 	p := fakeBin(t)
 	w := &fstrack.BinaryWatch{Path: p, Poll: 5 * time.Millisecond}
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
