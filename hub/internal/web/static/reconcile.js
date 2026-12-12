@@ -79,6 +79,16 @@ window.HubReconcile = (() => {
       const late = (at) => !at || !sent || at >= sent - 60000;
       return typed.some(([x, at]) => (x === t || x === w) && late(at)) || steers.some(([s, at]) => inSteer(s, t) && late(at));
     };
+    // storedFiles tells whether the transcript has a message of files alone
+    // (no words, so nothing to match by words): a row stored after it was
+    // sent that names each of its files, as the hub's file note does.
+    const storedFiles = (p) => {
+      const names = (p.files || []).map((f) => f && f.name).concat((p.atts || []).map((a) => a && a.name)).filter(Boolean);
+      if (!names.length || words(p.text) !== "") return false;
+      const late = (at) => !at || !p.at || at >= p.at - 60000;
+      const rows = typed.concat(steers);
+      return names.every((n) => rows.some(([x, rat]) => x.includes(n) && late(rat)));
+    };
     const pending = snap.pending || [];
     const at = now === undefined ? Date.now() : now;
     const out = [];
@@ -86,7 +96,7 @@ window.HubReconcile = (() => {
       const lately = !!p.id && !!p.at && at - p.at < keepFor;
       if (!p.inflight && !lately) continue;
       const i = pending.findIndex((x) => idOf(x) === p.id || x.id === p.id);
-      if (started.has(p.id) || (!p.inflight && stored(p.text, p.at))) out.push({ p, act: "done" });
+      if (started.has(p.id) || (!p.inflight && (stored(p.text, p.at) || storedFiles(p)))) out.push({ p, act: "done" });
       else if (i >= 0) out.push({ p, act: "adopt", at: i });
       else out.push({ p, act: "again" });
     }
