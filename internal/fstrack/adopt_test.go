@@ -243,3 +243,21 @@ func TestRemovedCgroupIsForgotten(t *testing.T) {
 }
 
 var _ = net.Pipe
+
+// The unit's process can be gone before its events are read: its link to
+// the systemd-run is proven when the cgroup appears.
+func TestRunUnitThatEndedBeforeItsEventsAreReadIsAttributed(t *testing.T) {
+	t.Parallel()
+	r := newAdoptRig(t)
+	c := r.client(1000)
+	_, w := r.command(c, "a", sysRun(10, "--wait", "--pipe", "true"))
+	unit := appSlice + "run-r5.service"
+	r.procs[unit] = []fstrack.Proc{{PID: 777, Comm: "sh"}}
+	r.linked[[2]int{10, 777}] = true
+	r.made(610, unit)
+	time.Sleep(100 * time.Millisecond)
+	r.creates(610, 999, "/h/spare/fast")
+	if got := created(t, c, w); !slices.Equal(got, []string{"/h/spare/fast"}) {
+		t.Errorf("created = %v", got)
+	}
+}

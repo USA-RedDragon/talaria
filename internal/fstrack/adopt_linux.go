@@ -200,6 +200,7 @@ func (s *Server) cgroupMade(e Event) {
 			keep = true
 		case len(named) == 0 && strings.HasPrefix(base, "run-"):
 			keep = true // proven by the stdio of its first process
+			go s.proveRunUnit(a.id, p)
 		}
 	}
 	if g := dockerScope.FindStringSubmatch(base); !keep && g != nil {
@@ -342,4 +343,30 @@ func (s *Server) dropAdopted(w *watch) []uint64 {
 		}
 	}
 	return ids
+}
+
+// proveRunUnit watches a new run-*.service cgroup for its first process,
+// which can end before the events of its files are read, and links the
+// unit to the one watched systemd-run that shares a pipe or pty with it.
+func (s *Server) proveRunUnit(id uint64, cg string) {
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		ps := s.procs(cg)
+		if len(ps) > 0 {
+			s.mu.Lock()
+			a := s.adopt[id]
+			if a != nil && a.w == nil {
+				s.link(a, ps[0].PID)
+				if a.w != nil {
+					for _, old := range a.changes {
+						a.w.tree.Apply(old)
+					}
+					a.changes = nil
+				}
+			}
+			s.mu.Unlock()
+			return
+		}
+		time.Sleep(200 * time.Microsecond)
+	}
 }
