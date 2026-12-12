@@ -429,3 +429,26 @@ func TestIntegrationRootInTheUsersScope(t *testing.T) {
 		})
 	}
 }
+
+// A cgroup made while a watch runs is collected from its first process on,
+// and dropped again when nothing proves it belongs to the command: a
+// decoy that is no systemd-run unit or container is never attributed.
+func TestIntegrationNewCgroupWithoutProofIsNotAttributed(t *testing.T) {
+	for _, mode := range modes() {
+		t.Run(mode, func(t *testing.T) {
+			r := newRig(t, mode)
+			watched := r.scope("watched.scope")
+			id := r.watch(watched)
+			decoy := r.base + "/app-decoy.scope"
+			if err := os.Mkdir(cgroupRoot+decoy, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			r.helper(decoy, "tmpfile", r.work, "decoy-file")
+			time.Sleep(200 * time.Millisecond)
+			rep := r.unwatch(id)
+			if len(rep.Created) != 0 {
+				t.Errorf("created = %+v, want none from the decoy cgroup", rep.Created)
+			}
+		})
+	}
+}
