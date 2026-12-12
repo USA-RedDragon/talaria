@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,6 +30,8 @@ type adoptRig struct {
 	procs  map[string][]fstrack.Proc
 	linked map[[2]int]bool
 	docker map[string]fstrack.DockerInfo
+	// notReady holds every link back: a unit process has no stdio yet.
+	notReady atomic.Bool
 }
 
 func newAdoptRig(t *testing.T) *adoptRig {
@@ -40,7 +43,7 @@ func newAdoptRig(t *testing.T) *adoptRig {
 	srv := fstrack.NewServer(src, fstrack.ServerOptions{CgroupRoot: root, Version: "v-test", SkipFSCheck: true,
 		DrainTimeout: 2 * time.Second,
 		Procs:        func(cg string) []fstrack.Proc { return r.procs[cg] },
-		Linked:       func(a, b int) bool { return r.linked[[2]int{a, b}] },
+		Linked:       func(a, b int) bool { return !r.notReady.Load() && r.linked[[2]int{a, b}] },
 		Docker: func(id string) (fstrack.DockerInfo, error) {
 			if i, ok := r.docker[id]; ok {
 				return i, nil
@@ -258,6 +261,28 @@ func TestRunUnitThatEndedBeforeItsEventsAreReadIsAttributed(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	r.creates(610, 999, "/h/spare/fast")
 	if got := created(t, c, w); !slices.Equal(got, []string{"/h/spare/fast"}) {
+		t.Errorf("created = %v", got)
+	}
+}
+
+// The first process of a unit is the manager's helper until it sets up its
+// stdio and execs: its descriptors are unreadable or not yet the pipe, so
+// the proof has to look again.
+func TestRunUnitWhoseFirstProcessHasNoStdioYetIsAttributed(t *testing.T) {
+	t.Parallel()
+	r := newAdoptRig(t)
+	c := r.client(1000)
+	_, w := r.command(c, "a", sysRun(10, "--wait", "--pipe", "true"))
+	unit := appSlice + "run-r6.service"
+	r.procs[unit] = []fstrack.Proc{{PID: 777, Comm: "sh"}}
+	r.linked[[2]int{10, 777}] = true
+	r.notReady.Store(true)
+	r.made(611, unit)
+	time.Sleep(30 * time.Millisecond)
+	r.notReady.Store(false)
+	time.Sleep(100 * time.Millisecond)
+	r.creates(611, 999, "/h/spare/slow")
+	if got := created(t, c, w); !slices.Equal(got, []string{"/h/spare/slow"}) {
 		t.Errorf("created = %v", got)
 	}
 }

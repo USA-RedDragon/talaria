@@ -345,28 +345,43 @@ func (s *Server) dropAdopted(w *watch) []uint64 {
 	return ids
 }
 
-// proveRunUnit watches a new run-*.service cgroup for its first process,
-// which can end before the events of its files are read, and links the
-// unit to the one watched systemd-run that shares a pipe or pty with it.
+// proveRunUnit watches a new run-*.service cgroup for its processes, which
+// can end before the events of its files are read, and links the unit to
+// the one watched systemd-run that shares a pipe or pty with one of them.
+// The unit's first process is the manager's helper: until it has set up
+// its stdio and exec'd, its descriptors are unreadable or not yet the
+// pipe, so every process is looked at again until one links, the unit has
+// ended, or the time is up.
 func (s *Server) proveRunUnit(id uint64, cg string) {
 	deadline := time.Now().Add(3 * time.Second)
+	seen := false
 	for time.Now().Before(deadline) {
 		ps := s.procs(cg)
-		if len(ps) > 0 {
-			s.mu.Lock()
-			a := s.adopt[id]
-			if a != nil && a.w == nil {
-				s.link(a, ps[0].PID)
-				if a.w != nil {
-					for _, old := range a.changes {
-						a.w.tree.Apply(old)
-					}
-					a.changes = nil
-				}
-			}
+		if len(ps) == 0 && seen {
+			return
+		}
+		seen = seen || len(ps) > 0
+		s.mu.Lock()
+		a := s.adopt[id]
+		if a == nil || a.w != nil {
 			s.mu.Unlock()
 			return
 		}
-		time.Sleep(200 * time.Microsecond)
+		for _, p := range ps {
+			s.link(a, p.PID)
+			if a.w != nil {
+				break
+			}
+		}
+		if a.w != nil {
+			for _, old := range a.changes {
+				a.w.tree.Apply(old)
+			}
+			a.changes = nil
+			s.mu.Unlock()
+			return
+		}
+		s.mu.Unlock()
+		time.Sleep(500 * time.Microsecond)
 	}
 }
