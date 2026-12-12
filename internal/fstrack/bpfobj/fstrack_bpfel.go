@@ -14,41 +14,45 @@ import (
 )
 
 type FstrackWatchval struct {
-	_    structs.HostLayout
-	Lost uint64
+	_       structs.HostLayout
+	Lost    uint64
+	Adopted uint64
 }
 
 // Names of all BPF objects in the ELF.
 //
 // Used for safe lookups in a Collection or CollectionSpec.
 const (
-	FstrackMapEvents       = "events"
-	FstrackMapSeq          = "seq"
-	FstrackMapStats        = "stats"
-	FstrackMapWatched      = "watched"
-	FstrackProgFeFileOpen  = "fe_file_open"
-	FstrackProgFeLink      = "fe_link"
-	FstrackProgFeMkdir     = "fe_mkdir"
-	FstrackProgFeMknod     = "fe_mknod"
-	FstrackProgFeRename    = "fe_rename"
-	FstrackProgFeRmdir     = "fe_rmdir"
-	FstrackProgFeSymlink   = "fe_symlink"
-	FstrackProgFeUnlink    = "fe_unlink"
-	FstrackProgLsmFileOpen = "lsm_file_open"
-	FstrackProgLsmLink     = "lsm_link"
-	FstrackProgLsmMkdir    = "lsm_mkdir"
-	FstrackProgLsmMknod    = "lsm_mknod"
-	FstrackProgLsmRename   = "lsm_rename"
-	FstrackProgLsmRmdir    = "lsm_rmdir"
-	FstrackProgLsmSymlink  = "lsm_symlink"
-	FstrackProgLsmUnlink   = "lsm_unlink"
-	FstrackProgX_link      = "x_link"
-	FstrackProgX_mkdir     = "x_mkdir"
-	FstrackProgX_mknod     = "x_mknod"
-	FstrackProgX_rename    = "x_rename"
-	FstrackProgX_rmdir     = "x_rmdir"
-	FstrackProgX_symlink   = "x_symlink"
-	FstrackProgX_unlink    = "x_unlink"
+	FstrackMapArmed          = "armed"
+	FstrackMapEvents         = "events"
+	FstrackMapSeq            = "seq"
+	FstrackMapStats          = "stats"
+	FstrackMapWatched        = "watched"
+	FstrackProgFeFileOpen    = "fe_file_open"
+	FstrackProgFeLink        = "fe_link"
+	FstrackProgFeMkdir       = "fe_mkdir"
+	FstrackProgFeMknod       = "fe_mknod"
+	FstrackProgFeRename      = "fe_rename"
+	FstrackProgFeRmdir       = "fe_rmdir"
+	FstrackProgFeSymlink     = "fe_symlink"
+	FstrackProgFeUnlink      = "fe_unlink"
+	FstrackProgLsmFileOpen   = "lsm_file_open"
+	FstrackProgLsmLink       = "lsm_link"
+	FstrackProgLsmMkdir      = "lsm_mkdir"
+	FstrackProgLsmMknod      = "lsm_mknod"
+	FstrackProgLsmRename     = "lsm_rename"
+	FstrackProgLsmRmdir      = "lsm_rmdir"
+	FstrackProgLsmSymlink    = "lsm_symlink"
+	FstrackProgLsmUnlink     = "lsm_unlink"
+	FstrackProgOnCgroupMkdir = "on_cgroup_mkdir"
+	FstrackProgOnCgroupRmdir = "on_cgroup_rmdir"
+	FstrackProgX_link        = "x_link"
+	FstrackProgX_mkdir       = "x_mkdir"
+	FstrackProgX_mknod       = "x_mknod"
+	FstrackProgX_rename      = "x_rename"
+	FstrackProgX_rmdir       = "x_rmdir"
+	FstrackProgX_symlink     = "x_symlink"
+	FstrackProgX_unlink      = "x_unlink"
 )
 
 // LoadFstrack returns the embedded CollectionSpec for Fstrack.
@@ -93,35 +97,38 @@ type FstrackSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type FstrackProgramSpecs struct {
-	FeFileOpen  *ebpf.ProgramSpec `ebpf:"fe_file_open"`
-	FeLink      *ebpf.ProgramSpec `ebpf:"fe_link"`
-	FeMkdir     *ebpf.ProgramSpec `ebpf:"fe_mkdir"`
-	FeMknod     *ebpf.ProgramSpec `ebpf:"fe_mknod"`
-	FeRename    *ebpf.ProgramSpec `ebpf:"fe_rename"`
-	FeRmdir     *ebpf.ProgramSpec `ebpf:"fe_rmdir"`
-	FeSymlink   *ebpf.ProgramSpec `ebpf:"fe_symlink"`
-	FeUnlink    *ebpf.ProgramSpec `ebpf:"fe_unlink"`
-	LsmFileOpen *ebpf.ProgramSpec `ebpf:"lsm_file_open"`
-	LsmLink     *ebpf.ProgramSpec `ebpf:"lsm_link"`
-	LsmMkdir    *ebpf.ProgramSpec `ebpf:"lsm_mkdir"`
-	LsmMknod    *ebpf.ProgramSpec `ebpf:"lsm_mknod"`
-	LsmRename   *ebpf.ProgramSpec `ebpf:"lsm_rename"`
-	LsmRmdir    *ebpf.ProgramSpec `ebpf:"lsm_rmdir"`
-	LsmSymlink  *ebpf.ProgramSpec `ebpf:"lsm_symlink"`
-	LsmUnlink   *ebpf.ProgramSpec `ebpf:"lsm_unlink"`
-	X_link      *ebpf.ProgramSpec `ebpf:"x_link"`
-	X_mkdir     *ebpf.ProgramSpec `ebpf:"x_mkdir"`
-	X_mknod     *ebpf.ProgramSpec `ebpf:"x_mknod"`
-	X_rename    *ebpf.ProgramSpec `ebpf:"x_rename"`
-	X_rmdir     *ebpf.ProgramSpec `ebpf:"x_rmdir"`
-	X_symlink   *ebpf.ProgramSpec `ebpf:"x_symlink"`
-	X_unlink    *ebpf.ProgramSpec `ebpf:"x_unlink"`
+	FeFileOpen    *ebpf.ProgramSpec `ebpf:"fe_file_open"`
+	FeLink        *ebpf.ProgramSpec `ebpf:"fe_link"`
+	FeMkdir       *ebpf.ProgramSpec `ebpf:"fe_mkdir"`
+	FeMknod       *ebpf.ProgramSpec `ebpf:"fe_mknod"`
+	FeRename      *ebpf.ProgramSpec `ebpf:"fe_rename"`
+	FeRmdir       *ebpf.ProgramSpec `ebpf:"fe_rmdir"`
+	FeSymlink     *ebpf.ProgramSpec `ebpf:"fe_symlink"`
+	FeUnlink      *ebpf.ProgramSpec `ebpf:"fe_unlink"`
+	LsmFileOpen   *ebpf.ProgramSpec `ebpf:"lsm_file_open"`
+	LsmLink       *ebpf.ProgramSpec `ebpf:"lsm_link"`
+	LsmMkdir      *ebpf.ProgramSpec `ebpf:"lsm_mkdir"`
+	LsmMknod      *ebpf.ProgramSpec `ebpf:"lsm_mknod"`
+	LsmRename     *ebpf.ProgramSpec `ebpf:"lsm_rename"`
+	LsmRmdir      *ebpf.ProgramSpec `ebpf:"lsm_rmdir"`
+	LsmSymlink    *ebpf.ProgramSpec `ebpf:"lsm_symlink"`
+	LsmUnlink     *ebpf.ProgramSpec `ebpf:"lsm_unlink"`
+	OnCgroupMkdir *ebpf.ProgramSpec `ebpf:"on_cgroup_mkdir"`
+	OnCgroupRmdir *ebpf.ProgramSpec `ebpf:"on_cgroup_rmdir"`
+	X_link        *ebpf.ProgramSpec `ebpf:"x_link"`
+	X_mkdir       *ebpf.ProgramSpec `ebpf:"x_mkdir"`
+	X_mknod       *ebpf.ProgramSpec `ebpf:"x_mknod"`
+	X_rename      *ebpf.ProgramSpec `ebpf:"x_rename"`
+	X_rmdir       *ebpf.ProgramSpec `ebpf:"x_rmdir"`
+	X_symlink     *ebpf.ProgramSpec `ebpf:"x_symlink"`
+	X_unlink      *ebpf.ProgramSpec `ebpf:"x_unlink"`
 }
 
 // FstrackMapSpecs contains maps before they are loaded into the kernel.
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type FstrackMapSpecs struct {
+	Armed   *ebpf.MapSpec `ebpf:"armed"`
 	Events  *ebpf.MapSpec `ebpf:"events"`
 	Seq     *ebpf.MapSpec `ebpf:"seq"`
 	Stats   *ebpf.MapSpec `ebpf:"stats"`
@@ -154,6 +161,7 @@ func (o *FstrackObjects) Close() error {
 //
 // It can be passed to LoadFstrackObjects or ebpf.CollectionSpec.LoadAndAssign.
 type FstrackMaps struct {
+	Armed   *ebpf.Map `ebpf:"armed"`
 	Events  *ebpf.Map `ebpf:"events"`
 	Seq     *ebpf.Map `ebpf:"seq"`
 	Stats   *ebpf.Map `ebpf:"stats"`
@@ -162,6 +170,7 @@ type FstrackMaps struct {
 
 func (m *FstrackMaps) Close() error {
 	return _FstrackClose(
+		m.Armed,
 		m.Events,
 		m.Seq,
 		m.Stats,
@@ -179,29 +188,31 @@ type FstrackVariables struct {
 //
 // It can be passed to LoadFstrackObjects or ebpf.CollectionSpec.LoadAndAssign.
 type FstrackPrograms struct {
-	FeFileOpen  *ebpf.Program `ebpf:"fe_file_open"`
-	FeLink      *ebpf.Program `ebpf:"fe_link"`
-	FeMkdir     *ebpf.Program `ebpf:"fe_mkdir"`
-	FeMknod     *ebpf.Program `ebpf:"fe_mknod"`
-	FeRename    *ebpf.Program `ebpf:"fe_rename"`
-	FeRmdir     *ebpf.Program `ebpf:"fe_rmdir"`
-	FeSymlink   *ebpf.Program `ebpf:"fe_symlink"`
-	FeUnlink    *ebpf.Program `ebpf:"fe_unlink"`
-	LsmFileOpen *ebpf.Program `ebpf:"lsm_file_open"`
-	LsmLink     *ebpf.Program `ebpf:"lsm_link"`
-	LsmMkdir    *ebpf.Program `ebpf:"lsm_mkdir"`
-	LsmMknod    *ebpf.Program `ebpf:"lsm_mknod"`
-	LsmRename   *ebpf.Program `ebpf:"lsm_rename"`
-	LsmRmdir    *ebpf.Program `ebpf:"lsm_rmdir"`
-	LsmSymlink  *ebpf.Program `ebpf:"lsm_symlink"`
-	LsmUnlink   *ebpf.Program `ebpf:"lsm_unlink"`
-	X_link      *ebpf.Program `ebpf:"x_link"`
-	X_mkdir     *ebpf.Program `ebpf:"x_mkdir"`
-	X_mknod     *ebpf.Program `ebpf:"x_mknod"`
-	X_rename    *ebpf.Program `ebpf:"x_rename"`
-	X_rmdir     *ebpf.Program `ebpf:"x_rmdir"`
-	X_symlink   *ebpf.Program `ebpf:"x_symlink"`
-	X_unlink    *ebpf.Program `ebpf:"x_unlink"`
+	FeFileOpen    *ebpf.Program `ebpf:"fe_file_open"`
+	FeLink        *ebpf.Program `ebpf:"fe_link"`
+	FeMkdir       *ebpf.Program `ebpf:"fe_mkdir"`
+	FeMknod       *ebpf.Program `ebpf:"fe_mknod"`
+	FeRename      *ebpf.Program `ebpf:"fe_rename"`
+	FeRmdir       *ebpf.Program `ebpf:"fe_rmdir"`
+	FeSymlink     *ebpf.Program `ebpf:"fe_symlink"`
+	FeUnlink      *ebpf.Program `ebpf:"fe_unlink"`
+	LsmFileOpen   *ebpf.Program `ebpf:"lsm_file_open"`
+	LsmLink       *ebpf.Program `ebpf:"lsm_link"`
+	LsmMkdir      *ebpf.Program `ebpf:"lsm_mkdir"`
+	LsmMknod      *ebpf.Program `ebpf:"lsm_mknod"`
+	LsmRename     *ebpf.Program `ebpf:"lsm_rename"`
+	LsmRmdir      *ebpf.Program `ebpf:"lsm_rmdir"`
+	LsmSymlink    *ebpf.Program `ebpf:"lsm_symlink"`
+	LsmUnlink     *ebpf.Program `ebpf:"lsm_unlink"`
+	OnCgroupMkdir *ebpf.Program `ebpf:"on_cgroup_mkdir"`
+	OnCgroupRmdir *ebpf.Program `ebpf:"on_cgroup_rmdir"`
+	X_link        *ebpf.Program `ebpf:"x_link"`
+	X_mkdir       *ebpf.Program `ebpf:"x_mkdir"`
+	X_mknod       *ebpf.Program `ebpf:"x_mknod"`
+	X_rename      *ebpf.Program `ebpf:"x_rename"`
+	X_rmdir       *ebpf.Program `ebpf:"x_rmdir"`
+	X_symlink     *ebpf.Program `ebpf:"x_symlink"`
+	X_unlink      *ebpf.Program `ebpf:"x_unlink"`
 }
 
 func (p *FstrackPrograms) Close() error {
@@ -222,6 +233,8 @@ func (p *FstrackPrograms) Close() error {
 		p.LsmRmdir,
 		p.LsmSymlink,
 		p.LsmUnlink,
+		p.OnCgroupMkdir,
+		p.OnCgroupRmdir,
 		p.X_link,
 		p.X_mkdir,
 		p.X_mknod,

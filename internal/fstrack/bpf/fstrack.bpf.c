@@ -25,6 +25,7 @@
 char LICENSE[] SEC("license") = "Dual MIT/GPL";
 
 #define FMODE_CREATED (1u << 20)
+#define BPF_NOEXIST 1
 #define S_IFMT 00170000
 #define S_IFREG 0100000
 #define RENAME_EXCHANGE (1 << 1)
@@ -40,7 +41,7 @@ enum op {
 	OP_RMDIR = 8,
 };
 
-enum kind { K_ATTEMPT = 1, K_RESULT = 2 };
+enum kind { K_ATTEMPT = 1, K_RESULT = 2, K_CGMKDIR = 3, K_CGRMDIR = 4 };
 
 enum flag {
 	F_TARGET_EXISTED = 1,
@@ -86,6 +87,9 @@ struct ev2 {
 
 struct watchval {
 	__u64 lost;
+	// 1 for a cgroup the programs adopted (see cgroup_mkdir), 0 for one
+	// userspace registered.
+	__u64 adopted;
 };
 
 struct {
@@ -101,6 +105,15 @@ struct {
 	__type(key, __u64);
 	__type(value, struct watchval);
 } watched SEC(".maps");
+
+// Number of watches userspace registered. While it is 0 no cgroup is
+// adopted.
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, __u64);
+} armed SEC(".maps");
 
 // The sequence number of the last submitted event. Userspace reads it as a
 // fence: once it has read every event up to the value it read, it has all
@@ -604,5 +617,57 @@ SEC("fexit/vfs_rmdir")
 int x_rmdir(__u64 *ctx)
 {
 	result(OP_RMDIR, ctx);
+	return 0;
+}
+
+// ---- cgroups made while a watch runs ----
+//
+// A command can start work outside its own cgroup: systemd-run --user asks
+// the user manager, which forks the unit into a new cgroup of its own, and
+// docker asks the daemon, which does the same for the container. Their
+// creations are not under the watched cgroup. While any watch is active
+// every new cgroup is put in the watched map at once, so not one event of
+// its processes is missed, and reported to userspace, which keeps the ones
+// that belong to a watched command and unwatches the rest. The programs
+// never decide what belongs to whom.
+
+static __always_inline void cgroup_event(__u32 kind, struct cgroup *cgrp, const char *path)
+{
+	__u64 id = BPF_CORE_READ(cgrp, kn, id);
+	struct ev1 *e = bpf_ringbuf_reserve(&events, sizeof(struct ev1), 0);
+	if (!e) {
+		bump(1);
+		return;
+	}
+	fill(&e->h, kind, 0, id);
+	long n = bpf_probe_read_kernel_str(e->data, PMAX, path);
+	if (n > 1)
+		e->h.len1 = n - 1;
+	e->h.seq = next_seq();
+	bpf_ringbuf_submit(e, 0);
+	bump(0);
+}
+
+SEC("tp_btf/cgroup_mkdir")
+int BPF_PROG(on_cgroup_mkdir, struct cgroup *cgrp, const char *path)
+{
+	__u32 k = 0;
+	__u64 *a = bpf_map_lookup_elem(&armed, &k);
+	if (!a || !*a)
+		return 0;
+	__u64 id = BPF_CORE_READ(cgrp, kn, id);
+	struct watchval v = { .adopted = 1 };
+	bpf_map_update_elem(&watched, &id, &v, BPF_NOEXIST);
+	cgroup_event(K_CGMKDIR, cgrp, path);
+	return 0;
+}
+
+SEC("tp_btf/cgroup_rmdir")
+int BPF_PROG(on_cgroup_rmdir, struct cgroup *cgrp, const char *path)
+{
+	__u64 id = BPF_CORE_READ(cgrp, kn, id);
+	if (!bpf_map_lookup_elem(&watched, &id))
+		return 0;
+	cgroup_event(K_CGRMDIR, cgrp, path);
 	return 0;
 }

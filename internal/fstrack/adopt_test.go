@@ -1,0 +1,245 @@
+//go:build linux
+
+package fstrack_test
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/USA-RedDragon/talaria/internal/fstrack"
+)
+
+const (
+	appSlice = "/user.slice/user-1000.slice/user@1000.service/app.slice/"
+	dockerID = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+)
+
+// adoptRig runs a server whose watched commands' processes, pipes and docker
+// containers are stubs.
+type adoptRig struct {
+	*harness
+	root   string
+	procs  map[string][]fstrack.Proc
+	linked map[[2]int]bool
+	docker map[string]fstrack.DockerInfo
+}
+
+func newAdoptRig(t *testing.T) *adoptRig {
+	t.Helper()
+	root := t.TempDir()
+	r := &adoptRig{root: root, procs: map[string][]fstrack.Proc{}, linked: map[[2]int]bool{},
+		docker: map[string]fstrack.DockerInfo{}}
+	src := newFake()
+	srv := fstrack.NewServer(src, fstrack.ServerOptions{CgroupRoot: root, Version: "v-test", SkipFSCheck: true,
+		DrainTimeout: 2 * time.Second,
+		Procs:        func(cg string) []fstrack.Proc { return r.procs[cg] },
+		Linked:       func(a, b int) bool { return r.linked[[2]int{a, b}] },
+		Docker: func(id string) (fstrack.DockerInfo, error) {
+			if i, ok := r.docker[id]; ok {
+				return i, nil
+			}
+			return fstrack.DockerInfo{}, errors.New("no such container")
+		}})
+	ctx, cancel := context.WithCancel(context.Background())
+	go srv.Run(ctx)
+	t.Cleanup(func() {
+		cancel()
+		_ = src.Close()
+	})
+	r.harness = &harness{t: t, src: src, srv: srv}
+	return r
+}
+
+// command starts a watched command of uid 1000 in scope name with the given
+// processes, and returns its cgroup and watch id.
+func (r *adoptRig) command(c *fstrack.Client, name string, procs ...fstrack.Proc) (string, string) {
+	r.t.Helper()
+	cg := appSlice + name + ".scope"
+	if err := os.MkdirAll(filepath.Join(r.root, cg), 0o755); err != nil {
+		r.t.Fatal(err)
+	}
+	r.procs[cg] = procs
+	w, err := c.Watch(ctx(r.t), cg)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return cg, w
+}
+
+// made reports a new cgroup the way the programs do: they put it in the
+// watch map, then send the event.
+func (r *adoptRig) made(id uint64, p string) {
+	_ = r.src.Watch(id)
+	r.src.emit(fstrack.Event{Kind: fstrack.KindCgMkdir, Cgroup: id, Path: p})
+}
+
+func (r *adoptRig) creates(id uint64, pid uint32, p string) {
+	r.src.emit(fstrack.Event{Kind: fstrack.KindAttempt, Op: fstrack.OpOpenCreate, TID: pid, PID: pid, UID: 1000, Cgroup: id, Path: p})
+}
+
+func created(t *testing.T, c *fstrack.Client, w string) []string {
+	t.Helper()
+	rep, err := c.Unwatch(ctx(t), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, c := range rep.Created {
+		out = append(out, c.Path)
+	}
+	return out
+}
+
+func sysRun(pid int, args ...string) fstrack.Proc {
+	return fstrack.Proc{PID: pid, Comm: "systemd-run", Argv: append([]string{"systemd-run", "--user"}, args...)}
+}
+
+func TestNamedUnitOfTheCommandIsAttributed(t *testing.T) {
+	t.Parallel()
+	r := newAdoptRig(t)
+	c := r.client(1000)
+	_, w := r.command(c, "a", sysRun(10, "--wait", "--unit=wx-check", "env", "CARGO_TARGET_DIR=/h/spare/wx-target", "cargo", "test"))
+	r.made(500, appSlice+"wx-check.service")
+	r.creates(500, 501, "/h/spare/wx-target")
+	if got := created(t, c, w); !slices.Equal(got, []string{"/h/spare/wx-target"}) {
+		t.Errorf("created = %v, want the unit's path", got)
+	}
+}
+
+func TestPipedRunUnitInAFlockScriptIsAttributed(t *testing.T) {
+	t.Parallel()
+	r := newAdoptRig(t)
+	c := r.client(1000)
+	_, w := r.command(c, "a",
+		fstrack.Proc{PID: 8, Comm: "flock", Argv: []string{"flock", "/l", "sh", "x.sh"}},
+		fstrack.Proc{PID: 9, Comm: "sh", Argv: []string{"sh", "x.sh"}},
+		sysRun(10, "--wait", "--pipe", "cargo", "test"))
+	r.linked[[2]int{10, 601}] = true
+	r.made(600, appSlice+"run-r123.service")
+	r.creates(600, 601, "/h/spare/target-a")
+	if got := created(t, c, w); !slices.Equal(got, []string{"/h/spare/target-a"}) {
+		t.Errorf("created = %v, want the unit's path", got)
+	}
+}
+
+func TestDockerContainerNamingTheCommandsBindMountIsAttributed(t *testing.T) {
+	t.Parallel()
+	r := newAdoptRig(t)
+	c := r.client(1000)
+	_, w := r.command(c, "a", fstrack.Proc{PID: 20, Comm: "docker", Argv: []string{"docker", "run", "--rm", "-v", "/h/spare/data:/data", "img", "touch", "/data/f"}})
+	r.docker[dockerID] = fstrack.DockerInfo{Name: "/zealous", Sources: []string{"/h/spare/data"}}
+	r.made(700, "/system.slice/docker-"+dockerID+".scope")
+	r.creates(700, 701, "/h/spare/data/f")
+	if got := created(t, c, w); !slices.Equal(got, []string{"/h/spare/data/f"}) {
+		t.Errorf("created = %v, want the container's file", got)
+	}
+}
+
+func TestDockerContainerNamedByTheCommandIsAttributed(t *testing.T) {
+	t.Parallel()
+	r := newAdoptRig(t)
+	c := r.client(1000)
+	_, w := r.command(c, "a", fstrack.Proc{PID: 20, Comm: "docker", Argv: []string{"docker", "run", "--name=job1", "img"}})
+	r.docker[dockerID] = fstrack.DockerInfo{Name: "/job1"}
+	r.made(700, "/system.slice/docker-"+dockerID+".scope")
+	r.creates(700, 701, "/h/spare/out")
+	if got := created(t, c, w); !slices.Equal(got, []string{"/h/spare/out"}) {
+		t.Errorf("created = %v", got)
+	}
+}
+
+func TestUnprovenDockerContainerIsNotAttributedAndSaysSo(t *testing.T) {
+	t.Parallel()
+	r := newAdoptRig(t)
+	c := r.client(1000)
+	_, w := r.command(c, "a", fstrack.Proc{PID: 20, Comm: "docker", Argv: []string{"docker", "run", "img"}})
+	r.docker[dockerID] = fstrack.DockerInfo{Name: "/other", Sources: []string{"/h/elsewhere"}}
+	r.made(700, "/system.slice/docker-"+dockerID+".scope")
+	r.creates(700, 701, "/h/spare/out")
+	rep, err := c.Unwatch(ctx(t), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Created) != 0 {
+		t.Errorf("created = %+v, want none", rep.Created)
+	}
+	if len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], "not tied") {
+		t.Errorf("notes = %v, want one saying the container is not tied", rep.Notes)
+	}
+	if r.src.isWatched(700) {
+		t.Error("the unproven container's cgroup is still in the watch map")
+	}
+}
+
+// Nothing is attributed without a proven link: a desktop app, an unlinked
+// run unit, another command's named unit and a stranger's container, all
+// created while a watch runs.
+func TestUnlinkedCgroupsDuringAWatchAreNotAttributed(t *testing.T) {
+	t.Parallel()
+	r := newAdoptRig(t)
+	c := r.client(1000)
+	_, wa := r.command(c, "a", sysRun(10, "--wait", "--pipe", "--unit=mine", "true"))
+	_, wb := r.command(c, "b", sysRun(11, "--wait", "--unit=theirs", "true"))
+	r.made(800, appSlice+"app-firefox-1234.scope")
+	r.made(801, appSlice+"app-org.kde.dolphin@1.service")
+	r.made(802, appSlice+"run-runrelated.service") // no process shares a pipe with a systemd-run
+	r.made(803, appSlice+"theirs.service")
+	r.made(804, "/system.slice/docker-"+dockerID+".scope")
+	r.made(805, appSlice+"mine2.service")
+	for i, id := range []uint64{800, 801, 802, 803, 804, 805} {
+		r.creates(id, uint32(900+i), "/home/u/f"+string(rune('a'+i)))
+	}
+	got := created(t, c, wa)
+	if len(got) != 0 {
+		t.Errorf("A got %v, want none", got)
+	}
+	// B's named unit is its own and only its own.
+	if gotB := created(t, c, wb); !slices.Equal(gotB, []string{"/home/u/fd"}) {
+		t.Errorf("B got %v, want only its named unit's file", gotB)
+	}
+	for _, id := range []uint64{800, 801, 802, 804, 805} {
+		if r.src.isWatched(id) && id != 802 {
+			t.Errorf("cgroup %d is still in the watch map", id)
+		}
+	}
+}
+
+func TestAmbiguousPipeLinkIsNotAttributed(t *testing.T) {
+	t.Parallel()
+	r := newAdoptRig(t)
+	c := r.client(1000)
+	_, wa := r.command(c, "a", sysRun(10, "--pipe", "true"))
+	_, wb := r.command(c, "b", sysRun(11, "--pipe", "true"))
+	r.linked[[2]int{10, 601}] = true
+	r.linked[[2]int{11, 601}] = true // both appear to hold the process's pipe
+	r.made(600, appSlice+"run-r9.service")
+	r.creates(600, 601, "/h/f")
+	if got := created(t, c, wa); len(got) != 0 {
+		t.Errorf("A got %v", got)
+	}
+	if got := created(t, c, wb); len(got) != 0 {
+		t.Errorf("B got %v", got)
+	}
+}
+
+func TestRemovedCgroupIsForgotten(t *testing.T) {
+	t.Parallel()
+	r := newAdoptRig(t)
+	c := r.client(1000)
+	_, w := r.command(c, "a", sysRun(10, "--unit=u", "true"))
+	r.made(500, appSlice+"u.service")
+	r.src.emit(fstrack.Event{Kind: fstrack.KindCgRmdir, Cgroup: 500})
+	r.creates(500, 501, "/h/late")
+	if got := created(t, c, w); len(got) != 0 {
+		t.Errorf("created = %v after the cgroup was removed", got)
+	}
+}
+
+var _ = net.Pipe

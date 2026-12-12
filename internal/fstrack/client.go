@@ -82,6 +82,10 @@ type Report struct {
 	// Incomplete is true when the report may miss paths: events were
 	// lost, the watch reached its limit, or the drain timed out.
 	Incomplete bool `json:"incomplete,omitempty"`
+	// Notes say what the service could not prove, for people to read: for
+	// example a container that started during the command but whose link
+	// to it was not proven, so its files are not attributed.
+	Notes []string `json:"notes,omitempty"`
 }
 
 // Client talks to the service over one connection. It is safe for

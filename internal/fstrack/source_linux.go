@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/USA-RedDragon/talaria/internal/fstrack/bpfobj"
 	"github.com/cilium/ebpf"
@@ -36,6 +37,10 @@ type bpfSource struct {
 	rd    *ringbuf.Reader
 	watch *ebpf.Map
 	seq   *ebpf.Map
+	armed *ebpf.Map
+
+	mu sync.Mutex
+	n  uint64
 }
 
 // BPFLSMActive reports whether the kernel runs the bpf LSM, from the list
@@ -115,7 +120,7 @@ func load(mode string, ring uint32) (*bpfSource, error) {
 		}
 		return nil, err
 	}
-	s := &bpfSource{mode: mode, objs: coll, watch: coll.Maps["watched"], seq: coll.Maps["seq"]}
+	s := &bpfSource{mode: mode, objs: coll, watch: coll.Maps["watched"], seq: coll.Maps["seq"], armed: coll.Maps["armed"]}
 	for name, p := range spec.Programs {
 		prog := coll.Programs[name]
 		var l link.Link
@@ -156,14 +161,30 @@ func (s *bpfSource) Read() (Event, error) {
 	}
 }
 
+// arm sets how many watches userspace registered; the programs adopt new
+// cgroups only while it is not 0.
+func (s *bpfSource) arm(delta int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.n = uint64(int64(s.n) + int64(delta)) //nolint:gosec // never below 0: it counts registered watches
+	_ = s.armed.Update(uint32(0), s.n, ebpf.UpdateAny)
+}
+
 func (s *bpfSource) Watch(cg uint64) error {
-	return s.watch.Update(cg, bpfobj.FstrackWatchval{}, ebpf.UpdateNoExist)
+	if err := s.watch.Update(cg, bpfobj.FstrackWatchval{}, ebpf.UpdateNoExist); err != nil {
+		return err
+	}
+	s.arm(1)
+	return nil
 }
 
 func (s *bpfSource) Unwatch(cg uint64) (uint64, error) {
 	var v bpfobj.FstrackWatchval
 	if err := s.watch.Lookup(cg, &v); err != nil {
 		return 0, err
+	}
+	if v.Adopted == 0 {
+		s.arm(-1)
 	}
 	return v.Lost, s.watch.Delete(cg)
 }

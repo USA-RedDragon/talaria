@@ -73,4 +73,12 @@ struct file {
 	struct path f_path;
 };
 
+struct kernfs_node {
+	__u64 id;
+};
+
+struct cgroup {
+	struct kernfs_node *kn;
+};
+
 #pragma clang attribute pop

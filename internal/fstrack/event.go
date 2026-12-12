@@ -58,6 +58,10 @@ type Kind uint32
 const (
 	KindAttempt Kind = 1
 	KindResult  Kind = 2
+	// KindCgMkdir and KindCgRmdir report a cgroup made or removed while a
+	// watch is active; Cgroup is its id and Path its path.
+	KindCgMkdir Kind = 3
+	KindCgRmdir Kind = 4
 )
 
 // Flags of an attempt.

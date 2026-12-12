@@ -1,0 +1,338 @@
+package fstrack
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const dockerSocket = "/var/run/docker.sock"
+
+func (s *Server) procs(cg string) []Proc {
+	if s.o.Procs != nil {
+		return s.o.Procs(cg)
+	}
+	return cgroupProcs(filepath.Join(s.o.CgroupRoot, cg))
+}
+
+// cgroupProcs lists the processes of the cgroup directory dir and of the
+// cgroups below it.
+func cgroupProcs(dir string) []Proc {
+	var out []Proc
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil //nolint:nilerr // a cgroup that went away has no processes
+		}
+		b, err := os.ReadFile(filepath.Join(p, "cgroup.procs")) //nolint:gosec // a cgroup file
+		if err != nil {
+			return nil //nolint:nilerr // see above
+		}
+		for f := range strings.FieldsSeq(string(b)) {
+			pid, err := strconv.Atoi(f)
+			if err != nil {
+				continue
+			}
+			out = append(out, readProc(pid))
+		}
+		return nil
+	})
+	return out
+}
+
+func readProc(pid int) Proc {
+	p := Proc{PID: pid}
+	if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid)); err == nil { //nolint:gosec // /proc
+		p.Comm = strings.TrimSpace(string(b))
+	}
+	if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid)); err == nil { //nolint:gosec // /proc
+		p.Argv = strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")
+	}
+	return p
+}
+
+func (s *Server) linked(a, b int) bool {
+	if s.o.Linked != nil {
+		return s.o.Linked(a, b)
+	}
+	return stdioLinked(a, b)
+}
+
+// stdioLinked reports whether process b has a pipe in its standard
+// streams that process a also holds, or a pty slave whose master a holds.
+func stdioLinked(a, b int) bool {
+	mine := map[string]bool{}
+	ptys := map[string]bool{}
+	ents, err := os.ReadDir(fmt.Sprintf("/proc/%d/fd", a))
+	if err != nil {
+		return false
+	}
+	for _, e := range ents {
+		l, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%s", a, e.Name()))
+		if err != nil {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(l, "pipe:["):
+			mine[l] = true
+		case l == "/dev/ptmx":
+			info, err := os.ReadFile(fmt.Sprintf("/proc/%d/fdinfo/%s", a, e.Name())) //nolint:gosec // /proc
+			if err != nil {
+				continue
+			}
+			for line := range strings.SplitSeq(string(info), "\n") {
+				if v, ok := strings.CutPrefix(line, "tty-index:"); ok {
+					ptys["/dev/pts/"+strings.TrimSpace(v)] = true
+				}
+			}
+		}
+	}
+	for fd := 0; fd <= 2; fd++ {
+		l, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%d", b, fd))
+		if err != nil {
+			continue
+		}
+		if mine[l] || ptys[l] {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) docker(id string) (DockerInfo, error) {
+	if s.o.Docker != nil {
+		return s.o.Docker(id)
+	}
+	return dockerInspect(dockerSocket, id)
+}
+
+func dockerInspect(socket, id string) (DockerInfo, error) {
+	cl := &http.Client{Timeout: 700 * time.Millisecond, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", socket)
+		},
+	}}
+	resp, err := cl.Get("http://docker/containers/" + id + "/json")
+	if err != nil {
+		return DockerInfo{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return DockerInfo{}, fmt.Errorf("docker answered %s", resp.Status)
+	}
+	var v struct {
+		Name       string
+		HostConfig struct {
+			Binds  []string
+			Mounts []struct{ Source string }
+		}
+		Mounts []struct{ Source string }
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&v); err != nil {
+		return DockerInfo{}, err
+	}
+	info := DockerInfo{Name: v.Name}
+	for _, b := range v.HostConfig.Binds {
+		if i := strings.IndexByte(b, ':'); i > 0 {
+			info.Sources = append(info.Sources, b[:i])
+		}
+	}
+	for _, m := range v.HostConfig.Mounts {
+		info.Sources = append(info.Sources, m.Source)
+	}
+	for _, m := range v.Mounts {
+		info.Sources = append(info.Sources, m.Source)
+	}
+	return info, nil
+}
+
+func within(p, dir string) bool { return p == dir || strings.HasPrefix(p, dir+"/") }
+
+// cgroupMade decides what a new cgroup is. s.mu is held.
+func (s *Server) cgroupMade(e Event) {
+	p := path.Clean("/" + e.Path)
+	a := &adoption{id: e.Cgroup, path: p, uid: -1}
+	for _, w := range s.watches {
+		if within(p, w.cgroup) {
+			a.w = w
+		}
+	}
+	for _, b := range s.adopt {
+		if b.w != nil && within(p, b.path) {
+			a.w = b.w
+		}
+	}
+	keep := a.w != nil
+	base := path.Base(p)
+	if m := userUnitPrefix.FindStringSubmatch(p); !keep && m != nil && strings.HasSuffix(base, ".service") {
+		uid, _ := strconv.Atoi(m[1])
+		a.uid = int64(uid)
+		var named []*watch
+		for _, w := range s.watches {
+			if int64(w.uid) != a.uid {
+				continue
+			}
+			for _, pr := range s.procs(w.cgroup) {
+				if isSystemdRun(pr) && sameUnit(systemdRunUnit(pr.Argv), base) {
+					named = append(named, w)
+					break
+				}
+			}
+		}
+		switch {
+		case len(named) == 1:
+			a.w = named[0]
+			keep = true
+		case len(named) == 0 && strings.HasPrefix(base, "run-"):
+			keep = true // proven by the stdio of its first process
+		}
+	}
+	if g := dockerScope.FindStringSubmatch(base); !keep && g != nil {
+		keep = s.dockerOwner(a, g[1])
+	}
+	if !keep {
+		_, _ = s.src.Unwatch(a.id)
+		return
+	}
+	s.adopt[a.id] = a
+}
+
+// dockerOwner ties a container to the one watch whose docker command names
+// it. It notes on the watches that run a docker command when it cannot.
+func (s *Server) dockerOwner(a *adoption, id string) bool {
+	type cand struct {
+		w *watch
+		p Proc
+	}
+	var cands []cand
+	for _, w := range s.watches {
+		for _, pr := range s.procs(w.cgroup) {
+			if isDockerCLI(pr) {
+				cands = append(cands, cand{w, pr})
+			}
+		}
+	}
+	if len(cands) == 0 {
+		return false
+	}
+	var owners []*watch
+	info, err := s.docker(id)
+	if err == nil {
+		for _, c := range cands {
+			if dockerLinks(c.p, info) && !containsWatch(owners, c.w) {
+				owners = append(owners, c.w)
+			}
+		}
+	}
+	if len(owners) == 1 {
+		a.w = owners[0]
+		a.docker = id
+		return true
+	}
+	note := fmt.Sprintf("container %s started while this command ran but is not tied to it by its --name or a bind mount, so its files are not attributed", id[:12])
+	for _, c := range cands {
+		if !slicesContains(c.w.notes, note) {
+			c.w.notes = append(c.w.notes, note)
+		}
+	}
+	return false
+}
+
+func containsWatch(l []*watch, w *watch) bool {
+	for _, x := range l {
+		if x == w {
+			return true
+		}
+	}
+	return false
+}
+
+func slicesContains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// route gives a confirmed change to the watch it belongs to. s.mu is held.
+func (s *Server) route(c Change) {
+	if w := s.byCg[c.Cgroup]; w != nil {
+		w.tree.Apply(c)
+		return
+	}
+	a := s.adopt[c.Cgroup]
+	if a == nil {
+		return
+	}
+	if a.w == nil {
+		s.link(a, int(c.PID))
+	}
+	if a.w != nil {
+		for _, old := range a.changes {
+			a.w.tree.Apply(old)
+		}
+		a.changes = nil
+		a.w.tree.Apply(c)
+		return
+	}
+	if len(a.changes) >= maxPending {
+		a.over = true
+		return
+	}
+	a.changes = append(a.changes, c)
+}
+
+// link tries to prove, from a process of the new cgroup, which watched
+// systemd-run started it: exactly one may hold the process's pipe or pty.
+func (s *Server) link(a *adoption, pid int) {
+	if a.uid < 0 || !strings.HasPrefix(path.Base(a.path), "run-") {
+		return
+	}
+	var owners []*watch
+	for _, w := range s.watches {
+		if int64(w.uid) != a.uid {
+			continue
+		}
+		for _, pr := range s.procs(w.cgroup) {
+			if isSystemdRun(pr) && systemdRunUnit(pr.Argv) == "" && s.linked(pr.PID, pid) {
+				owners = append(owners, w)
+				break
+			}
+		}
+	}
+	if len(owners) == 1 {
+		a.w = owners[0]
+	}
+}
+
+// cgroupGone forgets a removed cgroup.
+func (s *Server) cgroupGone(id uint64) {
+	if s.byCg[id] != nil {
+		return
+	}
+	delete(s.adopt, id)
+	_, _ = s.src.Unwatch(id)
+}
+
+// dropAdopted forgets the cgroups of w, and every one still waiting for
+// proof once no watch is left, and returns their ids. s.mu is held.
+func (s *Server) dropAdopted(w *watch) []uint64 {
+	var ids []uint64
+	for id, a := range s.adopt {
+		if a.w == w || len(s.watches) == 0 && a.w == nil {
+			delete(s.adopt, id)
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}

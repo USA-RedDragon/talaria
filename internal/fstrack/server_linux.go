@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -61,6 +62,15 @@ type ServerOptions struct {
 	// another connection of its user to end it; 6h by default. A watch
 	// whose cgroup is gone goes after GoneTTL, 10m by default.
 	OrphanTTL, GoneTTL time.Duration
+	// Procs lists the processes in the cgroup at a cgroup path and below;
+	// the cgroup files and /proc by default.
+	Procs func(cgroup string) []Proc
+	// Linked says whether processes a and b share a pipe or a pty;
+	// /proc/<pid>/fd by default.
+	Linked func(a, b int) bool
+	// Docker asks the docker daemon about a container; its socket by
+	// default.
+	Docker func(id string) (DockerInfo, error)
 }
 
 type watch struct {
@@ -71,6 +81,7 @@ type watch struct {
 	tree     *Tree
 	owner    uint64
 	orphaned time.Time
+	notes    []string
 }
 
 // Server is the file tracking service: it keeps the watches of its
@@ -82,6 +93,7 @@ type Server struct {
 	mu      sync.Mutex
 	watches map[string]*watch
 	byCg    map[uint64]*watch
+	adopt   map[uint64]*adoption
 	pair    Pairer
 	// low is the highest sequence number up to which every event was
 	// read; ahead holds the ones read past a gap.
@@ -114,7 +126,7 @@ func NewServer(src Source, o ServerOptions) *Server {
 	if src == nil && o.Unavailable == "" {
 		o.Unavailable = "no event source"
 	}
-	return &Server{src: src, o: o, watches: map[string]*watch{}, byCg: map[uint64]*watch{},
+	return &Server{src: src, o: o, watches: map[string]*watch{}, byCg: map[uint64]*watch{}, adopt: map[uint64]*adoption{},
 		ahead: map[uint64]struct{}{}, tick: make(chan struct{})}
 }
 
@@ -166,9 +178,14 @@ func (s *Server) handle(e Event) {
 	} else if e.Seq > s.low {
 		s.ahead[e.Seq] = struct{}{}
 	}
-	if c, ok := s.pair.Add(e); ok {
-		if w := s.byCg[c.Cgroup]; w != nil {
-			w.tree.Apply(c)
+	switch e.Kind {
+	case KindCgMkdir:
+		s.cgroupMade(e)
+	case KindCgRmdir:
+		s.cgroupGone(e.Cgroup)
+	default:
+		if c, ok := s.pair.Add(e); ok {
+			s.route(c)
 		}
 	}
 	if s.events%4096 == 0 && s.low > 1<<16 {
@@ -254,7 +271,11 @@ func (s *Server) remove(w *watch) uint64 {
 	}
 	delete(s.watches, w.id)
 	delete(s.byCg, w.cgid)
+	drop := s.dropAdopted(w)
 	s.mu.Unlock()
+	for _, id := range drop {
+		_, _ = s.src.Unwatch(id)
+	}
 	lost, err := s.src.Unwatch(w.cgid)
 	if err != nil {
 		slog.Warn("Removing a cgroup from the watch map failed", "cgroup", w.cgroup, "error", err)
@@ -353,8 +374,9 @@ func (s *Server) endWatch(ctx context.Context, uid uint32, id string) (*Report, 
 	lost := s.remove(w)
 	s.mu.Lock()
 	r := w.tree.Result()
+	notes := slices.Clone(w.notes)
 	s.mu.Unlock()
-	return &Report{Result: r, Lost: lost, Incomplete: lost > 0 || r.Overflow || !drained}, nil
+	return &Report{Result: r, Lost: lost, Incomplete: lost > 0 || r.Overflow || !drained, Notes: notes}, nil
 }
 
 // Serve accepts connections on ln until ctx ends, and then returns ctx's
