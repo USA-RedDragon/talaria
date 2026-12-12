@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
@@ -129,7 +130,20 @@ func TestOpenAfterTheBufferOverflowsKeepsTheThinking(t *testing.T) {
 	// has seen the turn's last event: by then the buffer has overflowed, which
 	// is the state this test is about. Opened sooner, the buffer still holds
 	// the whole turn and a viewer is replayed it with no fresh snapshot.
-	until(t, first, hub.KindMessageDelta)
+	// Under -race on a small runner the backlog takes tens of seconds, so wait
+	// against one generous deadline, not next's per-event one.
+	deadline := time.After(3 * time.Minute)
+	for seen := false; !seen; {
+		select {
+		case ev, ok := <-first:
+			if !ok {
+				t.Fatal("stream closed")
+			}
+			seen = ev.Kind == hub.KindMessageDelta
+		case <-deadline:
+			t.Fatal("timed out waiting for the turn to reach the hub")
+		}
+	}
 	stop1()
 	ch, stop, err := e.svc.Attach(context.Background(), userAlice, backendPC, "s-big", 0)
 	if err != nil {
@@ -137,12 +151,22 @@ func TestOpenAfterTheBufferOverflowsKeepsTheThinking(t *testing.T) {
 	}
 	defer stop()
 	var pre strings.Builder
+	snapDeadline := time.After(3 * time.Minute)
 	for range 2 {
-		ev := next(t, ch)
-		for ev.Kind != hub.KindSnapshot {
-			ev = next(t, ch)
+		for got := false; !got; {
+			select {
+			case ev, ok := <-ch:
+				if !ok {
+					t.Fatal("stream closed")
+				}
+				if ev.Kind == hub.KindSnapshot {
+					pre.WriteString(string(ev.Data))
+					got = true
+				}
+			case <-snapDeadline:
+				t.Fatal("timed out waiting for the snapshots")
+			}
 		}
-		pre.WriteString(string(ev.Data))
 	}
 	got := pre.String() + readThinking(t, e, ch, "s-big")
 	for _, i := range []int{0, 1, steps / 2, steps - 1} {
