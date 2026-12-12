@@ -65,7 +65,7 @@ func ghostSteer(t *testing.T, bin string) {
 	asks := make(chan ask)
 	go func() {
 		for a := range asks {
-			if a.verb == "start" {
+			if a.verb == pokeStart {
 				e.gw.StartElsewhere(a.chat, "tui-"+a.chat, "long job in "+a.chat, false, true)
 			} else {
 				e.gw.FinishTurn(a.chat)
@@ -76,7 +76,7 @@ func ghostSteer(t *testing.T, bin string) {
 	t.Cleanup(func() { close(asks) })
 	poke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
-		if len(parts) != 2 || (parts[0] != "start" && parts[0] != "finish") {
+		if len(parts) != 2 || (parts[0] != pokeStart && parts[0] != "finish") {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
