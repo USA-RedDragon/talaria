@@ -379,6 +379,13 @@ func (s *Server) endWatch(ctx context.Context, uid uint32, id string) (*Report, 
 	return &Report{Result: r, Lost: lost, Incomplete: lost > 0 || r.Overflow || !drained, Notes: notes}, nil
 }
 
+// ActiveWatches is how many watches the service keeps for commands.
+func (s *Server) ActiveWatches() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.watches)
+}
+
 // Serve accepts connections on ln until ctx ends, and then returns ctx's
 // error. The peer's user comes from SO_PEERCRED.
 func (s *Server) Serve(ctx context.Context, ln *net.UnixListener) error {

@@ -54,6 +54,8 @@ It does three things, and changes nothing else:
 
 Running it again changes nothing when everything is current. Once it is installed, `talaria update` also updates the service, with `sudo`; it never installs it on a computer that does not have it.
 
+The service also restarts itself when its binary is replaced (by `talaria update` or `talaria fstrack install`, or by a run that was cut short after copying the file), so a new release takes effect without `systemctl restart` or a reboot. It checks every 10 seconds, waits until no command is being tracked, and gives up waiting after 30 minutes; the restart only drops the file lists of commands still running at that moment, and systemd starts the new binary 5 seconds later. A service installed before this release does not have the check yet: run `sudo systemctl restart talaria-fstrack` once (or `sudo talaria fstrack install --yes`, which restarts it when the binary changed); every update after that is picked up on its own.
+
 To remove it:
 
 ```sh

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/USA-RedDragon/talaria/internal/config"
 	"github.com/USA-RedDragon/talaria/internal/fstrack"
@@ -48,8 +49,24 @@ func fstrackServe(ctx context.Context, cfg *config.Config, version string) error
 		return err
 	}
 	go srv.Run(ctx)
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	if exe, err := os.Executable(); err == nil && strings.TrimSuffix(exe, " (deleted)") == fstrack.BinaryPath {
+		go func() {
+			w := &fstrack.BinaryWatch{Path: fstrack.BinaryPath, Active: srv.ActiveWatches, OnWait: func(n int) {
+				slog.Info("The service's binary was replaced; restarting once its watches end", "watches", n)
+			}}
+			if err := w.Wait(ctx); errors.Is(err, fstrack.ErrBinaryReplaced) {
+				cancel(err)
+			}
+		}()
+	}
 	if err := srv.Serve(ctx, ln); err != nil && ctx.Err() == nil {
 		return fmt.Errorf("serve %s: %w", sock, err)
+	}
+	if errors.Is(context.Cause(ctx), fstrack.ErrBinaryReplaced) {
+		slog.Info("Exiting so systemd starts the new binary")
+		return fstrack.ErrBinaryReplaced
 	}
 	return nil
 }
