@@ -7,7 +7,7 @@
 
 ARG HERMES_IMAGE=ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t79@sha256:9c2c9819883abd48f76c7548805ad263a2644782efda132b01bab2fa24525977
 ARG HUB_IMAGE=ghcr.io/usa-reddragon/talaria-hub:v0.26.188@sha256:35aa8691eb0d6ed318510788ad3ad5a2f5a418524e6f6510dcd611e65d2362d0
-ARG DEVICE_IMAGE=ghcr.io/usa-reddragon/talaria:v0.32.45@sha256:54640e69c269968ae7051a5b4d4b9fe23bd05f637f93fa513c56e6461ea7e187
+ARG DEVICE_IMAGE=ghcr.io/usa-reddragon/talaria:v0.32.46@sha256:c8b93fe51a48e684b31ccc327d54caba28ad25ffac6f47cade70570f61385f3a
 # SearXNG, the agent's web search: its code and package versions come from this image
 ARG SEARXNG_IMAGE=docker.io/searxng/searxng:2026.11.13-8a53a6aa5@sha256:82b222dd1854c43241874874fbc985006556230804dc819ef2a639eeb574d0e2
 ARG CADDY_IMAGE=docker.io/library/caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
