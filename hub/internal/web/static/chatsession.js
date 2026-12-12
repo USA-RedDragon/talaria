@@ -780,8 +780,16 @@ window.HubChatSession = (() => {
       // order.
       placeKept() {
         let prev = null;
+        // A command Hermes stored a row for is drawn from that row: the page's own copy of it (and of its
+        // result line, which follows it) is dropped, or the command would show twice.
+        const stored = [...this.log.querySelectorAll(".msg.user.command[data-stored]")];
+        const dup = (n) => n.classList.contains("command") && stored.some((b) => b.innerText.trim() === n.innerText.trim()
+          && Math.abs(Number(b.dataset.stored) - Number(n.dataset.sentAt)) < 120000);
+        let dropped = null;
         for (const n of this.cmdKeep || []) {
           if (n.isConnected) continue;
+          if (dup(n)) { dropped = n.dataset.sentAt; n.remove(); continue; }
+          if (dropped !== null && dropped === n.dataset.sentAt) continue;
           const at = Number(n.dataset && n.dataset.sentAt);
           if (!window.HubTimes.valid(at)) {
             this.add(n);

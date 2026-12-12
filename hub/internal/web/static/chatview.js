@@ -656,6 +656,28 @@ window.HubChatView = (() => {
       this.turn = null;
     }
 
+    // keptLine draws a stored slash command or lifecycle notice the way the page drew it live: the
+    // command in its command bubble with its output line below, a notice as a note. Hermes wrote the
+    // row (authorship kind slash_command or lifecycle_notice), so it is never the user's own text.
+    keptLine(m, text) {
+      const a = window.HubOrigin.row(m).authorship;
+      if (!a || a.by !== "hermes") return false;
+      const { el } = this.env;
+      if (a.kind === "lifecycle_notice") {
+        this.add(el("div", "note", text));
+        return true;
+      }
+      if (a.kind !== "slash_command") return false;
+      const bubble = this.userText(text, false);
+      if (bubble) {
+        bubble.classList.add("command");
+        bubble.dataset.stored = String(this.at || 0);
+      }
+      const out = window.HubOrigin.meta(m.display_metadata).output;
+      if (typeof out === "string" && out) this.add(el("div", "msg result", out));
+      return true;
+    }
+
     // row draws one stored row of a chat's history.
     row(m) {
       if (m.display_kind === "hidden") return;
@@ -673,6 +695,7 @@ window.HubChatView = (() => {
       }
       if (m.role === "user") {
         this.turn = null;
+        if (this.keptLine(m, text)) return;
         const v = window.HubOrigin.classify(m);
         if (this.originCard(v, text)) {
           // A card-only row (an agent message) names its submission too: the start of the turn that took it in is it.

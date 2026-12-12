@@ -442,5 +442,5 @@ window.HubOrigin = (() => {
     return n.kind === "agent" || !meta.length ? n.title : n.title + " (" + meta.join(", ") + ")";
   }
 
-  return { classify, row, line, unwrapSteer };
+  return { classify, row, meta, line, unwrapSteer };
 })();
