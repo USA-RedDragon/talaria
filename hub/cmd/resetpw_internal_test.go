@@ -198,6 +198,7 @@ func TestResetPasswordCommandNeedsNoPublicURL(t *testing.T) {
 	_ = st.Close()
 	t.Setenv("HUB_STORE_PATH", path)
 	t.Setenv("CONFIG", "")
+	t.Setenv(publicURLEnv, "")
 	_ = os.Unsetenv(publicURLEnv)
 	cmd := NewCommand("test", "test")
 	var out bytes.Buffer

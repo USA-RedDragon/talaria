@@ -179,6 +179,7 @@ The password is asked twice on the terminal, or read from stdin with
 		// uses, and a container console does not have the hub's environment.
 		if _, ok := os.LookupEnv(publicURLEnv); !ok {
 			_ = os.Setenv(publicURLEnv, "http://localhost")
+			defer func() { _ = os.Unsetenv(publicURLEnv) }()
 		}
 		cfg, err := loader.Load()
 		if err != nil {
