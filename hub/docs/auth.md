@@ -70,7 +70,37 @@ Passwords:
 - The answer to a failed login is the same for an unknown name, a wrong password and a locked account.
 - Each person changes their own password in Settings; that ends their other sessions.
 
-Not built yet: two-factor codes (TOTP) and a command to reset a password from the shell.
+Not built yet: two-factor codes (TOTP).
+
+### Reset a password from the shell
+
+An admin who lost the password, with no other admin to ask, runs `talaria-hub reset-password` in the hub's container, as the user that owns the database. It finds the account by login name or email (any case), asks for the new password twice, applies `CheckPassword` and the hub's own argon2id parameters, clears the failed tries and the lockout, and ends the account's sessions. It reads the hub's settings like the server (flags, `HUB_*` variables, config file), so it works with SQLite and PostgreSQL, and while the hub runs. The password never goes in an argument: `--password-stdin` reads the first line of stdin. The per-install commands are in [Set up logins](https://usa-reddragon.github.io/talaria/deploy/auth.html#reset-a-password-from-the-shell).
+
+<!-- docgen:output exec="scripts/cli-usage.sh reset-password" -->
+```text
+Set a new password for a local account by its login name or email. It clears the
+account's failed tries and lockout and ends its sessions. It needs no other
+admin and works while the hub runs. Run it as the user that owns the database.
+
+It reads the same settings as the hub (flags, HUB_* variables, config file).
+The password is asked twice on the terminal, or read from stdin with
+--password-stdin; it is never an argument.
+
+Usage:
+  talaria-hub reset-password [name-or-email] [flags]
+
+Examples:
+  talaria-hub reset-password tucker
+  echo "$NEW" | talaria-hub reset-password tucker --password-stdin
+  talaria-hub reset-password --list
+
+Flags:
+  -h, --help[=true|false]                      help for reset-password
+      --list[=true|false]                      List the accounts (name, email, admin, locked) and exit
+      --password-stdin[=true|false]            Read the new password from the first line of stdin instead of asking
+      --unlock-only[=true|false]               Only clear the lockout and failed tries; keep the password
+```
+<!-- /docgen:output -->
 
 ## Behind a proxy (`auth.mode: proxy`)
 

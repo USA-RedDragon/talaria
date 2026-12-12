@@ -263,6 +263,9 @@ type AccountUpdate struct {
 	Identity *string
 	// Revoke ends the account's sessions.
 	Revoke bool
+	// Unlock clears the failed tries and the lockout, and keeps the
+	// password and the sessions.
+	Unlock bool
 }
 
 // UpdateAccount applies u to the account. Disabling an account, a new
@@ -303,6 +306,10 @@ func (s *Store) UpdateAccount(ctx context.Context, name string, u AccountUpdate)
 			add("failures", 0)
 			add("locked_until", 0)
 			revoke = true
+		}
+		if u.Unlock {
+			add("failures", 0)
+			add("locked_until", 0)
 		}
 		if revoke {
 			set = append(set, "epoch = epoch + 1")

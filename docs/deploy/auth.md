@@ -58,8 +58,32 @@ Passwords are stored as argon2id hashes, and an account locks for 15 minutes aft
 admin sets a new password for someone (which also unlocks the account), disables an account or deletes it. An admin
 cannot disable, demote or delete themselves, and the hub always keeps one admin.
 
-Two-factor codes and a command to reset a password from the shell are not built yet. If you lose the only admin
-password, restore a backup of the hub's data or start over (see [Upgrades and backups](upgrades.md)).
+Two-factor codes are not built yet. If you lose the only admin password, reset it from the shell (next section).
+
+### Reset a password from the shell
+
+`talaria-hub reset-password` sets a new password for a local account from a shell in the hub's container. It needs no
+other admin, so it is the way back in when the only admin forgot the password. It takes the login name or the email of
+the account, asks for the new password twice (nothing is shown as you type), clears the failed tries and the lockout, and
+ends the account's sessions. It also works while the hub runs. The password is at least 12 characters. At the end it
+prints the login name to use.
+
+| Install | Command |
+| ------- | ------- |
+| All-in-one (Unraid, TrueNAS) | In the container's console (a root shell): `HUB_STORE_PATH=/talaria/hub/talaria-hub.db s6-setuidgid nobody talaria-hub reset-password NAME`. From the host: `docker exec -it -e HUB_STORE_PATH=/talaria/hub/talaria-hub.db -u nobody Talaria talaria-hub reset-password NAME` (use your container's name) |
+| Compose | `docker compose exec hub talaria-hub reset-password NAME` |
+| Helm | `kubectl -n talaria exec -it deploy/talaria-hub -c hub -- talaria-hub reset-password NAME` |
+
+Replace `NAME` with the user name or email. Run it as the user that owns the hub's database, as the all-in-one
+commands do (`nobody`): another user could not write the file. To see the account names first, run the same command
+with `--list` instead of `NAME`: it prints each name, email, admin flag and whether the account is locked, never a
+password. Two more options:
+
+- `--password-stdin` reads the new password from the first line of stdin, for scripts: `printf '%s\n' "$NEWPW" | docker compose exec -T hub talaria-hub reset-password NAME --password-stdin`. The command never takes the password as an argument.
+- `--unlock-only` clears a lockout and keeps the password.
+
+If two accounts share an email, the command asks for the user name instead. With `auth.mode` oidc or proxy, the hub
+does not ask for these passwords (the command says so).
 
 ### Whose agent this is: `TALARIA_USER`
 

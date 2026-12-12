@@ -25,9 +25,10 @@ On Kubernetes: `kubectl -n talaria get pods`, `kubectl -n talaria logs deploy/ta
 - The setup page says the hub is already set up, and you did not make the account: someone else opened it first.
   Stop Talaria, and if you do not know who that was, start over with `docker compose down -v` (this deletes
   everything), then keep the port closed to others until you made the account.
-- You forgot the password: another admin sets a new one under Settings, Users. With no other admin, restore a
-  backup or start over (no shell reset command yet).
-- Locked after 5 wrong passwords in a row (`auth.local.max_failures`): wait 15 minutes (`lockout`), or an admin sets a new password.
+- You forgot the password: another admin sets a new one under Settings, Users. With no other admin, reset it from
+  a shell in the hub's container with `talaria-hub reset-password NAME` (the exact command for each install is in
+  [Set up logins](auth.md#reset-a-password-from-the-shell)). Compose: `docker compose exec hub talaria-hub reset-password NAME`.
+- Locked after 5 wrong passwords in a row (`auth.local.max_failures`): wait 15 minutes (`lockout`), or an admin sets a new password, or run `talaria-hub reset-password NAME --unlock-only` as above.
 - A redirect to the wrong host after login: `TALARIA_PUBLIC_URL` does not match how you open Talaria. Use the same
   address in both, then `docker compose up -d`.
 - With your own OIDC provider, the hub refuses you and logs a `sub`: make an account with their email, turn on `auto_create`, or list the `sub`. See [Set up logins](auth.md#your-own-oidc-provider).

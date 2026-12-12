@@ -64,6 +64,7 @@ func NewCommand(version, commit string) *cobra.Command {
 		}
 		return run(cmd, cfg)
 	}
+	cmd.AddCommand(newResetPasswordCommand())
 	return cmd
 }
 
