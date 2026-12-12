@@ -10,7 +10,7 @@
 name: talaria
 
 x-images:
-  hub: &hub-image ghcr.io/usa-reddragon/talaria-hub:v0.26.186@sha256:932ccc80049b018030ec5f94e85d9303af24666294dd36151b079d7111884dd2
+  hub: &hub-image ghcr.io/usa-reddragon/talaria-hub:v0.26.187@sha256:728eadb26772642a53ddfd390358365dbbcb094f86b9543d0f17c4a4386d57d9
   # Talaria Hermes: Hermes Agent with the Talaria patches (https://usa-reddragon.github.io/talaria/deploy/images.html)
   hermes: &hermes-image ${TALARIA_HERMES_IMAGE:-ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t78@sha256:a886db9200ce2b9216aea802ccef09881fff60efb6ac46d905a33b15f986983c}
   device: &device-image ghcr.io/usa-reddragon/talaria:v0.32.42@sha256:9f30919ffa43abeecd57fa0d449a50de2e7cbb4773f087045b2f9c6f0bca2258
