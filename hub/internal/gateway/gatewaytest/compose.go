@@ -442,7 +442,35 @@ func (g *Gateway) hSlashExec(_ *conn, p map[string]any) (any, string, func()) {
 	}
 	g.commands = append(g.commands, str(p, kCommand))
 	name, arg := splitCommand(str(p, kCommand))
+	if g.RecordsCommands {
+		res, errMsg, fn := g.slashResult(s, name, arg)
+		if errMsg == "" {
+			if m, ok := res.(map[string]any); ok {
+				out, _ := m[kOutput].(string)
+				if n, _ := m["notice"].(string); n != "" {
+					out = n
+				}
+				if out != "" {
+					meta := Authored("hermes", "slash_command")
+					meta["output"] = out
+					s.Messages = append(s.Messages, map[string]any{kRole: roleUser, "content": "/" + str(p, kCommand), "display_kind": "slash_command", "display_metadata": meta})
+					if m[kType] == gateway.SlashSend {
+						m["recorded"] = true
+					}
+				}
+			}
+		}
+		return res, errMsg, fn
+	}
+	return g.slashResult(s, name, arg)
+}
+
+// slashResult is slash.exec's answer for one command.
+func (g *Gateway) slashResult(s *Session, name, arg string) (any, string, func()) {
 	switch name {
+	case "goal":
+		return map[string]any{kType: gateway.SlashSend, kMessage: arg, "display": "/goal " + arg,
+			"notice": "Goal set (no turn limit): " + arg}, "", nil
 	case "usage":
 		return map[string]any{kType: gateway.SlashOutput, kOutput: "Tokens: 42"}, "", nil
 	case "plan":

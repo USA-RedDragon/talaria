@@ -575,3 +575,42 @@ func TestStartedPromptBehindAStaleTurnIsNotASteer(t *testing.T) {
 		t.Fatalf("steered = %v", e.gw.Steered())
 	}
 }
+
+// Hermes stores a command the hub ran through slash.exec as one display-only
+// row (the typed line with its output) and says so with recorded: the prompt
+// the command starts is then submitted hidden, so the typed line is the only
+// bubble, with its "/goal" prefix, after a reload. A Hermes that does not
+// record keeps the old behavior: the prompt is a plain user row.
+func TestARecordedCommandSubmitsItsPromptHidden(t *testing.T) {
+	t.Parallel()
+	for _, records := range []bool{true, false} {
+		e := setup(t, service.Options{})
+		e.gw.RecordsCommands = records
+		res, err := e.svc.Prompt(context.Background(), userAlice, backendPC, sLive, "/goal ship it")
+		if err != nil || res.ID == "" || !strings.Contains(res.Notice, "Goal set") {
+			t.Fatalf("goal (records=%v) = %+v %v", records, res, err)
+		}
+		waitFor(t, "the goal prompt", func() bool { return slices.Contains(userTexts(t, e), "ship it") })
+		s, _ := e.gw.Session(sLive)
+		var cmdRows, hidden, plain int
+		for _, m := range s.Messages {
+			switch {
+			case m["display_kind"] == "slash_command":
+				cmdRows++
+				if m["content"] != "/goal ship it" {
+					t.Fatalf("command row = %v", m)
+				}
+			case m["text"] == "ship it" && m["display_kind"] == "hidden":
+				hidden++
+			case m["text"] == "ship it":
+				plain++
+			}
+		}
+		if records && (cmdRows != 1 || hidden != 1 || plain != 0) {
+			t.Fatalf("recording Hermes: command rows %d hidden %d plain %d", cmdRows, hidden, plain)
+		}
+		if !records && (cmdRows != 0 || hidden != 0 || plain != 1) {
+			t.Fatalf("older Hermes: command rows %d hidden %d plain %d", cmdRows, hidden, plain)
+		}
+	}
+}

@@ -22,6 +22,18 @@ var _ hub.ChatActions = (*Service)(nil)
 var errCommandAway = fmt.Errorf("%w: The agent is restarting or cannot be reached. Run the command again when it is back",
 	hub.ErrBackendAway)
 
+// hiddenKey marks a prompt a recorded command started: it is submitted with
+// display_kind hidden, so the command's own row is the only thing shown.
+type hiddenKey struct{}
+
+// hiddenKind is the display_kind to submit under ctx.
+func hiddenKind(ctx context.Context) string {
+	if v, _ := ctx.Value(hiddenKey{}).(bool); v {
+		return "hidden"
+	}
+	return ""
+}
+
 // command runs a slash command through slash.exec, as Hermes' own clients
 // do: Hermes runs only the commands it reviewed for a local session and
 // refuses the rest. A command that becomes a prompt ("send" or "skill")
@@ -75,6 +87,9 @@ func (s *Service) command(ctx context.Context, b *backend, user, sessionID, id, 
 	}
 	release := b.gate(sessionID)
 	defer release()
+	if res.Recorded {
+		ctx = context.WithValue(ctx, hiddenKey{}, true)
+	}
 	out, _, err := s.promptLocked(ctx, b, user, sessionID, id, res.Message, nil)
 	if err == nil && res.Notice != "" {
 		out.Notice = res.Notice

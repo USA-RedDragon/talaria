@@ -211,6 +211,11 @@ type SlashExecResult struct {
 	Output  string `json:"output"`
 	Message string `json:"message"`
 	Notice  string `json:"notice"`
+	// Recorded is set when Hermes stored the typed command line and its
+	// notice as one display-only row (gateway/session_commands.py). The
+	// prompt the command starts is then submitted hidden: the typed line
+	// is the only bubble, live and after a reload.
+	Recorded bool `json:"recorded"`
 }
 
 // CompressPayload is session.mutate's payload for the compress operation:

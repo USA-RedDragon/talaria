@@ -716,7 +716,7 @@ func (s *Service) promptLocked(ctx context.Context, b *backend, user, sessionID,
 	files []hub.Attachment) (hub.PromptResult, gateway.Receipt, error) {
 	if b.heldCount(sessionID) > 0 {
 		if len(files) == 0 {
-			res, err := b.hold(user, sessionID, id, text, nil, false)
+			res, err := b.hold(user, sessionID, id, text, nil, false, hiddenKind(ctx))
 			return res, gateway.Receipt{}, err
 		}
 		// Files are staged on the backend, so a prompt with them cannot be
@@ -747,7 +747,7 @@ func (s *Service) promptLocked(ctx context.Context, b *backend, user, sessionID,
 			b.staged.put(sessionID, id, stagedPrompt{text: text, atts: atts, notice: notice, digest: digest})
 		}
 	}
-	receipt, err := b.submit(ctx, sessionID, id, text, atts)
+	receipt, err := b.submit(ctx, sessionID, id, text, atts, hiddenKind(ctx))
 	if err == nil {
 		return hub.PromptResult{ID: id, Notice: notice}, receipt, nil
 	}
@@ -755,7 +755,7 @@ func (s *Service) promptLocked(ctx context.Context, b *backend, user, sessionID,
 		return hub.PromptResult{}, gateway.Receipt{}, refusal(err)
 	}
 	b.log.Info("backend unavailable, holding a prompt", "session", sessionID, "error", err.Error())
-	res, err := b.hold(user, sessionID, id, text, atts, errors.Is(err, gateway.ErrClosed))
+	res, err := b.hold(user, sessionID, id, text, atts, errors.Is(err, gateway.ErrClosed), hiddenKind(ctx))
 	res.Notice = notice
 	return res, gateway.Receipt{}, err
 }
@@ -779,7 +779,7 @@ func (b *backend) waitHeld(ctx context.Context, sessionID string) bool {
 
 // submit sends one prompt.submit. Hermes answers a repeated submission ID
 // with the admission it already has, so a retry never runs a prompt twice.
-func (b *backend) submit(ctx context.Context, sessionID, id, text string, atts []gateway.Attachment) (gateway.Receipt, error) {
+func (b *backend) submit(ctx context.Context, sessionID, id, text string, atts []gateway.Attachment, displayKind string) (gateway.Receipt, error) {
 	ls, err := b.session(ctx, sessionID)
 	if err != nil {
 		return gateway.Receipt{}, err
@@ -787,7 +787,7 @@ func (b *backend) submit(ctx context.Context, sessionID, id, text string, atts [
 	defer ls.unpin()
 	var receipt gateway.Receipt
 	err = b.call(ctx, ls, gateway.MethodPromptSubmit,
-		gateway.SubmitParams{SessionID: ls.id, Text: text, SubmissionID: id, Attachments: atts}, &receipt)
+		gateway.SubmitParams{SessionID: ls.id, Text: text, SubmissionID: id, Attachments: atts, DisplayKind: displayKind}, &receipt)
 	return receipt, err
 }
 

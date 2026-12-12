@@ -277,14 +277,18 @@ type Gateway struct {
 	WithdrawOnStop, ForwardStops bool
 	// RealRows stores a user row as Hermes does: its words as content and
 	// its submission ID in display_metadata.
-	RealRows       bool
-	steerScript    []string
-	steered        []string
-	orphanBranches bool
-	commands       []string
-	skills         map[string]func(string) string
-	compressed     []string
-	compressGate   chan struct{}
+	RealRows bool
+	// RecordsCommands makes slash.exec store the typed command line and
+	// its output as one display-only row and answer a send directive with
+	// recorded: true, as Hermes does since gateway/session_display_rows.py.
+	RecordsCommands bool
+	steerScript     []string
+	steered         []string
+	orphanBranches  bool
+	commands        []string
+	skills          map[string]func(string) string
+	compressed      []string
+	compressGate    chan struct{}
 	// stalls hold the next call of a method on its connection (StallNext).
 	stalls map[string]chan struct{}
 	// resumeDelay is how long session.resume takes (SlowResume).
@@ -1502,10 +1506,13 @@ func (g *Gateway) hPromptSubmit(c *conn, p map[string]any) (any, string, func())
 	if s == nil || s.subs[c] == "" {
 		return nil, errDenied, nil
 	}
-	if !onlyKeys(p, kSessionID, kText, kSubmission, "attachments", "injected_kind") || str(p, kSubmission) == "" {
+	if !onlyKeys(p, kSessionID, kText, kSubmission, "attachments", "injected_kind", "display_kind") || str(p, kSubmission) == "" {
 		return nil, errInvalidParams, nil
 	}
 	if k, ok := p["injected_kind"]; ok && k != "agent_message" && k != "leftovers_review" {
+		return nil, errInvalidParams, nil
+	}
+	if k, ok := p["display_kind"]; ok && k != "hidden" {
 		return nil, errInvalidParams, nil
 	}
 	var atts []gateway.Attachment
@@ -1553,6 +1560,9 @@ func (g *Gateway) hPromptSubmit(c *conn, p map[string]any) (any, string, func())
 		row["display_metadata"] = map[string]any{"gateway_input_owner": "owner-1", kSubmission: str(p, kSubmission), "authorship": map[string]any{"by": "user"}}
 	} else {
 		row["display_metadata"] = Authored("user", "")
+	}
+	if str(p, "display_kind") == "hidden" {
+		row["display_kind"] = "hidden"
 	}
 	s.Messages = append(s.Messages, row)
 	admission := randHex()

@@ -561,6 +561,9 @@ type SubmitParams struct {
 	// message the hub delivers): Hermes stores it as its own row of this
 	// kind, never as the user's (Talaria Hermes agent/authorship.py).
 	InjectedKind string `json:"injected_kind,omitempty"`
+	// DisplayKind "hidden" keeps the row out of the viewers' bubbles: the
+	// model reads the text, a viewer shows the command that started it.
+	DisplayKind string `json:"display_kind,omitempty"`
 }
 
 // Attachment is one image a prompt.submit carries: a path that

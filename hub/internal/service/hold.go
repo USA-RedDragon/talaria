@@ -38,6 +38,9 @@ type heldPrompt struct {
 	// maybe is set once a try lost its connection after the prompt may
 	// have gone out, so Hermes may have it although no answer came.
 	maybe bool
+	// displayKind is the prompt's display_kind ("hidden" for the prompt a
+	// recorded command started).
+	displayKind string
 	// sending is set while the flusher submits it, so drain leaves it to
 	// the flusher to report.
 	sending bool
@@ -122,7 +125,7 @@ func (b *backend) remoteLocked(sessionID, kind string, in hub.HeldInput) {
 // hold queues a prompt the backend could not take and starts the flusher.
 // maybe marks a prompt whose first try lost its connection after it may
 // have gone out.
-func (b *backend) hold(user, sessionID, id, text string, atts []gateway.Attachment, maybe bool) (hub.PromptResult, error) {
+func (b *backend) hold(user, sessionID, id, text string, atts []gateway.Attachment, maybe bool, displayKind string) (hub.PromptResult, error) {
 	until := time.Now().Add(b.svc.opts.HoldTimeout)
 	b.holdMu.Lock()
 	defer b.holdMu.Unlock()
@@ -137,7 +140,7 @@ func (b *backend) hold(user, sessionID, id, text string, atts []gateway.Attachme
 	if len(b.held[sessionID]) >= maxHeld {
 		return hub.PromptResult{}, hub.ErrHoldFull
 	}
-	p := &heldPrompt{id: id, user: user, text: text, atts: atts, until: until, maybe: maybe}
+	p := &heldPrompt{id: id, user: user, text: text, atts: atts, until: until, maybe: maybe, displayKind: displayKind}
 	b.held[sessionID] = append(b.held[sessionID], p)
 	b.eventLocked(sessionID, hub.KindInputHeld, p.input())
 	if !b.flushing {
@@ -358,7 +361,7 @@ func (b *backend) submitHeld(sessionID string, p *heldPrompt) error {
 		p.sending = false
 		b.holdMu.Unlock()
 	}()
-	_, err = b.submit(ctx, sessionID, p.id, p.text, p.atts)
+	_, err = b.submit(ctx, sessionID, p.id, p.text, p.atts, p.displayKind)
 	return err
 }
 
