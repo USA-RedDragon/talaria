@@ -674,6 +674,58 @@ func TestLostTurnAndQueuedInputs(t *testing.T) {
 	}
 }
 
+// A turn Hermes wrote itself (a goal continuation, a cron wake, an agent message, a subagent result, a
+// process notice) that a restart cut off is never shown as a card for the user to dismiss, and never holds the
+// inputs queued after it: the hub resolves it on its own, once, and lists only what the user is waiting on.
+func TestMachineAuthoredLostTurnIsResolvedWithoutAskingTheUser(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"goal", "cron", "agent_message", "subagent_result", "process_notice", "wake"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			e := setup(t, service.Options{})
+			ctx := context.Background()
+			gen := int64(6)
+			e.gw.AddSession(&gatewaytest.Session{ID: "s-machine", Title: "Machine", Live: true, StartedAt: 500, Generation: 6,
+				Pending: []gateway.PendingAdmission{
+					{AdmissionID: inLost, Sequence: 7, Status: gateway.AdmissionUnknown, ExecutionGeneration: &gen, Text: "[Continuing toward your standing goal]",
+						Authorship: json.RawMessage(`{"by":"hermes","kind":"` + kind + `"}`)},
+					{AdmissionID: inWait, Sequence: 39, Status: gateway.AdmissionQueued, Text: "waiting"},
+				}})
+			ch, stop, err := e.svc.Attach(ctx, userAlice, backendPC, "s-machine", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stop()
+			ev := next(t, ch)
+			var s hub.Snapshot
+			if err := json.Unmarshal(ev.Data, &s); err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range s.Pending {
+				if p.Status == hub.PendingLost {
+					t.Fatalf("a machine-authored turn is offered for dismissal: %+v", p)
+				}
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				resolved := false
+				for _, c := range e.gw.Calls() {
+					if c.Method == gateway.MethodResolveLost && c.Params["admission_id"] == inLost && c.Params["execution_generation"] == float64(6) {
+						resolved = true
+					}
+				}
+				if resolved {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the hub never resolved the lost machine-authored turn")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
+	}
+}
+
 // TestJoinSessionsFromEditorsAndCLI checks that sessions VS Code (source
 // acp) and the CLI started are listed with their source and that the hub
 // joins them live: a viewer sees what the other surface does, and a

@@ -1962,6 +1962,33 @@ func (b *backend) reasoning(ctx context.Context, c *gateway.Client, id string) {
 	}
 }
 
+// machineAuthored is whether Hermes, not the user, wrote the input (its authorship says so).
+func machineAuthored(p gateway.PendingAdmission) bool {
+	a := hub.ParseAuthorship(p.Authorship)
+	return a != nil && a.By == "hermes"
+}
+
+// resolveMachineLost settles inputs Hermes wrote whose turn a restart cut off, as the user's Dismiss would,
+// and takes a fresh snapshot so every viewer sees the list without them. Hermes (newer than this hub) already
+// settles them at boot; this is for one that has not.
+func (b *backend) resolveMachineLost(ctx context.Context, ls *live, lost []gateway.PendingAdmission) {
+	for _, p := range lost {
+		var gen int64
+		if p.ExecutionGeneration != nil {
+			gen = *p.ExecutionGeneration
+		}
+		err := b.call(ctx, ls, gateway.MethodResolveLost, gateway.ResolveLostParams{SessionID: ls.id, AdmissionID: p.AdmissionID, ExecutionGeneration: gen}, nil)
+		if err != nil {
+			b.log.Warn("resolve a lost machine-authored input", "session", ls.id, "input", p.AdmissionID, "error", err.Error())
+			continue
+		}
+		b.log.Info("resolved a lost machine-authored input without asking the user", "session", ls.id, "input", p.AdmissionID)
+	}
+	ls.mu.Lock()
+	ls.resnapshotLocked()
+	ls.mu.Unlock()
+}
+
 // subscribed installs a fresh snapshot. ls.pending must be set.
 func (b *backend) subscribed(ctx context.Context, c *gateway.Client, ls *live, snap gateway.Snapshot) {
 	b.reasoning(ctx, c, snap.SessionID)
@@ -2001,12 +2028,24 @@ func (b *backend) subscribed(ctx context.Context, c *gateway.Client, ls *live, s
 	msgs := viewRows(snap.Messages)
 	pending := make([]hub.Pending, 0, len(snap.Pending))
 	turn := runningAdmission(snap.Pending, "")
+	var machineLost []gateway.PendingAdmission
+	// Resolved after the snapshot is installed and every lock is released (this defer runs last).
+	defer func() {
+		if len(machineLost) > 0 {
+			go b.resolveMachineLost(context.WithoutCancel(ctx), ls, machineLost)
+		}
+	}()
 	for _, p := range snap.Pending {
 		switch {
 		case steering(p, turn):
 			pending = append(pending, hub.Pending{ID: p.AdmissionID, Status: hub.PendingSteering, Text: p.Text, SubmissionID: sub(p), Authorship: hub.ParseAuthorship(p.Authorship), Read: p.Read})
 		case p.Status == gateway.AdmissionQueued:
 			pending = append(pending, hub.Pending{ID: p.AdmissionID, Status: hub.PendingQueued, Text: p.Text, SubmissionID: sub(p), Authorship: hub.ParseAuthorship(p.Authorship)})
+		case p.Status == gateway.AdmissionUnknown && machineAuthored(p):
+			// Hermes wrote it (a goal continuation, a cron wake, an agent message, a subagent result, a
+			// process notice): no person can be asked to resend it and it must not hold the user's later
+			// inputs, so the hub settles it itself and never lists it.
+			machineLost = append(machineLost, p)
 		case p.Status == gateway.AdmissionUnknown:
 			pending = append(pending, hub.Pending{ID: p.AdmissionID, Status: hub.PendingLost, Text: p.Text, SubmissionID: sub(p), Authorship: hub.ParseAuthorship(p.Authorship)})
 		}
