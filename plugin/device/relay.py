@@ -38,8 +38,8 @@ HEADER = "X-Talaria-Carrier"
 KEY_NAME = "carrier.json"
 KEY_VERSION = 1
 CLOSE_HANDOFF = 1001
-# How long a link tries to reach the next gateway, at its start and after a drop.
-CONNECT_WINDOW_S = 120.0
+# How long a link tries to reach the next gateway, at its start and after a drop; then an idle leg ends (_give_up).
+CONNECT_WINDOW_S = 10.0
 CONNECT_TIMEOUT_S = 5.0
 SEND_TIMEOUT_S = 5.0
 # Device messages for the next gateway kept while its link reconnects; output past this is dropped
@@ -344,11 +344,17 @@ class Link:
                     ws = await self._connect()
                 except _Refused as exc:
                     logger.warning("device: the next gateway refused the link of %s: %s", self.conn.device_id, exc)
-                    return
+                    if await self._give_up("the next gateway refused the link"):
+                        return
+                    await asyncio.sleep(CONNECT_WINDOW_S / 4)
+                    continue
                 except Exception as exc:
                     if loop.time() >= deadline:
-                        logger.warning("device: could not reach the next gateway for %s: %s", self.conn.device_id, exc)
-                        return
+                        logger.warning("device: could not reach the next gateway for %s: %s (%s)", self.conn.device_id,
+                                       exc, type(exc).__name__)
+                        if await self._give_up("the next gateway is not reachable"):
+                            return
+                        deadline = loop.time() + CONNECT_WINDOW_S
                     await asyncio.sleep(delay)
                     delay = min(delay * 2, 2.0)
                     continue
@@ -399,6 +405,32 @@ class Link:
             if _links.get(self.conn.conn_id) is self:
                 _links.pop(self.conn.conn_id, None)
             await self._close_session()
+
+    def _busy(self) -> bool:
+        """Whether the leg still serves something that ends with it: a command of this gateway's turns, a browser,
+        MCP or file request. The device kills a command that its next leg does not name."""
+        c = self.conn
+        with c.lock:
+            return bool(c.pending or c.browser_calls or c.mcp_calls or c.file_ops)
+
+    async def _give_up(self, why: str) -> bool:
+        """The link cannot reach a next gateway (it exited, as in a chain of restarts, or it refuses this carrier).
+        Nothing then serves the device to the gateway that owns the profile, and the device would stay on this leg
+        until this gateway exits, minutes later. Ends an idle leg with 1001 so that the device reconnects to the
+        hub's current gateway; returns False, leaving the leg, while a command or request still runs on it."""
+        if self._busy():
+            logger.info("device: %s: %s; its leg stays while a command runs on it", self.conn.device_id, why)
+            return False
+        logger.warning("device: %s: %s; ending its leg here so that it reconnects to the gateway that owns the "
+                       "profile", self.conn.device_id, why)
+        self.ended = True
+        close = self.conn.close
+        if close is not None:
+            try:
+                await close(CLOSE_HANDOFF, "gateway handoff")
+            except Exception:
+                logger.debug("device: exec leg close failed", exc_info=True)
+        return True
 
     async def close(self, code: int, reason: str) -> None:
         self.ended = True

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -274,6 +275,9 @@ class CarryRelayTests(_TwoGateways):
         handoff.carry_released(("127.0.0.1", self.new.port))
         time.sleep(1.0)
         self.assertIsNone(self.new_hub.device(DEVICE))
+        # The refused link ended the leg (the device reconnects to the old gateway here); no new link meanwhile.
+        relay._target = None
+        time.sleep(0.5)
         from websockets.sync.client import connect
         self.alive = True
         with connect(f"ws://127.0.0.1:{self.new.port}{core.PLUGIN_EXEC_PATH}",
@@ -282,6 +286,45 @@ class CarryRelayTests(_TwoGateways):
                 ws.recv(timeout=5)  # refused before any hello
             self.assertEqual(ws.close_code, core.CLOSE_ASSERTION_REFUSED)
         self.assertIsNone(self.new_hub.device(DEVICE))
+
+
+class CarryRelayLostSuccessorTests(_TwoGateways):
+    """The successor a carrier linked to is gone (a chain of restarts: the next gateway itself handed over to a
+    third). The link can never come up, and the device sat on the carrier's leg, with the gateway that owns the
+    profile reporting it not connected, until the carrier exited minutes later (live, 2026-12-12: 4m38s). The
+    carrier now ends an idle leg so the device reconnects to the hub's current gateway."""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(relay, "CONNECT_WINDOW_S", 0.6)
+        p.start()
+        self.addCleanup(p.stop)
+        dead = socket.socket()
+        dead.bind(("127.0.0.1", 0))
+        self.dead = dead.getsockname()[1]
+        dead.close()  # nothing listens here: the address of a successor that exited
+
+    def test_an_idle_leg_moves_to_the_gateway_that_owns_the_profile(self):
+        self.port = self.new.port  # the hub's route: the current owner of the profile
+        began = time.monotonic()
+        handoff.carry_released(("127.0.0.1", self.dead))
+        self.wait(lambda: self.new_hub.device(DEVICE) is not None, "the device on the owning gateway", timeout=5)
+        self.assertLess(time.monotonic() - began, 3.0)
+        self.assertEqual(self.device.legs, 2)
+        code, out = self.finish(self.start(self.new_hub, "echo moved"))
+        self.assertEqual((code, out), (0, "moved\n"))
+
+    def test_a_leg_with_a_carried_command_stays_until_it_ends(self):
+        self.port = self.new.port
+        carried = self.start(self.old_hub, 'for i in $(seq 1 30); do echo "old $i"; sleep 0.1; done; exit 7')
+        self.wait(lambda: "old 2" in carried.text(), "the carried command to run")
+        handoff.carry_released(("127.0.0.1", self.dead))
+        time.sleep(1.8)  # past the window: the command's leg is not cut
+        self.assertEqual(self.device.legs, 1)
+        self.assertIsNone(self.new_hub.device(DEVICE))
+        code, out = self.finish(carried)
+        self.assertEqual((code, out), (7, "".join(f"old {i}\n" for i in range(1, 31))))
+        self.wait(lambda: self.new_hub.device(DEVICE) is not None, "the device on the owning gateway", timeout=5)
 
 
 class CarryRelayBrowserTests(_TwoGateways):
