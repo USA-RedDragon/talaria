@@ -87,3 +87,18 @@ func TestTraceMessageCapsAndPutsPathsInRootsFirst(t *testing.T) {
 			tr.Incomplete)
 	}
 }
+
+func TestTraceMessageCarriesPathsTheCommandMadeAndRemoved(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	uid := uint32(os.Getuid()) //nolint:gosec // a uid
+	gone := filepath.Join(home, ".cache", "build")
+	rep := &fstrack.Report{Mode: "lsm", Result: fstrack.Result{Vanished: []fstrack.Top{
+		{Path: gone, UID: uid, UIDs: []uint32{uid}},
+		{Path: "relative", UID: uid},
+	}}}
+	tr := traceMessage(rep, traceContext{uid: uid, roots: []string{home}})
+	if len(tr.Created) != 0 || len(tr.Vanished) != 1 || tr.Vanished[0].Path != gone || tr.Vanished[0].UID != uid {
+		t.Fatalf("trace %+v", tr)
+	}
+}

@@ -171,7 +171,24 @@ def parse_trace(raw: Any) -> Optional[dict]:
                         "uid": uid if isinstance(uid, int) and not isinstance(uid, bool) and uid >= 0 else -1,
                         "sudo": item.get("sudo") is True})
     return {"mode": raw["mode"], "created": created, "more": more, "lost": _count(raw.get("lost")),
-            "incomplete": raw.get("incomplete") is True}
+            "incomplete": raw.get("incomplete") is True, "vanished": _parse_vanished(raw.get("vanished"))}
+
+
+def _parse_vanished(raw: Any) -> list[dict]:
+    """The trace's ``vanished``: top-most paths the command's processes made and removed again before it ended,
+    ``[{"path", "uid"}]``, checked like ``created`` (a path that is not absolute or holds a NUL or a newline is
+    skipped)."""
+    out: list[dict] = []
+    for item in raw if isinstance(raw, list) else ():
+        path = item.get("path") if isinstance(item, dict) else None
+        if not isinstance(path, str) or not path.startswith("/") or len(path) > MAX_TRACE_PATH \
+                or any(c in path for c in "\x00\n\r"):
+            continue
+        if len(out) >= MAX_TRACED_PATHS:
+            break
+        uid = item.get("uid")
+        out.append({"path": path, "uid": uid if isinstance(uid, int) and not isinstance(uid, bool) and uid >= 0 else -1})
+    return out
 
 
 def with_trace(result: Any, trace: Optional[dict]) -> Any:
@@ -180,7 +197,8 @@ def with_trace(result: Any, trace: Optional[dict]) -> Any:
     if not trace or not isinstance(result, dict):
         return result
     return {**result, "trace": {k: trace[k] for k in ("mode", "more", "lost", "incomplete")},
-            "created_paths": [{**c, "source": "trace"} for c in trace["created"]]}
+            "created_paths": [{**c, "source": "trace"} for c in trace["created"]],
+            "vanished_paths": [{**v, "source": "trace"} for v in trace.get("vanished") or ()]}
 
 
 PING_INTERVAL_S = 25
@@ -3744,10 +3762,14 @@ def late_recorder(agent: Any, env: Any, command: str, cwd: Optional[str], bound:
     def _record(trace: dict) -> None:
         from tools import created_paths
         probe = created_paths.CommandProbe(command, cwd, created_paths.env_run(env, cwd), bound)
-        result = {"created_paths": [{**c, "source": "trace"} for c in trace["created"]]}
+        result = {"created_paths": [{**c, "source": "trace"} for c in trace["created"]],
+                  "vanished_paths": [{**v, "source": "trace"} for v in trace.get("vanished") or ()]}
         found = created_paths.traced_items(result, probe)
         if found:
             created_paths.record(agent, found, "terminal", command, source="trace")
+        record_vanished = getattr(created_paths, "record_vanished", None)  # a Hermes older than this has none
+        if record_vanished is not None:
+            record_vanished(agent, command, result, probe)
     return record
 
 

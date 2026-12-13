@@ -31,7 +31,7 @@ type traceContext struct {
 // traceMessage turns the service's report into the exit's trace: the
 // created tops that still exist, those in roots first, at most
 // maxTraceTops of them, each with its size and whether deleting it
-// needs root.
+// needs root. It also lists the tops the command made and removed again.
 func traceMessage(r *fstrack.Report, tc traceContext) *protocol.Trace {
 	tr := &protocol.Trace{Mode: r.Mode, Lost: r.Lost, Incomplete: r.Incomplete, Created: []protocol.TracedPath{}}
 	tops := slices.Clone(r.Created)
@@ -62,6 +62,14 @@ func traceMessage(r *fstrack.Report, tc traceContext) *protocol.Trace {
 			p.Size = treeSize(top.Path, deadline)
 		}
 		tr.Created = append(tr.Created, p)
+	}
+	for _, v := range r.Vanished {
+		if len(tr.Vanished) == maxTraceTops {
+			break
+		}
+		if filepath.IsAbs(v.Path) {
+			tr.Vanished = append(tr.Vanished, protocol.VanishedPath{Path: v.Path, UID: v.UID})
+		}
 	}
 	return tr
 }

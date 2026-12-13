@@ -49,6 +49,12 @@ type Modified struct {
 type Result struct {
 	Created  []Top      `json:"created"`
 	Modified []Modified `json:"modified"`
+	// Vanished are the top-most paths that a watched process made and
+	// that a watched process removed again before the watch ended, such
+	// as a build folder the command deletes at its end. They are gone:
+	// Created never holds them. Only the evidence that the command made
+	// them remains.
+	Vanished []Top `json:"vanished,omitempty"`
 	// Total counts every created path, nested ones too.
 	Total int `json:"total"`
 	// Overflow is true when the watch reached its limit of paths and
@@ -87,6 +93,8 @@ type Tree struct {
 	nodes    int
 	limit    int
 	overflow bool
+	// vanished are the paths made and removed again, by path.
+	vanished map[string]Top
 }
 
 // NewTree returns an empty tree that holds at most limit paths, or
@@ -242,6 +250,7 @@ func (t *Tree) removed(c Change) {
 		return
 	}
 	if n.state == stCreated {
+		t.vanish(c.Path, n)
 		t.nodes -= t.count(n) - 1
 		n.children = nil
 		n.state = stNone
@@ -251,6 +260,38 @@ func (t *Tree) removed(c Change) {
 	t.nodes -= t.count(n) - 1
 	n.children = nil
 	n.set(stGone, c)
+}
+
+// vanish remembers that a watched process made path, n, and that it is
+// being removed. It keeps at most limit paths.
+func (t *Tree) vanish(path string, n *node) {
+	if _, ok := t.vanished[path]; !ok && len(t.vanished) >= t.limit {
+		t.overflow = true
+		return
+	}
+	if t.vanished == nil {
+		t.vanished = map[string]Top{}
+	}
+	t.vanished[path] = Top{Path: path, UID: n.uid, PID: n.pid, Comm: n.comm, Op: n.op.String(), UIDs: []uint32{n.uid}}
+}
+
+// madeHere is true when path, or a folder holding it, is a created path
+// of the tree.
+func (t *Tree) madeHere(path string) bool {
+	parts, ok := split(path)
+	if !ok {
+		return false
+	}
+	n := &t.root
+	for _, p := range parts {
+		if n = n.children[p]; n == nil {
+			return false
+		}
+		if n.state == stCreated {
+			return true
+		}
+	}
+	return false
 }
 
 func (t *Tree) rename(c Change) {
@@ -337,6 +378,7 @@ func (t *Tree) Result() Result {
 		}
 	}
 	walk(&t.root, "")
+	r.Vanished = t.vanishedTops()
 	return r
 }
 
@@ -351,4 +393,33 @@ func created(n *node, uids map[uint32]bool) int {
 		k += created(c, uids)
 	}
 	return k
+}
+
+// vanishedTops are the top-most vanished paths, sorted by path, without
+// those a created path of the tree holds or replaced.
+func (t *Tree) vanishedTops() []Top {
+	paths := make([]string, 0, len(t.vanished))
+	for p := range t.vanished {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	var out []Top
+	for _, p := range paths {
+		if t.madeHere(p) || t.insideVanished(p) {
+			continue
+		}
+		out = append(out, t.vanished[p])
+	}
+	return out
+}
+
+func (t *Tree) insideVanished(path string) bool {
+	for i := len(path) - 1; i > 0; i-- {
+		if path[i] == '/' {
+			if _, ok := t.vanished[path[:i]]; ok {
+				return true
+			}
+		}
+	}
+	return false
 }

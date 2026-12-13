@@ -388,6 +388,10 @@ type Trace struct {
 	// Created holds the top-most created paths that existed when the
 	// command ended.
 	Created []TracedPath `json:"created"`
+	// Vanished holds the top-most paths the command made and removed
+	// again before it ended: gone, so with no size, but the proof that
+	// the command's own processes made them.
+	Vanished []VanishedPath `json:"vanished,omitempty"`
 	// More counts the top paths left out past MaxTracedPaths.
 	More int `json:"more,omitempty"`
 	// Lost counts the events the service lost; Incomplete is true when
@@ -409,6 +413,13 @@ type TracedPath struct {
 	// Sudo is true when the path or anything created in it belongs to a
 	// user other than the device's, so deleting it needs root.
 	Sudo bool `json:"sudo,omitempty"`
+}
+
+// VanishedPath is one path of Trace.Vanished.
+type VanishedPath struct {
+	Path string `json:"path"`
+	// UID is the user that made the path; 0 for root and sudo.
+	UID uint32 `json:"uid"`
 }
 
 // CreatedPath is one entry of the retired Exit.Created report.

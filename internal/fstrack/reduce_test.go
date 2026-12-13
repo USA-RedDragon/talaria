@@ -195,3 +195,44 @@ func TestRelativeOrEmptyPathsAreIgnored(t *testing.T) {
 	t.Parallel()
 	check(t, apply(create(""), create("relative"), mkdir("/")), nil, nil)
 }
+
+func vanishedPaths(r fstrack.Result) []string {
+	out := make([]string, 0, len(r.Vanished))
+	for _, v := range r.Vanished {
+		out = append(out, v.Path)
+	}
+	return out
+}
+
+// A build folder that a command makes and removes again leaves nothing in
+// Created, but the watch saw the command make it: it is reported once, as
+// the top-most path, so the chat's record can say it made that path.
+func TestCreatedThenRemovedIsVanished(t *testing.T) {
+	t.Parallel()
+	r := apply(mkdir("/w/b"), mkdir("/w/b/u"), create("/w/b/u/f"), unlink("/w/b/u/f"), rmdir("/w/b/u"), rmdir("/w/b"),
+		create(pathF), unlink(pathF))
+	check(t, r, nil, nil)
+	if got, want := vanishedPaths(r), []string{"/w/b", pathF}; !slices.Equal(got, want) {
+		t.Errorf("vanished = %q, want %q", got, want)
+	}
+	if r.Vanished[0].UID != 1000 || r.Vanished[0].Comm != commMkdir {
+		t.Errorf("vanished[0] = %+v, want uid 1000 made by %s", r.Vanished[0], commMkdir)
+	}
+}
+
+func TestVanishedFolderMadeAgainIsCreatedNotVanished(t *testing.T) {
+	t.Parallel()
+	r := apply(mkdir("/w/b"), rmdir("/w/b"), mkdir("/w/b"), create("/w/b/f"), create("/w/c"), unlink("/w/c"))
+	check(t, r, []string{"/w/b"}, nil)
+	if got, want := vanishedPaths(r), []string{"/w/c"}; !slices.Equal(got, want) {
+		t.Errorf("vanished = %q, want %q", got, want)
+	}
+}
+
+func TestRemovingAnOldPathIsNotVanished(t *testing.T) {
+	t.Parallel()
+	r := apply(unlink("/w/old"), rmdir("/w/olddir"))
+	if got := vanishedPaths(r); len(got) != 0 {
+		t.Errorf("vanished = %q, want none: the command did not make them", got)
+	}
+}

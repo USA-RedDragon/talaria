@@ -74,7 +74,7 @@ class CreatedTests(unittest.TestCase):
                 {"path": "/opt/thing", "dir": True, "size": 4, "uid": 0, "sudo": True},
             ]}})
         self.assertEqual(proc.created, [])
-        self.assertEqual(proc.trace, {"mode": "lsm", "more": 2, "lost": 0, "incomplete": False, "created": [
+        self.assertEqual(proc.trace, {"mode": "lsm", "more": 2, "lost": 0, "incomplete": False, "vanished": [], "created": [
             {"path": "/home/alice/src/out", "dir": True, "size": 40, "uid": 1000, "sudo": False},
             {"path": "/opt/thing", "dir": True, "size": 4, "uid": 0, "sudo": True}]})
 
@@ -93,8 +93,16 @@ class CreatedTests(unittest.TestCase):
             {"path": "relative/x"}, {"path": "/a\nb"}, {"path": "/a\x00b"}, "x", {"path": 7},
             {"path": "/ok", "dir": "yes", "size": "4", "uid": "0", "sudo": 1},
         ]})
-        self.assertEqual(got, {"mode": "fentry", "more": 0, "lost": 0, "incomplete": False, "created": [
+        self.assertEqual(got, {"mode": "fentry", "more": 0, "lost": 0, "incomplete": False, "vanished": [], "created": [
             {"path": "/ok", "dir": False, "size": 0, "uid": -1, "sudo": False}]})
+
+    def test_vanished_paths_are_kept_and_checked(self):
+        got = core.parse_trace({"mode": "lsm", "created": [], "vanished": [
+            {"path": "/home/alice/.cache/abb", "uid": 1000}, {"path": "relative"}, {"path": "/a\nb"}, "x",
+            {"path": "/home/alice/.cache/o", "uid": "0"}]})
+        self.assertEqual(got["vanished"], [{"path": "/home/alice/.cache/abb", "uid": 1000},
+                                           {"path": "/home/alice/.cache/o", "uid": -1}])
+        self.assertEqual(core.parse_trace({"mode": "lsm", "created": [], "vanished": "no"})["vanished"], [])
 
     def test_a_trace_is_capped(self):
         got = core.parse_trace({"mode": "lsm", "more": 3, "lost": 0,
@@ -124,6 +132,12 @@ class TraceResultTests(Base):
         self.assertEqual(r["trace"], {"mode": "lsm", "more": 1, "lost": 2, "incomplete": False})
         self.assertEqual(r["created_paths"], [{"path": f"{self.root}/out", "dir": True, "size": 40, "uid": 1000,
                                                "sudo": False, "source": "trace"}])
+
+    def test_the_result_carries_the_paths_the_command_made_and_removed(self):
+        r = self.run_with({"trace": {"mode": "lsm", "created": [], "vanished": [
+            {"path": f"{self.root}/abb", "uid": 1000}]}})
+        self.assertEqual(r["created_paths"], [])
+        self.assertEqual(r["vanished_paths"], [{"path": f"{self.root}/abb", "uid": 1000, "source": "trace"}])
 
     def test_an_inotify_report_or_a_malformed_trace_adds_nothing(self):
         for extra in ({"created": [{"path": f"{self.root}/x", "dir": True}]}, {"trace": {"mode": "lsm"}}):
