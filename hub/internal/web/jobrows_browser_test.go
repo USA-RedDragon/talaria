@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -51,13 +52,14 @@ func jobRows(t *testing.T, bin string) {
 		t.Skip("node is not installed")
 	}
 	var e *hubEnv
-	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	var lk sync.RWMutex
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: cfg.Backends[0].URL, Provider: providerBasic, Username: clientID, Password: "pw"})
-		opts.Scheduled = scheduled.New(scheduled.Options{Access: lateAccess{&e}, Backends: cfg.Backends,
+		opts.Scheduled = scheduled.New(scheduled.Options{Access: lateAccess{&e, &lk}, Backends: cfg.Backends,
 			Requesters: map[string]scheduled.Requester{"pc": d}})
 	})
 	dash := scheduledtest.New(e.gw)
-	dash.Add(map[string]any{"id": "j1", fieldName: jobWatch, jobSchedule: "every 3 hours"})
+	dash.Add(map[string]any{"id": "j1", fieldName: jobWatch, jobSchedule: schedEvery3h})
 	dash.Add(map[string]any{"id": "j2", fieldName: jobDigest, jobSchedule: "every day at 9:00 AM", "last_status": "error", "last_error": "no network"})
 	dash.Add(map[string]any{"id": "j3", fieldName: jobLong, jobSchedule: "every hour"})
 	now := time.Now()

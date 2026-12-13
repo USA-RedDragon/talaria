@@ -33,10 +33,10 @@ func TestSnapshotCutsToolOutputs(t *testing.T) {
 	}
 	e.gw.AddSession(&gatewaytest.Session{ID: "cut", Title: "Cut", Live: true, StartedAt: 300, Messages: []map[string]any{
 		{kRole: roleUser, kText: "go"},
-		{kRole: roleAssistant, kText: "", kCalls: []any{call("t1", toolTerminal), call("t2", toolTerminal), call("t3", "page_publish")}},
+		{kRole: roleAssistant, kText: "", kCalls: []any{call("t1", toolTerminal), call("t2", toolTerminal), call("t3", toolPagePublish)}},
 		{kRole: stepTool, kCallID: "t1", fieldName: toolTerminal, kText: whole},
 		{kRole: stepTool, kCallID: "t2", fieldName: toolTerminal, kText: small},
-		{kRole: stepTool, kCallID: "t3", fieldName: "page_publish", kText: page},
+		{kRole: stepTool, kCallID: "t3", fieldName: toolPagePublish, kText: page},
 		{kRole: roleAssistant, kText: "finished"},
 	}})
 	e.gw.AddSession(&gatewaytest.Session{ID: chatElsewhere, Title: titleOther, Live: true, StartedAt: 301, Messages: []map[string]any{

@@ -50,7 +50,7 @@ func TestCompressShowsProgress(t *testing.T) {
 			release()
 		}
 		if waitFile(t, filepath.Join(prof, "finish")) {
-			e.gw.FinishReply("s8", "done")
+			e.gw.FinishReply("s8", qDone)
 		}
 	}()
 	out, err := cmd.CombinedOutput()

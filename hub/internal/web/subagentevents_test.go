@@ -144,7 +144,7 @@ func TestSubagentEventsCarryTheWholeGoalAndContext(t *testing.T) {
 	if r.Events[0].Text != goal || r.Events[1].Text != ctx {
 		t.Fatalf("goal %d chars, context %d chars; want %d and %d", len(r.Events[0].Text), len(r.Events[1].Text), len(goal), len(ctx))
 	}
-	e.gw.EndSubagent("s1", "sa-0-a", "completed", "done")
+	e.gw.EndSubagent("s1", "sa-0-a", "completed", qDone)
 	e.gw.Stop()
 	again := steps(t, c, e.url+eventsA)
 	if again.Live || again.Events[0].Text != goal || again.Events[1].Text != ctx {
@@ -187,7 +187,7 @@ func TestSubagentEventsKeptAfterTheEnd(t *testing.T) {
 	}
 	// The subagent ends and Hermes forgets its transcript (its parent
 	// chat is gone from the gateway): the hub's copy answers.
-	e.gw.EndSubagent("s1", "sa-0-a", "completed", "done")
+	e.gw.EndSubagent("s1", "sa-0-a", "completed", qDone)
 	e.gw.Stop()
 	r = steps(t, c, e.url+eventsA)
 	if got := kinds(r); got != "goal,row,row,row,steer" || r.Live {

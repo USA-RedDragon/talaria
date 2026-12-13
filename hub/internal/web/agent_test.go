@@ -85,17 +85,18 @@ func setupAgentAdmins(t *testing.T, admins []string, locked ...string) *agentEnv
 	tg := &fakeTelegram{}
 	sink := &skillNotifier{}
 	var e *hubEnv
+	var lk sync.RWMutex
 	// The hub serves from the moment setupWith returns, and a browser that
 	// a test starts later reaches it through sockets the race detector
 	// cannot order against the assignment of e. The lock orders it.
 	var mu sync.RWMutex
 	mu.Lock()
-	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, st *store.Store) {
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, st *store.Store) {
 		cfg.Agent.LockedKeys = locked
 		cfg.Agent.Admins = admins
 		opts.SkillShares = st
 		opts.Notifier = sink
-		opts.Agent = agentcfg.New(agentcfg.Options{Access: lockedAccess{&mu, lateAccess{&e}}, Locked: locked,
+		opts.Agent = agentcfg.New(agentcfg.Options{Access: lockedAccess{&mu, lateAccess{&e, &lk}}, Locked: locked,
 			Requesters: map[string]device.Requester{"pc": pc, backendHome: home}})
 		opts.Telegram = tg
 		opts.Snapshot = st.Snapshot
@@ -310,7 +311,7 @@ func TestAdminUpdatesTelegramBackup(t *testing.T) {
 	if latest, _ := out["latest"].(map[string]any); code != http.StatusOK || latest["version"] != "0.27.0" {
 		t.Fatalf("updates = %d %v", code, out)
 	}
-	if code, out, _ := call(t, c, http.MethodPost, e.url+"/api/admin/telegram/test", m.CSRF, map[string]any{keyToken: "nope"}); code != http.StatusBadRequest || out["error"] == nil {
+	if code, out, _ := call(t, c, http.MethodPost, e.url+"/api/admin/telegram/test", m.CSRF, map[string]any{keyToken: textNope}); code != http.StatusBadRequest || out["error"] == nil {
 		t.Fatalf("bad token = %d %v", code, out)
 	}
 	tok := "123456:" + strings.Repeat("A", 30)

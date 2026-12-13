@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,18 +34,21 @@ const (
 
 // late hands the device server the hub service, which setupWith makes
 // after the options.
-type late struct{ e **hubEnv }
+type late struct {
+	e  **hubEnv
+	mu *sync.RWMutex
+}
 
 func (l late) Allowed(ctx context.Context, user, backendID string) error {
-	return (*l.e).svc.Allowed(ctx, user, backendID)
+	return lateAccess(l).env().svc.Allowed(ctx, user, backendID)
 }
 
 func (l late) NewSessionAt(ctx context.Context, user, backendID, cwd, rowCWD string) (hub.Session, error) {
-	return (*l.e).svc.NewSessionAt(ctx, user, backendID, cwd, rowCWD)
+	return lateAccess(l).env().svc.NewSessionAt(ctx, user, backendID, cwd, rowCWD)
 }
 
 func (l late) DeleteSession(ctx context.Context, user, backendID, sessionID string) error {
-	return (*l.e).svc.DeleteSession(ctx, user, backendID, sessionID)
+	return lateAccess(l).env().svc.DeleteSession(ctx, user, backendID, sessionID)
 }
 
 type computersEnv struct {
@@ -58,13 +62,14 @@ type computersEnv struct {
 func setupComputers(t *testing.T) *computersEnv {
 	t.Helper()
 	var e *hubEnv
+	var lk sync.RWMutex
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
 	pub, _ := key.Public().(ed25519.PublicKey)
-	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, st *store.Store) {
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, st *store.Store) {
 		cfg.Backends[0].Devices = true
 		cfg.Backends[0].ServiceDevices = []config.ServiceDevice{{ID: sandboxPC, Name: "Sandbox", Token: "hdt_" + strings.Repeat("s", 40)}}
 		b := cfg.Backends[0]
-		d, err := device.New(device.Options{Store: st, Access: late{&e}, Sessions: late{&e}, Backends: []config.Backend{b},
+		d, err := device.New(device.Options{Store: st, Access: late{&e, &lk}, Sessions: late{&e, &lk}, Backends: []config.Backend{b},
 			Dialers: map[string]device.Dialer{"pc": gateway.NewDialer(gateway.Credentials{BaseURL: b.URL, Provider: providerBasic, Username: b.Username, Password: b.Password})},
 			Key:     key, PublicURL: cfg.HTTP.PublicURL, Config: config.Device{Enabled: true}})
 		if err != nil {

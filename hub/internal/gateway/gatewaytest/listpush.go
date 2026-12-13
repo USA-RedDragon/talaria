@@ -15,7 +15,7 @@ const (
 // liveRowFlags adds archived and hidden to a live row, as a Hermes that pushes does.
 func (g *Gateway) liveRowFlags(row map[string]any, scope string, s *Session) {
 	if scope == scopeLive && g.liveFlags {
-		row["archived"], row["hidden"] = s.Archived, false
+		row["archived"], row[kHidden] = s.Archived, false
 	}
 }
 

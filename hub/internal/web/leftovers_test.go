@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -47,10 +48,11 @@ func setupLeftovers(t *testing.T) (*hubEnv, *devicetest.Plugin) {
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
 	pub, _ := key.Public().(ed25519.PublicKey)
 	var e *hubEnv
-	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	var lk sync.RWMutex
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		b := cfg.Backends[0]
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: b.URL, Provider: providerBasic, Username: b.Username, Password: b.Password})
-		opts.Insights = insights.New(insights.Options{Access: lateAccess{&e}, Requesters: map[string]device.Requester{"pc": d}})
+		opts.Insights = insights.New(insights.Options{Access: lateAccess{&e, &lk}, Requesters: map[string]device.Requester{"pc": d}})
 		opts.Files = fakeFiles{}
 	})
 	return e, devicetest.NewPlugin(e.gw, "pc", pub)

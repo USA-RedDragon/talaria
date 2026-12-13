@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/config"
@@ -57,11 +58,12 @@ func TestProjectNotesPages(t *testing.T) {
 	pcM.SetProjectIndex(demo, 300, 1)
 
 	var e *hubEnv
-	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	var lk sync.RWMutex
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		if err := cfg.Validate(); err != nil {
 			t.Fatal(err)
 		}
-		m, err := memory.New(memory.Options{Access: lateAccess{&e}, Backends: cfg.Backends,
+		m, err := memory.New(memory.Options{Access: lateAccess{&e, &lk}, Backends: cfg.Backends,
 			Requesters: map[string]device.Requester{"pc": pcM, backendHome: homeM}})
 		if err != nil {
 			t.Fatal(err)

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/config"
@@ -48,9 +49,10 @@ func sendJSON(t *testing.T, c *http.Client, method, u, csrf string, body any) (*
 func TestScheduledAPI(t *testing.T) {
 	t.Parallel()
 	var e *hubEnv
-	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	var lk sync.RWMutex
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: cfg.Backends[0].URL, Provider: providerBasic, Username: clientID, Password: "pw"})
-		opts.Scheduled = scheduled.New(scheduled.Options{Access: lateAccess{&e}, Backends: cfg.Backends,
+		opts.Scheduled = scheduled.New(scheduled.Options{Access: lateAccess{&e, &lk}, Backends: cfg.Backends,
 			Requesters: map[string]scheduled.Requester{"pc": d}})
 	})
 	dash := scheduledtest.New(e.gw)
@@ -152,15 +154,16 @@ func checkRefusals(t *testing.T, e *hubEnv, alice *http.Client, csrf, base strin
 func TestScheduledAPIHidesAndRefusesTheCompanionsJobs(t *testing.T) {
 	t.Parallel()
 	var e *hubEnv
-	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	var lk sync.RWMutex
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: cfg.Backends[0].URL, Provider: providerBasic, Username: clientID, Password: "pw"})
-		opts.Scheduled = scheduled.New(scheduled.Options{Access: lateAccess{&e}, Backends: cfg.Backends,
+		opts.Scheduled = scheduled.New(scheduled.Options{Access: lateAccess{&e, &lk}, Backends: cfg.Backends,
 			Requesters: map[string]scheduled.Requester{"pc": d}})
 	})
 	dash := scheduledtest.New(e.gw)
 	dash.Add(map[string]any{"id": "mine", fieldName: "Weekly backup check"})
 	for _, role := range []string{"check", "digest", "discovery"} {
-		dash.Add(map[string]any{"id": "c-" + role, fieldName: "companion-" + role, "managed_by": "companion", "managed_role": role})
+		dash.Add(map[string]any{"id": "c-" + role, fieldName: "companion-" + role, "managed_by": cmpID, "managed_role": role})
 	}
 	base := e.url + "/api/scheduled/pc/jobs/"
 	alice := client(t)
@@ -180,7 +183,7 @@ func TestScheduledAPIHidesAndRefusesTheCompanionsJobs(t *testing.T) {
 				payload = map[string]string{fieldName: "x"}
 			}
 			resp, body := sendJSON(t, alice, c.method, base+c.path, m.CSRF, payload)
-			if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "Companion") {
+			if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, titleCompanion) {
 				t.Fatalf("%s %s = %d %s", c.method, c.path, resp.StatusCode, body)
 			}
 		}

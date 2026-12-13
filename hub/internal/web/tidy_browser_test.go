@@ -123,7 +123,7 @@ func tidyUI(t *testing.T, bin string) {
 			verb, chat, _ := strings.Cut(strings.TrimSpace(string(raw)), " ")
 			switch verb {
 			case "turn":
-				e.gw.FinishReply(chat, "done")
+				e.gw.FinishReply(chat, qDone)
 			case "review":
 				// The review turn ends only after the hub has sent its prompt;
 				// the page shows "Reviewing" before that.
@@ -160,7 +160,7 @@ func tidyUI(t *testing.T, bin string) {
 		for _, m := range s.Messages {
 			if m[kText] == devicetest.TidyText {
 				found = true
-				dm, _ := m["display_metadata"].(map[string]any)
+				dm, _ := m[keyDisplayMeta].(map[string]any)
 				a, _ := dm["authorship"].(map[string]any)
 				if a["by"] != "hermes" || a["kind"] != tidyKind {
 					t.Fatalf("%s: the review row is %+v, not Hermes' injected message", id, m)

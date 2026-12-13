@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -46,12 +47,13 @@ func bigAccountPage(t *testing.T, bin string) {
 		t.Skip("node is not installed")
 	}
 	var e *hubEnv
-	setupIntoService(&e, t, func(cfg *config.Config, o *web.Options, _ *store.Store) {
+	var lk sync.RWMutex
+	setupIntoService(&e, &lk, t, func(cfg *config.Config, o *web.Options, _ *store.Store) {
 		o.Version = "v-big"
 		cfg.Claude.Admins = []string{claudeAdminPC}
 		admins, _ := cfg.Claude.AdminMap()
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: cfg.Backends[0].URL, Provider: providerBasic, Username: clientID, Password: "pw"})
-		o.Claude = claude.New(claude.Options{Access: lateAccess{&e}, Admins: admins, Requesters: map[string]device.Requester{"pc": d}})
+		o.Claude = claude.New(claude.Options{Access: lateAccess{&e, &lk}, Admins: admins, Requesters: map[string]device.Requester{"pc": d}})
 	}, func(o *service.Options) {
 		o.ListRefreshEvery, o.ListMinGap, o.ListResync = time.Hour, 50*time.Millisecond, time.Hour
 	})

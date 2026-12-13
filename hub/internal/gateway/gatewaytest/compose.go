@@ -187,7 +187,7 @@ func (g *Gateway) settleTransfersLocked(s *Session, outcome string) {
 	s.read = nil
 	g.publishLocked(s, gateway.InfoEvent, map[string]any{kPending: s.Pending, kRevision: s.Revision, kExecGen: s.Generation})
 	for _, id := range s.transfers {
-		g.publishAdmissionLocked(s, "message.complete", id, map[string]any{kText: "", "content": "", kAdmissionID: id, kOutcome: outcome})
+		g.publishAdmissionLocked(s, "message.complete", id, map[string]any{kText: "", kContentKey: "", kAdmissionID: id, kOutcome: outcome})
 	}
 	s.transfers = nil
 }
@@ -281,7 +281,7 @@ func (g *Gateway) rewind(s *Session, payload, result map[string]any) string {
 		return errInvalidParams
 	}
 	result["rewound_count"] = len(s.Messages) - i
-	result["target_message"] = map[string]any{kRole: roleUser, "content": s.Messages[i][kText]}
+	result["target_message"] = map[string]any{kRole: roleUser, kContentKey: s.Messages[i][kText]}
 	for j, m := range s.Messages[i:] {
 		row := maps.Clone(m)
 		row[kRowID] = rowID(m, i+j)
@@ -453,7 +453,7 @@ func (g *Gateway) hSlashExec(_ *conn, p map[string]any) (any, string, func()) {
 				if out != "" {
 					meta := Authored("hermes", "slash_command")
 					meta["output"] = out
-					s.Messages = append(s.Messages, map[string]any{kRole: roleUser, "content": "/" + str(p, kCommand), "display_kind": "slash_command", "display_metadata": meta})
+					s.Messages = append(s.Messages, map[string]any{kRole: roleUser, kContentKey: "/" + str(p, kCommand), "display_kind": "slash_command", kDisplayMeta: meta})
 					if m[kType] == gateway.SlashSend {
 						m["recorded"] = true
 					}
@@ -469,12 +469,12 @@ func (g *Gateway) hSlashExec(_ *conn, p map[string]any) (any, string, func()) {
 func (g *Gateway) slashResult(s *Session, name, arg string) (any, string, func()) {
 	switch name {
 	case "goal":
-		return map[string]any{kType: gateway.SlashSend, kMessage: arg, "display": "/goal " + arg,
+		return map[string]any{kType: gateway.SlashSend, kMessage: arg, kDisplay: "/goal " + arg,
 			"notice": "Goal set (no turn limit): " + arg}, "", nil
 	case "usage":
 		return map[string]any{kType: gateway.SlashOutput, kOutput: "Tokens: 42"}, "", nil
 	case "plan":
-		return map[string]any{kType: gateway.SlashSend, kMessage: "Make a plan for: " + arg, "display": "/plan " + arg,
+		return map[string]any{kType: gateway.SlashSend, kMessage: "Make a plan for: " + arg, kDisplay: "/plan " + arg,
 			"notice": "Planning first"}, "", nil
 	case kTitle:
 		s.Title = arg
@@ -483,7 +483,7 @@ func (g *Gateway) slashResult(s *Session, name, arg string) (any, string, func()
 		return nil, gateway.ReasonUnsupportedCommand + "|Run `hermes profile export` in a terminal.", nil
 	}
 	if expand := g.skills[name]; expand != nil {
-		return map[string]any{kType: gateway.SlashSkill, kMessage: expand(arg), kName: name, "display": strings.TrimSpace("/" + name + " " + arg)}, "", nil
+		return map[string]any{kType: gateway.SlashSkill, kMessage: expand(arg), kName: name, kDisplay: strings.TrimSpace("/" + name + " " + arg)}, "", nil
 	}
 	return nil, gateway.ReasonUnsupportedCommand, nil
 }

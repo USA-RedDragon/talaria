@@ -134,7 +134,7 @@ func TestMediaFromLiveReply(t *testing.T) {
 	e.gw.Publish("m1", "message.start", map[string]any{})
 	e.gw.Publish("m1", "message.delta", map[string]any{kText: "Here it is.\nMEDIA:" + shotDir})
 	e.gw.Publish("m1", "message.delta", map[string]any{kText: "later.jpg"})
-	e.gw.Publish("m1", "message.complete", map[string]any{"status": "complete"})
+	e.gw.Publish("m1", "message.complete", map[string]any{keyStatus: "complete"})
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		resp, body := get(t, c, mediaURL(e, "pc", later))

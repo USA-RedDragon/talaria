@@ -71,9 +71,10 @@ func setupModelsWith(t *testing.T, pc *modelstest.Hermes) *modelsEnv {
 	home := modelstest.New()
 	logs := &syncBuf{}
 	var e *hubEnv
-	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	var lk sync.RWMutex
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		opts.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-		opts.Models = models.New(models.Options{Access: lateAccess{&e}, Backends: cfg.Backends,
+		opts.Models = models.New(models.Options{Access: lateAccess{&e, &lk}, Backends: cfg.Backends,
 			Requesters: map[string]device.Requester{"pc": pc, backendHome: home}})
 	})
 	return &modelsEnv{hubEnv: e, pc: pc, home: home, logs: logs}
@@ -241,10 +242,10 @@ func modelsSignIn(t *testing.T, e *modelsEnv, c *http.Client, base, csrf string)
 		!strings.Contains(errText(r), "hermes auth add qwen-oauth") {
 		t.Fatalf("start of a server-only account = %d %v", code, r)
 	}
-	if code, r, _ := call(t, c, http.MethodGet, base+"/signin/nous/sess1", "", nil); code != http.StatusOK || r["status"] != "pending" {
+	if code, r, _ := call(t, c, http.MethodGet, base+"/signin/nous/sess1", "", nil); code != http.StatusOK || r[keyStatus] != "pending" {
 		t.Fatalf("poll = %d %v", code, r)
 	}
-	if code, r, _ := call(t, c, http.MethodGet, base+"/signin/nous/gone", "", nil); code != http.StatusOK || r["status"] != "expired" {
+	if code, r, _ := call(t, c, http.MethodGet, base+"/signin/nous/gone", "", nil); code != http.StatusOK || r[keyStatus] != "expired" {
 		t.Fatalf("poll of a forgotten session = %d %v", code, r)
 	}
 	if code, _, _ := call(t, c, http.MethodDelete, base+"/signin/nous/sess1", csrf, nil); code != http.StatusOK || !e.pc.Seen("DELETE /api/providers/oauth/sessions/sess1") {

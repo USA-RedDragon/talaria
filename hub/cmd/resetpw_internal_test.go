@@ -15,7 +15,10 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/store/storetest"
 )
 
-const oldPassword = "the old password"
+const (
+	oldPassword = "the old password"
+	nameTucker  = "tucker"
+)
 
 // stores runs fn on an SQLite store and, when HUB_TEST_POSTGRES_DSN is set,
 // a PostgreSQL one. Each has tucker (locked, with an email), alice and two
@@ -29,7 +32,7 @@ func stores(t *testing.T, fn func(t *testing.T, st *store.Store)) {
 			t.Fatal(err)
 		}
 		for _, a := range []store.Account{
-			{Name: "tucker", Email: "Tucker@Example.test", PasswordHash: hash, Admin: true},
+			{Name: nameTucker, Email: "Tucker@Example.test", PasswordHash: hash, Admin: true},
 			{Name: "alice", Email: "alice@example.test", PasswordHash: hash},
 			{Name: "twin1", Email: "twin@example.test", PasswordHash: hash},
 			{Name: "twin2", Email: "TWIN@example.test", PasswordHash: hash},
@@ -38,7 +41,7 @@ func stores(t *testing.T, fn func(t *testing.T, st *store.Store)) {
 				t.Fatal(err)
 			}
 		}
-		if _, err := st.LoginFailed(ctx, "tucker", 1, time.Hour); err != nil {
+		if _, err := st.LoginFailed(ctx, nameTucker, 1, time.Hour); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -68,11 +71,12 @@ func pw(s string) func() (string, error) { return func() (string, error) { retur
 
 func TestResetPasswordByNameAndEmail(t *testing.T) {
 	t.Parallel()
-	for _, who := range []string{"tucker", "TUCKER", " Tucker ", "tucker@example.test", "TUCKER@EXAMPLE.TEST"} {
+	for _, who := range []string{nameTucker, "TUCKER", " Tucker ", "tucker@example.test", "TUCKER@EXAMPLE.TEST"} {
 		t.Run(who, func(t *testing.T) {
+			t.Parallel()
 			stores(t, func(t *testing.T, st *store.Store) {
 				ctx := context.Background()
-				before, _, _ := st.Account(ctx, "tucker")
+				before, _, _ := st.Account(ctx, nameTucker)
 				if !before.Locked(time.Now()) {
 					t.Fatal("seed: not locked")
 				}
@@ -80,7 +84,7 @@ func TestResetPasswordByNameAndEmail(t *testing.T) {
 				if err := resetPassword(ctx, st, resetOptions{Who: who, Password: pw("a brand new password"), Out: &out}); err != nil {
 					t.Fatal(err)
 				}
-				after, _, _ := st.Account(ctx, "tucker")
+				after, _, _ := st.Account(ctx, nameTucker)
 				if after.Locked(time.Now()) || after.Failures != 0 {
 					t.Fatalf("still locked: %+v", after)
 				}
@@ -117,9 +121,9 @@ func TestResetPasswordErrors(t *testing.T) {
 			{"unknown", resetOptions{Who: "nobody-here", Password: pw("a brand new password")}, errNoAccount},
 			{"empty", resetOptions{Who: "  ", Password: pw("a brand new password")}, errNoAccount},
 			{"ambiguous", resetOptions{Who: "twin@example.test", Password: pw("a brand new password")}, errAmbiguousAccount},
-			{"weak", resetOptions{Who: "tucker", Password: pw("short")}, auth.ErrWeakPassword},
+			{"weak", resetOptions{Who: nameTucker, Password: pw("short")}, auth.ErrWeakPassword},
 			{"same as name", resetOptions{Who: "alice", Password: pw("ALICE")}, auth.ErrWeakPassword},
-			{"mismatch", resetOptions{Who: "tucker", Password: func() (string, error) { return "", errPasswordMismatch }}, errPasswordMismatch},
+			{"mismatch", resetOptions{Who: nameTucker, Password: func() (string, error) { return "", errPasswordMismatch }}, errPasswordMismatch},
 		}
 		for _, c := range cases {
 			c.opts.Out = &bytes.Buffer{}
@@ -131,7 +135,7 @@ func TestResetPasswordErrors(t *testing.T) {
 				t.Errorf("%s: error names accounts: %v", c.name, err)
 			}
 		}
-		if a, _, _ := st.Account(ctx, "tucker"); !a.Locked(time.Now()) || a.Epoch != 0 {
+		if a, _, _ := st.Account(ctx, nameTucker); !a.Locked(time.Now()) || a.Epoch != 0 {
 			t.Fatalf("a failed reset changed tucker: %+v", a)
 		}
 	})
@@ -149,11 +153,11 @@ func TestResetPasswordStdin(t *testing.T) {
 		t.Error("empty stdin was accepted")
 	}
 	stores(t, func(t *testing.T, st *store.Store) {
-		err := resetPassword(context.Background(), st, resetOptions{Who: "tucker", Password: stdinPassword(strings.NewReader("\n")), Out: &bytes.Buffer{}})
+		err := resetPassword(context.Background(), st, resetOptions{Who: nameTucker, Password: stdinPassword(strings.NewReader("\n")), Out: &bytes.Buffer{}})
 		if !errors.Is(err, auth.ErrWeakPassword) {
 			t.Fatalf("empty line: %v", err)
 		}
-		if err := resetPassword(context.Background(), st, resetOptions{Who: "tucker", Password: stdinPassword(strings.NewReader("piped in password\n")), Out: &bytes.Buffer{}}); err != nil {
+		if err := resetPassword(context.Background(), st, resetOptions{Who: nameTucker, Password: stdinPassword(strings.NewReader("piped in password\n")), Out: &bytes.Buffer{}}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -163,12 +167,12 @@ func TestUnlockOnlyAndList(t *testing.T) {
 	t.Parallel()
 	stores(t, func(t *testing.T, st *store.Store) {
 		ctx := context.Background()
-		before, _, _ := st.Account(ctx, "tucker")
+		before, _, _ := st.Account(ctx, nameTucker)
 		var out bytes.Buffer
-		if err := resetPassword(ctx, st, resetOptions{Who: "tucker", UnlockOnly: true, Out: &out}); err != nil {
+		if err := resetPassword(ctx, st, resetOptions{Who: nameTucker, UnlockOnly: true, Out: &out}); err != nil {
 			t.Fatal(err)
 		}
-		after, _, _ := st.Account(ctx, "tucker")
+		after, _, _ := st.Account(ctx, nameTucker)
 		if after.Locked(time.Now()) || after.Failures != 0 || after.PasswordHash != before.PasswordHash {
 			t.Fatalf("after unlock: %+v", after)
 		}
@@ -192,7 +196,7 @@ func TestResetPasswordCommandNeedsNoPublicURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CreateAccount(context.Background(), store.Account{Name: "tucker", Email: "t@example.test", Admin: true}); err != nil {
+	if err := st.CreateAccount(context.Background(), store.Account{Name: nameTucker, Email: "t@example.test", Admin: true}); err != nil {
 		t.Fatal(err)
 	}
 	_ = st.Close()

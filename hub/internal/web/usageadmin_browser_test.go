@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/claude"
@@ -28,12 +29,13 @@ func TestUsageAdminWithoutAccessChrome(t *testing.T) {
 		t.Skip("node is not installed")
 	}
 	var e *hubEnv
-	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	var lk sync.RWMutex
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		cfg.Backends[0].Users = []string{userAlice}
 		cfg.Claude.Admins = []string{"bob=pc"}
 		admins, _ := cfg.Claude.AdminMap()
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: cfg.Backends[0].URL, Provider: providerBasic, Username: clientID, Password: "pw"})
-		opts.Claude = claude.New(claude.Options{Access: lateAccess{&e}, Admins: admins, Requesters: map[string]device.Requester{"pc": d},
+		opts.Claude = claude.New(claude.Options{Access: lateAccess{&e, &lk}, Admins: admins, Requesters: map[string]device.Requester{"pc": d},
 			Names: map[string]string{"pc": "Kittykat"}})
 		opts.Insights, opts.Files = fakeInsights{}, fakeFiles{}
 	})

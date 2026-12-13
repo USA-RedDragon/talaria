@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -50,11 +51,12 @@ func TestLeftoversCached(t *testing.T) {
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
 	pub, _ := key.Public().(ed25519.PublicKey)
 	var e *hubEnv
+	var lk sync.RWMutex
 	ci := &countInsights{}
-	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		b := cfg.Backends[0]
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: b.URL, Provider: providerBasic, Username: b.Username, Password: b.Password})
-		ci.Service = insights.New(insights.Options{Access: lateAccess{&e}, Requesters: map[string]device.Requester{"pc": d}})
+		ci.Service = insights.New(insights.Options{Access: lateAccess{&e, &lk}, Requesters: map[string]device.Requester{"pc": d}})
 		opts.Insights = ci
 		opts.Files = fakeFiles{}
 	})
@@ -103,13 +105,14 @@ func (c *countClaude) ClaudeAccounts(ctx context.Context, user, backendID string
 func TestClaudeAccountsAndPoolCached(t *testing.T) {
 	t.Parallel()
 	var e *hubEnv
+	var lk sync.RWMutex
 	cc := &countClaude{}
-	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		cfg.Backends[0].Users = []string{userAlice, userBob}
 		cfg.Claude.Admins = []string{claudeAdminPC}
 		admins, _ := cfg.Claude.AdminMap()
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: cfg.Backends[0].URL, Provider: providerBasic, Username: clientID, Password: "pw"})
-		cc.Service = claude.New(claude.Options{Access: lateAccess{&e}, Admins: admins, Requesters: map[string]device.Requester{"pc": d}})
+		cc.Service = claude.New(claude.Options{Access: lateAccess{&e, &lk}, Admins: admins, Requesters: map[string]device.Requester{"pc": d}})
 		opts.Claude = cc
 	})
 	plugin := claudetest.New(e.gw)
@@ -160,10 +163,11 @@ func (c *countScheduled) RunChats(ctx context.Context, user string) (hub.Jobs, e
 func TestScheduledCached(t *testing.T) {
 	t.Parallel()
 	var e *hubEnv
+	var lk sync.RWMutex
 	cs := &countScheduled{}
-	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: cfg.Backends[0].URL, Provider: providerBasic, Username: clientID, Password: "pw"})
-		cs.Scheduled = scheduled.New(scheduled.Options{Access: lateAccess{&e}, Backends: cfg.Backends,
+		cs.Scheduled = scheduled.New(scheduled.Options{Access: lateAccess{&e, &lk}, Backends: cfg.Backends,
 			Requesters: map[string]scheduled.Requester{"pc": d}})
 		opts.Scheduled = cs
 	})
@@ -209,11 +213,12 @@ func TestMemoryBackendsCached(t *testing.T) {
 	t.Cleanup(pc.Close)
 	cm := &countMemory{}
 	var e *hubEnv
-	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	var lk sync.RWMutex
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		if err := cfg.Validate(); err != nil {
 			t.Fatal(err)
 		}
-		m, err := memory.New(memory.Options{Access: lateAccess{&e}, Backends: cfg.Backends,
+		m, err := memory.New(memory.Options{Access: lateAccess{&e, &lk}, Backends: cfg.Backends,
 			Requesters: map[string]device.Requester{"pc": pc, backendHome: pc}})
 		if err != nil {
 			t.Fatal(err)

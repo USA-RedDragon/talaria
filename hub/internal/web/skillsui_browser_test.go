@@ -63,7 +63,7 @@ func sharedSkillsMember(t *testing.T, bin string) {
 			}
 		}
 	})
-	if got == nil || got["source"] != userAlice || got["enabled"] != false {
+	if got == nil || got["source"] != userAlice || got[keyEnabled] != false {
 		t.Fatalf("bob's accepted skill (share %s) = %v", id, got)
 	}
 }
@@ -85,7 +85,7 @@ func skillPages(t *testing.T, bin string) {
 	e.pc.Edit(func(a *agentcfgtest.Agent) {
 		a.SkillBodies[relNotes].Content = releaseNotesMD
 		a.Catalog = []map[string]any{
-			{fieldName: "weather", "description": "Forecasts from a public API", "identifier": "official/weather", "trust_level": "builtin"},
+			{fieldName: topicWeather, "description": "Forecasts from a public API", "identifier": "official/weather", "trust_level": "builtin"},
 			{fieldName: "open-meteo", "description": "Hourly weather forecast and history", "identifier": "skills-sh/open-meteo", "trust_level": "community"},
 		}
 	})
@@ -131,7 +131,7 @@ func skillPages(t *testing.T, bin string) {
 			}
 		}
 	})
-	if got == nil || got["provenance"] != provImport || got["source"] != userAlice || got["source_kind"] != roleUser || got["enabled"] != false {
+	if got == nil || got["provenance"] != provImport || got["source"] != userAlice || got["source_kind"] != roleUser || got[keyEnabled] != false {
 		t.Fatalf("bob's accepted skill = %v", got)
 	}
 }

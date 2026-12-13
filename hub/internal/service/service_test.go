@@ -375,7 +375,7 @@ func TestCronResultIsMarkedAsNote(t *testing.T) {
 		Text string `json:"text"`
 		Note string `json:"note"`
 	}
-	if err := json.Unmarshal(evs[len(evs)-1].Data, &p); err != nil || p.Text != "Cronjob Response: ping" || p.Note != "cron" {
+	if err := json.Unmarshal(evs[len(evs)-1].Data, &p); err != nil || p.Text != "Cronjob Response: ping" || p.Note != sourceCron {
 		t.Fatalf("message.start = %s, %v", evs[len(evs)-1].Data, err)
 	}
 }
@@ -616,7 +616,7 @@ func TestLostTurnAndQueuedInputs(t *testing.T) {
 	e.gw.AddSession(&gatewaytest.Session{ID: "s-stuck", Title: "Stuck", Live: true, StartedAt: 500, Generation: 6,
 		Pending: []gateway.PendingAdmission{
 			{AdmissionID: inLost, Sequence: 7, Status: gateway.AdmissionUnknown, ExecutionGeneration: &gen, Text: "lost"},
-			{AdmissionID: inWait, Sequence: 39, Status: gateway.AdmissionQueued, Text: "waiting"},
+			{AdmissionID: inWait, Sequence: 39, Status: gateway.AdmissionQueued, Text: statusWaiting},
 		}})
 	ch, stop, err := e.svc.Attach(ctx, userAlice, backendPC, "s-stuck", 0)
 	if err != nil {
@@ -634,7 +634,7 @@ func TestLostTurnAndQueuedInputs(t *testing.T) {
 		}
 		return s.Pending
 	}
-	want := []hub.Pending{{ID: inLost, Status: hub.PendingLost, Text: "lost"}, {ID: inWait, Status: hub.PendingQueued, Text: "waiting"}}
+	want := []hub.Pending{{ID: inLost, Status: hub.PendingLost, Text: "lost"}, {ID: inWait, Status: hub.PendingQueued, Text: statusWaiting}}
 	if got := pending(next(t, ch)); !slices.Equal(got, want) {
 		t.Fatalf("pending = %+v", got)
 	}
@@ -679,7 +679,7 @@ func TestLostTurnAndQueuedInputs(t *testing.T) {
 // inputs queued after it: the hub resolves it on its own, once, and lists only what the user is waiting on.
 func TestMachineAuthoredLostTurnIsResolvedWithoutAskingTheUser(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"goal", "cron", "agent_message", "subagent_result", "process_notice", "wake"} {
+	for _, kind := range []string{"goal", sourceCron, "agent_message", "subagent_result", "process_notice", "wake"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			e := setup(t, service.Options{})
@@ -689,7 +689,7 @@ func TestMachineAuthoredLostTurnIsResolvedWithoutAskingTheUser(t *testing.T) {
 				Pending: []gateway.PendingAdmission{
 					{AdmissionID: inLost, Sequence: 7, Status: gateway.AdmissionUnknown, ExecutionGeneration: &gen, Text: "[Continuing toward your standing goal]",
 						Authorship: json.RawMessage(`{"by":"hermes","kind":"` + kind + `"}`)},
-					{AdmissionID: inWait, Sequence: 39, Status: gateway.AdmissionQueued, Text: "waiting"},
+					{AdmissionID: inWait, Sequence: 39, Status: gateway.AdmissionQueued, Text: statusWaiting},
 				}})
 			ch, stop, err := e.svc.Attach(ctx, userAlice, backendPC, "s-machine", 0)
 			if err != nil {

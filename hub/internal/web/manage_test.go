@@ -32,7 +32,7 @@ func TestChatManagementAPI(t *testing.T) {
 		!strings.Contains(body, "characters") {
 		t.Fatalf("empty rename = %d %s", resp.StatusCode, body)
 	}
-	if resp, body := post(t, c, base+"archive", m.CSRF, e.url, map[string]bool{"archived": true}); resp.StatusCode != http.StatusAccepted {
+	if resp, body := post(t, c, base+"archive", m.CSRF, e.url, map[string]bool{keyArchived: true}); resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("archive = %d %s", resp.StatusCode, body)
 	}
 	_, body := get(t, c, e.url+"/api/sessions")

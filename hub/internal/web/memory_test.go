@@ -22,16 +22,17 @@ const (
 	fieldContent = "content"
 )
 
-// lateMu orders a test's assignment of its hub env before the reads of the
-// hub's own goroutines: the race detector does not see a socket as a
-// happens-before edge between the test and a request handler.
-var lateMu sync.RWMutex
-
-type lateAccess struct{ e **hubEnv }
+// lateAccess reads a hub env that a test assigns after the hub is serving. mu orders the test's
+// assignment (setPublished) before the reads of the hub's own goroutines: the race detector does not
+// see a socket as a happens-before edge between the test and a request handler. Each test owns its mu.
+type lateAccess struct {
+	e  **hubEnv
+	mu *sync.RWMutex
+}
 
 func (l lateAccess) env() *hubEnv {
-	lateMu.RLock()
-	defer lateMu.RUnlock()
+	l.mu.RLock()
+	defer l.mu.RUnlock()
 	return *l.e
 }
 
@@ -44,24 +45,24 @@ func (l lateAccess) Backends(ctx context.Context, user string) ([]hub.Backend, e
 }
 
 // setPublished assigns the env the hub's goroutines read through lateAccess.
-func setPublished(p **hubEnv, v *hubEnv) {
-	lateMu.Lock()
-	defer lateMu.Unlock()
+func setPublished(p **hubEnv, mu *sync.RWMutex, v *hubEnv) {
+	mu.Lock()
+	defer mu.Unlock()
 	*p = v
 }
 
 type setupFn = func(*testing.T, func(*config.Config, *web.Options, *store.Store)) *hubEnv
 
 // setupInto is p = setup(t, fn) with the assignment ordered for lateAccess.
-func setupInto(p **hubEnv, setup setupFn, t *testing.T, fn func(*config.Config, *web.Options, *store.Store)) {
+func setupInto(p **hubEnv, mu *sync.RWMutex, setup setupFn, t *testing.T, fn func(*config.Config, *web.Options, *store.Store)) {
 	t.Helper()
-	setPublished(p, setup(t, fn))
+	setPublished(p, mu, setup(t, fn))
 }
 
 // setupIntoService is p = setupService(t, fn, nil) likewise.
-func setupIntoService(p **hubEnv, t *testing.T, fn func(*config.Config, *web.Options, *store.Store), sfn func(*service.Options)) {
+func setupIntoService(p **hubEnv, mu *sync.RWMutex, t *testing.T, fn func(*config.Config, *web.Options, *store.Store), sfn func(*service.Options)) {
 	t.Helper()
-	setPublished(p, setupService(t, fn, sfn))
+	setPublished(p, mu, setupService(t, fn, sfn))
 }
 
 type memoryEnv struct {
@@ -83,11 +84,12 @@ func setupMemory(t *testing.T) *memoryEnv {
 	t.Cleanup(pc.Close)
 	t.Cleanup(home.Close)
 	var e *hubEnv
-	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	var lk sync.RWMutex
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		if err := cfg.Validate(); err != nil {
 			t.Fatal(err)
 		}
-		m, err := memory.New(memory.Options{Access: lateAccess{&e}, Backends: cfg.Backends,
+		m, err := memory.New(memory.Options{Access: lateAccess{&e, &lk}, Backends: cfg.Backends,
 			Requesters: map[string]device.Requester{"pc": pc, backendHome: home}})
 		if err != nil {
 			t.Fatal(err)
@@ -123,7 +125,7 @@ func TestMemoryAPI(t *testing.T) {
 	if code := apiJSON(t, c, http.MethodPost, e.url+"/api/memory/pc/pending/p1/approve", m.CSRF, map[string]string{}, &n); code != http.StatusOK || len(n.Pending) != 0 {
 		t.Fatalf("approve = %d %+v", code, n)
 	}
-	if code := apiJSON(t, c, http.MethodPost, e.url+"/api/memory/pc/approval", m.CSRF, map[string]bool{"enabled": true}, &n); code != http.StatusOK || !n.Approval {
+	if code := apiJSON(t, c, http.MethodPost, e.url+"/api/memory/pc/approval", m.CSRF, map[string]bool{keyEnabled: true}, &n); code != http.StatusOK || !n.Approval {
 		t.Fatalf("approval = %d %+v", code, n)
 	}
 	var errm map[string]any
@@ -251,7 +253,7 @@ func TestMemoryAccess(t *testing.T) {
 		{http.MethodGet, "/api/memory/pc/projects/github.com-alice-demo/skills/" + skillLayout},
 		{http.MethodDelete, "/api/memory/pc/projects/github.com-alice-demo/skills/" + skillLayout},
 	} {
-		body := map[string]any{fieldContent: "x", "enabled": true}
+		body := map[string]any{fieldContent: "x", keyEnabled: true}
 		if r.method == http.MethodDelete {
 			body = nil
 		}

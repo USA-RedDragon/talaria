@@ -98,7 +98,7 @@ func TestVisionCardShowsTheImage(t *testing.T) {
 		// Thinking, then straight to the next call: the thinking answers c3.
 		withThinking(call("c4", `{"image_url":"`+other+`","question":"Is this device-only image shown?"}`), "The chart is a bar chart of quarterly sales.\nQ4 is the tallest bar."), result("c4"),
 		page("c5", kept)[0], page("c5", kept)[1], page("c6", removed)[0], page("c6", removed)[1],
-		{kRole: roleAssistant, kText: "done"},
+		{kRole: roleAssistant, kText: qDone},
 	}})
 	prof := t.TempDir()
 	out, err := browserCmd(t.Context(), t, node, filepath.Join("testdata", "visioncard", "run.js"), chrome, e.url, prof, seen, gone, kept, removed, visionAnswer).CombinedOutput()

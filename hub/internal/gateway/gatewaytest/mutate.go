@@ -276,7 +276,7 @@ func (g *Gateway) Compact(sessionID, handoff string, keep int) {
 	defer g.mu.Unlock()
 	s := g.sessions[sessionID]
 	row := map[string]any{kRole: roleUser, kText: handoff,
-		"display_metadata": Authored("hermes", "compaction")}
+		kDisplayMeta: Authored("hermes", "compaction")}
 	tail := s.Messages[max(0, len(s.Messages)-keep):]
 	s.Messages = append([]map[string]any{row}, tail...)
 	s.Revision++

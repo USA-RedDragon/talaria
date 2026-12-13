@@ -136,7 +136,7 @@ func TestPageFromLiveReply(t *testing.T) {
 	e.gw.Publish("m1", "message.start", map[string]any{})
 	e.gw.Publish("m1", "message.delta", map[string]any{kText: "Here.\n```page\n<p>no"})
 	e.gw.Publish("m1", "message.delta", map[string]any{kText: " doctype</p>\n```"})
-	e.gw.Publish("m1", "message.complete", map[string]any{"status": "complete"})
+	e.gw.Publish("m1", "message.complete", map[string]any{keyStatus: "complete"})
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		resp, body := getAs(t, c, pageURL(e, "pc", "id="+id), "iframe")

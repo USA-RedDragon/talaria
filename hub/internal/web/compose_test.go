@@ -156,7 +156,7 @@ func TestPromptSteerAndCommands(t *testing.T) {
 	}
 	out = nil
 	if s := apiJSON(t, c, http.MethodPost, e.url+pathS1+"/prompt", m.CSRF, map[string]any{keyText: "/usage"}, &out); s != http.StatusAccepted ||
-		out["status"] != "command" || out["output"] != "Tokens: 42" || out["steered"] != false {
+		out[keyStatus] != "command" || out["output"] != "Tokens: 42" || out["steered"] != false {
 		t.Fatalf("command = %d %v", s, out)
 	}
 	out = nil
@@ -234,7 +234,7 @@ func TestRewindBranchAndTranscriptAPI(t *testing.T) {
 	for {
 		rw = nil
 		s := apiJSON(t, c, http.MethodPost, e.url+"/api/sessions/pc/s2/rewind", m.CSRF, map[string]any{"retry": true, keyModel: "big"}, &rw)
-		if s == http.StatusOK && rw["status"] == hub.ModelConfirm && rw["confirm"] == "tok-big" {
+		if s == http.StatusOK && rw[keyStatus] == hub.ModelConfirm && rw["confirm"] == "tok-big" {
 			break
 		}
 		if s != http.StatusConflict || time.Now().After(deadline) {

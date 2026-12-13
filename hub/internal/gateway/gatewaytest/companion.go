@@ -74,7 +74,7 @@ func (g *Gateway) companionRows() (ids []string, rows map[string]map[string]any)
 		return nil, rows
 	}
 	for _, m := range s.Messages {
-		md, _ := m["display_metadata"].(map[string]any)
+		md, _ := m[kDisplayMeta].(map[string]any)
 		c, _ := md["companion"].(map[string]any)
 		if id, _ := c["note_id"].(string); id != "" {
 			ids = append(ids, id)
@@ -193,10 +193,10 @@ func (g *Gateway) hCompanionReply(_ *conn, p map[string]any) (any, string, func(
 		title = string(r[:40])
 	}
 	first := maps.Clone(row)
-	meta, _ := first["display_metadata"].(map[string]any)
+	meta, _ := first[kDisplayMeta].(map[string]any)
 	md := maps.Clone(meta)
 	md["origin_session"] = gateway.CompanionSessionID
-	first["display_metadata"] = md
+	first[kDisplayMeta] = md
 	s := &Session{ID: "local-" + randHex()[:16], Title: title, Live: true, StartedAt: float64(time.Now().Unix()), epoch: randHex(),
 		prompts: map[string]gateway.Prompt{}, subs: map[*conn]string{}, Model: kSmall, Provider: kLocal, Messages: []map[string]any{first}}
 	g.sessions[s.ID] = s

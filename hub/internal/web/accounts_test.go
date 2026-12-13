@@ -80,7 +80,7 @@ func TestLocalSetupAndLogin(t *testing.T) {
 	if resp, _ := get(t, c, e.url+"/"); resp.Request.URL.Path != "/setup" {
 		t.Fatalf("root with no account = %s, want /setup", resp.Request.URL)
 	}
-	first := map[string]string{fieldName: "Alice", "display": "Alice A", fieldPassword: alicePhrase}
+	first := map[string]string{fieldName: nameAlice, "display": "Alice A", fieldPassword: alicePhrase}
 	if resp, _ := post(t, c, e.url+"/auth/setup", "", "https://evil.example", first); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("cross-origin setup = %d", resp.StatusCode)
 	}
@@ -315,7 +315,7 @@ func setupProxy(t *testing.T, fn func(cfg *config.Config)) *hubEnv {
 func TestProxyLogin(t *testing.T) {
 	t.Parallel()
 	e := setupProxy(t, nil)
-	c, p := behindProxy(t, map[string]string{headerUser: aliceIdentity, "Remote-Name": "Alice"})
+	c, p := behindProxy(t, map[string]string{headerUser: aliceIdentity, "Remote-Name": nameAlice})
 	if resp, _ := get(t, c, e.url+"/auth/login?next=/"); resp.StatusCode != http.StatusOK || resp.Request.URL.Path != "/" {
 		t.Fatalf("proxy login ended at %s with %d", resp.Request.URL, resp.StatusCode)
 	}

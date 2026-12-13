@@ -81,20 +81,20 @@ func TestYoloServedFromCacheWhileChatIsBusy(t *testing.T) {
 	c := client(t)
 	m := login(t, e.hubEnv, c)
 	url := e.url + "/api/sessions/pc/s1/yolo"
-	if code, out, text := call(t, c, http.MethodGet, url, "", nil); code != http.StatusOK || out["enabled"] != false {
+	if code, out, text := call(t, c, http.MethodGet, url, "", nil); code != http.StatusOK || out[keyEnabled] != false {
 		t.Fatalf("first yolo = %d %s", code, text)
 	}
 	release := e.gw.StallNext(gateway.MethodConfigGet)
 	defer release()
 	t0 := time.Now()
-	if code, out, text := call(t, c, http.MethodGet, url, "", nil); code != http.StatusOK || out["enabled"] != false || time.Since(t0) > panelFast {
+	if code, out, text := call(t, c, http.MethodGet, url, "", nil); code != http.StatusOK || out[keyEnabled] != false || time.Since(t0) > panelFast {
 		t.Fatalf("yolo of a busy chat = %d %s in %v, want the kept answer within %v", code, text, time.Since(t0), panelFast)
 	}
 	release()
 	if code, _, text := call(t, c, http.MethodPut, url, m.CSRF, map[string]any{keyEnabled: true}); code != http.StatusOK {
 		t.Fatalf("turn on = %d %s", code, text)
 	}
-	if code, out, text := call(t, c, http.MethodGet, url, "", nil); code != http.StatusOK || out["enabled"] != true {
+	if code, out, text := call(t, c, http.MethodGet, url, "", nil); code != http.StatusOK || out[keyEnabled] != true {
 		t.Fatalf("yolo after turning it on = %d %s", code, text)
 	}
 }

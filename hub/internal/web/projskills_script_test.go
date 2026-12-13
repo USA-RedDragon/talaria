@@ -53,15 +53,16 @@ func TestProjectSkillsPages(t *testing.T) {
 	skill(other, "other-tool-ci", "Use when the CI of other-tool fails.", "# ci", true)
 
 	var e *hubEnv
+	var lk sync.RWMutex
 	var mu sync.RWMutex
 	mu.Lock()
-	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
-		opts.Agent = agentcfg.New(agentcfg.Options{Access: lockedAccess{&mu, lateAccess{&e}},
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+		opts.Agent = agentcfg.New(agentcfg.Options{Access: lockedAccess{&mu, lateAccess{&e, &lk}},
 			Requesters: map[string]device.Requester{"pc": pcA, backendHome: homeA}})
 		if err := cfg.Validate(); err != nil {
 			t.Fatal(err)
 		}
-		m, err := memory.New(memory.Options{Access: lateAccess{&e}, Backends: cfg.Backends,
+		m, err := memory.New(memory.Options{Access: lateAccess{&e, &lk}, Backends: cfg.Backends,
 			Requesters: map[string]device.Requester{"pc": pcM, backendHome: homeM}})
 		if err != nil {
 			t.Fatal(err)

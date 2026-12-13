@@ -40,7 +40,7 @@ func TestCompanionAbsentChrome(t *testing.T) {
 	}
 	e := setup(t)
 	e.gw.NoCompanionSupport()
-	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "companion", "run.js"), bin, e.url, t.TempDir(), "absent")
+	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", cmpID, "run.js"), bin, e.url, t.TempDir(), "absent")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -57,7 +57,7 @@ func companionUI(t *testing.T, bin string, empty bool, legacy ...bool) {
 	mode := "full"
 	if empty {
 		mode = modeEmpty
-		e.gw.AddSession(&gatewaytest.Session{ID: cmpID, Title: "Companion", Live: true, StartedAt: 800})
+		e.gw.AddSession(&gatewaytest.Session{ID: cmpID, Title: titleCompanion, Live: true, StartedAt: 800})
 		e.gw.SetCompanion(gatewaytest.Companion{Settings: gateway.CompanionSettings{DailyCap: 3, ActiveStartHour: 8, ActiveEndHour: 21, Timezone: cmpZone}})
 	} else {
 		companionFixture(e)
@@ -83,7 +83,7 @@ func companionUI(t *testing.T, bin string, empty bool, legacy ...bool) {
 			}
 		}
 	}
-	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "companion", "run.js"), bin, e.url, t.TempDir(), mode)
+	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", cmpID, "run.js"), bin, e.url, t.TempDir(), mode)
 	if shots := os.Getenv("CMP_SHOTS"); shots != "" {
 		cmd.Env = append(os.Environ(), "CMP_SHOTS="+shots)
 	}
@@ -94,7 +94,7 @@ func companionUI(t *testing.T, bin string, empty bool, legacy ...bool) {
 		return
 	}
 	// The run changed the Companion's settings in Settings, Companion.
-	if got := e.gw.CompanionSettings(); got.DailyCap != 5 || got.DigestTime != "09:30" || got.UserName != "Alice B" ||
+	if got := e.gw.CompanionSettings(); got.DailyCap != 5 || got.DigestTime != timeDigest || got.UserName != "Alice B" ||
 		got.Enabled == nil || !*got.Enabled || got.Sources["hn"] || !slices.Contains(got.Covered, "chess") {
 		t.Fatalf("settings after the menu = %+v", got)
 	}

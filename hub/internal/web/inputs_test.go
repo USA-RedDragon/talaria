@@ -45,7 +45,7 @@ func TestInputsListsTheQueue(t *testing.T) {
 	e.gw.Publish("q1", gateway.InfoEvent, map[string]any{"pending": []gateway.PendingAdmission{
 		{AdmissionID: "adm-q", Status: gateway.AdmissionQueued, Text: "we should ack that", InputID: "hub:aaaaaaaa-9"}}})
 	l := until(1)
-	if len(l) != 1 || l[0]["id"] != "adm-q" || l[0]["submission_id"] != "hub:aaaaaaaa-9" || l[0]["status"] != gateway.AdmissionQueued {
+	if len(l) != 1 || l[0]["id"] != "adm-q" || l[0]["submission_id"] != "hub:aaaaaaaa-9" || l[0][keyStatus] != gateway.AdmissionQueued {
 		t.Fatalf("inputs = %v", l)
 	}
 	e.gw.DrainQueued("q1", "hub:aaaaaaaa-9", "we should ack that")

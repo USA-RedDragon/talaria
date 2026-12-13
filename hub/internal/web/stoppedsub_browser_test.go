@@ -39,7 +39,7 @@ func TestStoppedSubagentCard(t *testing.T) {
 		return map[string]any{kRole: roleUser, kText: text(id, goal, status, result), keyDisplayKind: "async_delegation_complete", keyDisplayMeta: meta}
 	}
 	one := func(cause string, partial string) []map[string]any {
-		o := map[string]any{"task_index": 0, "status": "interrupted", "interrupted": true, "stop_cause": cause}
+		o := map[string]any{keyTaskIndex: 0, keyStatus: statusInterrupted, statusInterrupted: true, "stop_cause": cause}
 		if partial != "" {
 			o["partial"] = partial
 		}
@@ -47,13 +47,13 @@ func TestStoppedSubagentCard(t *testing.T) {
 	}
 	e.gw.AddSession(&gatewaytest.Session{ID: "stopsub", Title: "Stopped subagent", Live: true, StartedAt: 900, Messages: []map[string]any{
 		{kRole: roleUser, kText: "go", keyDisplayMeta: gatewaytest.Authored("user", "")},
-		row("d-stop", "Remove the dead picker setting", "interrupted", interrupted, one("requested", "")),
-		row("d-part", "Read the config", "interrupted", "Partial output:\nRead it; nothing changed yet.", one("requested", "Read it; nothing changed yet.")),
-		row("d-restart", "Roll the cluster", "interrupted", interrupted, one("gateway_shutdown", "")),
-		row("d-legacy", "Old row with only text", "interrupted", interrupted, nil),
-		row("d-fail", "Build the thing", "failed", "The subagent did not complete successfully (status=failed).\nboom", []map[string]any{{"task_index": 0, "status": "failed"}}),
-		row("d-stall", "Stuck one", "interrupted", interrupted, []map[string]any{{"task_index": 0, "status": "interrupted", "interrupted": true, "stop_cause": "stalled"}}),
-		{kRole: roleAssistant, kText: "done"},
+		row("d-stop", "Remove the dead picker setting", statusInterrupted, interrupted, one("requested", "")),
+		row("d-part", "Read the config", statusInterrupted, "Partial output:\nRead it; nothing changed yet.", one("requested", "Read it; nothing changed yet.")),
+		row("d-restart", "Roll the cluster", statusInterrupted, interrupted, one("gateway_shutdown", "")),
+		row("d-legacy", "Old row with only text", statusInterrupted, interrupted, nil),
+		row("d-fail", "Build the thing", "failed", "The subagent did not complete successfully (status=failed).\nboom", []map[string]any{{keyTaskIndex: 0, keyStatus: "failed"}}),
+		row("d-stall", "Stuck one", statusInterrupted, interrupted, []map[string]any{{keyTaskIndex: 0, keyStatus: statusInterrupted, statusInterrupted: true, "stop_cause": "stalled"}}),
+		{kRole: roleAssistant, kText: qDone},
 	}})
 	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "stoppedsub", "run.js"), bin, e.url, t.TempDir())
 	if shots := os.Getenv("STOPPED_SHOTS"); shots != "" {

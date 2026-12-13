@@ -493,7 +493,7 @@ func (s *Server) handleYolo(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]bool{"enabled": on})
+		writeJSON(w, http.StatusOK, map[string]bool{fieldEnabled: on})
 		return
 	}
 	// A busy chat answers late: the panel gets the last answer at once.
@@ -505,5 +505,5 @@ func (s *Server) handleYolo(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"enabled": on})
+	writeJSON(w, http.StatusOK, map[string]bool{fieldEnabled: on})
 }

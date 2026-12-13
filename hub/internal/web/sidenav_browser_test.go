@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -66,23 +67,24 @@ func sideNav(t *testing.T, bin string) {
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
 	pub, _ := key.Public().(ed25519.PublicKey)
 	var e *hubEnv
-	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	var lk sync.RWMutex
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		if err := cfg.Validate(); err != nil {
 			t.Fatal(err)
 		}
 		b := cfg.Backends[0]
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: b.URL, Provider: providerBasic, Username: b.Username, Password: b.Password})
-		m, err := memory.New(memory.Options{Access: lateAccess{&e}, Backends: cfg.Backends, Requesters: map[string]device.Requester{"pc": mem}})
+		m, err := memory.New(memory.Options{Access: lateAccess{&e, &lk}, Backends: cfg.Backends, Requesters: map[string]device.Requester{"pc": mem}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		opts.Memory = m
-		opts.Scheduled = scheduled.New(scheduled.Options{Access: lateAccess{&e}, Backends: cfg.Backends, Requesters: map[string]scheduled.Requester{"pc": d}})
-		opts.Insights = insights.New(insights.Options{Access: lateAccess{&e}, Requesters: map[string]device.Requester{"pc": d}})
+		opts.Scheduled = scheduled.New(scheduled.Options{Access: lateAccess{&e, &lk}, Backends: cfg.Backends, Requesters: map[string]scheduled.Requester{"pc": d}})
+		opts.Insights = insights.New(insights.Options{Access: lateAccess{&e, &lk}, Requesters: map[string]device.Requester{"pc": d}})
 		opts.Files = fakeFiles{}
 	})
 	dash := scheduledtest.New(e.gw)
-	dash.Add(map[string]any{"id": "j1", fieldName: "Chapter watch", "schedule_display": "every 3 hours"})
+	dash.Add(map[string]any{"id": "j1", fieldName: "Chapter watch", "schedule_display": schedEvery3h})
 	dash.Add(map[string]any{"id": "j2", fieldName: "Morning digest", "schedule_display": "every day at 9:00 AM"})
 	plugin := devicetest.NewPlugin(e.gw, "pc", pub)
 	plugin.SetLeftovers(leftoverFixture(time.Now()))

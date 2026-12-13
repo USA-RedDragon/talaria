@@ -34,6 +34,9 @@ const (
 	kSkipped       = "skipped"
 	kToolCallIDKey = "tool_call_id"
 	kContentKey    = "content"
+	kDisplayMeta   = "display_metadata"
+	kDisplay       = "display"
+	kHidden        = "hidden"
 
 	kSessionID       = "session_id"
 	kPending         = "pending"
@@ -1512,7 +1515,7 @@ func (g *Gateway) hPromptSubmit(c *conn, p map[string]any) (any, string, func())
 	if k, ok := p["injected_kind"]; ok && k != "agent_message" && k != "leftovers_review" {
 		return nil, errInvalidParams, nil
 	}
-	if k, ok := p["display_kind"]; ok && k != "hidden" {
+	if k, ok := p["display_kind"]; ok && k != kHidden {
 		return nil, errInvalidParams, nil
 	}
 	var atts []gateway.Attachment
@@ -1551,18 +1554,18 @@ func (g *Gateway) hPromptSubmit(c *conn, p map[string]any) (any, string, func())
 	s.Attachments = append(s.Attachments, atts)
 	row := map[string]any{kRole: roleUser, kText: str(p, kText), kSubmission: str(p, kSubmission)}
 	if kind := str(p, "injected_kind"); kind != "" {
-		row["display_metadata"] = Authored("hermes", kind)
+		row[kDisplayMeta] = Authored("hermes", kind)
 	} else if g.RealRows {
 		// Hermes stores the submission ID in display_metadata and the words as content.
 		delete(row, kText)
 		delete(row, kSubmission)
-		row["content"] = str(p, kText)
-		row["display_metadata"] = map[string]any{"gateway_input_owner": "owner-1", kSubmission: str(p, kSubmission), "authorship": map[string]any{"by": "user"}}
+		row[kContentKey] = str(p, kText)
+		row[kDisplayMeta] = map[string]any{"gateway_input_owner": "owner-1", kSubmission: str(p, kSubmission), "authorship": map[string]any{"by": "user"}}
 	} else {
-		row["display_metadata"] = Authored("user", "")
+		row[kDisplayMeta] = Authored("user", "")
 	}
-	if str(p, "display_kind") == "hidden" {
-		row["display_kind"] = "hidden"
+	if str(p, "display_kind") == kHidden {
+		row["display_kind"] = kHidden
 	}
 	s.Messages = append(s.Messages, row)
 	admission := randHex()
@@ -2060,5 +2063,5 @@ func (g *Gateway) StoreUser(sessionID, text string) {
 	defer g.mu.Unlock()
 	s := g.sessions[sessionID]
 	s.Running = true
-	s.Messages = append(s.Messages, map[string]any{kRole: roleUser, kText: text, "display_metadata": Authored(roleUser, "")})
+	s.Messages = append(s.Messages, map[string]any{kRole: roleUser, kText: text, kDisplayMeta: Authored(roleUser, "")})
 }

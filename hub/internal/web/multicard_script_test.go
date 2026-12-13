@@ -28,7 +28,7 @@ func TestEveryMediaPageLineGetsItsCard(t *testing.T) {
 	})
 	dir := "/opt/data/hermes/cache/pages/hermes-device/mc1/"
 	files := []string{dir + "page-aaaaaaaaaaaaaaa1.html", dir + "page-aaaaaaaaaaaaaaa2.html", dir + "page-aaaaaaaaaaaaaaa3.html"}
-	titles := []string{"Profiles", "Companion", "Warnings"}
+	titles := []string{"Profiles", titleCompanion, "Warnings"}
 	msgs := make([]map[string]any, 0, 1+2*len(files)+3)
 	msgs = append(msgs, map[string]any{kRole: roleUser, kText: "make three mockups"})
 	for i, f := range files {
@@ -36,7 +36,7 @@ func TestEveryMediaPageLineGetsItsCard(t *testing.T) {
 		id := "c" + string(rune('1'+i))
 		result := `{"ok": true, "path": "` + f + `", "bytes": 49, "title": "` + titles[i] + `", "show_user": "MEDIA:` + f + `"}`
 		msgs = append(msgs,
-			map[string]any{kRole: roleAssistant, kText: "", kCalls: []map[string]any{{"id": id, fnKey: map[string]any{fieldName: "page_publish", ilArgs: `{"path": "/home/u/p.html"}`}}}},
+			map[string]any{kRole: roleAssistant, kText: "", kCalls: []map[string]any{{"id": id, fnKey: map[string]any{fieldName: toolPagePublish, ilArgs: `{"path": "/home/u/p.html"}`}}}},
 			map[string]any{kRole: stepTool, kCallID: id, fieldContent: result})
 	}
 	msgs = append(msgs,

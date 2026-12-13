@@ -31,4 +31,15 @@ const (
 
 	keySteer = "steer"
 	byUser   = "user"
+
+	nameAlice         = "Alice"
+	titleCompanion    = "Companion"
+	timeDigest        = "09:30"
+	textNope          = "nope"
+	schedEvery3h      = "every 3 hours"
+	keyArchived       = "archived"
+	toolPagePublish   = "page_publish"
+	topicWeather      = "weather"
+	statusInterrupted = "interrupted"
+	keyTaskIndex      = "task_index"
 )

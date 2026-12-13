@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/config"
@@ -149,9 +150,10 @@ func TestModelsHideAnthropicWithClaudeAccounts(t *testing.T) {
 		pc, home := modelstest.New(), modelstest.New()
 		pc.ClaudePool = tc.pool
 		var e *hubEnv
-		setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+		var lk sync.RWMutex
+		setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 			opts.Logger = slog.New(slog.DiscardHandler)
-			opts.Models = models.New(models.Options{Access: lateAccess{&e}, Backends: cfg.Backends,
+			opts.Models = models.New(models.Options{Access: lateAccess{&e, &lk}, Backends: cfg.Backends,
 				Requesters: map[string]device.Requester{"pc": pc, backendHome: home},
 				Claude:     func(_ context.Context, _, backendID string) bool { return tc.plugin && backendID == "pc" }})
 		})
@@ -168,9 +170,10 @@ func TestModelsAdminsPerBackend(t *testing.T) {
 	t.Parallel()
 	pc, home := modelstest.New(), modelstest.New()
 	var e *hubEnv
-	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	var lk sync.RWMutex
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		cfg.Models.Admins = []string{"bob=home"}
-		opts.Models = models.New(models.Options{Access: lateAccess{&e}, Backends: cfg.Backends,
+		opts.Models = models.New(models.Options{Access: lateAccess{&e, &lk}, Backends: cfg.Backends,
 			Requesters: map[string]device.Requester{"pc": pc, backendHome: home}})
 	})
 	bob := client(t)

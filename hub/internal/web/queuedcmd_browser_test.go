@@ -39,7 +39,7 @@ func queuedCompress(t *testing.T, bin string) {
 	cmd.Env = os.Environ()
 	go func() {
 		if waitFile(t, filepath.Join(prof, "finish")) {
-			e.gw.FinishReply("q1", "done")
+			e.gw.FinishReply("q1", qDone)
 		}
 	}()
 	out, err := cmd.CombinedOutput()

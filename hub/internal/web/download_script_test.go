@@ -191,13 +191,14 @@ func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 func setupDevicesWithFiles(t *testing.T) (*hubEnv, *devicetest.Plugin, string) {
 	t.Helper()
 	var e *hubEnv
+	var lk sync.RWMutex
 	var dev *device.Server
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
 	pub, _ := key.Public().(ed25519.PublicKey)
-	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, st *store.Store) {
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, st *store.Store) {
 		cfg.Backends[0].Devices = true
 		b := cfg.Backends[0]
-		d, err := device.New(device.Options{Store: st, Access: late{&e}, Sessions: late{&e}, Backends: []config.Backend{b},
+		d, err := device.New(device.Options{Store: st, Access: late{&e, &lk}, Sessions: late{&e, &lk}, Backends: []config.Backend{b},
 			Dialers: map[string]device.Dialer{"pc": gateway.NewDialer(gateway.Credentials{BaseURL: b.URL, Provider: providerBasic, Username: b.Username, Password: b.Password})},
 			Key:     key, PublicURL: cfg.HTTP.PublicURL, Config: config.Device{Enabled: true}})
 		if err != nil {

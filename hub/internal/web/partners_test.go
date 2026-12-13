@@ -61,7 +61,7 @@ func TestPartnersAPI(t *testing.T) {
 			t.Errorf("add %s = %d", name, code)
 		}
 	}
-	if code, _ := send(t, c, http.MethodPost, u, m.CSRF, map[string]string{"a": "s1", "b": "nope"}); code != http.StatusNotFound {
+	if code, _ := send(t, c, http.MethodPost, u, m.CSRF, map[string]string{"a": "s1", "b": textNope}); code != http.StatusNotFound {
 		t.Fatalf("add an unknown chat = %d", code)
 	}
 	if code, _ := send(t, c, http.MethodPost, u, m.CSRF, map[string]string{"a": "s1", "b": "s3"}); code != http.StatusCreated {

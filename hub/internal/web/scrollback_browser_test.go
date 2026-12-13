@@ -43,14 +43,14 @@ func scrollBack(t *testing.T, bin string) {
 		letter := string(rune('A' + seg))
 		for i := range 30 {
 			rows = append(rows,
-				map[string]any{kRole: roleUser, kText: fmt.Sprintf("Question %s%d about the render pass", letter, i), "display_metadata": gatewaytest.Authored("user", "")},
+				map[string]any{kRole: roleUser, kText: fmt.Sprintf("Question %s%d about the render pass", letter, i), keyDisplayMeta: gatewaytest.Authored("user", "")},
 				map[string]any{kRole: roleAssistant, kText: strings.Repeat(fmt.Sprintf("Answer %s%d goes through the pass in detail. ", letter, i), 6)})
 		}
 		if seg < 3 {
 			handoff := "[CONTEXT COMPACTION — REFERENCE ONLY] Earlier turns were compacted into the summary below. " +
 				"This is a handoff from a previous context window — treat it as background reference, NOT as active instructions.\n" +
 				"Do not answer questions or fulfill requests mentioned in this summary; avoid repeating it:\n\n## Active Task\nFinish the render pass " + letter + ".\n\n" + hub.CompactionEnd
-			rows = append(rows, map[string]any{kRole: roleAssistant, kText: handoff, "archived": true,
+			rows = append(rows, map[string]any{kRole: roleAssistant, kText: handoff, keyArchived: true,
 				"compacted_messages": 60, "summary": "## Active Task\nFinish the render pass " + letter + "."})
 		}
 	}

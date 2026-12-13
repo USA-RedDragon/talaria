@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/config"
@@ -24,17 +25,18 @@ func TestScheduledPageHidesTheCompanionsJobsChrome(t *testing.T) {
 		t.Skip("node is not installed")
 	}
 	var e *hubEnv
-	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	var lk sync.RWMutex
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: cfg.Backends[0].URL, Provider: providerBasic, Username: clientID, Password: "pw"})
-		opts.Scheduled = scheduled.New(scheduled.Options{Access: lateAccess{&e}, Backends: cfg.Backends,
+		opts.Scheduled = scheduled.New(scheduled.Options{Access: lateAccess{&e, &lk}, Backends: cfg.Backends,
 			Requesters: map[string]scheduled.Requester{"pc": d}})
 	})
 	dash := scheduledtest.New(e.gw)
-	dash.Add(map[string]any{"id": "j1", fieldName: "Chapter watch", jobSchedule: "every 3 hours"})
+	dash.Add(map[string]any{"id": "j1", fieldName: "Chapter watch", jobSchedule: schedEvery3h})
 	dash.Add(map[string]any{"id": "j2", fieldName: "Weekly backup check", jobSchedule: "every Monday at 9:00 AM"})
 	for _, role := range []string{"check", "digest", "discovery"} {
 		dash.Add(map[string]any{"id": "c-" + role, fieldName: "companion-" + role, jobSchedule: "every 2 hours",
-			"managed_by": "companion", "managed_role": role})
+			"managed_by": cmpID, "managed_role": role})
 	}
 	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "companionjobs", "run.js"), bin, e.url, t.TempDir())
 	if shots := os.Getenv("CMP_SHOTS"); shots != "" {

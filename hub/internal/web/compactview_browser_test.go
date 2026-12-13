@@ -44,11 +44,11 @@ func compactionKeepsView(t *testing.T, bin string) {
 	rows := make([]map[string]any, 0, 60)
 	for i := range 28 {
 		rows = append(rows,
-			map[string]any{kRole: roleUser, kText: fmt.Sprintf("Question %d about the render pass", i), "display_metadata": gatewaytest.Authored("user", "")},
+			map[string]any{kRole: roleUser, kText: fmt.Sprintf("Question %d about the render pass", i), keyDisplayMeta: gatewaytest.Authored("user", "")},
 			map[string]any{kRole: roleAssistant, kText: strings.Repeat(fmt.Sprintf("Answer %d goes through the pass in detail. ", i), 9)})
 	}
 	rows = append(rows, map[string]any{kRole: roleUser, kText: "also check the cascade split",
-		"display_metadata": func() map[string]any {
+		keyDisplayMeta: func() map[string]any {
 			m := gatewaytest.Authored("user", "")
 			m["submission_id"] = "hub:steer-1"
 			return m

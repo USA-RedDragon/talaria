@@ -52,13 +52,14 @@ func TestSummarizeSlider(t *testing.T) {
 			// A ready default model with a 32K window, so the hub knows what it will use.
 			mp.Keys["OPENROUTER_API_KEY"], mp.Model, mp.Provider = "k", "openai/gpt-5", "openrouter"
 			var e *hubEnv
+			var lk sync.RWMutex
 			var mu sync.RWMutex
 			mu.Lock()
-			setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+			setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 				cfg.Agent.LockedKeys = locked
-				opts.Agent = agentcfg.New(agentcfg.Options{Access: lockedAccess{&mu, lateAccess{&e}}, Locked: locked,
+				opts.Agent = agentcfg.New(agentcfg.Options{Access: lockedAccess{&mu, lateAccess{&e, &lk}}, Locked: locked,
 					Requesters: map[string]device.Requester{"pc": pc, backendHome: home}})
-				opts.Models = models.New(models.Options{Access: lockedAccess{&mu, lateAccess{&e}}, Backends: cfg.Backends,
+				opts.Models = models.New(models.Options{Access: lockedAccess{&mu, lateAccess{&e, &lk}}, Backends: cfg.Backends,
 					Requesters: map[string]device.Requester{"pc": mp, backendHome: mh}})
 				opts.Logger = slog.New(slog.NewTextHandler(&syncBuf{}, nil))
 			})
