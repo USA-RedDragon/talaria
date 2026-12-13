@@ -168,14 +168,17 @@ class LateTraceTests(CreatedTests):
         self.hub.on_message(self.dev.conn, {"type": "trace", "id": sent["id"], "trace": self.TRACE})
         self.assertEqual(len(got), 1)
 
-    def test_a_trace_in_the_exit_needs_no_late_one(self):
+    def test_a_trace_in_the_exit_reaches_the_recorder_once_and_a_later_one_is_ignored(self):
+        # A job that ended before its start command did: no survivors, so the device puts the trace in the exit.
         self.attach({core.CAPABILITY_LATE_TRACE})
         got: list = []
         proc, sent = self.start(got)
         self.hub.on_message(self.dev.conn, {"type": "exit", "id": sent["id"], "code": 0, "trace": self.TRACE})
         self.assertEqual(proc.wait(5), 0)
+        self.wait_for(got)
+        self.assertEqual([t["created"][0]["path"] for t in got], ["/home/alice/.cache/job-out"])
         self.hub.on_message(self.dev.conn, {"type": "trace", "id": sent["id"], "trace": self.TRACE})
-        self.assertEqual(got, [])
+        self.assertEqual(len(got), 1)
 
     def test_a_device_without_the_capability_gets_no_flag_and_no_late_trace_is_taken(self):
         self.attach(set())

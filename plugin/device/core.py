@@ -1205,7 +1205,10 @@ class Hub:
         # names no process, so it holds what other chats, the user and builds made too (tools/created_paths.py).
         # A trace is kept: the device's helper saw the command's own processes create those paths.
         proc.trace = parse_trace(msg.get("trace"))
-        if proc.trace is None and proc.late is not None and CAPABILITY_LATE_TRACE in conn.capabilities:
+        if proc.trace is not None and proc.late is not None:
+            # A background job that ended before its start command: the trace came with the exit.
+            self._run_late(proc.late, proc.trace, rid)
+        elif proc.trace is None and proc.late is not None and CAPABILITY_LATE_TRACE in conn.capabilities:
             # The device kept the watch: the job's processes still run. Its trace follows in a ``trace`` message.
             with self._lock:
                 if len(self._late) >= MAX_LATE_TRACES:
@@ -1224,7 +1227,10 @@ class Hub:
         trace = parse_trace(msg.get("trace"))
         if late is None or trace is None:
             return
+        self._run_late(late, trace, rid)
 
+    @staticmethod
+    def _run_late(late: Callable[[dict], None], trace: dict, rid: str) -> None:
         def run() -> None:
             try:
                 late(trace)
