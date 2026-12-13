@@ -116,6 +116,8 @@ type Spool struct {
 	// Result. Without a scope of its own a command is not traced: its
 	// cgroup would be the daemon's.
 	Tracer Tracer
+	// Busy, for tests, replaces the look at the scope's processes.
+	Busy func(cg string, holder int) bool
 }
 
 // NewSpool returns the spool in dir, created with mode 0700, whose holder
@@ -133,8 +135,12 @@ type spooled struct {
 	scope  *Scope
 	unit   string
 	tracer Tracer
-	// trace is the id of the command's file tracking watch.
-	trace string
+	// trace is the id of the command's file tracking watch, and cg the
+	// cgroup it watches.
+	trace, cg string
+	// late: the report may wait for the scope's survivors.
+	late bool
+	busy func(cg string, holder int) bool
 
 	mu        sync.Mutex
 	state     holdState
@@ -234,7 +240,7 @@ func (sp *Spool) start(id, shell string, req Request, out func([]byte), grace ti
 	// The daemon reaps the holder while it runs; after a restart the
 	// service manager or init does.
 	go func() { _ = hc.Wait() }()
-	pid, trace, err := sp.handshake(pr, gate, dir)
+	pid, trace, cg, err := sp.handshake(pr, gate, dir)
 	_ = pr.Close()
 	if err != nil {
 		if trace != "" {
@@ -252,7 +258,7 @@ func (sp *Spool) start(id, shell string, req Request, out func([]byte), grace ti
 		}
 		return fail(err)
 	}
-	s := &spooled{dir: dir, scope: sp.Scope, unit: unit, tracer: sp.Tracer, trace: trace, state: st,
+	s := &spooled{dir: dir, scope: sp.Scope, unit: unit, tracer: sp.Tracer, trace: trace, cg: cg, late: req.LateTrace, busy: sp.Busy, state: st,
 		released: make(chan struct{})}
 	return s.run(pid, 0, out), nil
 }
@@ -265,7 +271,7 @@ const watchTimeout = 5 * time.Second
 // it registers with the Tracer before it lets the holder go on, then the
 // shell's pid. It returns the pid and the watch's id, "" when the command
 // is not traced.
-func (sp *Spool) handshake(r io.Reader, gate *os.File, dir string) (int, string, error) {
+func (sp *Spool) handshake(r io.Reader, gate *os.File, dir string) (int, string, string, error) {
 	lines := make(chan line, 2)
 	go func() {
 		br := bufio.NewReader(r)
@@ -287,7 +293,7 @@ func (sp *Spool) handshake(r io.Reader, gate *os.File, dir string) (int, string,
 		}
 	}
 	l, ok := next()
-	trace := ""
+	trace, watched := "", ""
 	if cg, isGate := strings.CutPrefix(strings.TrimSpace(l.s), "cg "); ok && isGate {
 		if cg != "-" {
 			ctx, cancel := context.WithTimeout(context.Background(), watchTimeout)
@@ -298,7 +304,7 @@ func (sp *Spool) handshake(r io.Reader, gate *os.File, dir string) (int, string,
 			} else if err := os.WriteFile(filepath.Join(dir, traceFile), []byte(id), 0o600); err != nil {
 				slog.Warn("Could not record the file tracking watch", "dir", dir, "error", err)
 			} else {
-				trace = id
+				trace, watched = id, cg
 			}
 		}
 		_, _ = gate.WriteString("go\n")
@@ -308,10 +314,10 @@ func (sp *Spool) handshake(r io.Reader, gate *os.File, dir string) (int, string,
 		_ = gate.Close()
 	}
 	if !ok {
-		return 0, trace, fmt.Errorf("the command holder did not start the command within %s", holderWait)
+		return 0, trace, watched, fmt.Errorf("the command holder did not start the command within %s", holderWait)
 	}
 	pid, err := parseHandshake(l)
-	return pid, trace, err
+	return pid, trace, watched, err
 }
 
 type line struct {
@@ -635,8 +641,74 @@ func (s *spooled) result(p *Process, ex holdExit) Result {
 	return res
 }
 
+// lateMax is how long the watch of a command waits for the processes that
+// outlived it.
+const lateMax = 24 * time.Hour
+
+// lateEvery is how often the scope is looked at while it holds survivors.
+const lateEvery = 2 * time.Second
+
+// survivors reports whether the command's scope holds a process other than
+// the holder.
+func (s *spooled) survivors() bool {
+	holder := 0
+	if b, err := os.ReadFile(filepath.Join(s.dir, pidFile)); err == nil {
+		if f := strings.Fields(string(b)); len(f) > 0 {
+			holder, _ = strconv.Atoi(f[0])
+		}
+	}
+	if s.busy != nil {
+		return s.busy(s.cg, holder)
+	}
+	return cgroupBusy(s.cg, holder)
+}
+
+// cgroupBusy reports whether the cgroup cg (as in /proc/<pid>/cgroup), or one
+// below it, holds a process other than holder.
+func cgroupBusy(cg string, holder int) bool {
+	busy := false
+	_ = filepath.WalkDir(filepath.Join("/sys/fs/cgroup", cg), func(p string, d os.DirEntry, err error) error {
+		if err != nil || !d.IsDir() || busy {
+			return nil //nolint:nilerr // a cgroup that went away holds nothing
+		}
+		b, err := os.ReadFile(filepath.Join(p, "cgroup.procs"))
+		if err != nil {
+			return nil //nolint:nilerr // see above
+		}
+		for f := range strings.FieldsSeq(string(b)) {
+			if pid, err := strconv.Atoi(f); err == nil && pid != holder {
+				busy = true
+			}
+		}
+		return nil
+	})
+	return busy
+}
+
+// finishLate ends the watch once the scope has no process left (or after
+// lateMax) and delivers the report on late.
+func (s *spooled) finishLate(late chan<- *fstrack.Report, dir string) {
+	defer close(late)
+	deadline := time.Now().Add(lateMax)
+	for s.survivors() && time.Now().Before(deadline) {
+		time.Sleep(lateEvery)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	rep, err := s.tracer.Finish(ctx, s.trace)
+	if err != nil {
+		slog.Warn("Could not read what the command created", "dir", s.dir, "error", err)
+		return
+	}
+	late <- withoutSpool(rep, dir)
+}
+
 func (s *spooled) end(p *Process, res Result) {
-	if s.trace != "" && s.tracer != nil {
+	if s.trace != "" && s.tracer != nil && s.late && s.cg != "" && s.survivors() {
+		late := make(chan *fstrack.Report, 1)
+		res.Late = late
+		go s.finishLate(late, filepath.Dir(s.dir))
+	} else if s.trace != "" && s.tracer != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		rep, err := s.tracer.Finish(ctx, s.trace)
 		cancel()

@@ -29,8 +29,11 @@ const (
 	TypeKill    = "kill"
 	TypeOutput  = "output"
 	TypeExit    = "exit"
-	TypePing    = "ping"
-	TypePong    = "pong"
+	// TypeTrace is the late file tracking report of a command that already
+	// exited (section 4.12), on a leg that negotiated CapabilityLateTrace.
+	TypeTrace = "trace"
+	TypePing  = "ping"
+	TypePong  = "pong"
 	// TypeResume is sent by the plugin right after a version 3 welcome.
 	TypeResume = "resume"
 	// TypeBrowser asks the device to run one browser operation
@@ -88,6 +91,10 @@ const (
 	// every path that appeared while a command ran, made by any process;
 	// plugins from v0.32.24 ignore that report.
 	CapabilityCreated = "created"
+	// CapabilityLateTrace: the device may send an exit without a trace for
+	// a command whose scope still holds processes (a background job), and
+	// the trace later in a TypeTrace message once they ended.
+	CapabilityLateTrace = "late_trace"
 )
 
 // Limits of file reads.
@@ -317,6 +324,10 @@ type Exec struct {
 	// Track is retired with CapabilityCreated; plugins from v0.32.24 never
 	// send it and devices ignore it.
 	Track []string `json:"track,omitempty"`
+	// LateTrace asks the device to keep the command's file watch while
+	// processes of its scope outlive it, and send the trace later in a
+	// TypeTrace message. Only on a leg that negotiated CapabilityLateTrace.
+	LateTrace bool `json:"late_trace,omitempty"`
 }
 
 // Kill asks the device to stop the command started by the Exec with ID.
@@ -361,6 +372,13 @@ type Exit struct {
 	// Trace is what the optional file tracking service saw the command
 	// create (section 4.12); nil when the command was not traced.
 	Trace *Trace `json:"trace,omitempty"`
+}
+
+// LateTrace is the trace of a command whose exit was sent without one.
+type LateTrace struct {
+	Type  string `json:"type"`
+	ID    string `json:"id"`
+	Trace *Trace `json:"trace"`
 }
 
 // Trace is the file tracking report of one command.

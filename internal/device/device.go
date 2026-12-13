@@ -24,6 +24,7 @@ import (
 	"github.com/USA-RedDragon/talaria/internal/browser/broker"
 	"github.com/USA-RedDragon/talaria/internal/browser/transfer"
 	"github.com/USA-RedDragon/talaria/internal/executor"
+	"github.com/USA-RedDragon/talaria/internal/fstrack"
 	"github.com/USA-RedDragon/talaria/internal/hubapi"
 	"github.com/USA-RedDragon/talaria/internal/winshell"
 	"github.com/USA-RedDragon/talaria/protocol"
@@ -155,6 +156,9 @@ type Options struct {
 // after a reconnect (docs/protocol.md section 4.7).
 type Client struct {
 	opts Options
+
+	// late is the leg that takes late traces, nil without one.
+	late atomic.Pointer[session]
 
 	// startMu guards lastStart, the time of the last Firefox start.
 	startMu   sync.Mutex
@@ -288,6 +292,9 @@ func (c *Client) Hello() protocol.Hello {
 	}
 	if !c.opts.NoFileRead {
 		h.Capabilities = append(h.Capabilities, protocol.CapabilityFileRead)
+	}
+	if c.opts.Spool != nil && c.opts.Spool.Tracer != nil {
+		h.Capabilities = append(h.Capabilities, protocol.CapabilityLateTrace)
 	}
 	if ws := c.opts.WinShell; ws != nil {
 		h.Shell, h.TempDir, h.Home = ws.Kind, ws.ToWire(h.TempDir), ws.ToWire(h.Home)
@@ -430,6 +437,8 @@ type session struct {
 	// fileCalls holds the cancel function of each file request in flight.
 	fileRead  bool
 	fileCalls map[string]context.CancelFunc
+	// lateTrace is true when the leg negotiated protocol.CapabilityLateTrace.
+	lateTrace bool
 }
 
 func (s *session) write(ctx context.Context, v any) error {
@@ -582,6 +591,11 @@ func (c *Client) serveOnce(ctx context.Context) (time.Duration, error) {
 	s.mcp = c.opts.MCP != nil && slices.Contains(c.Hello().Capabilities, protocol.CapabilityMCP) &&
 		slices.Contains(welcome.Capabilities, protocol.CapabilityMCP)
 	s.fileRead = !c.opts.NoFileRead && slices.Contains(welcome.Capabilities, protocol.CapabilityFileRead)
+	s.lateTrace = slices.Contains(welcome.Capabilities, protocol.CapabilityLateTrace)
+	if s.lateTrace {
+		c.late.Store(s)
+		defer c.late.CompareAndSwap(s, nil)
+	}
 	connected := time.Now()
 	slog.Info("Exec leg connected", "device_id", welcome.DeviceID, "name", welcome.Name, "protocol", s.version,
 		"plugin_version", welcome.PluginVersion, "hermes_version", welcome.HermesVersion, "hermes_image", welcome.HermesImage,
@@ -1179,12 +1193,34 @@ func (c *Client) wait(ctx context.Context, cmd *command, p *executor.Process) {
 		if res.Trace != nil {
 			exit.Trace = traceMessage(res.Trace, c.traceContext(cmd.cwd))
 		}
+		if res.Late != nil {
+			c.wg.Go(func() { c.sendLate(cmd, res.Late) })
+		}
 		c.finished(cmd, exit)
 		if res.OOM {
 			slog.Warn("Command killed: out of memory", "id", cmd.id, "memory_max", res.MemoryMax)
 		}
 		slog.Debug("Command ended", "id", cmd.id, "code", res.Code, "killed", res.Killed, "signal", res.Signal)
 	})
+}
+
+// sendLate sends the report of a command that outlived its exit, on the
+// current leg, when the leg takes it. A report with no leg to take it is
+// dropped: the plugin then falls back to the command's own words.
+func (c *Client) sendLate(cmd *command, late <-chan *fstrack.Report) {
+	rep := <-late
+	if rep == nil {
+		return
+	}
+	s := c.late.Load()
+	if s == nil {
+		slog.Debug("No leg for a late trace", "id", cmd.id)
+		return
+	}
+	msg := protocol.LateTrace{Type: protocol.TypeTrace, ID: cmd.id, Trace: traceMessage(rep, c.traceContext(cmd.cwd))}
+	if err := s.send(s.ctx, msg); err != nil {
+		slog.Debug("Could not send a late trace", "id", cmd.id, "error", err)
+	}
 }
 
 // park keeps the commands of the dropped leg s running for grace, waiting
@@ -1334,7 +1370,8 @@ func (c *Client) exec(ctx context.Context, s *session, req protocol.Exec) {
 	cmd.cwd = cwd
 	timeout := time.Duration(req.Timeout * float64(time.Second))
 	ereq := executor.Request{
-		Cmd: req.Cmd, Cwd: cwd, Login: req.Login, Timeout: timeout, Stdin: req.Stdin, Env: c.opts.Env, Scope: c.opts.Scope,
+		LateTrace: s.lateTrace && req.LateTrace,
+		Cmd:       req.Cmd, Cwd: cwd, Login: req.Login, Timeout: timeout, Stdin: req.Stdin, Env: c.opts.Env, Scope: c.opts.Scope,
 	}
 	if ws := c.opts.WinShell; ws != nil {
 		ereq.Argv, ereq.Env = ws.Argv, append(append([]string(nil), c.opts.Env...), ws.Env()...)

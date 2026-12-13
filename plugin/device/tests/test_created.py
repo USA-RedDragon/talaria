@@ -134,3 +134,59 @@ class TraceResultTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LateTraceTests(CreatedTests):
+    """A background job outlives the command that started it. The device keeps its watch and sends the trace after
+    the exit, in a ``trace`` message; the recorder the starter left gets it."""
+
+    def start(self, got):
+        proc = self.hub.start("d_pc", cmd="make", cwd="/home/alice/src", login=False, timeout=60, stdin=None,
+                              late=got.append)
+        return proc, self.dev.execs()[-1]
+
+    TRACE = {"mode": "lsm", "created": [{"path": "/home/alice/.cache/job-out", "dir": True, "size": 4, "uid": 1000}]}
+
+    def wait_for(self, got):
+        import time
+        deadline = time.monotonic() + 5
+        while not got and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+    def test_the_exec_asks_for_a_late_trace_and_the_trace_after_the_exit_reaches_the_recorder(self):
+        self.attach({core.CAPABILITY_LATE_TRACE})
+        got: list = []
+        proc, sent = self.start(got)
+        self.assertIs(sent.get("late_trace"), True)
+        self.hub.on_message(self.dev.conn, {"type": "exit", "id": sent["id"], "code": 0})
+        self.assertEqual(proc.wait(5), 0)
+        self.assertEqual(got, [])
+        self.hub.on_message(self.dev.conn, {"type": "trace", "id": sent["id"], "trace": self.TRACE})
+        self.wait_for(got)
+        self.assertEqual([t["created"][0]["path"] for t in got], ["/home/alice/.cache/job-out"])
+        # Once only.
+        self.hub.on_message(self.dev.conn, {"type": "trace", "id": sent["id"], "trace": self.TRACE})
+        self.assertEqual(len(got), 1)
+
+    def test_a_trace_in_the_exit_needs_no_late_one(self):
+        self.attach({core.CAPABILITY_LATE_TRACE})
+        got: list = []
+        proc, sent = self.start(got)
+        self.hub.on_message(self.dev.conn, {"type": "exit", "id": sent["id"], "code": 0, "trace": self.TRACE})
+        self.assertEqual(proc.wait(5), 0)
+        self.hub.on_message(self.dev.conn, {"type": "trace", "id": sent["id"], "trace": self.TRACE})
+        self.assertEqual(got, [])
+
+    def test_a_device_without_the_capability_gets_no_flag_and_no_late_trace_is_taken(self):
+        self.attach(set())
+        got: list = []
+        proc, sent = self.start(got)
+        self.assertNotIn("late_trace", sent)
+        self.hub.on_message(self.dev.conn, {"type": "exit", "id": sent["id"], "code": 0})
+        self.hub.on_message(self.dev.conn, {"type": "trace", "id": sent["id"], "trace": self.TRACE})
+        self.assertEqual(got, [])
+
+    def test_a_foreground_command_has_no_recorder_and_no_flag(self):
+        self.attach({core.CAPABILITY_LATE_TRACE})
+        proc = self.hub.start("d_pc", cmd="make", cwd="/home/alice/src", login=False, timeout=60, stdin=None)
+        self.assertNotIn("late_trace", self.dev.execs()[-1])

@@ -44,6 +44,10 @@ type Request struct {
 	Argv func(cmd string, login bool, cwd string) []string
 	// Scope, when set, runs the command in a systemd scope of its own.
 	Scope *Scope
+	// LateTrace lets the file tracking report wait: when processes of the
+	// command's scope outlive the command (a background job), the Result
+	// has no Trace and Late delivers it once the scope is empty.
+	LateTrace bool
 }
 
 // Result is how a command ended.
@@ -63,6 +67,10 @@ type Result struct {
 	// Trace is what the file tracking service saw the command create,
 	// when a Spool with a Tracer ran it and the service answered.
 	Trace *fstrack.Report
+	// Late, with LateTrace, receives the report once the processes that
+	// outlived the command ended; it then closes. Nil when Trace is set or
+	// the command was not traced.
+	Late <-chan *fstrack.Report
 }
 
 // Process is a running command.

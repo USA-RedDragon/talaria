@@ -14,6 +14,7 @@ var ErrNoSpool = errors.New("commands cannot outlive the daemon on this system")
 type Spool struct {
 	Dir    string
 	Tracer Tracer
+	Busy   func(string, int) bool
 }
 
 // spooled is unused outside Unix.

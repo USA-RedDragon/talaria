@@ -444,6 +444,10 @@ Devices v0.32.18 to v0.32.23 offered `created` (<!-- docgen:const pkg=protocol n
 
 `mode` is `lsm` or `fentry`, the kernel hook the helper used. `created` holds the top-most created paths: a created folder stands for everything inside it. Each one existed (lstat) when the command ended. `uid` is the user that created the top path (0 for root and sudo children). `sudo` is true when the top path, or anything created under it, belongs to a user other than the daemon's, so deleting it needs sudo. `more` counts the top paths left out past the cap, and `lost` the events the helper dropped (the trace is incomplete). With no `trace` the command was not traced (no helper, or it is not available), and everything is as before. The plugin keeps a well-formed `trace` (at most 500 entries, absolute paths without NUL or newline) and drops any other; it never keeps `created`.
 
+**Late trace (capability `late_trace`).** A background job (Hermes's `terminal(background=true)`) is a command that starts the job and exits at once; the job's processes live on in the command's scope. For an `exec` with `"late_trace": true` on a leg that negotiated `late_trace`, a device whose scope still holds processes besides the command's holder when the command ends sends the `exit` without `trace`, keeps the watch, and when the scope is empty sends `{"type": "trace", "id": <exec id>, "trace": {...}}` once (same shape as `exit.trace`). The plugin hands that trace to the recorder of the agent that started the job. A device without the capability, or a scope with no survivors, sends `trace` in the `exit` as before. A trace that no leg can take is dropped.
+
+Service restart: a watch the file tracking service lost in a restart ends as an incomplete trace (`incomplete: true`, no paths) instead of an error, so the plugin falls back to the command's own words.
+
 ## 5. Gateway leg and the chat splice
 
 ### 5.1 Legs

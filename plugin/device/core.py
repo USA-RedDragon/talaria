@@ -43,6 +43,7 @@ TYPE_EXEC = "exec"
 TYPE_KILL = "kill"
 TYPE_OUTPUT = "output"
 TYPE_EXIT = "exit"
+TYPE_TRACE = "trace"
 TYPE_PING = "ping"
 TYPE_PONG = "pong"
 TYPE_RESUME = "resume"
@@ -60,6 +61,8 @@ TYPE_DETACH = "detach"
 # for a read, binary frames that start with the 32 ASCII bytes of the request id.
 CAPABILITY_FILE_READ = "file_read"
 CAPABILITY_CREATED = "created"
+# A command whose scope outlives it (a background job) gets its trace in a later ``trace`` message (section 4.12).
+CAPABILITY_LATE_TRACE = "late_trace"
 TYPE_FILE_STAT = "file_stat"
 TYPE_FILE_READ = "file_read"
 TYPE_FILE_RESULT = "file_result"
@@ -73,7 +76,7 @@ FILE_CHANGED = "changed"
 FILE_FAILED = "failed"
 FILE_CANCELLED = "cancelled"
 CAPABILITIES = frozenset({CAPABILITY_BROWSER, CAPABILITY_MCP, CAPABILITY_DETACH, CAPABILITY_FILE_READ,
-                          CAPABILITY_CREATED})
+                          CAPABILITY_CREATED, CAPABILITY_LATE_TRACE})
 
 BROWSER_NOT_CONNECTED = "not_connected"
 BROWSER_REFUSED = "refused"
@@ -139,6 +142,7 @@ EXIT_REASON_OOM = "oom"
 # (docs/protocol.md section 4.12).
 TRACE_MODES = ("lsm", "fentry")
 MAX_TRACED_PATHS = 500
+MAX_LATE_TRACES = 256
 MAX_TRACE_PATH = 4096
 
 
@@ -559,6 +563,8 @@ class DeviceProcess:
         self.cwd = ""
         self.created: list[dict] = []
         self.trace: Optional[dict] = None
+        # Called with the parsed trace when it comes after the exit (a background job's), see on_message.
+        self.late: Optional[Callable[[dict], None]] = None
         self._lock = threading.Lock()
         threading.Thread(target=self._pump, name=f"device-pump-{request_id[:8]}", daemon=True).start()
 
@@ -854,6 +860,8 @@ class Hub:
         self._sandbox_dirs: dict[tuple[str, str], str] = {}
         self._sandbox_ready: set[tuple[str, str]] = set()
         self._parked: dict[str, dict[str, DeviceProcess]] = {}
+        # (device id, command id) -> recorder of a trace that follows the command's exit.
+        self._late: dict[tuple[str, str], Callable[[dict], None]] = {}
         self._park_timers: dict[str, tuple[threading.Timer, object]] = {}
         # Commands the plugin killed. A resume never lists them, so the device kills them too.
         self._killed: set[str] = set()
@@ -1164,6 +1172,9 @@ class Hub:
             if CAPABILITY_FILE_READ in conn.capabilities:
                 _load_sibling("hermes_device_files", "files.py").on_result(conn, msg)
             return
+        if kind == TYPE_TRACE and isinstance(rid, str):
+            self._on_late_trace(conn, rid, msg)
+            return
         if kind not in (TYPE_OUTPUT, TYPE_EXIT) or not isinstance(rid, str):
             return
         with conn.lock:
@@ -1194,10 +1205,32 @@ class Hub:
         # names no process, so it holds what other chats, the user and builds made too (tools/created_paths.py).
         # A trace is kept: the device's helper saw the command's own processes create those paths.
         proc.trace = parse_trace(msg.get("trace"))
+        if proc.trace is None and proc.late is not None and CAPABILITY_LATE_TRACE in conn.capabilities:
+            # The device kept the watch: the job's processes still run. Its trace follows in a ``trace`` message.
+            with self._lock:
+                if len(self._late) >= MAX_LATE_TRACES:
+                    self._late.pop(next(iter(self._late)))
+                self._late[(conn.device_id, rid)] = proc.late
         note = f"[{error}]" if error else ""
         if msg.get("reason") == EXIT_REASON_OOM:
             note = oom_note(msg.get("memory_max"))
         proc.finish(code, note)
+
+    def _on_late_trace(self, conn: DeviceConn, rid: str, msg: dict) -> None:
+        """A command's trace after its exit: handed to the recorder the command's starter left, on a thread of
+        its own (the recorder asks the device, and this thread reads the device's messages)."""
+        with self._lock:
+            late = self._late.pop((conn.device_id, rid), None)
+        trace = parse_trace(msg.get("trace"))
+        if late is None or trace is None:
+            return
+
+        def run() -> None:
+            try:
+                late(trace)
+            except Exception:
+                logger.exception("device: recording a late trace failed")
+        threading.Thread(target=run, name=f"device-late-{rid[:8]}", daemon=True).start()
 
     def _on_browser(self, conn: DeviceConn, msg: dict) -> None:
         if msg.get("type") == TYPE_BROWSER_STATUS:
@@ -1390,7 +1423,8 @@ class Hub:
     # execution
     def start(self, device_id: str, *, cmd: str, cwd: str, login: bool, timeout: float,
               stdin: Optional[str], note: str = "", track: Optional[list[str]] = None,
-              send_timeout: float = SEND_TIMEOUT_S) -> DeviceProcess:
+              send_timeout: float = SEND_TIMEOUT_S,
+              late: Optional[Callable[[dict], None]] = None) -> DeviceProcess:
         """Send ``cmd`` to the device. ``note`` is output that comes before the command's own."""
         conn = self.device(device_id)
         if conn is None:
@@ -1403,12 +1437,15 @@ class Hub:
         rid = uuid.uuid4().hex
         proc = DeviceProcess(rid, lambda: self._kill(device_id, rid), lambda: self._detach_command(device_id, rid))
         proc.cwd = cwd
+        proc.late = late
         proc.feed(note)
         with conn.lock:
             conn.pending[rid] = proc
         msg = {"type": TYPE_EXEC, "id": rid, "cmd": cmd, "cwd": cwd, "login": bool(login), "timeout": timeout}
         if stdin is not None:
             msg["stdin"] = stdin
+        if late is not None and CAPABILITY_LATE_TRACE in conn.capabilities:
+            msg["late_trace"] = True
         try:
             conn.send(msg, timeout=send_timeout)
         except Exception as exc:
@@ -2839,6 +2876,9 @@ def session_diff(session_id: str) -> dict:
 
 # --- terminal backend (section 8.4) -----------------------------------------------------------
 
+# The recorder of a background job's late trace, set while Hermes starts the job (spawn_via_env).
+_LATE_RECORDER: contextvars.ContextVar[Optional[Callable[[dict], None]]] = contextvars.ContextVar(
+    "hermes_device_late_recorder", default=None)
 _EXEC_STATE: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar("hermes_device_exec", default=None)
 
 from tools.environments.base import BaseEnvironment  # noqa: E402  (Hermes runtime import)
@@ -3089,7 +3129,7 @@ class DeviceShell(BaseEnvironment):
         state = _EXEC_STATE.get()
         cwd = state["cwd"] if state else self._safe_cwd()
         proc = hub().start(self._binding.device_id, cmd=cmd_string, cwd=cwd, login=login,
-                           timeout=float(timeout), stdin=stdin_data, note=note)
+                           timeout=float(timeout), stdin=stdin_data, note=note, late=_LATE_RECORDER.get())
         if state is not None:
             state["proc"] = proc
         return proc
@@ -3683,14 +3723,50 @@ def _make_yield_to_background_handler(original):
     return yield_to_background_handler
 
 
+def late_recorder(agent: Any, env: Any, command: str, cwd: Optional[str], bound: Optional[str]) -> Callable[[dict], None]:
+    """What a background job's trace, which comes after the start command's exit, records for ``agent``: the same
+    traced paths a foreground terminal command records (tools/created_paths.py ``record_command``)."""
+    def record(trace: dict) -> None:
+        from tools import created_paths
+        probe = created_paths.CommandProbe(command, cwd, created_paths.env_run(env, cwd), bound)
+        result = {"created_paths": [{**c, "source": "trace"} for c in trace["created"]]}
+        found = created_paths.traced_items(result, probe)
+        if found:
+            created_paths.record(agent, found, "terminal", command, source="trace")
+    return record
+
+
+def _current_late_recorder(env: Any, command: str, cwd: Optional[str]) -> Optional[Callable[[dict], None]]:
+    """The recorder for a background job started by the current agent, None when there is no agent to credit."""
+    try:
+        from tools import created_paths
+        agent = created_paths.current_agent()
+        if agent is None:
+            return None
+        res = resolve_current()
+        bound = res.binding.dir if res.state == STATE_BOUND else None
+        return late_recorder(agent, env, command, cwd, bound)
+    except Exception:
+        logger.debug("device: no late trace recorder", exc_info=True)
+        return None
+
+
 def _make_spawn_via_env(original):
-    """A background terminal command on a powershell device is the agent's PowerShell too."""
+    """A background terminal command on a powershell device is the agent's PowerShell too. A device command's
+    trace that follows its exit is what the job's own processes created (Hermes records only foreground ones)."""
     def spawn_via_env(self, env: Any, command: str, *args, **kwargs):
+        late = None
+        shown = command
         if isinstance(env, DeviceRouterEnvironment):
             res = resolve_current()
             if res.state == STATE_BOUND and runs_powershell(res.binding.device_id):
                 command = powershell_command(command)
-        return original(self, env, command, *args, **kwargs)
+            late = _current_late_recorder(env, shown, kwargs.get("cwd") or (args[0] if args else None))
+        token = _LATE_RECORDER.set(late)
+        try:
+            return original(self, env, command, *args, **kwargs)
+        finally:
+            _LATE_RECORDER.reset(token)
     return spawn_via_env
 
 

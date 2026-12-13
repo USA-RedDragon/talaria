@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -191,5 +192,63 @@ func TestSpoolLeavesItsOwnFilesOutOfTheTrace(t *testing.T) {
 	}
 	if want := []string{"/w/x", spoolDir + "-not/f"}; !slices.Equal(got, want) {
 		t.Errorf("created %q, want %q", got, want)
+	}
+}
+
+// A background job outlives the command that started it, in the command's
+// scope. The watch must follow the job, not end with the starting command:
+// the exit goes out without a trace, and the report comes when the scope is
+// empty.
+func TestSpoolKeepsTheWatchWhileTheScopeStillHoldsProcesses(t *testing.T) {
+	t.Parallel()
+	ownCgroup(t)
+	tr := &fakeTracer{}
+	sp := tracedSpool(t, t.TempDir(), tr)
+	var busy atomic.Bool
+	busy.Store(true)
+	sp.Busy = func(string, int) bool { return busy.Load() }
+	p, err := sp.Start("1", "bash", executor.Request{Cmd: "exit 0", Cwd: t.TempDir(), LateTrace: true}, func([]byte) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := waitResult(t, p)
+	if res.Trace != nil || res.Late == nil {
+		t.Fatalf("trace %+v late %v, want a late report only", res.Trace, res.Late)
+	}
+	tr.mu.Lock()
+	n := len(tr.finished)
+	tr.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("the watch ended while the scope held processes")
+	}
+	busy.Store(false)
+	select {
+	case rep := <-res.Late:
+		if rep == nil || len(rep.Created) != 1 {
+			t.Errorf("late report %+v", rep)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no late report once the scope emptied")
+	}
+}
+
+func TestSpoolEndsTheWatchAtOnceWithoutLateTraceOrSurvivors(t *testing.T) {
+	t.Parallel()
+	ownCgroup(t)
+	for name, req := range map[string]executor.Request{
+		"no capability": {Cmd: "exit 0", LateTrace: false},
+		"no survivors":  {Cmd: "exit 0", LateTrace: true},
+	} {
+		tr := &fakeTracer{}
+		sp := tracedSpool(t, t.TempDir(), tr)
+		sp.Busy = func(string, int) bool { return name == "no capability" }
+		req.Cwd = t.TempDir()
+		p, err := sp.Start("1", "bash", req, func([]byte) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res := waitResult(t, p); res.Trace == nil || res.Late != nil {
+			t.Errorf("%s: trace %+v late %v, want the trace at once", name, res.Trace, res.Late)
+		}
 	}
 }
