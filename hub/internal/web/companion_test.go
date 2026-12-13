@@ -37,6 +37,14 @@ func companionFixture(e *hubEnv) {
 	e.gw.SetCompanion(companionFull())
 }
 
+// newCompanionKeys are the companion.settings keys Settings, Companion saves.
+func newCompanionKeys() []string {
+	return []string{keyEnabled, "digest_time", "min_gap_hours", "sources", "user_name", "github_user", "covered_add", "covered_remove"}
+}
+
+// variantRefused is the Hermes that refuses some writes after showing the tab.
+const variantRefused = "refused"
+
 // companionFull is a Hermes that reads and writes every Companion setting.
 func companionFull() gatewaytest.Companion {
 	return gatewaytest.Companion{
@@ -45,9 +53,8 @@ func companionFull() gatewaytest.Companion {
 		Quiet:     []string{"Sports scores"},
 		Settings: gateway.CompanionSettings{DailyCap: 3, ActiveStartHour: 8, ActiveEndHour: 21, Timezone: cmpZone,
 			MinGapHours: 2, Enabled: cmpEnabled(), DigestTime: "08:00", UserName: nameAlice, GithubUser: userAlice, Covered: []string{topicWeather},
-			Sources: map[string]bool{"loops": true, "github": true, "hn": true, "arxiv": true, "local_news": true, "homelab": false, "wire": false},
-			Writable: []string{"daily_cap", "active_start_hour", "active_end_hour", "enabled", "digest_time", "min_gap_hours", "sources",
-				"user_name", "github_user", "covered_add", "covered_remove"}},
+			Sources:  map[string]bool{"loops": true, "github": true, "hn": true, "arxiv": true, "local_news": true, "homelab": false, "wire": false},
+			Writable: append([]string{"daily_cap", "active_start_hour", "active_end_hour"}, newCompanionKeys()...)},
 		SentToday: 2, Watching: 1,
 	}
 }

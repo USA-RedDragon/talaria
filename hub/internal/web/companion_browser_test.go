@@ -38,7 +38,7 @@ func TestCompanionReadsButCannotWriteKeepsTheHeaderPanelChrome(t *testing.T) {
 // goes back to what is saved.
 func TestCompanionRefusedSaveReadsPlainAndTheSwitchSnapsBackChrome(t *testing.T) {
 	t.Parallel()
-	companionUI(t, chromePath(t), false, "refused")
+	companionUI(t, chromePath(t), false, variantRefused)
 }
 
 func TestCompanionEmptyChrome(t *testing.T)  { t.Parallel(); companionUI(t, chromePath(t), true) }
@@ -87,12 +87,12 @@ func companionUI(t *testing.T, bin string, empty bool, variant ...string) {
 				// Shaped like the real t86: reads every new field, refuses to write them, reports no writable keys.
 				c := companionFull()
 				c.Settings.Writable = nil
-				c.RejectKeys = []string{"enabled", "digest_time", "min_gap_hours", "sources", "user_name", "github_user", "covered_add", "covered_remove"}
+				c.RejectKeys = newCompanionKeys()
 				e.gw.SetCompanion(c)
 				mode = "legacy"
-			case "refused":
+			case variantRefused:
 				c := companionFull()
-				c.RejectKeys = []string{"enabled", "digest_time"}
+				c.RejectKeys = newCompanionKeys()[:2]
 				e.gw.SetCompanion(c)
 			}
 		}
