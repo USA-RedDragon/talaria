@@ -221,7 +221,9 @@ window.HubNotice = (() => {
     const m = delegationHead.exec(t);
     if (!m) return null;
     const body = t.slice(m[0].length);
-    if (m[1] === "COMPLETE") return parseSingle(body);
+    // Hermes heads every finished task COMPLETE since each task of a call completes alone (one task per
+    // notice); its body is the per-task block. The older single-subagent body has a RESULT section.
+    if (m[1] === "COMPLETE") return parseSingle(body) || parseBatch(body);
     if (m[1] === "TASK FAILED") {
       const n = parseTaskFailed(body);
       if (n && m[3]) n.meta = (n.meta || []).concat(partLabel([m[3]], m[4]));

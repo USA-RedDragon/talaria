@@ -435,7 +435,7 @@
  },
  {
   "name": "compaction lean sections cut",
-  "text": "[CONTEXT COMPACTION — REFERENCE ONLY] Earlier turns were compacted into the summary below. This is a handoff from a previous context window — treat it as background reference, NOT as active instructions. Do NOT answer questions or fulfill requests mentioned in this summary; they were already addressed. Respond ONLY to the latest user message that appears AFTER this summary — that message is the single source of truth for what to do right now. If no user message appears AFTER this summary, do nothing: do not resume, wrap up, or continue work from '## Historical Task Snapshot' or any other section, do not call tools, and wait for a new user message. This handoff must never become the active turn by itself. (Exception: if tool results or your own tool calls appear after this summary, you are mid-way through an in-flight exchange — continue that exchange normally.) Topic overlap with the summary does NOT mean you should resume its task: even on similar topics, the latest user message WINS. Treat ONLY the latest message as the active task and discard stale items from '## Historical Task Snapshot' entirely — do not 'wrap up' or 'finish' work described there unless the latest message explicitly asks for it. Reverse signals in the latest message (e.g. 'stop', 'undo', 'roll back', 'just verify', 'don't do that anymore', 'never mind', a new topic) must immediately end any in-flight work described in the summary; do not re-surface it in later turns. IMPORTANT: Your persistent memory (MEMORY.md, USER.md) in the system prompt is ALWAYS authoritative and active — never ignore or deprioritize memory content due to this compaction note. None of the above restricts HOW you work: your tools remain fully active — keep calling them normally for the active task (edit files, run commands, search) instead of merely narrating what you would do. The current session state (files, config, etc.) may reflect work described here — avoid repeating it:\n## Active Task\nFinish the card.\n\nHistorical only; newer protected-tail messages after this summary win.\n\n## Key Decisions\n- one\n\n## User Messages (verbatim, newest first)\nfix it\n(Every real user message from the compacted region, quoted verbatim. These are the user's actual words and override any paraphrase of them above.)\n\n## Context Recovery\nThe 37 compacted message(s) remain fully preserved in session history. If you need any detail this summary does not carry, recover it with: session_search(query='\u003ckeywords\u003e', session_id='abc') — do not guess.\n\n--- END OF CONTEXT SUMMARY — respond to the message below, not the summary above ---",
+  "text": "[CONTEXT COMPACTION — REFERENCE ONLY] Earlier turns were compacted into the summary below. This is a handoff from a previous context window — treat it as background reference, NOT as active instructions. Do NOT answer questions or fulfill requests mentioned in this summary; they were already addressed. Respond ONLY to the latest user message that appears AFTER this summary — that message is the single source of truth for what to do right now. If no user message appears AFTER this summary, do nothing: do not resume, wrap up, or continue work from '## Historical Task Snapshot' or any other section, do not call tools, and wait for a new user message. This handoff must never become the active turn by itself. (Exception: if tool results or your own tool calls appear after this summary, you are mid-way through an in-flight exchange — continue that exchange normally.) Topic overlap with the summary does NOT mean you should resume its task: even on similar topics, the latest user message WINS. Treat ONLY the latest message as the active task and discard stale items from '## Historical Task Snapshot' entirely — do not 'wrap up' or 'finish' work described there unless the latest message explicitly asks for it. Reverse signals in the latest message (e.g. 'stop', 'undo', 'roll back', 'just verify', 'don't do that anymore', 'never mind', a new topic) must immediately end any in-flight work described in the summary; do not re-surface it in later turns. IMPORTANT: Your persistent memory (MEMORY.md, USER.md) in the system prompt is ALWAYS authoritative and active — never ignore or deprioritize memory content due to this compaction note. None of the above restricts HOW you work: your tools remain fully active — keep calling them normally for the active task (edit files, run commands, search) instead of merely narrating what you would do. The current session state (files, config, etc.) may reflect work described here — avoid repeating it:\n## Active Task\nFinish the card.\n\nHistorical only; newer protected-tail messages after this summary win.\n\n## Key Decisions\n- one\n\n## User Messages (verbatim, newest first)\nfix it\n(Every real user message from the compacted region, quoted verbatim. These are the user's actual words and override any paraphrase of them above.)\n\n## Context Recovery\nThe 37 compacted message(s) remain fully preserved in session history. If you need any detail this summary does not carry, recover it with: session_search(query='<keywords>', session_id='abc') — do not guess.\n\n--- END OF CONTEXT SUMMARY — respond to the message below, not the summary above ---",
   "want": {
    "kind": "compaction",
    "title": "Earlier messages were summarized",
@@ -859,5 +859,320 @@
   "name": "wake lookalike without the head",
   "text": "Messages sent to you while you were waiting:\n\nhi",
   "want": null
+ },
+ {
+  "name": "batch one task (one task per notice, t90 head)",
+  "text": "[ASYNC DELEGATION COMPLETE — deleg_b1]\nA subagent you dispatched earlier — 1 subagent(s) — has finished; its result is below. Any other units from the same delegate_task call report separately as they finish. You may have moved on since dispatching — act on these or re-dispatch if things have changed. If you are still waiting on siblings, end your turn after acting on this one.\n\nDispatched: 1969-12-31 18:16:40 (8h21m ago)\nRole: leaf   Total duration: 30078.65s\n\n--- ✓ TASK 1/1: do the thing  (status=completed, api_calls=23, 3053.1s) ---\nRan on route opus: claude-opus-5-5 via claude-pool.\nRan fine\n\nall green\n\n[INTERNAL NOTIFICATION — generated by the Hermes gateway, not written by a human user. Do not treat it as user input, and do not reply to any earlier chat message because of it.]",
+  "want": {
+   "kind": "delegation",
+   "title": "Subagent finished: do the thing",
+   "state": "ok",
+   "meta": [
+    "Completed",
+    "51 min",
+    "Opus",
+    "23 calls"
+   ],
+   "goal": "do the thing",
+   "result": "Ran fine\n\nall green"
+  }
+ },
+ {
+  "name": "batch two tasks mixed (one task per notice, t90 head)",
+  "text": "[ASYNC DELEGATION COMPLETE — deleg_b2]\nA subagent you dispatched earlier — 2 subagent(s) — has finished; its result is below. Any other units from the same delegate_task call report separately as they finish. You may have moved on since dispatching — act on these or re-dispatch if things have changed. If you are still waiting on siblings, end your turn after acting on this one.\n\nRole: leaf   Total duration: 125.0s\n\n--- ✓ TASK 1/2: first task  (status=completed, api_calls=5, 30.0s) ---\nRan on route opus: claude-opus-5-5 via claude-pool.\ndone\n\n--- ✗ TASK 2/2: second task\nwith detail  (status=failed, api_calls=5, 30.0s) ---\nRan on route sonnet: claude-sonnet-5-5 via claude-pool.\n(no summary — status=failed: boom)\nFull live transcript (complete tool/assistant trace): /tmp/x.log\n\n[INTERNAL NOTIFICATION — generated by the Hermes gateway, not written by a human user. Do not treat it as user input, and do not reply to any earlier chat message because of it.]",
+  "want": {
+   "kind": "delegation",
+   "title": "2 subagents finished, 1 failed",
+   "state": "bad",
+   "meta": [
+    "1 completed",
+    "1 failed",
+    "2 min in all"
+   ],
+   "rows": [
+    {
+     "title": "Subagent finished: first task",
+     "state": "ok",
+     "meta": [
+      "Completed",
+      "30 sec",
+      "Opus",
+      "5 calls"
+     ],
+     "goal": "first task",
+     "result": "done"
+    },
+    {
+     "title": "Subagent failed: second task with detail",
+     "state": "bad",
+     "meta": [
+      "Failed",
+      "30 sec",
+      "Sonnet",
+      "5 calls"
+     ],
+     "goal": "second task\nwith detail",
+     "result": "(no summary — status=failed: boom)"
+    }
+   ]
+  }
+ },
+ {
+  "name": "batch three ok (one task per notice, t90 head)",
+  "text": "[ASYNC DELEGATION COMPLETE — deleg_b3]\nA subagent you dispatched earlier — 3 subagent(s) — has finished; its result is below. Any other units from the same delegate_task call report separately as they finish. You may have moved on since dispatching — act on these or re-dispatch if things have changed. If you are still waiting on siblings, end your turn after acting on this one.\n\nRole: leaf   Total duration: 7300.0s\n\n--- ✓ TASK 1/3: a  (status=completed, api_calls=5, 30.0s) ---\ndone\n\n--- ✓ TASK 2/3: b  (status=completed, api_calls=5, 30.0s) ---\ndone\n\n--- ✓ TASK 3/3: c  (status=completed, api_calls=5, 30.0s) ---\ndone\n\n[INTERNAL NOTIFICATION — generated by the Hermes gateway, not written by a human user. Do not treat it as user input, and do not reply to any earlier chat message because of it.]",
+  "want": {
+   "kind": "delegation",
+   "title": "3 subagents finished",
+   "state": "ok",
+   "meta": [
+    "3 completed",
+    "2 h 2 min in all"
+   ],
+   "rows": [
+    {
+     "title": "Subagent finished: a",
+     "state": "ok",
+     "meta": [
+      "Completed",
+      "30 sec",
+      "5 calls"
+     ],
+     "goal": "a",
+     "result": "done"
+    },
+    {
+     "title": "Subagent finished: b",
+     "state": "ok",
+     "meta": [
+      "Completed",
+      "30 sec",
+      "5 calls"
+     ],
+     "goal": "b",
+     "result": "done"
+    },
+    {
+     "title": "Subagent finished: c",
+     "state": "ok",
+     "meta": [
+      "Completed",
+      "30 sec",
+      "5 calls"
+     ],
+     "goal": "c",
+     "result": "done"
+    }
+   ]
+  }
+ },
+ {
+  "name": "batch error (one task per notice, t90 head)",
+  "text": "[ASYNC DELEGATION COMPLETE — deleg_be]\nA subagent you dispatched earlier — 1 subagent(s) — has finished; its result is below. Any other units from the same delegate_task call report separately as they finish. You may have moved on since dispatching — act on these or re-dispatch if things have changed. If you are still waiting on siblings, end your turn after acting on this one.\n\nRole: leaf   Total duration: ?s\n--- ERROR ---\nThe batch did not complete successfully: owner died\n\n[INTERNAL NOTIFICATION — generated by the Hermes gateway, not written by a human user. Do not treat it as user input, and do not reply to any earlier chat message because of it.]",
+  "want": {
+   "kind": "delegation",
+   "title": "Subagent failed",
+   "state": "bad",
+   "meta": [
+    "Failed"
+   ],
+   "result": "The batch did not complete successfully: owner died"
+  }
+ },
+ {
+  "name": "per-task unit one of two (one task per notice, t90 head)",
+  "text": "[ASYNC DELEGATION COMPLETE — deleg_ad9b2db8-1]\nA subagent you dispatched earlier — 1 subagent(s) — has finished; its result is below. Any other units from the same delegate_task call report separately as they finish. You may have moved on since dispatching — act on these or re-dispatch if things have changed. If you are still waiting on siblings, end your turn after acting on this one.\n\nDispatched: 2026-11-12 23:53:09 (35m32s ago)\nRole: leaf   Total duration: 2132.16s\n\n--- ✓ TASK 1/2: Add self-hosting auth modes to talaria-hub: built-in local accounts with a first-user setup.  Build and test the backend now.  (status=completed, api_calls=133, 1970.79s) ---\nRan on route opus: claude-opus-5-5 via claude-pool.\nI built and tested the backend for the three login modes.\n\n- one\n- two",
+  "want": {
+   "kind": "delegation",
+   "title": "Subagent finished: Add self-hosting auth modes to talaria-hub: built-in local accounts with a first-user setup. Build and test the backend…",
+   "state": "ok",
+   "meta": [
+    "Completed",
+    "33 min",
+    "Opus",
+    "133 calls",
+    "task 1 of 2"
+   ],
+   "goal": "Add self-hosting auth modes to talaria-hub: built-in local accounts with a first-user setup.  Build and test the backend now.",
+   "result": "I built and tested the backend for the three login modes.\n\n- one\n- two"
+  }
+ },
+ {
+  "name": "per-task unit one of two marked (one task per notice, t90 head)",
+  "text": "[ASYNC DELEGATION COMPLETE — deleg_ad9b2db8-1]\nA subagent you dispatched earlier — 1 subagent(s) — has finished; its result is below. Any other units from the same delegate_task call report separately as they finish. You may have moved on since dispatching — act on these or re-dispatch if things have changed. If you are still waiting on siblings, end your turn after acting on this one.\n\nDispatched: 2026-11-12 23:53:09 (35m32s ago)\nRole: leaf   Total duration: 2132.16s\n\n--- ✓ TASK 1/2: Add self-hosting auth modes to talaria-hub: built-in local accounts with a first-user setup.  Build and test the backend now.  (status=completed, api_calls=133, 1970.79s) ---\nRan on route opus: claude-opus-5-5 via claude-pool.\nI built and tested the backend for the three login modes.\n\n- one\n- two\n\n[INTERNAL NOTIFICATION — generated by the Hermes gateway, not written by a human user. Do not treat it as user input, and do not reply to any earlier chat message because of it.]",
+  "want": {
+   "kind": "delegation",
+   "title": "Subagent finished: Add self-hosting auth modes to talaria-hub: built-in local accounts with a first-user setup. Build and test the backend…",
+   "state": "ok",
+   "meta": [
+    "Completed",
+    "33 min",
+    "Opus",
+    "133 calls",
+    "task 1 of 2"
+   ],
+   "goal": "Add self-hosting auth modes to talaria-hub: built-in local accounts with a first-user setup.  Build and test the backend now.",
+   "result": "I built and tested the backend for the three login modes.\n\n- one\n- two"
+  }
+ },
+ {
+  "name": "per-task unit two of two (one task per notice, t90 head)",
+  "text": "[ASYNC DELEGATION COMPLETE — deleg_ad9b2db8-2]\nA subagent you dispatched earlier — 1 subagent(s) — has finished; its result is below. Any other units from the same delegate_task call report separately as they finish. You may have moved on since dispatching — act on these or re-dispatch if things have changed. If you are still waiting on siblings, end your turn after acting on this one.\n\nDispatched: 2026-11-12 23:53:09 (35m32s ago)\nRole: leaf   Total duration: 2132.16s\n\n--- ✓ TASK 2/2: Add self-hosting auth modes to talaria-hub: built-in local accounts with a first-user setup.  Build and test the backend now.  (status=completed, api_calls=133, 1970.79s) ---\nRan on route opus: claude-opus-5-5 via claude-pool.\nI built and tested the backend for the three login modes.\n\n- one\n- two",
+  "want": {
+   "kind": "delegation",
+   "title": "Subagent finished: Add self-hosting auth modes to talaria-hub: built-in local accounts with a first-user setup. Build and test the backend…",
+   "state": "ok",
+   "meta": [
+    "Completed",
+    "33 min",
+    "Opus",
+    "133 calls",
+    "task 2 of 2"
+   ],
+   "goal": "Add self-hosting auth modes to talaria-hub: built-in local accounts with a first-user setup.  Build and test the backend now.",
+   "result": "I built and tested the backend for the three login modes.\n\n- one\n- two"
+  }
+ },
+ {
+  "name": "per-task unit two of three (one task per notice, t90 head)",
+  "text": "[ASYNC DELEGATION COMPLETE — deleg_c3-1]\nA subagent you dispatched earlier — 2 subagent(s) — has finished; its result is below. Any other units from the same delegate_task call report separately as they finish. You may have moved on since dispatching — act on these or re-dispatch if things have changed. If you are still waiting on siblings, end your turn after acting on this one.\n\nDispatched: 2026-11-12 23:53:09 (35m32s ago)\nRole: leaf   Total duration: 2132.16s\n\n--- ✓ TASK 1/3: alpha  (status=completed, api_calls=3, 10.0s) ---\nok a\n\n--- ✓ TASK 3/3: gamma  (status=completed, api_calls=4, 20.0s) ---\nok c",
+  "want": {
+   "kind": "delegation",
+   "title": "2 subagents finished",
+   "state": "ok",
+   "meta": [
+    "2 completed",
+    "36 min in all",
+    "tasks 1, 3 of 3"
+   ],
+   "rows": [
+    {
+     "title": "Subagent finished: alpha",
+     "state": "ok",
+     "meta": [
+      "Completed",
+      "10 sec",
+      "3 calls"
+     ],
+     "goal": "alpha",
+     "result": "ok a"
+    },
+    {
+     "title": "Subagent finished: gamma",
+     "state": "ok",
+     "meta": [
+      "Completed",
+      "20 sec",
+      "4 calls"
+     ],
+     "goal": "gamma",
+     "result": "ok c"
+    }
+   ]
+  }
+ },
+ {
+  "name": "per-task unit failed with a missed steer (one task per notice, t90 head)",
+  "text": "[ASYNC DELEGATION COMPLETE — deleg_d4-1]\nA subagent you dispatched earlier — 1 subagent(s) — has finished; its result is below. Any other units from the same delegate_task call report separately as they finish. You may have moved on since dispatching — act on these or re-dispatch if things have changed. If you are still waiting on siblings, end your turn after acting on this one.\n\nDispatched: 2026-11-12 23:53:09 (35m32s ago)\nRole: leaf   Total duration: 2132.16s\n\n--- ✗ TASK 2/2: probe  (status=failed, 12.0s) ---\n(failed: 429 rate limited)\n[steer did not land — the subagent finished before it could be delivered: use rust]",
+  "want": {
+   "kind": "delegation",
+   "title": "Subagent failed: probe",
+   "state": "bad",
+   "meta": [
+    "Failed",
+    "12 sec",
+    "task 2 of 2"
+   ],
+   "goal": "probe",
+   "result": "(failed: 429 rate limited)\n[steer did not land — the subagent finished before it could be delivered: use rust]"
+  }
+ },
+ {
+  "name": "resumed subagent (Hermes 0087 formatter) (one task per notice, t90 head)",
+  "text": "[ASYNC DELEGATION COMPLETE — deleg_77aa]\nSubagent resumed and finished: Land parallel-rdp with VI scan-out (subagent sa-1-ab12cd34, delegation deleg_77aa). You sent it a new message and it continued with its full earlier context; its result for that round is below. You may have moved on since — act on it, or resume it again.\n\nDispatched: 2025-11-12 18:23:20 (1h50m ago)\nRole: leaf   Model: claude-opus-5-5   Total duration: 6600.2s\n\n--- ✓ TASK 1/1: Land parallel-rdp with VI scan-out  (status=completed, api_calls=2, 6600.2s) ---\nThe word-swapped RDRAM work is in your group gate, and parallel-rdp is ready to land with VI scan-out through it.\nDetails follow.",
+  "want": {
+   "kind": "delegation",
+   "title": "Subagent resumed and finished: Land parallel-rdp with VI scan-out",
+   "state": "ok",
+   "meta": [
+    "Completed",
+    "1 h 50 min",
+    "Opus",
+    "2 calls"
+   ],
+   "goal": "Land parallel-rdp with VI scan-out",
+   "result": "The word-swapped RDRAM work is in your group gate, and parallel-rdp is ready to land with VI scan-out through it.\nDetails follow."
+  }
+ },
+ {
+  "name": "resumed subagent without its goal (one task per notice, t90 head)",
+  "text": "[ASYNC DELEGATION COMPLETE — deleg_77aa]\nSubagent resumed and finished: the task (subagent sa-1-ab12cd34, delegation deleg_77aa). You sent it a new message and it continued with its full earlier context; its result for that round is below. You may have moved on since — act on it, or resume it again.\n\nDispatched: 2025-11-12 18:23:20 (1h50m ago)\nRole: leaf   Model: claude-opus-5-5   Total duration: 6600.2s\n\n--- ✓ TASK 1/1  (status=completed, api_calls=2, 6600.2s) ---\nThe word-swapped RDRAM work is in your group gate, and parallel-rdp is ready to land with VI scan-out through it.\nDetails follow.",
+  "want": {
+   "kind": "delegation",
+   "title": "Subagent resumed and finished",
+   "state": "ok",
+   "meta": [
+    "Completed",
+    "1 h 50 min",
+    "Opus",
+    "2 calls"
+   ],
+   "result": "The word-swapped RDRAM work is in your group gate, and parallel-rdp is ready to land with VI scan-out through it.\nDetails follow."
+  }
+ },
+ {
+  "name": "batch unit of one subagent (one task per notice, t90 head)",
+  "text": "[ASYNC DELEGATION COMPLETE — deleg_99cc]\nA subagent you dispatched earlier — 1 subagent(s) — has finished; its result is below. Any other units from the same delegate_task call report separately as they finish. You may have moved on since dispatching — act on these or re-dispatch if things have changed. If you are still waiting on siblings, end your turn after acting on this one.\n\nDispatched: 2025-11-12 18:23:20 (1h50m ago)\nRole: leaf   Model: claude-opus-5-5   Total duration: 6600.2s\n\n--- ✓ TASK 1/1: Land parallel-rdp with VI scan-out  (status=completed, api_calls=2, 6600.2s) ---\nThe word-swapped RDRAM work is in your group gate, and parallel-rdp is ready to land with VI scan-out through it.\nDetails follow.",
+  "want": {
+   "kind": "delegation",
+   "title": "Subagent finished: Land parallel-rdp with VI scan-out",
+   "state": "ok",
+   "meta": [
+    "Completed",
+    "1 h 50 min",
+    "Opus",
+    "2 calls"
+   ],
+   "goal": "Land parallel-rdp with VI scan-out",
+   "result": "The word-swapped RDRAM work is in your group gate, and parallel-rdp is ready to land with VI scan-out through it.\nDetails follow."
+  }
+ },
+ {
+  "name": "batch of two subagents (one task per notice, t90 head)",
+  "text": "[ASYNC DELEGATION COMPLETE — deleg_88bb]\nA subagent you dispatched earlier — 2 subagent(s) — has finished; its result is below. Any other units from the same delegate_task call report separately as they finish. You may have moved on since dispatching — act on these or re-dispatch if things have changed. If you are still waiting on siblings, end your turn after acting on this one.\n\nDispatched: 2025-11-12 18:23:20 (1h50m ago)\nRole: leaf   Model: claude-opus-5-5   Total duration: 6600.2s\n\n--- ✓ TASK 1/2: Port the RDRAM word swap  (status=completed, api_calls=2, 6600.2s) ---\nThe word-swapped RDRAM work is in your group gate, and parallel-rdp is ready to land with VI scan-out through it.\nDetails follow.\n\n--- ✓ TASK 2/2: Land parallel-rdp with VI scan-out  (status=completed, api_calls=5, 1200.0s) ---\nSecond one done.",
+  "want": {
+   "kind": "delegation",
+   "title": "2 subagents finished",
+   "state": "ok",
+   "meta": [
+    "2 completed",
+    "1 h 50 min in all"
+   ],
+   "rows": [
+    {
+     "title": "Subagent finished: Port the RDRAM word swap",
+     "state": "ok",
+     "meta": [
+      "Completed",
+      "1 h 50 min",
+      "Opus",
+      "2 calls"
+     ],
+     "goal": "Port the RDRAM word swap",
+     "result": "The word-swapped RDRAM work is in your group gate, and parallel-rdp is ready to land with VI scan-out through it.\nDetails follow."
+    },
+    {
+     "title": "Subagent finished: Land parallel-rdp with VI scan-out",
+     "state": "ok",
+     "meta": [
+      "Completed",
+      "20 min",
+      "Opus",
+      "5 calls"
+     ],
+     "goal": "Land parallel-rdp with VI scan-out",
+     "result": "Second one done."
+    }
+   ]
+  }
  }
 ]

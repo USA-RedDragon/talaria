@@ -170,7 +170,12 @@ func parseDelegation(t string) *Notice {
 	body := t[len(m[0]):]
 	switch m[1] {
 	case "COMPLETE":
-		return parseSingle(body)
+		// Hermes heads every finished task COMPLETE since each task of a call completes alone (one task
+		// per notice); its body is the per-task block. The older single-subagent body has a RESULT section.
+		if n := parseSingle(body); n != nil {
+			return n
+		}
+		return parseBatch(body)
 	case "TASK FAILED":
 		n := parseTaskFailed(body)
 		if n != nil && m[3] != "" {
