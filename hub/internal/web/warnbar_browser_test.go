@@ -38,19 +38,21 @@ func warningInTopBar(t *testing.T, bin string) {
 	e := setup(t)
 	e.gw.AddSession(&gatewaytest.Session{ID: chatWork, Title: "Warned", Live: true, Running: true, StartedAt: 900,
 		Messages: []map[string]any{
-			{kRole: roleUser, kText: "start", "display_metadata": gatewaytest.Authored("user", "")},
+			{kRole: roleUser, kText: "start", keyDisplayMeta: gatewaytest.Authored("user", "")},
 			{kRole: roleAssistant, kText: "Working on it."}}})
 	poke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		switch strings.TrimPrefix(r.URL.Path, "/") {
-		case "status":
-			p := map[string]any{"kind": q.Get("kind"), "text": q.Get("text")}
+		case keyStatus:
+			p := map[string]any{kKind: q.Get("kind"), kText: q.Get(keyText)}
 			if l := q.Get("level"); l != "" {
 				p["level"] = l
 			}
+			//nolint:contextcheck // a test double for Hermes
 			e.gw.Publish(chatWork, "status.update", p)
 		case "thinking":
-			e.gw.Publish(chatWork, "thinking.delta", map[string]any{"text": q.Get("text")})
+			//nolint:contextcheck // a test double for Hermes
+			e.gw.Publish(chatWork, "thinking.delta", map[string]any{kText: q.Get(keyText)})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			return
