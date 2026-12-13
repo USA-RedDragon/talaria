@@ -3737,7 +3737,9 @@ def late_recorder(agent: Any, env: Any, command: str, cwd: Optional[str], bound:
     context = contextvars.copy_context()
 
     def record(trace: dict) -> None:
-        context.run(_record, trace)
+        # A copy per call: a Context cannot be entered twice at once, and every command the terminal tool runs
+        # around the job (its snapshot, its cwd probe) hands this same recorder its own late trace.
+        context.copy().run(_record, trace)
 
     def _record(trace: dict) -> None:
         from tools import created_paths

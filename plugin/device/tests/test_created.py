@@ -167,6 +167,44 @@ class LateRecorderContextTests(unittest.TestCase):
             self.assertTrue(done.wait(5))
         self.assertEqual(seen, ["the-chat"])
 
+    def test_two_traces_at_once_are_both_recorded(self):
+        import contextvars
+        import threading
+        try:
+            from tools import created_paths
+        except ImportError:
+            self.skipTest("this Hermes has no created-paths ledger")
+        var: contextvars.ContextVar = contextvars.ContextVar("test_late_chat_two", default="none")
+        seen: list = []
+        both_in = threading.Barrier(2, timeout=5)
+
+        def traced(result, probe):
+            both_in.wait()  # inside the start's context in both threads at the same time
+            seen.append(var.get())
+            return []
+        token = var.set("the-chat")
+        try:
+            record = core.late_recorder(object(), object(), "make", "/home/alice", None)
+        finally:
+            var.reset(token)
+        errors: list = []
+
+        def run():
+            try:
+                record({"created": []})
+            except Exception as exc:
+                errors.append(exc)
+        with mock.patch.object(created_paths, "traced_items", traced), \
+                mock.patch.object(created_paths, "CommandProbe", lambda *a, **k: object()), \
+                mock.patch.object(created_paths, "env_run", lambda *a, **k: None):
+            threads = [threading.Thread(target=run) for _ in range(2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(10)
+        self.assertEqual(errors, [])
+        self.assertEqual(seen, ["the-chat", "the-chat"])
+
 
 class LateTraceTests(CreatedTests):
     """A background job outlives the command that started it. The device keeps its watch and sends the trace after
