@@ -837,7 +837,7 @@ async def device_socket(ws: WebSocket) -> None:
             if kind == core.TYPE_PING:
                 await send_text(json.dumps({"type": core.TYPE_PONG, "seq": msg.get("seq")}))
             elif kind in (core.TYPE_OUTPUT, core.TYPE_EXIT, core.TYPE_BROWSER_RESULT, core.TYPE_BROWSER_STATUS,
-                          core.TYPE_MCP_RESULT, core.TYPE_FILE_RESULT):
+                          core.TYPE_MCP_RESULT, core.TYPE_FILE_RESULT, core.TYPE_TRACE):
                 if link is not None and (kind == core.TYPE_BROWSER_STATUS or link.takes(msg)):
                     # Awaited before the next message, so a pong still acknowledges what came before it.
                     await link.deliver(text, msg)

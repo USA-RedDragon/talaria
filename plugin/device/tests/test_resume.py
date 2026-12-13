@@ -311,6 +311,26 @@ class RouteResumeTests(unittest.TestCase):
         ws2.receive_json()
         self.assertEqual(ws2.receive_json(), {"type": "resume", "commands": []})
 
+    def test_a_late_trace_after_the_exit_reaches_the_recorder_of_the_job(self):
+        """The device's ``trace`` message (a background job's files, after its start command's exit) must get past
+        the route's message filter to the hub, as it does on a live device."""
+        got: list = []
+        ws = self.connect(capabilities=[core.CAPABILITY_LATE_TRACE])
+        self.assertIn(core.CAPABILITY_LATE_TRACE, ws.receive_json()["capabilities"])
+        ws.receive_json()
+        proc = self.hub.start("d_8f2c", cmd="job &", cwd=str(self.root), login=False, timeout=60, stdin=None,
+                              late=got.append)
+        exec_msg = ws.receive_json()
+        self.assertIs(exec_msg.get("late_trace"), True)
+        ws.send_json({"type": "exit", "id": exec_msg["id"], "code": 0})
+        self.assertEqual(proc.wait(5), 0)
+        trace = {"mode": "lsm", "created": [{"path": f"{self.root}/job-out", "dir": True, "size": 4, "uid": 1000}]}
+        ws.send_json({"type": "trace", "id": exec_msg["id"], "trace": trace})
+        deadline = time.monotonic() + 5
+        while not got and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual([t["created"][0]["path"] for t in got], [f"{self.root}/job-out"])
+
 
 if __name__ == "__main__":
     unittest.main()
