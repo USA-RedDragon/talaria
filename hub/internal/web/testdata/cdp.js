@@ -127,8 +127,10 @@ exports.launch = (bin, dir) => {
       for (const p of pend.values()) { clearTimeout(p.timer); p.rej(dead); }
       pend.clear();
     };
+    const listeners = new Map();
     sock.onmessage = (m) => {
       const d = JSON.parse(m.data);
+      if (d.method && listeners.has(d.method)) listeners.get(d.method).forEach((fn) => fn(d.params));
       if (d.id && pend.has(d.id)) {
         const p = pend.get(d.id);
         pend.delete(d.id);
@@ -174,7 +176,9 @@ exports.launch = (bin, dir) => {
       await send("Page.navigate", { url: u });
       await until(ev, `!window.__old && (${ready})`, what);
     };
-    return { send, ev, load, steady: (el, what) => steady(ev, el, what), poll: (fn, what) => poll(fn, what), until: (expr, what) => until(ev, expr, what), frames: (n) => frames(ev, n), close: () => { sock.close(); proc.kill(); } };
+    // on calls fn with the params of each protocol event of that method.
+    const on = (method, fn) => { if (!listeners.has(method)) listeners.set(method, []); listeners.get(method).push(fn); };
+    return { send, on, ev, load, steady: (el, what) => steady(ev, el, what), poll: (fn, what) => poll(fn, what), until: (expr, what) => until(ev, expr, what), frames: (n) => frames(ev, n), close: () => { sock.close(); proc.kill(); } };
   }
   return { proc, connect };
 };
