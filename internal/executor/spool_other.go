@@ -15,6 +15,8 @@ type Spool struct {
 	Dir    string
 	Tracer Tracer
 	Busy   func(string, int) bool
+	// ProcRoot is unused here.
+	ProcRoot string
 }
 
 // spooled is unused outside Unix.
@@ -52,3 +54,12 @@ func HolderInvocation([]string) (string, bool) { return "", false }
 
 // RunHolder is unused outside Unix.
 func RunHolder(string) int { return 1 }
+
+// Owners reports nothing outside Unix.
+func (*Spool) Owners([]int) map[int]PidOwner { return nil }
+
+// RecordOwner is unused outside Unix.
+func (*Spool) RecordOwner(string, Owner) error { return nil }
+
+// ForgetOwners is unused outside Unix.
+func (*Spool) ForgetOwners(func(string) bool) {}

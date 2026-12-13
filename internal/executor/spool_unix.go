@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -78,6 +79,8 @@ type holdSpec struct {
 	// go before it starts the shell, so the daemon can register the
 	// cgroup with the file tracking service first.
 	Gate bool `json:"gate,omitempty"`
+	// Owner is who started the command (also kept in the owners directory, which outlives this one).
+	Owner Owner `json:"owner,omitempty"`
 }
 
 // holdState is state.json.
@@ -118,6 +121,10 @@ type Spool struct {
 	Tracer Tracer
 	// Busy, for tests, replaces the look at the scope's processes.
 	Busy func(cg string, holder int) bool
+	// ProcRoot, for tests, replaces /proc in Owners.
+	ProcRoot string
+
+	ownersSwept atomic.Int64
 }
 
 // NewSpool returns the spool in dir, created with mode 0700, whose holder
@@ -187,7 +194,14 @@ func (sp *Spool) start(id, shell string, req Request, out func([]byte), grace ti
 	if sp.Scope != nil {
 		unit = scopeUnit()
 	}
-	spec := holdSpec{V: spoolV, ID: id, Argv: argv, Cwd: req.Cwd, Stdin: req.Stdin != nil, Unit: unit, Gate: sp.Tracer != nil && unit != ""}
+	spec := holdSpec{V: spoolV, ID: id, Argv: argv, Cwd: req.Cwd, Stdin: req.Stdin != nil, Unit: unit, Gate: sp.Tracer != nil && unit != "", Owner: req.Owner}
+	if unit != "" && req.Owner != (Owner{}) {
+		// Before the holder starts: no process of the scope runs without its owner on record.
+		if err := sp.RecordOwner(unit, req.Owner); err != nil {
+			slog.Warn("Could not record the owner of a command", "unit", unit, "error", err)
+		}
+		sp.sweepOwners()
+	}
 	if req.Stdin != nil {
 		if err := os.WriteFile(filepath.Join(dir, stdinFile), []byte(*req.Stdin), 0o600); err != nil {
 			return fail(err)

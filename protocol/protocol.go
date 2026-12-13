@@ -71,6 +71,12 @@ const (
 	// a leg that negotiated CapabilityFileRead.
 	TypeFileRead   = "file_read"
 	TypeFileResult = "file_result"
+	// TypeProcOwner asks the device which talaria command scope each of
+	// some processes runs in and who started that command (section 4.13).
+	// The device answers with exactly one TypeProcOwnerResult. Only on a
+	// leg that negotiated CapabilityProcOwner.
+	TypeProcOwner       = "proc_owner"
+	TypeProcOwnerResult = "proc_owner_result"
 )
 
 // Capabilities a device offers in Hello.Capabilities. The plugin answers
@@ -95,6 +101,9 @@ const (
 	// a command whose scope still holds processes (a background job), and
 	// the trace later in a TypeTrace message once they ended.
 	CapabilityLateTrace = "late_trace"
+	// CapabilityProcOwner: the device serves TypeProcOwner and keeps the
+	// owner an Exec carries for as long as a process of its scope runs.
+	CapabilityProcOwner = "proc_owner"
 )
 
 // Limits of file reads.
@@ -328,6 +337,53 @@ type Exec struct {
 	// processes of its scope outlive it, and send the trace later in a
 	// TypeTrace message. Only on a leg that negotiated CapabilityLateTrace.
 	LateTrace bool `json:"late_trace,omitempty"`
+	// Owner says who started the command: the chat, the agent and the
+	// session. The device keeps it with the command's scope (section 4.13).
+	Owner *Owner `json:"owner,omitempty"`
+}
+
+// Owner is who started a command. Chat is the key every agent of a chat
+// shares, By the subagent id of the agent (or the chat key for the chat's
+// own agent), Session the agent's session id. Each is at most MaxOwnerField
+// bytes.
+type Owner struct {
+	Chat    string `json:"chat,omitempty"`
+	By      string `json:"by,omitempty"`
+	Session string `json:"session,omitempty"`
+}
+
+// MaxOwnerField is the longest Owner field; the device drops a longer one.
+const MaxOwnerField = 200
+
+// MaxProcOwnerPids is the most processes one ProcOwner asks about.
+const MaxProcOwnerPids = 64
+
+// ProcOwner asks for the command scope and owner of each of PIDs.
+type ProcOwner struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	PIDs []int  `json:"pids"`
+}
+
+// ProcOwnerRow answers for one process. Unit is empty when the process runs
+// in no talaria command scope (or is gone); the owner fields are empty when
+// the scope has no recorded owner (it began before owners were recorded).
+type ProcOwnerRow struct {
+	PID     int    `json:"pid"`
+	Unit    string `json:"unit,omitempty"`
+	Chat    string `json:"chat,omitempty"`
+	By      string `json:"by,omitempty"`
+	Session string `json:"session,omitempty"`
+}
+
+// ProcOwnerResult answers a ProcOwner. Code is set when OK is false.
+type ProcOwnerResult struct {
+	Type  string         `json:"type"`
+	ID    string         `json:"id"`
+	OK    bool           `json:"ok"`
+	Procs []ProcOwnerRow `json:"procs,omitempty"`
+	Code  string         `json:"code,omitempty"`
+	Error string         `json:"error,omitempty"`
 }
 
 // Kill asks the device to stop the command started by the Exec with ID.

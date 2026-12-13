@@ -48,6 +48,27 @@ type Request struct {
 	// command's scope outlive the command (a background job), the Result
 	// has no Trace and Late delivers it once the scope is empty.
 	LateTrace bool
+	// Owner is who started the command, as the plugin said. It is kept
+	// with the command's scope, so that it is known for as long as any
+	// process of the scope runs, across restarts of the daemon.
+	Owner Owner
+}
+
+// Owner is the chat, the agent (a subagent's id, or the chat's own key) and
+// the session that started a command. All three are empty when the plugin
+// did not say.
+type Owner struct {
+	Chat    string `json:"chat,omitempty"`
+	By      string `json:"by,omitempty"`
+	Session string `json:"session,omitempty"`
+}
+
+// PidOwner is what Owners reports for one process: the talaria command
+// scope its cgroup names (empty when it is in none) and that command's
+// recorded Owner (empty when none was recorded).
+type PidOwner struct {
+	Unit string
+	Owner
 }
 
 // Result is how a command ended.

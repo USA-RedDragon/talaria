@@ -448,6 +448,14 @@ Devices v0.32.18 to v0.32.23 offered `created` (<!-- docgen:const pkg=protocol n
 
 Service restart: a watch the file tracking service lost in a restart ends as an incomplete trace (`incomplete: true`, no paths) instead of an error, so the plugin falls back to the command's own words.
 
+### 4.13 Command owners (capability `proc_owner`)
+
+Lets the plugin prove which chat started a process, days later and across restarts of Hermes and of the daemon. The device offers `proc_owner` (<!-- docgen:const pkg=protocol name=CapabilityProcOwner code=false -->proc_owner<!-- /docgen:const -->) when it has a command spool, and uses it only when `welcome.capabilities` names it.
+
+**`exec.owner`** (plugin to device) is `{"chat": "...", "by": "...", "session": "..."}`: the key every agent of the chat shares (a subagent at any depth has its chat's), the agent that ran the command (a subagent's id, or the chat key) and its session id. A field longer than 200 bytes is dropped. The plugin leaves `owner` out when no agent runs the command. The device writes it to `<state>/owners/<scope unit>.json` before the command starts, next to the spool and not in it: the spool entry goes when the command ends, but a process it left behind (`nohup`, `setsid`) stays in the command's `talaria-cmd-<id>.scope` and keeps its owner. The device removes a record about an hour after its scope is gone.
+
+**`proc_owner`** (<!-- docgen:const pkg=protocol name=TypeProcOwner code=false -->proc_owner<!-- /docgen:const -->, plugin to device): `{"type": "proc_owner", "id": "<32 hex>", "pids": [123, 456]}`, 1 to 64 pids. The device answers with exactly one `proc_owner_result` (<!-- docgen:const pkg=protocol name=TypeProcOwnerResult code=false -->proc_owner_result<!-- /docgen:const -->): `{"ok": true, "procs": [{"pid": 123, "unit": "talaria-cmd-ab12.scope", "chat": "...", "by": "...", "session": "..."}]}`, one row per pid, in order. It reads the scope from `/proc/<pid>/cgroup` and the owner from the record; `unit` is empty for a process in no command scope or one that is gone, and the owner fields are empty for a scope without a record (a command started before the device recorded owners). Nothing is guessed from a command's text. A leg without the capability answers `ok: false`, `code: refused`.
+
 ## 5. Gateway leg and the chat splice
 
 ### 5.1 Legs

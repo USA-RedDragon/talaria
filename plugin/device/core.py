@@ -63,6 +63,13 @@ CAPABILITY_FILE_READ = "file_read"
 CAPABILITY_CREATED = "created"
 # A command whose scope outlives it (a background job) gets its trace in a later ``trace`` message (section 4.12).
 CAPABILITY_LATE_TRACE = "late_trace"
+# Who started a command, and which command a process belongs to (section 4.13).
+CAPABILITY_PROC_OWNER = "proc_owner"
+TYPE_PROC_OWNER = "proc_owner"
+TYPE_PROC_OWNER_RESULT = "proc_owner_result"
+MAX_PROC_OWNER_PIDS = 64
+MAX_OWNER_FIELD = 200
+PROC_OWNER_TIMEOUT_S = 10.0
 TYPE_FILE_STAT = "file_stat"
 TYPE_FILE_READ = "file_read"
 TYPE_FILE_RESULT = "file_result"
@@ -76,7 +83,7 @@ FILE_CHANGED = "changed"
 FILE_FAILED = "failed"
 FILE_CANCELLED = "cancelled"
 CAPABILITIES = frozenset({CAPABILITY_BROWSER, CAPABILITY_MCP, CAPABILITY_DETACH, CAPABILITY_FILE_READ,
-                          CAPABILITY_CREATED, CAPABILITY_LATE_TRACE})
+                          CAPABILITY_CREATED, CAPABILITY_LATE_TRACE, CAPABILITY_PROC_OWNER})
 
 BROWSER_NOT_CONNECTED = "not_connected"
 BROWSER_REFUSED = "refused"
@@ -1202,6 +1209,10 @@ class Hub:
             if CAPABILITY_FILE_READ in conn.capabilities:
                 _load_sibling("hermes_device_files", "files.py").on_result(conn, msg)
             return
+        if kind == TYPE_PROC_OWNER_RESULT:
+            if CAPABILITY_PROC_OWNER in conn.capabilities:
+                _load_sibling("hermes_device_files", "files.py").on_result(conn, msg)
+            return
         if kind == TYPE_TRACE and isinstance(rid, str):
             self._on_late_trace(conn, rid, msg)
             return
@@ -1460,7 +1471,8 @@ class Hub:
     def start(self, device_id: str, *, cmd: str, cwd: str, login: bool, timeout: float,
               stdin: Optional[str], note: str = "", track: Optional[list[str]] = None,
               send_timeout: float = SEND_TIMEOUT_S,
-              late: Optional[Callable[[dict], None]] = None) -> DeviceProcess:
+              late: Optional[Callable[[dict], None]] = None,
+              owner: Optional[dict] = None) -> DeviceProcess:
         """Send ``cmd`` to the device. ``note`` is output that comes before the command's own."""
         conn = self.device(device_id)
         if conn is None:
@@ -1482,6 +1494,8 @@ class Hub:
             msg["stdin"] = stdin
         if late is not None and CAPABILITY_LATE_TRACE in conn.capabilities:
             msg["late_trace"] = True
+        if owner and CAPABILITY_PROC_OWNER in conn.capabilities:
+            msg["owner"] = owner
         try:
             conn.send(msg, timeout=send_timeout)
         except Exception as exc:
@@ -3104,6 +3118,26 @@ def runs_powershell(device_id: str) -> bool:
     return conn is not None and str(conn.os or "").lower() == "windows" and conn.shell == SHELL_POWERSHELL
 
 
+def exec_owner() -> Optional[dict]:
+    """Who the command being started is for: the chat (the key every agent of it shares, which is also the
+    key of the approval review), the agent (a subagent's id, else the chat key) and its session. None when no
+    agent runs the command (a cron run, a probe of the plugin itself): the device then records no owner and
+    nothing is proven for the command's processes."""
+    try:
+        from tools import created_paths
+        agent = created_paths.current_agent()
+        chat = created_paths.chat_key(agent) if agent is not None else ""
+        if not chat:
+            return None
+        return {"chat": chat[:MAX_OWNER_FIELD], "by": created_paths.creator_id(agent)[:MAX_OWNER_FIELD],
+                "session": str(current_session_id() or "")[:MAX_OWNER_FIELD]}
+    except Exception:
+        logger.debug("device: no owner for the command", exc_info=True)
+        return None
+
+
+
+
 class DeviceShell(BaseEnvironment):
     """Runs commands for one binding on its device, with Hermes's snapshot and cwd tracking."""
 
@@ -3240,7 +3274,8 @@ class DeviceShell(BaseEnvironment):
         state = _EXEC_STATE.get()
         cwd = state["cwd"] if state else self._safe_cwd()
         proc = hub().start(self._binding.device_id, cmd=cmd_string, cwd=cwd, login=login,
-                           timeout=float(timeout), stdin=stdin_data, note=note, late=_LATE_RECORDER.get())
+                           timeout=float(timeout), stdin=stdin_data, note=note, late=_LATE_RECORDER.get(),
+                           owner=exec_owner())
         if state is not None:
             state["proc"] = proc
         return proc
@@ -3392,6 +3427,18 @@ class DeviceRouterEnvironment(BaseEnvironment):
         for old in stale:
             old.cleanup()
         return shell
+
+    def process_owners(self, pids: list) -> Optional[dict]:
+        """PID -> (scope, chat, agent, session) as the bound device reports it from its command records
+        (/proc/<pid>/cgroup and the owner each command's scope was started with), or None when no device
+        answers: not bound, away, an older device, no answer in time. Never reads this server's /proc."""
+        res = self._resolve()
+        if res.state != STATE_BOUND:
+            return None
+        conn = hub().device(res.binding.device_id)
+        if conn is None:
+            return None
+        return _load_sibling("hermes_device_files", "files.py").device_proc_owners(conn, pids)
 
     def forget_session(self, session_id: str) -> None:
         """A session has finished: drop its shell and remove its snapshot files from the device."""

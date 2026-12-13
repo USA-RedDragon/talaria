@@ -297,6 +297,9 @@ func (c *Client) Hello() protocol.Hello {
 	if !c.opts.NoFileRead {
 		h.Capabilities = append(h.Capabilities, protocol.CapabilityFileRead)
 	}
+	if c.opts.Spool != nil {
+		h.Capabilities = append(h.Capabilities, protocol.CapabilityProcOwner)
+	}
 	if c.opts.Spool != nil && c.opts.Spool.Tracer != nil {
 		h.Capabilities = append(h.Capabilities, protocol.CapabilityLateTrace)
 	}
@@ -444,6 +447,8 @@ type session struct {
 	fileCalls map[string]context.CancelFunc
 	// lateTrace is true when the leg negotiated protocol.CapabilityLateTrace.
 	lateTrace bool
+	// procOwner is true when the leg negotiated protocol.CapabilityProcOwner.
+	procOwner bool
 }
 
 func (s *session) write(ctx context.Context, v any) error {
@@ -597,6 +602,7 @@ func (c *Client) serveOnce(ctx context.Context) (time.Duration, error) {
 		slices.Contains(welcome.Capabilities, protocol.CapabilityMCP)
 	s.fileRead = !c.opts.NoFileRead && slices.Contains(welcome.Capabilities, protocol.CapabilityFileRead)
 	s.lateTrace = slices.Contains(welcome.Capabilities, protocol.CapabilityLateTrace)
+	s.procOwner = slices.Contains(welcome.Capabilities, protocol.CapabilityProcOwner)
 	if s.lateTrace {
 		c.late.Store(s)
 		defer c.late.CompareAndSwap(s, nil)
@@ -744,6 +750,8 @@ func (s *session) readLoop(ctx context.Context) error {
 			s.mcpRequest(ctx, data)
 		case protocol.TypeFileStat, protocol.TypeFileRead:
 			s.fileRequest(ctx, env.Type, data)
+		case protocol.TypeProcOwner:
+			s.procOwnerRequest(ctx, data)
 		case protocol.TypeBrowserStart:
 			if !s.browser {
 				continue
@@ -1382,6 +1390,7 @@ func (c *Client) exec(ctx context.Context, s *session, req protocol.Exec) {
 	timeout := time.Duration(req.Timeout * float64(time.Second))
 	ereq := executor.Request{
 		LateTrace: s.lateTrace && req.LateTrace,
+		Owner:     ownerOf(req.Owner),
 		Cmd:       req.Cmd, Cwd: cwd, Login: req.Login, Timeout: timeout, Stdin: req.Stdin, Env: c.opts.Env, Scope: c.opts.Scope,
 	}
 	if ws := c.opts.WinShell; ws != nil {

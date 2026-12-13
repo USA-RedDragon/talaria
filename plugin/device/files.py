@@ -247,6 +247,36 @@ def device_stat(conn: Any, path: str, timeout: float = STAT_TIMEOUT_S) -> Facts:
     raise core.BindError(429, "busy", f"device {conn.name} is busy with other file reads; try again in a moment")
 
 
+def device_proc_owners(conn: Any, pids: list, timeout: Optional[float] = None) -> Optional[dict]:
+    """proc_owner on the device: PID -> (scope, chat, agent, session). None when the device lacks the
+    capability, does not answer or answers something unreadable. Call from a worker thread."""
+    core = _core()
+    if core.CAPABILITY_PROC_OWNER not in conn.capabilities:
+        return None
+    wanted = [p for p in dict.fromkeys(pids) if isinstance(p, int) and not isinstance(p, bool) and p > 1]
+    if not wanted or len(wanted) > core.MAX_PROC_OWNER_PIDS:
+        return None
+    op = _register(conn)
+    try:
+        conn.send({"type": core.TYPE_PROC_OWNER, "id": op.id, "pids": wanted})
+    except Exception:
+        _forget(op)
+        return None
+    try:
+        _kind, msg = op.q.get(timeout=timeout or core.PROC_OWNER_TIMEOUT_S)
+    except queue.Empty:
+        _forget(op)
+        return None
+    rows = msg.get("procs")
+    if msg.get("ok") is not True or not isinstance(rows, list):
+        return None
+    out: dict = {}
+    for row in rows:
+        if isinstance(row, dict) and isinstance(row.get("pid"), int):
+            out[row["pid"]] = tuple(str(row.get(k) or "") for k in ("unit", "chat", "by", "session"))
+    return out if all(p in out for p in wanted) else None
+
+
 def _facts(conn: Any, path: str, result: Any) -> Facts:
     core = _core()
     bad = core.BindError(422, "read_failed", f"device {conn.name} sent an unreadable answer for {path}")
