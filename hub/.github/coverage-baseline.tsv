@@ -43,7 +43,7 @@ internal/device/devicetest/logingrants.go	69	65
 internal/device/files.go	180	140
 internal/device/gateway.go	419	331
 internal/device/leftovers.go	15	15
-internal/device/legs.go	179	162
+internal/device/legs.go	179	160
 internal/device/logingrants.go	68	64
 internal/device/pair.go	52	29
 internal/device/plugin.go	115	99
@@ -51,7 +51,7 @@ internal/device/rpc.go	229	210
 internal/device/sessioncheck.go	23	22
 internal/device/usage.go	50	40
 internal/device/views.go	19	19
-internal/gateway/client.go	293	252
+internal/gateway/client.go	293	253
 internal/gateway/companion.go	4	0
 internal/gateway/gatewaytest/activity.go	109	91
 internal/gateway/gatewaytest/companion.go	146	128
@@ -115,8 +115,8 @@ internal/scheduled/scheduledtest/scheduledtest.go	183	171
 internal/scheduled/service.go	503	447
 internal/secretbox/secretbox.go	37	31
 internal/server/server.go	40	0
-internal/service/activity.go	179	157
-internal/service/actpush.go	43	40
+internal/service/activity.go	179	153
+internal/service/actpush.go	43	42
 internal/service/agents.go	228	209
 internal/service/attach.go	108	95
 internal/service/claude.go	41	34
@@ -124,7 +124,7 @@ internal/service/cmdq.go	181	134
 internal/service/companion.go	30	25
 internal/service/compose.go	312	271
 internal/service/files.go	118	90
-internal/service/handover.go	162	138
+internal/service/handover.go	162	135
 internal/service/hold.go	238	207
 internal/service/inputs.go	10	9
 internal/service/listpush.go	231	192
@@ -151,7 +151,7 @@ internal/service/views.go	152	131
 internal/store/accounts.go	192	161
 internal/store/agents.go	85	73
 internal/store/answers.go	22	20
-internal/store/chats.go	88	72
+internal/store/chats.go	88	73
 internal/store/claudecode.go	97	79
 internal/store/commands.go	53	43
 internal/store/device.go	200	166
@@ -191,7 +191,7 @@ internal/telegram/sendfile.go	74	58
 internal/telegram/sentlog.go	41	34
 internal/telegram/status.go	59	53
 internal/telegram/todo.go	58	51
-internal/telegram/topics.go	521	381
+internal/telegram/topics.go	521	379
 internal/updates/updates.go	113	98
 internal/web/accounts.go	255	192
 internal/web/activity.go	144	98
@@ -206,7 +206,7 @@ internal/web/chattopics.go	41	37
 internal/web/claude.go	95	78
 internal/web/claudecode.go	30	19
 internal/web/companion.go	134	110
-internal/web/compose.go	332	282
+internal/web/compose.go	332	281
 internal/web/computers.go	106	78
 internal/web/cookies.go	49	43
 internal/web/devices.go	186	137
@@ -215,7 +215,7 @@ internal/web/insights.go	95	70
 internal/web/lastanswer.go	86	83
 internal/web/leftovers.go	104	85
 internal/web/link.go	38	29
-internal/web/listpush.go	104	98
+internal/web/listpush.go	104	97
 internal/web/media.go	241	222
 internal/web/memory.go	147	106
 internal/web/models.go	71	69
