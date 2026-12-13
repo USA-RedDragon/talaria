@@ -92,7 +92,7 @@ internal/fstrack/client.go	67	54
 internal/fstrack/event.go	54	49
 internal/fstrack/install.go	48	37
 internal/fstrack/reduce.go	147	139
-internal/fstrack/selfupdate.go	29	26
+internal/fstrack/selfupdate.go	29	24
 internal/fstrack/server_linux.go	252	164
 internal/fstrack/source_linux.go	96	0
 internal/fstrack/tracer.go	56	54
