@@ -83,6 +83,14 @@ func (s *Service) command(ctx context.Context, b *backend, user, sessionID, id, 
 		return hub.PromptResult{}, refusal(err)
 	}
 	if (res.Type != gateway.SlashSend && res.Type != gateway.SlashSkill) || strings.TrimSpace(res.Message) == "" {
+		if strings.TrimSpace(res.Output) != "" {
+			// Hermes stored the typed line with its output after this hub attached and publishes no
+			// event for a stored row: take the snapshot again, as /compress does, so a reload or a
+			// second viewer draws it.
+			ls.mu.Lock()
+			ls.resnapshotLocked()
+			ls.mu.Unlock()
+		}
 		return hub.PromptResult{Command: true, Output: res.Output}, nil
 	}
 	release := b.gate(sessionID)

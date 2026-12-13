@@ -614,3 +614,31 @@ func TestARecordedCommandSubmitsItsPromptHidden(t *testing.T) {
 		}
 	}
 }
+
+// Hermes stores a command's row after the hub attached and publishes no event for it, so the
+// hub's own snapshot (what a reload draws) must be taken again once the command ran: a viewer
+// that opens the chat after it sees the typed line.
+func TestACommandRowStoredAfterAttachIsInTheNextSnapshot(t *testing.T) {
+	t.Parallel()
+	e := setup(t, service.Options{})
+	e.gw.RecordsCommands = true
+	ctx := context.Background()
+	first, stopFirst, err := e.svc.Attach(ctx, userAlice, backendPC, sLive, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stopFirst()
+	_ = until(t, first, hub.KindSnapshot)
+	if res, err := e.svc.Prompt(ctx, userAlice, backendPC, sLive, "/usage"); err != nil || !res.Command {
+		t.Fatalf("/usage = %+v %v", res, err)
+	}
+	waitFor(t, "a snapshot with the command row", func() bool {
+		ch, stop, err := e.svc.Attach(ctx, userAlice, backendPC, sLive, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stop()
+		evs := until(t, ch, hub.KindSnapshot)
+		return strings.Contains(string(evs[len(evs)-1].Data), `"/usage"`)
+	})
+}
