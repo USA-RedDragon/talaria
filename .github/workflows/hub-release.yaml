@@ -91,7 +91,7 @@ jobs:
       # on such data and served for 30 s.
       - name: Startup test
         working-directory: hub
-        run: go test ./cmd -run TestHubStartsWithJacobShapedData -count=1 -v -timeout 10m
+        run: go test ./cmd -run TestHubStartsWithBusyHubData -count=1 -v -timeout 10m
 
       - name: Release
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0

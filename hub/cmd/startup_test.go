@@ -22,7 +22,7 @@ import (
 )
 
 // The startup test runs the real hub (the binary the release builds) against fake gateways that hold what
-// Jacob's hub has: two backends, 22 pinned chats past the newest page and
+// a busy hub has: two backends, 22 pinned chats past the newest page and
 // more than 200 chats. The hub starts twice on one database, because the
 // second start is the one that has the first one's copies of the chats (v0.26.164
 // panicked there, right after the gateways opened). It must serve /healthz and
@@ -32,7 +32,7 @@ import (
 // runs a container image works too: the hub is started with CONFIG set to its
 // config file and the database next to it).
 const (
-	startupUser    = "jacob"
+	startupUser    = "alice"
 	startupPins    = 22
 	startupChats   = 260 // per backend, more than the 200 of the newest page
 	startupBackend = 2
@@ -111,7 +111,14 @@ func startHub(t *testing.T, dir, bin string, port int, backends []string) *start
 	}
 	c := exec.CommandContext(t.Context(), bin)
 	c.Dir = dir
-	c.Env = append(os.Environ(), "CONFIG="+filepath.Join(dir, "config.yaml"))
+	// The config file carries http.public_url; an inherited HUB_HTTP_PUBLIC_URL
+	// (the reset-password command sets one for its own run) would override it.
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "HUB_HTTP_PUBLIC_URL=") {
+			c.Env = append(c.Env, kv)
+		}
+	}
+	c.Env = append(c.Env, "CONFIG="+filepath.Join(dir, "config.yaml"))
 	logs := &syncBuffer{}
 	c.Stdout, c.Stderr = logs, logs
 	c.Cancel = func() error { return c.Process.Signal(syscall.SIGTERM) }
@@ -244,7 +251,7 @@ func (h *startupHub) sidebar(t *testing.T) (all []sidebarChat, pinned map[string
 	return all, pinned
 }
 
-func TestHubStartsWithJacobShapedData(t *testing.T) {
+func TestHubStartsWithBusyHubData(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
 		t.Skip("runs the hub for 30 s")
