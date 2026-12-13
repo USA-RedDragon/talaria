@@ -144,6 +144,10 @@ def is_missing_dir_refusal(error: Optional[str]) -> bool:
     return "working directory" in text and any(m in text for m in _MISSING_DIR_REFUSALS)
 EXIT_KILLED = 130
 EXIT_LOST = 255
+# The structured answer to "did this command run?": a result dict's ``not_run`` field and a
+# DeviceProcess's ``not_run`` attribute carry it when the command never reached a device because the
+# device is not connected. Callers read this, never the words of the message.
+NOT_RUN_DEVICE_OFFLINE = "device_offline"
 EXIT_REASON_OOM = "oom"
 # The exit message's "trace": what the talaria-fstrack helper saw the command's own processes create
 # (docs/protocol.md section 4.12).
@@ -593,6 +597,7 @@ class DeviceProcess:
         self._done = threading.Event()
         self._finished = False
         self.refused = False
+        self.not_run = ""  # NOT_RUN_DEVICE_OFFLINE when the command never reached the device
         self.error = ""
         self.cwd = ""
         self.created: list[dict] = []
@@ -698,8 +703,9 @@ def oom_note(memory_max: Any) -> str:
             "for example by narrowing a search]")
 
 
-def finished_process(code: int, note: str) -> DeviceProcess:
+def finished_process(code: int, note: str, *, not_run: str = "") -> DeviceProcess:
     proc = DeviceProcess(uuid.uuid4().hex, lambda: False)
+    proc.not_run = not_run
     proc.finish(code, note)
     return proc
 
@@ -1476,7 +1482,8 @@ class Hub:
         """Send ``cmd`` to the device. ``note`` is output that comes before the command's own."""
         conn = self.device(device_id)
         if conn is None:
-            return finished_process(EXIT_LOST, f"{note}[device {device_id} is not connected; the command did not run]")
+            return finished_process(EXIT_LOST, f"{note}[device {device_id} is not connected; the command did not run]",
+                                    not_run=NOT_RUN_DEVICE_OFFLINE)
         if not posixpath.isabs(cwd or ""):
             return finished_process(EXIT_REFUSED, f"[talaria: no device directory for this command ({cwd!r})]")
         failed = self._ensure_sandbox_dir(conn, device_id, cwd)
@@ -3406,9 +3413,10 @@ class DeviceRouterEnvironment(BaseEnvironment):
             if res.sandbox:
                 return {"output": f"[the sandbox device {b.device_id} is not connected; session {res.session_id} "
                                   f"runs there ({b.dir}), so the command did not run. It never runs on the "
-                                  f"server.]", "returncode": EXIT_LOST}
+                                  f"server.]", "returncode": EXIT_LOST, "not_run": NOT_RUN_DEVICE_OFFLINE}
             return {"output": f"[device {b.device_id} is not connected; session {res.session_id} is bound to it "
-                              f"({b.dir}), so the command did not run]", "returncode": EXIT_LOST}
+                              f"({b.dir}), so the command did not run]", "returncode": EXIT_LOST,
+                          "not_run": NOT_RUN_DEVICE_OFFLINE}
         key = (res.session_id, b.generation)
         stale: list[DeviceShell] = []
         with self._shells_lock:
@@ -3526,7 +3534,7 @@ class DeviceRouterEnvironment(BaseEnvironment):
         if res.state == STATE_BOUND:
             child = self._shell(res)
             if isinstance(child, dict):
-                return finished_process(child["returncode"], note + child["output"])
+                return finished_process(child["returncode"], note + child["output"], not_run=child.get("not_run", ""))
             return child._run_bash(cmd_string, login=login, timeout=timeout, stdin_data=stdin_data, note=note)
         if runs_on_pod(res):
             return self._local_env()._run_bash(cmd_string, login=login, timeout=timeout, stdin_data=stdin_data)

@@ -337,6 +337,37 @@ class EnvironmentTests(Base):
         self.assertEqual(env.execute("pwd")["returncode"], 255)
         self.assertLess(time.monotonic() - start, 0.25, "a device whose wait ran out fails at once")
 
+    def test_bound_offline_result_carries_the_not_run_marker(self):
+        """Callers read ``not_run``, never the words of the message."""
+        self.cfg["reconnect_wait_seconds"] = 0.1
+        env = self.env()
+        self.bind()
+        self.hub.detach(self.device.conn)
+        r = env.execute("pwd")
+        self.assertEqual(r["not_run"], core.NOT_RUN_DEVICE_OFFLINE)
+        self.assertEqual(core.NOT_RUN_DEVICE_OFFLINE, "device_offline")
+        self.assertIn("did not run", r["output"])
+
+    def test_a_command_that_ran_has_no_not_run_marker(self):
+        r = self.env().execute("true")
+        self.assertNotIn("not_run", r)
+
+    def test_start_on_a_disconnected_device_is_marked_not_run(self):
+        proc = self.hub.start("d_nope", cmd="true", cwd="/", login=False, timeout=5, stdin=None)
+        self.assertEqual(proc.wait(5), core.EXIT_LOST)
+        self.assertEqual(proc.not_run, core.NOT_RUN_DEVICE_OFFLINE)
+        proc.stdout.close()
+
+    def test_a_command_lost_mid_run_is_not_marked_not_run(self):
+        """It started: the device may have run it, so it is not "did not run"."""
+        self.bind()
+        proc = self.hub.start("d_pc", cmd="sleep 30", cwd=str(self.root), login=False, timeout=60, stdin=None)
+        time.sleep(0.3)
+        self.hub.detach(self.device.conn)
+        self.assertEqual(proc.wait(5), core.EXIT_LOST)
+        self.assertEqual(proc.not_run, "")
+        proc.stdout.close()
+
     def reconnect_later(self, delay=0.5, device=None):
         device = device or self.device
         conn = device.conn
@@ -1615,6 +1646,7 @@ class SandboxTests(Base):
             r = env.execute("pwd")
         self.assertEqual(r["returncode"], 255)
         self.assertIn("sandbox device d_sb is not connected", r["output"])
+        self.assertEqual(r["not_run"], core.NOT_RUN_DEVICE_OFFLINE)
 
     def test_by_name_and_ambiguous_name(self):
         self.cfg["fallback_device"] = "sandbox"
