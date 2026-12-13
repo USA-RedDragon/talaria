@@ -3732,7 +3732,14 @@ def _make_yield_to_background_handler(original):
 def late_recorder(agent: Any, env: Any, command: str, cwd: Optional[str], bound: Optional[str]) -> Callable[[dict], None]:
     """What a background job's trace, which comes after the start command's exit, records for ``agent``: the same
     traced paths a foreground terminal command records (tools/created_paths.py ``record_command``)."""
+    # The recorder runs on a thread of the device leg, after the start command's exit, and asks the device (the
+    # home folder) as the chat that started the job: it runs in the context of the start.
+    context = contextvars.copy_context()
+
     def record(trace: dict) -> None:
+        context.run(_record, trace)
+
+    def _record(trace: dict) -> None:
         from tools import created_paths
         probe = created_paths.CommandProbe(command, cwd, created_paths.env_run(env, cwd), bound)
         result = {"created_paths": [{**c, "source": "trace"} for c in trace["created"]]}

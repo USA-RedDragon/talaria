@@ -136,6 +136,38 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class LateRecorderContextTests(unittest.TestCase):
+    """The recorder runs on a thread of its own, after the exit, but asks the device things (the home folder) as
+    the chat that started the job: it must run in the context of the start."""
+
+    def test_the_recorder_runs_in_the_context_of_the_start(self):
+        import contextvars
+        import threading
+        try:
+            from tools import created_paths
+        except ImportError:
+            self.skipTest("this Hermes has no created-paths ledger")
+        var: contextvars.ContextVar = contextvars.ContextVar("test_late_chat", default="none")
+        seen: list = []
+        done = threading.Event()
+
+        def traced(result, probe):
+            seen.append(var.get())
+            done.set()
+            return []
+        token = var.set("the-chat")
+        try:
+            record = core.late_recorder(object(), object(), "make", "/home/alice", None)
+        finally:
+            var.reset(token)
+        with mock.patch.object(created_paths, "traced_items", traced), \
+                mock.patch.object(created_paths, "CommandProbe", lambda *a, **k: object()), \
+                mock.patch.object(created_paths, "env_run", lambda *a, **k: None):
+            threading.Thread(target=record, args=({"created": []},)).start()
+            self.assertTrue(done.wait(5))
+        self.assertEqual(seen, ["the-chat"])
+
+
 class LateTraceTests(CreatedTests):
     """A background job outlives the command that started it. The device keeps its watch and sends the trace after
     the exit, in a ``trace`` message; the recorder the starter left gets it."""
