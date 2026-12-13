@@ -356,7 +356,7 @@ window.HubChatView = (() => {
     showText(node, final) {
       const { el, media } = this.env;
       const pg = window.HubPageBlocks.pageBlocks(node.raw || "", !final);
-      const m = media.directives(pg.text);
+      const m = media.directives(pg.text, final);
       // A streamed reply draws only its open last blocks again each frame.
       this.env.render(node, final ? m.text : media.hidePending(m.text), final ? (p, label, image) => media.markdownMedia(this.base, p, label, image) : null, !final);
       // A page whose closing fence has streamed in gets its card at once;
@@ -367,9 +367,24 @@ window.HubChatView = (() => {
         node.append(row);
       }
       if (!final && pg.writing) node.append(el("div", "note page-wait", "Writing a page"));
-      const paths = m.paths.filter((p) => !(this.published && this.published.has(p)));
-      if (final && paths.length) node.append(media.mediaRow(this.base, paths));
+      if (final && m.paths.length) node.append(media.mediaRow(this.base, m.paths));
+      if (final) this.hideTwinCards(node, pg.text);
       if (final) this.when(node, this.at);
+    }
+
+    // hideTwinCards hides the card of a page_publish call of the same turn
+    // whose page this reply names: the reply shows the page where it names
+    // it. A page a reply names again, from an earlier turn, keeps its old
+    // card and gets a new one here.
+    hideTwinCards(node, text) {
+      const paths = new Set(this.env.media.directives(text, true).text.match(/\[page\]\(<[^>]+>\)/g) || []);
+      if (!paths.size || !this.log) return;
+      const after = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const users = [...this.log.querySelectorAll(".msg.user")];
+      const cards = [...this.log.querySelectorAll(".tool-page[data-page-path]")].filter((c) => after(c, node) && !users.some((u) => after(c, u) && after(u, node)));
+      for (const c of cards) {
+        if (paths.has("[page](<" + c.dataset.pagePath + ">)")) c.classList.add("tool-page-twin");
+      }
     }
 
     // drawn says whether the last thing in the log is a reply with this

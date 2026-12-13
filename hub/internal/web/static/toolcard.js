@@ -704,6 +704,7 @@ window.HubToolCard = (() => {
         box.removeAttribute("aria-label");
       }
       view.page = on ? page.path : "";
+      if (on) box.dataset.pagePath = page.path; else delete box.dataset.pagePath;
     }
 
     function copyButton(text) {

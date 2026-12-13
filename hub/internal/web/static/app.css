@@ -2099,3 +2099,4 @@ pre.diff.tool-box { tab-size: 4; }
 @media (max-width: 700px) {
   .qpanel.cmpmenu { position: absolute; left: var(--gutter); right: var(--gutter); bottom: calc(100% - .2rem); top: auto; width: auto; max-height: 50dvh; border-radius: 12px; border-bottom: 1px solid var(--line); padding: .3rem; }
 }
+.tool-page-twin { display: none; }

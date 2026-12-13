@@ -31,7 +31,7 @@ async function shot(c, name) {
   await until(ev, `!!document.querySelector(".tool-page .page-card")`, "the page card of the page_publish call");
 
   const cards = await ev(`(() => ({
-    n: document.querySelectorAll(".page-card").length,
+    n: [...document.querySelectorAll(".page-card")].filter((x) => x.getBoundingClientRect().height > 0).length,
     name: document.querySelector(".tool-page .page-card .name").textContent,
     open: !!document.querySelector(".tool-page .page-card button.primary"),
     generic: [...document.querySelectorAll(".tool.notice")].map((x) => x.textContent),

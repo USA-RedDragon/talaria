@@ -1076,7 +1076,11 @@
     });
   }
 
-  function mediaDirectives(text) {
+  // With inPlace, a directive naming an HTML page becomes a Markdown link on
+  // its own line, which renders as that page's card where the directive
+  // stood, so every page line of a reply has its own card; other files are
+  // returned in paths.
+  function mediaDirectives(text, inPlace) {
     if (!/MEDIA:/i.test(text)) return { paths: [], text };
     const scan = maskMedia(text);
     const tag = /[`"'*_]{0,3}MEDIA:[ \t]*(`[^`\n]+`|"[^"\n]+"|'[^'\n]+'|\/[^ \t\n\f\r`"'<>]+)/gi;
@@ -1102,14 +1106,15 @@
       let end = pStart + raw.length;
       for (let n = 0; n < 3 && end < text.length && "`\"'*_".includes(text[end]); n++) end++;
       if (text[end] === "." && (end + 1 === text.length || text[end + 1] === " " || text[end + 1] === "\n")) end++;
-      spans.push([m.index, end]);
-      if (!paths.includes(p)) paths.push(p);
+      const here = inPlace && pagePath(p);
+      spans.push([m.index, end, here ? "\n\n[page](<" + p + ">)\n\n" : ""]);
+      if (!here && !paths.includes(p)) paths.push(p);
     }
     if (!spans.length) return { paths: [], text };
     let out = "";
     let last = 0;
-    for (const [a, b] of spans) {
-      out += text.slice(last, a);
+    for (const [a, b, rep] of spans) {
+      out += text.slice(last, a) + rep;
       last = b;
     }
     out += text.slice(last);
