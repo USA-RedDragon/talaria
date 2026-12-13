@@ -171,6 +171,10 @@ type Client struct {
 	acked atomic.Uint64
 	sweep chan struct{}
 	wg    sync.WaitGroup
+	// stopping is closed when Run returns: a late trace still waiting for
+	// its command's background job is then dropped, so that the stop does
+	// not wait for the job (it may run for a day).
+	stopping chan struct{}
 
 	mu        sync.Mutex
 	cmds      map[string]*command
@@ -273,7 +277,7 @@ func New(opts Options) (*Client, error) {
 		opts.MaxVersion = protocol.Version
 	}
 	opts.MaxBackoff = max(opts.MaxBackoff, opts.MinBackoff)
-	return &Client{opts: opts, cmds: map[string]*command{}, sweep: make(chan struct{}, 1)}, nil
+	return &Client{opts: opts, cmds: map[string]*command{}, sweep: make(chan struct{}, 1), stopping: make(chan struct{})}, nil
 }
 
 func setDefault(d *time.Duration, v time.Duration) {
@@ -331,6 +335,7 @@ func (c *Client) Run(ctx context.Context) error {
 		} else {
 			c.killAll("the exec leg stopped for good")
 		}
+		close(c.stopping)
 		c.wg.Wait()
 	}()
 	backoff := c.opts.MinBackoff
@@ -1208,7 +1213,13 @@ func (c *Client) wait(ctx context.Context, cmd *command, p *executor.Process) {
 // current leg, when the leg takes it. A report with no leg to take it is
 // dropped: the plugin then falls back to the command's own words.
 func (c *Client) sendLate(cmd *command, late <-chan *fstrack.Report) {
-	rep := <-late
+	var rep *fstrack.Report
+	select {
+	case rep = <-late:
+	case <-c.stopping:
+		slog.Debug("Daemon stops; dropping a late trace that waits for a background job", "id", cmd.id)
+		return
+	}
 	if rep == nil {
 		return
 	}

@@ -595,6 +595,7 @@ type resumeHub struct {
 	resumeFor func(n int32) []protocol.ResumeCommand
 	handle    func(ctx context.Context, n int32, conn *websocket.Conn)
 	refuseAt  int32
+	caps      []string
 }
 
 func (f *resumeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -614,6 +615,7 @@ func (f *resumeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(ctx, conn, protocol.Welcome{
 		Type: protocol.TypeWelcome, Version: protocol.Version, DeviceID: "d_1", Name: testName, GraceSeconds: f.grace,
+		Capabilities: f.caps,
 	})
 	var cmds []protocol.ResumeCommand
 	if f.resumeFor != nil {
