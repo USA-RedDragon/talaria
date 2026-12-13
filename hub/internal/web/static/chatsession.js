@@ -1058,6 +1058,12 @@ window.HubChatSession = (() => {
             this.host.turnDone(this);
             break;
           }
+          // A warning (level "warn", set by Hermes) goes to the page's top
+          // bar, where the next status word does not erase it; a status
+          // with no level is progress and stays in the status line.
+          case "status.update":
+            if (p.level === "warn" && p.text) { if (this.shown()) this.host.banner(p.text, true, "warn"); } else this.draw(kind, p);
+            break;
           case "input.read": this.inputRead(p); break;
           case "session.info": this.showInfo(p); break;
           case "session.usage": this.showInfo({ usage: p.usage }); break;
