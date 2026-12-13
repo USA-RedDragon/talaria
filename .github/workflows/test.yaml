@@ -50,6 +50,41 @@ jobs:
         run: |
           go test ./... -race
 
+  # A background command's late trace, end to end: the plugin's exec route in the talaria-agent image (the fork's
+  # tools/created_paths.py is what the ledger needs) against a real daemon spool and executor. The test skips
+  # without TALARIA_LATE_E2E=1, so this job sets it and fails when the test did not pass.
+  late-trace-e2e:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+
+      - run: go generate ./...
+
+      - name: Build the test binary
+        run: |
+          mkdir -p "$RUNNER_TEMP/late"
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/late/device.test" ./internal/device/
+
+      - name: Run it in the Hermes image
+        run: |
+          # The image tag is the one the compatibility check pins (renovate keeps it current there).
+          version=$(sed -n 's/^  HERMES_VERSION: \(v[0-9.]*-t[0-9]*\)$/\1/p' .github/workflows/hermes-compat.yaml)
+          test -n "$version"
+          docker run --rm --entrypoint /bin/sh -v "$PWD:/src:ro" -v "$RUNNER_TEMP/late:/late:ro" -w /src/internal/device \
+            -e TALARIA_LATE_E2E=1 -e HERMES_PYTHON=/opt/hermes/.venv/bin/python -e HERMES_AGENT_SRC=/opt/hermes \
+            "ghcr.io/usa-reddragon/talaria-hermes:$version" \
+            -c '/late/device.test -test.run TestLateTraceReachesTheChatsLedger -test.v' | tee "$RUNNER_TEMP/late.txt"
+          grep -q -- '--- PASS: TestLateTraceReachesTheChatsLedger ' "$RUNNER_TEMP/late.txt" || { echo "the late-trace test did not pass" >&2; exit 1; }
+
   # The sandbox image has a Firefox of its own (docs/browser.md section 5.2):
   # start the image and use its browser over the exec leg
   sandbox-browser:
