@@ -499,5 +499,5 @@ window.HubCompanion = (() => {
     return Object.assign({}, c, { origin_session: md.origin_session || c.origin_session });
   }
 
-  return { setup, meta, supported: () => S.supported, backend: () => S.backend, note, listed, line, sync, send, active, isCompanion, refresh: () => load(S.version) };
+  return { setup, meta, supported: () => S.supported, settingsReady: () => !!(S.supported && S.st && S.st.settings && S.st.settings.sources), backend: () => S.backend, note, listed, line, sync, send, active, isCompanion, refresh: () => load(S.version) };
 })();
