@@ -29,7 +29,7 @@ extension/firefox/embed.go	63	54
 internal/acpbridge/acpbridge.go	489	427
 internal/acpbridge/inline.go	38	35
 internal/acpbridge/place.go	160	146
-internal/acphost/acphost.go	291	231
+internal/acphost/acphost.go	291	233
 internal/acphost/proc_unix.go	3	1
 internal/acphost/rewrite.go	260	237
 internal/acphost/sweep.go	30	28
@@ -75,7 +75,7 @@ internal/device/files.go	156	118
 internal/device/files_unix.go	5	4
 internal/device/mcp.go	69	60
 internal/device/signal_unix.go	1	1
-internal/device/trace.go	40	31
+internal/device/trace.go	45	35
 internal/device/trace_unix.go	3	2
 internal/device/transfer.go	42	32
 internal/diskfree/diskfree_linux.go	7	5
@@ -91,7 +91,7 @@ internal/fstrack/bpfobj/fstrack_bpfel.go	16	0
 internal/fstrack/client.go	67	54
 internal/fstrack/event.go	54	49
 internal/fstrack/install.go	48	37
-internal/fstrack/reduce.go	147	139
+internal/fstrack/reduce.go	180	168
 internal/fstrack/selfupdate.go	29	24
 internal/fstrack/server_linux.go	252	164
 internal/fstrack/source_linux.go	96	0
