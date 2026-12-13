@@ -21,6 +21,12 @@ func TestCompanionChrome(t *testing.T)  { t.Parallel(); companionUI(t, chromePat
 func TestCompanionFirefox(t *testing.T) { t.Parallel(); companionUI(t, firefoxPath(t), false) }
 
 // Before the first note the line says so and the chat shows the welcome.
+// A Hermes that does not report the new settings keeps them in the header menu and has no tab.
+func TestCompanionLegacyHermesChrome(t *testing.T) {
+	t.Parallel()
+	companionUI(t, chromePath(t), false, true)
+}
+
 func TestCompanionEmptyChrome(t *testing.T)  { t.Parallel(); companionUI(t, chromePath(t), true) }
 func TestCompanionEmptyFirefox(t *testing.T) { t.Parallel(); companionUI(t, firefoxPath(t), true) }
 
@@ -40,7 +46,7 @@ func TestCompanionAbsentChrome(t *testing.T) {
 	}
 }
 
-func companionUI(t *testing.T, bin string, empty bool) {
+func companionUI(t *testing.T, bin string, empty bool, legacy ...bool) {
 	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -55,6 +61,13 @@ func companionUI(t *testing.T, bin string, empty bool) {
 		e.gw.SetCompanion(gatewaytest.Companion{Settings: gateway.CompanionSettings{DailyCap: 3, ActiveStartHour: 8, ActiveEndHour: 21, Timezone: cmpZone}})
 	} else {
 		companionFixture(e)
+		if len(legacy) > 0 {
+			// Hermes before the new settings reports none of them.
+			e.gw.SetCompanion(gatewaytest.Companion{Threads: []gateway.CompanionThread{{ID: "t1", Title: "Pi order arrives Tue", Sub: "from pi-cluster"}},
+				Interests: []string{"Re:Zero light novels"}, Quiet: []string{"Sports scores"},
+				Settings: gateway.CompanionSettings{DailyCap: 3, ActiveStartHour: 8, ActiveEndHour: 21, Timezone: cmpZone}, SentToday: 2, Watching: 1})
+			mode = "legacy"
+		}
 		// The Companion has a note newer than anything the user has read.
 		e.gw.AddSession(&gatewaytest.Session{ID: "p1", Title: "rezero-theories", Live: true, StartedAt: 700,
 			Messages: []map[string]any{{kRole: roleUser, kText: "hi"}, {kRole: roleAssistant, kText: textHello}}})
@@ -77,7 +90,7 @@ func companionUI(t *testing.T, bin string, empty bool) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if empty {
+	if empty || len(legacy) > 0 {
 		return
 	}
 	// The run changed the Companion's settings in Settings, Companion.

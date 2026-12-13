@@ -180,6 +180,19 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
   await click("#cmpbtn");
   await until(`!document.getElementById("cmppanel").hidden`, "the header menu");
   const menu = await text("#cmppanel");
+  if (mode === "legacy") {
+    // A Hermes that does not report settings.sources: the header panel is what it was, and Settings has no Companion tab.
+    for (const want of ["Open threads", "Interests", "Re:Zero light novels", "Notes per day", "Active hours", "Quiet topics", "Sports scores"]) {
+      assert.ok(menu.toLowerCase().includes(want.toLowerCase()), "legacy menu lacks " + want + ": " + menu);
+    }
+    await click(`#cmppanel button[aria-label="Close"]`);
+    await ev(`(document.getElementById("gearbtn").click(), 1)`);
+    await until(`document.querySelector("#settabs button")`, "the settings tabs");
+    assert.ok(!(await text("#settabs")).includes("Companion"), "the Companion tab shows without settings support: " + await text("#settabs"));
+    console.log("ok");
+    c.close();
+    return;
+  }
   for (const want of ["Open threads", "Pi order arrives Tue", "what are you tracking?"]) {
     assert.ok(menu.toLowerCase().includes(want.toLowerCase()), "menu lacks " + want + ": " + menu);
   }

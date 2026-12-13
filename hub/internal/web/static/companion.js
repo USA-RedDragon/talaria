@@ -455,6 +455,9 @@ window.HubCompanion = (() => {
     const p = panel();
     if (!p || !S.st) return;
     const st = S.st;
+    const moved = !!(st.settings && st.settings.sources);
+    const keep = p.querySelector("input[type=text]");
+    const draft = keep ? keep.value : "";
     p.replaceChildren();
     p.append(ctx.el("div", "grab"));
     const head = ctx.el("div", "qhead");
@@ -462,7 +465,7 @@ window.HubCompanion = (() => {
     x.type = "button";
     x.onclick = closeMenu;
     head.append(ctx.el("h2", "", "Companion"), x);
-    p.append(head, ctx.el("p", "qnote", "What it is following for you. Its other settings are in Settings, Companion. You can also just ask it in the chat."));
+    p.append(head, ctx.el("p", "qnote", moved ? "What it is following for you. Its other settings are in Settings, Companion. You can also just ask it in the chat." : "What it is watching and how often it speaks. You can also just ask it in the chat."));
     const threads = sec("Open threads", (st.threads || []).length);
     for (const t of st.threads || []) {
       const r = ctx.el("div", "qrow" + (t.muted ? " off" : ""));
@@ -471,10 +474,60 @@ window.HubCompanion = (() => {
       r.append(g, btn(t.muted ? "Unmute" : "Mute", "", () => change({ thread_mute: { id: t.id, muted: !t.muted } })));
       threads.append(r);
     }
+    // Hermes that reports settings.sources has them in Settings, Companion; an older one keeps them here.
+    let legacy = [];
+    if (!moved) {
+  const ints = sec("Interests", (st.interests || []).length);
+      ints.append(chips(st.interests || [], (v) => change({ interest_remove: v })));
+      const set = sec("Settings");
+      const cap = ctx.el("div", "qrow");
+      const g1 = ctx.el("div", "grow");
+      g1.append(ctx.el("b", "", "Notes per day"), ctx.el("small", "", (st.sent_today || 0) + " of " + ((st.settings || {}).daily_cap || 0) + " extra notes today; the morning digest doesn't count"));
+      const sel = ctx.el("select");
+      sel.setAttribute("aria-label", "Notes per day");
+      const caps = Array.from(new Set([1, 2, 3, 5, (st.settings || {}).daily_cap].filter(Boolean))).sort((a, b) => a - b);
+      for (const n of caps) {
+        const o = ctx.el("option", "", String(n));
+        o.value = String(n);
+        sel.append(o);
+      }
+      sel.value = String((st.settings || {}).daily_cap || 3);
+      sel.onchange = () => change({ daily_cap: Number(sel.value) });
+      cap.append(g1, sel);
+      const hrs = ctx.el("div", "qrow hrs");
+      const g2 = ctx.el("div", "grow");
+      g2.append(ctx.el("b", "", "Active hours"), ctx.el("small", "", (st.settings || {}).timezone || ""));
+      const hour = (h) => String(h).padStart(2, "0") + ":00";
+      const mk = (label, h, key) => {
+        const i = ctx.el("input");
+        i.type = "time";
+        i.step = "3600";
+        i.value = hour(h);
+        i.setAttribute("aria-label", label);
+        i.onchange = () => { const n = parseInt(i.value, 10); if (!isNaN(n)) change({ [key]: n }); };
+        return i;
+      };
+      hrs.append(g2, mk("From", (st.settings || {}).active_start_hour, "active_start_hour"), mk("Until", (st.settings || {}).active_end_hour, "active_end_hour"));
+      const qh = ctx.el("div", "qrow");
+      const g3 = ctx.el("div", "grow");
+      g3.append(ctx.el("b", "", "Quiet topics"));
+      qh.append(g3);
+      const add = ctx.el("div", "qrow");
+      const inp = ctx.el("input");
+      inp.type = "text";
+      inp.placeholder = "Add a topic to leave alone";
+      inp.setAttribute("aria-label", "Quiet topic to add");
+      inp.value = draft;
+      const go = () => { const v = inp.value.trim(); if (v) { inp.value = ""; change({ quiet_add: v }); } };
+      inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } };
+      add.append(inp, btn("Add", "", go));
+      set.append(cap, hrs, qh, chips(st.quiet || [], (v) => change({ quiet_remove: v })), add);
+      legacy = [ints, set];
+    }
     const foot = ctx.el("div", "qfoot");
     foot.append(ctx.el("span", "grow", "Or ask: “what are you tracking?”"),
       btn("Ask", "", () => { closeMenu(); ctx.setInput("What are you tracking?"); ctx.focusInput(); }));
-    p.append(threads, foot);
+    p.append(threads, ...legacy, foot);
   }
 
   function setup(c) {
