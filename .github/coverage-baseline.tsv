@@ -83,7 +83,7 @@ internal/executor/executor.go	141	127
 internal/executor/holder_unix.go	102	77
 internal/executor/punch_linux.go	8	7
 internal/executor/scope.go	82	75
-internal/executor/spool_unix.go	371	300
+internal/executor/spool_unix.go	371	301
 internal/filelock/filelock_unix.go	12	12
 internal/fstrack/adopt.go	55	39
 internal/fstrack/adopt_linux.go	211	122
@@ -101,7 +101,7 @@ internal/hermesbuild/launch.go	65	62
 internal/hermesbuild/relocate.go	38	31
 internal/hubapi/hubapi.go	92	83
 internal/legacy/legacy.go	8	8
-internal/mcp/mcp.go	519	451
+internal/mcp/mcp.go	519	453
 internal/mcp/mcptest/fake.go	136	113
 internal/oci/extract.go	130	106
 internal/oci/ocitest/ocitest.go	127	118
