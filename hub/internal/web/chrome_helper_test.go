@@ -13,7 +13,7 @@ import (
 // chromeSlots caps how many tests run a browser (Chrome or Firefox) at once: a
 // dozen cold starts on a small runner outlast the 30 s wait for the DevTools
 // address, and Firefox runs left out of the cap starved the Chrome ones.
-const chromeSlots = 2
+const chromeSlots = 4
 
 // chromePath finds Chrome or Chromium for the tests that drive the real
 // page, and skips the test where there is none. It also takes one of the
