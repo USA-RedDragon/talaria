@@ -42,12 +42,13 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
     }
     await until(`innerWidth === ${w}`, "the width");
   };
-  const shot = async (name, sides) => {
+  const shot = async (name, sides, tall) => {
     if (!shots) return;
-    for (const [w, h] of [[390, 844], [1280, 900]]) {
+    for (const [w, h] of tall ? [[390, 2300], [1280, 1500]] : [[390, 844], [1280, 900]]) {
       for (const scheme of ["light", "dark"]) {
         await size(w, h, scheme);
         if (sides) await sides(w);
+        if (tall) await ev(`(() => { const d = document.getElementById("settings"); if (innerWidth > 700) { d.style.setProperty("height", "1420px", "important"); d.style.setProperty("max-height", "none", "important"); } return 1; })()`);
         // The Activity panel is the hub's own and says nothing here: shut it for the picture.
         await ev(`(() => { const a = document.getElementById("app"); a.classList.remove("act-open"); a.classList.add("act-closed"); return 1; })()`);
         await sleep(350);
@@ -179,22 +180,16 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
   await click("#cmpbtn");
   await until(`!document.getElementById("cmppanel").hidden`, "the header menu");
   const menu = await text("#cmppanel");
-  for (const want of ["Open threads", "Pi order arrives Tue", "Interests", "Re:Zero light novels", "Settings", "Notes per day", "Quiet topics", "Sports scores", "what are you tracking?"]) {
+  for (const want of ["Open threads", "Pi order arrives Tue", "what are you tracking?"]) {
     assert.ok(menu.toLowerCase().includes(want.toLowerCase()), "menu lacks " + want + ": " + menu);
   }
-  assert.ok(menu.includes("2 of 3 extra notes today") && menu.includes("morning digest doesn't count"),
-    "the counter says what it counts: " + menu);
+  for (const gone of ["Interests", "Notes per day", "Quiet topics", "Active hours"]) {
+    assert.ok(!menu.includes(gone), "the header menu no longer holds " + gone + ": " + menu);
+  }
   await click("#cmppanel .qrow button", "Mute");
   await until(`[...document.querySelectorAll("#cmppanel .qrow button")].some((b) => b.textContent === "Unmute")`, "muted thread");
   await click("#cmppanel .qrow button", "Unmute");
   await until(`[...document.querySelectorAll("#cmppanel .qrow button")].some((b) => b.textContent === "Mute")`, "unmuted thread");
-  await ev(`(() => { const s = document.querySelector("#cmppanel select"); s.value = "5"; s.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
-  await until(`document.querySelector("#cmppanel .cnt-sent") ? true : document.querySelector("#cmppanel select").value === "5"`, "notes per day 5");
-  await ev(`(() => { const i = document.querySelector("#cmppanel input[type=text]"); i.value = "Weather"; i.dispatchEvent(new Event("input", { bubbles: true })); return 1; })()`);
-  await click("#cmppanel button", "Add");
-  await until(`[...document.querySelectorAll("#cmppanel .cchip")].some((x) => x.textContent.includes("Weather"))`, "quiet topic added");
-  await click(`#cmppanel .cchip button[aria-label="Remove Re:Zero light novels"]`);
-  await until(`![...document.querySelectorAll("#cmppanel .cchip")].some((x) => x.textContent.includes("Re:Zero"))`, "interest removed");
   await shot("menu");
   await click("#cmppanel button", "Ask");
   await until(`!document.getElementById("cmppanel").hidden === false && /tracking/.test(document.getElementById("input").value)`, "Ask fills the composer and closes");
@@ -203,6 +198,38 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
   await until(`!document.getElementById("cmppanel").hidden`, "menu reopened");
   await click(`#cmppanel button[aria-label="Close"]`);
   await until(`document.getElementById("cmppanel").hidden`, "menu closed");
+
+  // ---- Settings > Companion
+  await ev(`(document.getElementById("gearbtn").click(), 1)`);
+  await click("#settabs button", "Companion");
+  await until(`document.querySelector("#set-companion input.toggle")`, "the Companion section");
+  const sect = await text("#set-companion");
+  for (const want of ["Active hours", "Morning digest", "Notes per day", "Time between notes", "Open loops in your chats", "GitHub",
+    "Hacker News", "arXiv papers", "Local news", "Homelab alerts", "World news", "Interests", "Re:Zero light novels", "Quiet topics",
+    "Sports scores", "Topics other chats already cover", "weather", "About you", "Your name", "GitHub username", "2 of 3 extra notes today"]) {
+    assert.ok(sect.toLowerCase().includes(want.toLowerCase()), "the section lacks " + want + ": " + sect);
+  }
+  assert.strictEqual(await ev(`document.querySelector('#set-companion [aria-label="Your name"]').value`), "Alice");
+  assert.strictEqual(await ev(`document.querySelector('#set-companion [aria-label="Morning digest time"]').value`), "08:00");
+  await shot("settings", async () => {}, true);
+  const set = (label, v) => ev(`(() => { const i = document.querySelector('#set-companion [aria-label="${label}"]'); i.value = ${q(v)}; i.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
+  await set("Notes per day", "5");
+  await until(`document.querySelector('#set-companion [aria-label="Notes per day"]').value === "5"`, "notes per day 5");
+  await set("Morning digest time", "09:30");
+  await set("Your name", "Alice B");
+  await ev(`(document.querySelector('#set-companion [aria-label="Hacker News"]').click(), 1)`);
+  await ev(`(() => { const i = document.querySelector('#set-companion [aria-label="Covered topic to add"]'); i.value = "chess"; return 1; })()`);
+  await ev(`(document.querySelector('#set-companion [aria-label="Covered topic to add"]').nextElementSibling.click(), 1)`);
+  await until(`[...document.querySelectorAll("#set-companion .cchip")].some((x) => x.textContent.includes("chess"))`, "covered topic added");
+  // The switch: off dims and locks the fields and keeps their values.
+  await ev(`(document.querySelector('#set-companion [aria-label="Companion"]').click(), 1)`);
+  await until(`document.querySelector("#set-companion .fields.off") && document.querySelector('#set-companion [aria-label="Notes per day"]').disabled`, "the fields dimmed and locked");
+  assert.ok(/Paused\./.test(await text("#set-companion .mainswitch")), "the switch says Paused");
+  assert.strictEqual(await ev(`document.querySelector('#set-companion [aria-label="Notes per day"]').value`), "5");
+  await shot("settings-off", async () => {}, true);
+  await ev(`(document.querySelector('#set-companion [aria-label="Companion"]').click(), 1)`);
+  await until(`!document.querySelector("#set-companion .fields.off")`, "the fields back on");
+  await ev(`(document.getElementById("settings").close(), 1)`);
 
   // ---- reply forks a chat from the note
   const submit = async (msg) => {

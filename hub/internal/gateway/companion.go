@@ -29,6 +29,14 @@ type CompanionSettings struct {
 	ActiveStartHour int    `json:"active_start_hour"`
 	ActiveEndHour   int    `json:"active_end_hour"`
 	Timezone        string `json:"timezone"`
+	// The rest is what Settings, Companion edits; a gateway from before it sends none of them.
+	MinGapHours int             `json:"min_gap_hours,omitempty"`
+	Enabled     *bool           `json:"enabled,omitempty"`
+	DigestTime  string          `json:"digest_time,omitempty"`
+	UserName    string          `json:"user_name,omitempty"`
+	GithubUser  string          `json:"github_user,omitempty"`
+	Covered     []string        `json:"covered_topics,omitempty"`
+	Sources     map[string]bool `json:"sources,omitempty"`
 }
 
 // CompanionNote is one note's live state: open, done, snoozed or muted, with

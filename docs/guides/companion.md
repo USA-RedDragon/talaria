@@ -203,9 +203,14 @@ The Companion is one persistent chat with the session id `companion`.
 - **The header line.** "Watching N threads, up to M notes a day".
 - **The header menu** (the sliders button) has:
   - Open threads: each open loop with Mute or Unmute.
-  - Interests: the active interests as chips. The x on a chip mutes that interest. A mute is sticky: only you lift it.
-  - Settings: Notes per day (the daily cap), Active hours (From and Until, whole hours), and Quiet topics, a list of topics the Companion leaves alone, with a box to add one.
   - "Or ask: what are you tracking?" with an Ask button. It puts the question in the message box. Sent, it starts a fresh chat seeded with the open threads, interests, quiet topics and settings.
+- **Settings > Companion** holds every setting:
+  - The switch at the top, On or Paused. Paused pauses the three jobs (check, digest, discovery) and dims the fields, which keep their values. On resumes them; the next run is the next future slot, and a slot missed during the pause is skipped.
+  - When it speaks: Active hours (whole hours), Morning digest (a time inside the active hours; outside them the digest follows the start of the window), Notes per day and Time between notes.
+  - What it watches: a switch each for Open loops in your chats, GitHub, Hacker News, arXiv papers, Local news, Homelab alerts and World news. The next check skips a source that is off.
+  - Interests (the x mutes one), Quiet topics and Topics other chats already cover, each with a box to add one.
+  - About you: Your name and GitHub username.
+- **The jobs are not yours to touch.** The three jobs carry `managed_by: companion` (and `managed_role`). The Scheduled page does not list them, the hub's job routes and the `cronjob` tool refuse them, and the Companion section is their only control. Hermes sets the marker when it first answers `companion.state`, so jobs made by hand as below are marked on their own.
 
 Changing the hours moves the check and digest schedules at once. The hub reads and writes through `GET /api/companion/state` and `POST /api/companion/act`, `/reply`, `/fresh` and `/settings`, which call the gateway methods `companion.state`, `companion.act`, `companion.reply`, `companion.fresh` and `companion.settings`.
 
@@ -228,6 +233,9 @@ You need a Talaria agent image from this release line, the hub, and the Hermes c
        "github_user": "alice",
        "local_news": {"feeds": {"Example Daily": "https://news.example.com/rss"}, "places": ["springfield"]},
        "covered_topics": ["weather"],
+       "digest_time": "07:30",
+       "min_gap_hours": 2,
+       "enabled": true,
        "sources": {"homelab": false, "wire": false, "local_news": false}
      }
    }

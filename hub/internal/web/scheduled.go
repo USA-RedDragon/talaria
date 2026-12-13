@@ -31,6 +31,8 @@ func (s *Server) scheduledFail(w http.ResponseWriter, err error) {
 		errorJSON(w, http.StatusNotFound, hub.ErrNoScheduled.Error())
 	case errors.Is(err, hub.ErrUnknownJob):
 		errorJSON(w, http.StatusNotFound, hub.ErrUnknownJob.Error())
+	case errors.Is(err, hub.ErrJobManaged):
+		errorJSON(w, http.StatusForbidden, hub.ErrJobManaged.Error())
 	case errors.Is(err, hub.ErrJobLocked):
 		errorJSON(w, http.StatusConflict, hub.ErrJobLocked.Error())
 	default:

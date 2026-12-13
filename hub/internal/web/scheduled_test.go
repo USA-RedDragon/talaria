@@ -146,3 +146,46 @@ func checkRefusals(t *testing.T, e *hubEnv, alice *http.Client, csrf, base strin
 		t.Fatalf("a refused change reached Hermes: %v", dash.Calls)
 	}
 }
+
+// The Companion's three jobs (marked managed_by by Hermes) are not on the Scheduled page and the
+// routes refuse them: the Companion section of Settings is the only control.
+func TestScheduledAPIHidesAndRefusesTheCompanionsJobs(t *testing.T) {
+	t.Parallel()
+	var e *hubEnv
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+		d := gateway.NewDialer(gateway.Credentials{BaseURL: cfg.Backends[0].URL, Provider: providerBasic, Username: clientID, Password: "pw"})
+		opts.Scheduled = scheduled.New(scheduled.Options{Access: lateAccess{&e}, Backends: cfg.Backends,
+			Requesters: map[string]scheduled.Requester{"pc": d}})
+	})
+	dash := scheduledtest.New(e.gw)
+	dash.Add(map[string]any{"id": "mine", fieldName: "Weekly backup check"})
+	for _, role := range []string{"check", "digest", "discovery"} {
+		dash.Add(map[string]any{"id": "c-" + role, fieldName: "companion-" + role, "managed_by": "companion", "managed_role": role})
+	}
+	base := e.url + "/api/scheduled/pc/jobs/"
+	alice := client(t)
+	m := login(t, e, alice)
+	_, body := get(t, alice, e.url+"/api/scheduled")
+	var jobs hub.Jobs
+	if json.Unmarshal([]byte(body), &jobs) != nil || len(jobs.Jobs) != 1 || jobs.Jobs[0].ID != "mine" {
+		t.Fatalf("the list = %s", body)
+	}
+	for _, id := range []string{"c-check", "c-digest", "c-discovery"} {
+		for _, c := range []struct{ method, path string }{
+			{http.MethodPut, id}, {http.MethodDelete, id}, {http.MethodPost, id + "/pause"}, {http.MethodPost, id + "/resume"},
+			{http.MethodPost, id + "/run"}, {http.MethodPost, id + "/cancel"}, {http.MethodGet, id + "/runs"},
+		} {
+			var payload any
+			if c.method == http.MethodPut {
+				payload = map[string]string{fieldName: "x"}
+			}
+			resp, body := sendJSON(t, alice, c.method, base+c.path, m.CSRF, payload)
+			if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "Companion") {
+				t.Fatalf("%s %s = %d %s", c.method, c.path, resp.StatusCode, body)
+			}
+		}
+	}
+	if dash.Count("PUT") != 0 || dash.Count("DELETE") != 0 || dash.Triggered != 0 {
+		t.Fatalf("a refused change reached Hermes: %v", dash.Calls)
+	}
+}

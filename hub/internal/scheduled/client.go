@@ -136,7 +136,13 @@ type rawJob struct {
 	Results         text     `json:"talaria_results"`
 	Owner           text     `json:"talaria_owner"`
 	CreatedAt       text     `json:"created_at"`
+	// ManagedBy is "companion" on the check, digest and discovery jobs of the Companion, whose
+	// settings own them (set by Hermes at creation and backfilled for older jobs).
+	ManagedBy text `json:"managed_by"`
 }
+
+// managed is a job that the Companion's settings own, whatever its name.
+func (j rawJob) managed() bool { return string(j.ManagedBy) == "companion" }
 
 func (j rawJob) enabled() bool { return j.Enabled == nil || *j.Enabled }
 

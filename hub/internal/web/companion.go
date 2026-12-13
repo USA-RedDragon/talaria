@@ -18,7 +18,8 @@ func companionActions() []string { return []string{"done", "snooze", "mute", "un
 
 // companionSettingKeys are the companion.settings keys the page may send.
 func companionSettingKeys() []string {
-	return []string{"daily_cap", "active_start_hour", "active_end_hour", "quiet_add", "quiet_remove", "interest_remove", "thread_mute"}
+	return []string{"daily_cap", "active_start_hour", "active_end_hour", "quiet_add", "quiet_remove", "interest_remove", "thread_mute",
+		"enabled", "digest_time", "min_gap_hours", "sources", "user_name", "github_user", "covered_add", "covered_remove"}
 }
 
 const errKey = "error"

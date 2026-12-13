@@ -228,6 +228,32 @@ func (g *Gateway) hCompanionSettings(_ *conn, p map[string]any) (any, string, fu
 	if n, ok := num(p, "active_end_hour"); ok {
 		d.Settings.ActiveEndHour = int(n)
 	}
+	if n, ok := num(p, "min_gap_hours"); ok {
+		d.Settings.MinGapHours = int(n)
+	}
+	if on, ok := p["enabled"].(bool); ok {
+		d.Settings.Enabled = &on
+	}
+	for key, dst := range map[string]*string{"digest_time": &d.Settings.DigestTime, "user_name": &d.Settings.UserName, "github_user": &d.Settings.GithubUser} {
+		if v, ok := p[key].(string); ok {
+			*dst = v
+		}
+	}
+	if src, ok := p["sources"].(map[string]any); ok {
+		d.Settings.Sources = maps.Clone(d.Settings.Sources)
+		if d.Settings.Sources == nil {
+			d.Settings.Sources = map[string]bool{}
+		}
+		for k, v := range src {
+			d.Settings.Sources[k], _ = v.(bool)
+		}
+	}
+	if v := str(p, "covered_add"); v != "" && !slices.Contains(d.Settings.Covered, v) {
+		d.Settings.Covered = append(slices.Clone(d.Settings.Covered), v)
+	}
+	if v := str(p, "covered_remove"); v != "" {
+		d.Settings.Covered = slices.DeleteFunc(slices.Clone(d.Settings.Covered), func(x string) bool { return x == v })
+	}
 	if v := str(p, "quiet_add"); v != "" && !slices.Contains(d.Quiet, v) {
 		d.Quiet = append(slices.Clone(d.Quiet), v)
 	}

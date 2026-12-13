@@ -12,6 +12,9 @@ var (
 	// ErrUnknownJob is a job the user cannot see: it does not exist or
 	// belongs to another user of a shared backend.
 	ErrUnknownJob = errors.New("that scheduled job no longer exists")
+	// ErrJobManaged is a change to one of the Companion's own jobs, which only the Companion
+	// section of Settings controls.
+	ErrJobManaged = errors.New("this job belongs to the Companion; change it in Settings, Companion")
 	// ErrJobLocked is a change refused because the job has fields that
 	// run on the Hermes server itself, such as a script.
 	ErrJobLocked = errors.New("this job runs a script or other code on the server, so it can only be paused, resumed, stopped or deleted here")

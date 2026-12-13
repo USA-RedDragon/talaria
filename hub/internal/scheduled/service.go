@@ -334,7 +334,7 @@ func (s *Service) backendJobs(ctx context.Context, user string, b *backend, limi
 			s.dropStaleDraft(ctx, b, j)
 			continue
 		}
-		if b.visible(user, j, ch) {
+		if b.visible(user, j, ch) && !j.managed() {
 			mine = append(mine, j)
 		}
 	}
@@ -590,6 +590,9 @@ func (s *Service) find(ctx context.Context, user, backendID, jobID string) (*bac
 	ch := s.readChoices(ctx, b, string(j.HermesHome))
 	if !b.visible(user, j, ch) {
 		return nil, rawJob{}, choices{}, hub.ErrUnknownJob
+	}
+	if j.managed() {
+		return nil, rawJob{}, choices{}, hub.ErrJobManaged
 	}
 	return b, j, ch, nil
 }

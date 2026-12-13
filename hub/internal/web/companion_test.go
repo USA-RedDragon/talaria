@@ -29,6 +29,8 @@ func companionRow(id, text, chat string) map[string]any {
 			"why": map[string]any{"reason": "you asked about it", keySession: "pi-cluster", "title": chat, "date": "Nov 28"}}}}
 }
 
+var cmpOn = true
+
 // companionFixture is the Companion session with two notes, and the state
 // the gateway keeps for them.
 func companionFixture(e *hubEnv) {
@@ -38,7 +40,9 @@ func companionFixture(e *hubEnv) {
 		Threads:   []gateway.CompanionThread{{ID: "t1", Title: "Pi order arrives Tue", Sub: "from pi-cluster · Nov 28"}},
 		Interests: []string{"Re:Zero light novels", "Home cluster upkeep"},
 		Quiet:     []string{"Sports scores"},
-		Settings:  gateway.CompanionSettings{DailyCap: 3, ActiveStartHour: 8, ActiveEndHour: 21, Timezone: cmpZone},
+		Settings: gateway.CompanionSettings{DailyCap: 3, ActiveStartHour: 8, ActiveEndHour: 21, Timezone: cmpZone,
+			MinGapHours: 2, Enabled: &cmpOn, DigestTime: "08:00", UserName: "Alice", GithubUser: "alice", Covered: []string{"weather"},
+			Sources: map[string]bool{"loops": true, "github": true, "hn": true, "arxiv": true, "local_news": true, "homelab": false, "wire": false}},
 		SentToday: 2, Watching: 1,
 	})
 }
@@ -92,6 +96,28 @@ func TestCompanionStateAndSettings(t *testing.T) {
 	}
 	if after.Settings.DailyCap != 5 || !strings.Contains(strings.Join(after.Quiet, ","), "Weather") || len(after.Interests) != 1 || !after.Threads[0].Muted {
 		t.Fatalf("after settings = %+v", after)
+	}
+}
+
+func TestCompanionSettingsCarryTheSwitchSourcesAndAboutYou(t *testing.T) {
+	t.Parallel()
+	e := setup(t)
+	companionFixture(e)
+	c := client(t)
+	m := login(t, e, c)
+	var after cmpState
+	body := map[string]any{"enabled": false, "digest_time": "09:30", "min_gap_hours": 3, "user_name": "Alice",
+		"github_user": "alice", "covered_add": "weather", "sources": map[string]any{"hn": false}}
+	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/settings", body, &after); code != http.StatusOK {
+		t.Fatalf("settings = %d", code)
+	}
+	s := after.Settings
+	if s.Enabled == nil || *s.Enabled || s.DigestTime != "09:30" || s.MinGapHours != 3 || s.UserName != "Alice" ||
+		s.GithubUser != "alice" || len(s.Covered) != 1 || s.Sources["hn"] {
+		t.Fatalf("after = %+v", s)
+	}
+	if code := companionCall(t, e, c, m, http.MethodPost, "/api/companion/settings", map[string]any{"nope": 1}, &after); code != http.StatusBadRequest {
+		t.Fatalf("unknown key = %d", code)
 	}
 }
 

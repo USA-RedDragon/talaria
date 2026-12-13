@@ -563,3 +563,57 @@ func TestJobsKeepTheLastGoodListWhenHermesFails(t *testing.T) {
 		t.Fatalf("a list never read has no last good one: %+v, %v", got, err)
 	}
 }
+
+func TestTheCompanionsJobsAreNotTheUsersToTouch(t *testing.T) {
+	t.Parallel()
+	e := setup(t, alice)
+	ctx := context.Background()
+	e.dash.Add(map[string]any{"id": "mine", kName: "Weekly backup check"})
+	ids := []string{}
+	for _, role := range []string{"check", "digest", "discovery"} {
+		// A job named like the user's own is still the Companion's when it carries the marker, and
+		// one without the marker is the user's whatever its name.
+		ids = append(ids, fmt.Sprint(e.dash.Add(map[string]any{
+			"id": "c-" + role, kName: "companion-" + role, "managed_by": "companion", "managed_role": role})["id"]))
+	}
+	e.dash.Add(map[string]any{"id": "lookalike", kName: "companion-check"})
+
+	for _, list := range []func() (hub.Jobs, error){
+		func() (hub.Jobs, error) { return e.svc.Jobs(ctx, alice) },
+		func() (hub.Jobs, error) { return e.svc.RunChats(ctx, alice) },
+	} {
+		got, err := list()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(names(got), []string{"Weekly backup check", "companion-check"}) {
+			t.Fatalf("the list shows %v", names(got))
+		}
+	}
+	for _, id := range ids {
+		if _, err := e.svc.UpdateJob(ctx, alice, backend, id, hub.JobInput{Name: str("x")}); !errors.Is(err, hub.ErrJobManaged) {
+			t.Fatalf("update %s = %v", id, err)
+		}
+		if _, err := e.svc.PauseJob(ctx, alice, backend, id); !errors.Is(err, hub.ErrJobManaged) {
+			t.Fatalf("pause %s = %v", id, err)
+		}
+		if _, err := e.svc.ResumeJob(ctx, alice, backend, id); !errors.Is(err, hub.ErrJobManaged) {
+			t.Fatalf("resume %s = %v", id, err)
+		}
+		if err := e.svc.RunJob(ctx, alice, backend, id); !errors.Is(err, hub.ErrJobManaged) {
+			t.Fatalf("run %s = %v", id, err)
+		}
+		if _, err := e.svc.CancelJob(ctx, alice, backend, id); !errors.Is(err, hub.ErrJobManaged) {
+			t.Fatalf("cancel %s = %v", id, err)
+		}
+		if err := e.svc.DeleteJob(ctx, alice, backend, id); !errors.Is(err, hub.ErrJobManaged) {
+			t.Fatalf("delete %s = %v", id, err)
+		}
+		if _, err := e.svc.JobRuns(ctx, alice, backend, id); !errors.Is(err, hub.ErrJobManaged) {
+			t.Fatalf("runs of %s = %v", id, err)
+		}
+	}
+	if e.dash.Count("PUT") != 0 || e.dash.Count("DELETE") != 0 || e.dash.Triggered != 0 || e.dash.Count("pause") != 0 {
+		t.Fatalf("a refused change reached Hermes: %v", e.dash.Calls)
+	}
+}

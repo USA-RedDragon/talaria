@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
@@ -79,8 +80,9 @@ func companionUI(t *testing.T, bin string, empty bool) {
 	if empty {
 		return
 	}
-	// The run changed the Companion's settings through the header menu.
-	if got := e.gw.CompanionSettings(); got.DailyCap != 5 {
+	// The run changed the Companion's settings in Settings, Companion.
+	if got := e.gw.CompanionSettings(); got.DailyCap != 5 || got.DigestTime != "09:30" || got.UserName != "Alice B" ||
+		got.Enabled == nil || !*got.Enabled || got.Sources["hn"] || !slices.Contains(got.Covered, "chess") {
 		t.Fatalf("settings after the menu = %+v", got)
 	}
 	// Every send went to a forked or fresh chat, never to the Companion.
