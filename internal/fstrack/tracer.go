@@ -108,7 +108,9 @@ func (t *Tracer) Watch(ctx context.Context, cgroup string) (string, error) {
 // mode in it.
 func (t *Tracer) Finish(ctx context.Context, id string) (*Report, error) {
 	var r *Report
+	mode := ModeLSM
 	err := t.do(ctx, func(c *Client) error {
+		mode = c.Mode()
 		var err error
 		r, err = c.Unwatch(ctx, id)
 		if r != nil {
@@ -116,5 +118,12 @@ func (t *Tracer) Finish(ctx context.Context, id string) (*Report, error) {
 		}
 		return err
 	})
+	if errors.Is(err, ErrNoWatch) {
+		// The service restarted while the command ran and took its watch
+		// with it. Nothing was seen: say so, so that the reader falls back
+		// to what the command's own words prove, instead of losing the report.
+		return &Report{Mode: mode, Incomplete: true,
+			Notes: []string{"the file tracking service restarted while the command ran, so its created files were not seen"}}, nil
+	}
 	return r, err
 }

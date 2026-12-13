@@ -72,3 +72,35 @@ func TestTracerOnAnUnavailableService(t *testing.T) {
 		t.Errorf("watch = %v, want unavailable", err)
 	}
 }
+
+// A service restart loses the watches of the commands that run: the new
+// service has none of them. Finishing such a command is not a failure of the
+// command; the report says only that nothing was seen, so that the reader
+// falls back to what the command's words prove.
+func TestTracerFinishAfterTheServiceLostTheWatchReportsIncomplete(t *testing.T) {
+	t.Parallel()
+	root, cg, _ := cgroupTree(t)
+	var cur atomic.Pointer[harness]
+	cur.Store(newHarness(t, root))
+	var conns []net.Conn
+	tr := &fstrack.Tracer{Dial: func(ctx context.Context, _ string) (*fstrack.Client, error) {
+		a, b := net.Pipe()
+		conns = append(conns, a)
+		go cur.Load().srv.ServeConn(context.WithoutCancel(ctx), b, 1000)
+		return fstrack.NewClient(ctx, a)
+	}}
+	w, err := tr.Watch(ctx(t), cg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The service restarts: a new server with no watches, the old connection gone.
+	cur.Store(newHarness(t, root))
+	_ = conns[0].Close()
+	r, err := tr.Finish(ctx(t), w)
+	if err != nil {
+		t.Fatalf("finish = %v, want a report", err)
+	}
+	if !r.Incomplete || r.Mode != fstrack.ModeLSM || len(r.Created) != 0 || len(r.Notes) == 0 {
+		t.Errorf("report %+v, want incomplete with a note", r)
+	}
+}

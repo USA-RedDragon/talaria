@@ -37,6 +37,10 @@ const maxLine = 64 << 20
 var (
 	// ErrRefused is returned for a request the service does not allow.
 	ErrRefused = errors.New("refused")
+	// ErrNoWatch is returned (it is also a refusal) for an unwatch of an id
+	// the service does not hold: the service restarted since the watch began,
+	// and its watches live in memory.
+	ErrNoWatch = fmt.Errorf("%w: no such watch", ErrRefused)
 	// ErrUnavailable is returned for a watch on a service that could not
 	// load its programs.
 	ErrUnavailable = errors.New("file tracking is unavailable")
@@ -69,6 +73,7 @@ type Response struct {
 // The response codes of errors.
 const (
 	codeRefused     = "refused"
+	codeNoWatch     = "nowatch"
 	codeUnavailable = "unavailable"
 )
 
@@ -188,6 +193,8 @@ func (c *Client) call(ctx context.Context, req Request) (Response, error) {
 	}
 	if !r.OK {
 		switch r.Code {
+		case codeNoWatch:
+			return r, fmt.Errorf("%w: %s", ErrNoWatch, strings.TrimPrefix(r.Error, ErrRefused.Error()+": "))
 		case codeRefused:
 			return r, fmt.Errorf("%w: %s", ErrRefused, strings.TrimPrefix(r.Error, ErrRefused.Error()+": "))
 		case codeUnavailable:

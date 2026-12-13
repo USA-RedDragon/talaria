@@ -368,7 +368,7 @@ func (s *Server) endWatch(ctx context.Context, uid uint32, id string) (*Report, 
 	w := s.watches[id]
 	s.mu.Unlock()
 	if w == nil || w.uid != uid {
-		return nil, fmt.Errorf("%w: no watch %q of yours", ErrRefused, id)
+		return nil, fmt.Errorf("%w: no watch %q of yours", ErrNoWatch, id)
 	}
 	drained := s.drain(ctx)
 	lost := s.remove(w)
@@ -474,6 +474,8 @@ func (s *Server) answer(ctx context.Context, conn uint64, uid uint32, req Reques
 	fail := func(err error) Response {
 		r := Response{Error: err.Error()}
 		switch {
+		case errors.Is(err, ErrNoWatch):
+			r.Code = codeNoWatch
 		case errors.Is(err, ErrRefused):
 			r.Code = codeRefused
 		case errors.Is(err, ErrUnavailable):
