@@ -59,6 +59,8 @@ func NewCommand(version, commit string, opts ...Option) *cobra.Command {
 		executable:    os.Executable,
 		underService:  underService,
 		exit:          os.Exit,
+		serviceUnit:   func() string { return serviceUnit("/proc/self/cgroup") },
+		restartUnit:   restartUnit,
 		getenv:        config.Getenv,
 	}
 	b.verifier = b.attestations
@@ -106,6 +108,10 @@ type base struct {
 	executable   func() (string, error)
 	underService func() bool
 	exit         func(code int)
+	// serviceUnit is the systemd unit that runs this process, "" when none
+	// does; restartUnit asks systemd to restart it. Tests replace them.
+	serviceUnit func() string
+	restartUnit func(ctx context.Context, unit string) error
 	// runArgs are the arguments of the run daemon (from "run" on).
 	runArgs []string
 	// migrate moves the files of a release before the rename on start.

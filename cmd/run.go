@@ -76,9 +76,7 @@ func newRunCommand(b *base) *cobra.Command {
 			err = runDaemon(ctx, cfg, b.version, b.userAgent(), newSplice, b.daemonUpdater(cfg))
 			var restart *restartError
 			if errors.As(err, &restart) {
-				slog.Info("Exiting so that the service starts the new release", "new", restart.tag)
-				stop()
-				b.exit(exitRestart)
+				b.restartInto(ctx, restart.tag)
 				return nil
 			}
 			return err
