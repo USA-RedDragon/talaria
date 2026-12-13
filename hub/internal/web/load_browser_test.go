@@ -46,7 +46,7 @@ func bigAccountPage(t *testing.T, bin string) {
 		t.Skip("node is not installed")
 	}
 	var e *hubEnv
-	e = setupService(t, func(cfg *config.Config, o *web.Options, _ *store.Store) {
+	setupIntoService(&e, t, func(cfg *config.Config, o *web.Options, _ *store.Store) {
 		o.Version = "v-big"
 		cfg.Claude.Admins = []string{claudeAdminPC}
 		admins, _ := cfg.Claude.AdminMap()

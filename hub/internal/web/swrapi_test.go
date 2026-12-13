@@ -51,7 +51,7 @@ func TestLeftoversCached(t *testing.T) {
 	pub, _ := key.Public().(ed25519.PublicKey)
 	var e *hubEnv
 	ci := &countInsights{}
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		b := cfg.Backends[0]
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: b.URL, Provider: providerBasic, Username: b.Username, Password: b.Password})
 		ci.Service = insights.New(insights.Options{Access: lateAccess{&e}, Requesters: map[string]device.Requester{"pc": d}})
@@ -104,7 +104,7 @@ func TestClaudeAccountsAndPoolCached(t *testing.T) {
 	t.Parallel()
 	var e *hubEnv
 	cc := &countClaude{}
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		cfg.Backends[0].Users = []string{userAlice, userBob}
 		cfg.Claude.Admins = []string{claudeAdminPC}
 		admins, _ := cfg.Claude.AdminMap()
@@ -161,7 +161,7 @@ func TestScheduledCached(t *testing.T) {
 	t.Parallel()
 	var e *hubEnv
 	cs := &countScheduled{}
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: cfg.Backends[0].URL, Provider: providerBasic, Username: clientID, Password: "pw"})
 		cs.Scheduled = scheduled.New(scheduled.Options{Access: lateAccess{&e}, Backends: cfg.Backends,
 			Requesters: map[string]scheduled.Requester{"pc": d}})
@@ -209,7 +209,7 @@ func TestMemoryBackendsCached(t *testing.T) {
 	t.Cleanup(pc.Close)
 	cm := &countMemory{}
 	var e *hubEnv
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		if err := cfg.Validate(); err != nil {
 			t.Fatal(err)
 		}

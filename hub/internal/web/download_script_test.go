@@ -194,7 +194,7 @@ func setupDevicesWithFiles(t *testing.T) (*hubEnv, *devicetest.Plugin, string) {
 	var dev *device.Server
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
 	pub, _ := key.Public().(ed25519.PublicKey)
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, st *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, st *store.Store) {
 		cfg.Backends[0].Devices = true
 		b := cfg.Backends[0]
 		d, err := device.New(device.Options{Store: st, Access: late{&e}, Sessions: late{&e}, Backends: []config.Backend{b},

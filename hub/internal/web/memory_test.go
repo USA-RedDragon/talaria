@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/config"
@@ -12,6 +13,7 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
 	"github.com/USA-RedDragon/talaria/hub/internal/memory"
 	"github.com/USA-RedDragon/talaria/hub/internal/memory/memorytest"
+	"github.com/USA-RedDragon/talaria/hub/internal/service"
 	"github.com/USA-RedDragon/talaria/hub/internal/store"
 	"github.com/USA-RedDragon/talaria/hub/internal/web"
 )
@@ -20,14 +22,46 @@ const (
 	fieldContent = "content"
 )
 
+// lateMu orders a test's assignment of its hub env before the reads of the
+// hub's own goroutines: the race detector does not see a socket as a
+// happens-before edge between the test and a request handler.
+var lateMu sync.RWMutex
+
 type lateAccess struct{ e **hubEnv }
 
+func (l lateAccess) env() *hubEnv {
+	lateMu.RLock()
+	defer lateMu.RUnlock()
+	return *l.e
+}
+
 func (l lateAccess) Allowed(ctx context.Context, user, backendID string) error {
-	return (*l.e).svc.Allowed(ctx, user, backendID)
+	return l.env().svc.Allowed(ctx, user, backendID)
 }
 
 func (l lateAccess) Backends(ctx context.Context, user string) ([]hub.Backend, error) {
-	return (*l.e).svc.Backends(ctx, user)
+	return l.env().svc.Backends(ctx, user)
+}
+
+// setPublished assigns the env the hub's goroutines read through lateAccess.
+func setPublished(p **hubEnv, v *hubEnv) {
+	lateMu.Lock()
+	defer lateMu.Unlock()
+	*p = v
+}
+
+type setupFn = func(*testing.T, func(*config.Config, *web.Options, *store.Store)) *hubEnv
+
+// setupInto is p = setup(t, fn) with the assignment ordered for lateAccess.
+func setupInto(p **hubEnv, setup setupFn, t *testing.T, fn func(*config.Config, *web.Options, *store.Store)) {
+	t.Helper()
+	setPublished(p, setup(t, fn))
+}
+
+// setupIntoService is p = setupService(t, fn, nil) likewise.
+func setupIntoService(p **hubEnv, t *testing.T, fn func(*config.Config, *web.Options, *store.Store), sfn func(*service.Options)) {
+	t.Helper()
+	setPublished(p, setupService(t, fn, sfn))
 }
 
 type memoryEnv struct {
@@ -49,7 +83,7 @@ func setupMemory(t *testing.T) *memoryEnv {
 	t.Cleanup(pc.Close)
 	t.Cleanup(home.Close)
 	var e *hubEnv
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		if err := cfg.Validate(); err != nil {
 			t.Fatal(err)
 		}

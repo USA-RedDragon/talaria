@@ -66,7 +66,7 @@ func sideNav(t *testing.T, bin string) {
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
 	pub, _ := key.Public().(ed25519.PublicKey)
 	var e *hubEnv
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		if err := cfg.Validate(); err != nil {
 			t.Fatal(err)
 		}

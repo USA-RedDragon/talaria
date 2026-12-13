@@ -71,7 +71,7 @@ func setupModelsWith(t *testing.T, pc *modelstest.Hermes) *modelsEnv {
 	home := modelstest.New()
 	logs := &syncBuf{}
 	var e *hubEnv
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		opts.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 		opts.Models = models.New(models.Options{Access: lateAccess{&e}, Backends: cfg.Backends,
 			Requesters: map[string]device.Requester{"pc": pc, backendHome: home}})

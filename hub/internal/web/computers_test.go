@@ -60,7 +60,7 @@ func setupComputers(t *testing.T) *computersEnv {
 	var e *hubEnv
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
 	pub, _ := key.Public().(ed25519.PublicKey)
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, st *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, st *store.Store) {
 		cfg.Backends[0].Devices = true
 		cfg.Backends[0].ServiceDevices = []config.ServiceDevice{{ID: sandboxPC, Name: "Sandbox", Token: "hdt_" + strings.Repeat("s", 40)}}
 		b := cfg.Backends[0]

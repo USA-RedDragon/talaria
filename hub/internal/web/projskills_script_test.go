@@ -55,7 +55,7 @@ func TestProjectSkillsPages(t *testing.T) {
 	var e *hubEnv
 	var mu sync.RWMutex
 	mu.Lock()
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		opts.Agent = agentcfg.New(agentcfg.Options{Access: lockedAccess{&mu, lateAccess{&e}},
 			Requesters: map[string]device.Requester{"pc": pcA, backendHome: homeA}})
 		if err := cfg.Validate(); err != nil {

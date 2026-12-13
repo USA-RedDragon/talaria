@@ -45,7 +45,7 @@ const (
 func TestClaudeAPI(t *testing.T) {
 	t.Parallel()
 	var e *hubEnv
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		cfg.Backends[0].Users = []string{userAlice, userBob}
 		cfg.Claude.Admins = []string{claudeAdminPC}
 		admins, _ := cfg.Claude.AdminMap()
@@ -120,7 +120,7 @@ func TestClaudeAPI(t *testing.T) {
 func TestClaudePoolAPI(t *testing.T) {
 	t.Parallel()
 	var e *hubEnv
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		cfg.Backends[0].Users = []string{userAlice}
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: cfg.Backends[0].URL, Provider: providerBasic, Username: clientID, Password: "pw"})
 		opts.Claude = claude.New(claude.Options{Access: lateAccess{&e}, Requesters: map[string]device.Requester{"pc": d}})
@@ -145,7 +145,7 @@ func TestClaudePoolAPI(t *testing.T) {
 func TestClaudePooledCreditsAPI(t *testing.T) {
 	t.Parallel()
 	var e *hubEnv
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		cfg.Backends[0].Users = []string{userAlice}
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: cfg.Backends[0].URL, Provider: providerBasic, Username: clientID, Password: "pw"})
 		opts.Claude = claude.New(claude.Options{Access: lateAccess{&e}, Requesters: map[string]device.Requester{"pc": d}})
@@ -176,7 +176,7 @@ func TestClaudePooledCreditsAPI(t *testing.T) {
 func TestNewChatModelsAPI(t *testing.T) {
 	t.Parallel()
 	var e *hubEnv
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		cfg.Backends[0].Users = []string{userAlice}
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: cfg.Backends[0].URL, Provider: providerBasic, Username: clientID, Password: "pw"})
 		opts.Claude = claude.New(claude.Options{Access: lateAccess{&e}, Requesters: map[string]device.Requester{"pc": d}})
@@ -209,7 +209,7 @@ func TestMeClaudeNeedsPlugin(t *testing.T) {
 	t.Parallel()
 	for _, plugin := range []bool{false, true} {
 		var e *hubEnv
-		e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+		setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 			cfg.Backends[0].Users = []string{userAlice}
 			d := gateway.NewDialer(gateway.Credentials{BaseURL: cfg.Backends[0].URL, Provider: providerBasic, Username: clientID, Password: "pw"})
 			opts.Claude = claude.New(claude.Options{Access: lateAccess{&e}, Requesters: map[string]device.Requester{"pc": d}})
@@ -231,7 +231,7 @@ func TestMeClaudeNeedsPlugin(t *testing.T) {
 func TestClaudeAdminWithoutAccess(t *testing.T) {
 	t.Parallel()
 	var e *hubEnv
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		cfg.Backends[0].Users = []string{userAlice}
 		cfg.Users = append(cfg.Users, config.User{Sub: "sub-carol", Name: "carol"})
 		cfg.Claude.Admins = []string{"alice=pc", "bob=pc"}

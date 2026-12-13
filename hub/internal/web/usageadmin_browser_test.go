@@ -28,7 +28,7 @@ func TestUsageAdminWithoutAccessChrome(t *testing.T) {
 		t.Skip("node is not installed")
 	}
 	var e *hubEnv
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		cfg.Backends[0].Users = []string{userAlice}
 		cfg.Claude.Admins = []string{"bob=pc"}
 		admins, _ := cfg.Claude.AdminMap()

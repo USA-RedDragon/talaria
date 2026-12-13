@@ -57,7 +57,7 @@ func TestProjectNotesPages(t *testing.T) {
 	pcM.SetProjectIndex(demo, 300, 1)
 
 	var e *hubEnv
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		if err := cfg.Validate(); err != nil {
 			t.Fatal(err)
 		}

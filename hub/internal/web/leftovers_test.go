@@ -47,7 +47,7 @@ func setupLeftovers(t *testing.T) (*hubEnv, *devicetest.Plugin) {
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
 	pub, _ := key.Public().(ed25519.PublicKey)
 	var e *hubEnv
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		b := cfg.Backends[0]
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: b.URL, Provider: providerBasic, Username: b.Username, Password: b.Password})
 		opts.Insights = insights.New(insights.Options{Access: lateAccess{&e}, Requesters: map[string]device.Requester{"pc": d}})

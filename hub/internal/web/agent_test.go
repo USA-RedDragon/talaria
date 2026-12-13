@@ -90,7 +90,7 @@ func setupAgentAdmins(t *testing.T, admins []string, locked ...string) *agentEnv
 	// cannot order against the assignment of e. The lock orders it.
 	var mu sync.RWMutex
 	mu.Lock()
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, st *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, st *store.Store) {
 		cfg.Agent.LockedKeys = locked
 		cfg.Agent.Admins = admins
 		opts.SkillShares = st

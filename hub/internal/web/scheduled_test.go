@@ -48,7 +48,7 @@ func sendJSON(t *testing.T, c *http.Client, method, u, csrf string, body any) (*
 func TestScheduledAPI(t *testing.T) {
 	t.Parallel()
 	var e *hubEnv
-	e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+	setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		d := gateway.NewDialer(gateway.Credentials{BaseURL: cfg.Backends[0].URL, Provider: providerBasic, Username: clientID, Password: "pw"})
 		opts.Scheduled = scheduled.New(scheduled.Options{Access: lateAccess{&e}, Backends: cfg.Backends,
 			Requesters: map[string]scheduled.Requester{"pc": d}})

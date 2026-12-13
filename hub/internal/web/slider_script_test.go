@@ -54,7 +54,7 @@ func TestSummarizeSlider(t *testing.T) {
 			var e *hubEnv
 			var mu sync.RWMutex
 			mu.Lock()
-			e = setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+			setupInto(&e, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 				cfg.Agent.LockedKeys = locked
 				opts.Agent = agentcfg.New(agentcfg.Options{Access: lockedAccess{&mu, lateAccess{&e}}, Locked: locked,
 					Requesters: map[string]device.Requester{"pc": pc, backendHome: home}})
