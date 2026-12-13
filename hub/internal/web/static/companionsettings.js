@@ -29,18 +29,30 @@ window.HubCompanionSettings = {
       draw();
     }
 
-    async function change(body) {
+    // Changes go to the hub one at a time, in the order they were made: each answer is the whole
+    // state after its change, so answers applied out of order would put an older state over a newer
+    // one. The section redraws once the last queued change has answered.
+    let queue = Promise.resolve();
+    let waiting = 0;
+
+    function change(body) {
+      waiting++;
       busy = true;
-      try {
-        const out = await api("POST", "/api/companion/settings", Object.assign({ backend: ctx.backend() }, body));
-        st = Object.assign({}, st, out);
-        err = "";
-        if (ctx.changed) ctx.changed();
-      } catch (e) {
-        err = "Could not change that: " + e.message;
-      }
-      busy = false;
-      draw();
+      const send = async () => {
+        try {
+          const out = await api("POST", "/api/companion/settings", Object.assign({ backend: ctx.backend() }, body));
+          st = Object.assign({}, st, out);
+          err = "";
+          if (ctx.changed) ctx.changed();
+        } catch (e) {
+          err = "Could not change that: " + e.message;
+        }
+        waiting--;
+        busy = waiting > 0;
+        if (!busy) draw();
+      };
+      queue = queue.then(send);
+      return queue;
     }
 
     function toggle(label, on, fn, big) {

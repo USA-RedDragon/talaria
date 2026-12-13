@@ -226,6 +226,26 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
   assert.strictEqual(await ev(`document.querySelector('#set-companion [aria-label="Morning digest time"]').value`), "08:00");
   await shot("settings", async () => {}, true);
   const set = (label, v) => ev(`(() => { const i = document.querySelector('#set-companion [aria-label="${label}"]'); i.value = ${q(v)}; i.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
+  // The answer to the first change is held until a later change has answered, as a slow request would
+  // be (or 1.5 s, which a page that sends one change at a time waits out): the section must still end
+  // up showing every change, not the state the held answer carries.
+  await ev(`(() => {
+    const f = window.fetch;
+    window.__held = { later: false, open: 0 };
+    window.fetch = async function (u, init) {
+      const mine = String(u).includes("/api/companion/settings") && init && /daily_cap/.test(String(init.body || ""));
+      if (mine) window.__held.open++;
+      const r = await f.apply(this, arguments);
+      if (!mine && String(u).includes("/api/companion/settings")) window.__held.later = true;
+      if (mine) {
+        const end = Date.now() + 1500;
+        while (!window.__held.later && Date.now() < end) await new Promise((x) => setTimeout(x, 20));
+        window.__held.open--;
+      }
+      return r;
+    };
+    return 1;
+  })()`);
   await set("Notes per day", "5");
   await until(`document.querySelector('#set-companion [aria-label="Notes per day"]').value === "5"`, "notes per day 5");
   await set("Morning digest time", "09:30");
@@ -234,6 +254,11 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
   await ev(`(() => { const i = document.querySelector('#set-companion [aria-label="Covered topic to add"]'); i.value = "chess"; return 1; })()`);
   await ev(`(document.querySelector('#set-companion [aria-label="Covered topic to add"]').nextElementSibling.click(), 1)`);
   await until(`[...document.querySelectorAll("#set-companion .cchip")].some((x) => x.textContent.includes("chess"))`, "covered topic added");
+  await until(`window.__held.open === 0 && !document.querySelector('#set-companion input.toggle').disabled`, "the held answer arrived");
+  await until(`document.querySelector('#set-companion [aria-label="Notes per day"]').value === "5"
+    && document.querySelector('#set-companion [aria-label="Morning digest time"]').value === "09:30"
+    && document.querySelector('#set-companion [aria-label="Your name"]').value === "Alice B"
+    && [...document.querySelectorAll("#set-companion .cchip")].some((x) => x.textContent.includes("chess"))`, "every change still shown after a slow answer");
   // The switch: off dims and locks the fields and keeps their values.
   await ev(`(document.querySelector('#set-companion [aria-label="Companion"]').click(), 1)`);
   await until(`document.querySelector("#set-companion .fields.off") && document.querySelector('#set-companion [aria-label="Notes per day"]').disabled`, "the fields dimmed and locked");
