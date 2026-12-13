@@ -24,6 +24,7 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/agentcfg"
 	"github.com/USA-RedDragon/talaria/hub/internal/auth"
 	"github.com/USA-RedDragon/talaria/hub/internal/config"
+	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
 	"github.com/google/uuid"
 )
@@ -705,11 +706,20 @@ func routeOf(r *http.Request) string {
 // no model set up.
 const MsgNoModel = "No model is set up yet. Pick a model in Settings, then start the chat."
 
+// codeInvalidParams is the gateway's answer to params it does not accept.
+const codeInvalidParams = 4000
+
 func (s *Server) fail(w http.ResponseWriter, err error) {
 	if computerError(w, err) || unknownCommand(w, err) {
 		return
 	}
+	var rpc *gateway.RPCError
 	switch {
+	case errors.As(err, &rpc) && rpc.Code == codeInvalidParams:
+		// The Hermes behind this hub does not know a field the page sent. Its own words tell the
+		// reader to run commands on a server they cannot reach, so the page gets the plain fact.
+		s.log.Warn("request failed", "error", err.Error())
+		errorJSON(w, http.StatusBadRequest, "Hermes on this server doesn't support this setting yet.")
 	case errors.Is(err, hub.ErrForbidden):
 		errorJSON(w, http.StatusForbidden, "not allowed")
 	case errors.Is(err, hub.ErrUnknownBackend):
@@ -745,6 +755,9 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		msg := err.Error()
 		if i := strings.LastIndex(msg, ": "); i >= 0 && len(msg)-i < 120 {
 			msg = msg[i+2:]
+		}
+		if strings.Contains(msg, "hermes update") {
+			msg = "Hermes on this server is out of date."
 		}
 		errorJSON(w, http.StatusBadGateway, msg)
 	}

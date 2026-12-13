@@ -1082,6 +1082,8 @@ func (g *Gateway) refusalLocked(method string, p map[string]any, reason string) 
 	switch {
 	case strings.HasPrefix(reason, "unknown method"):
 		return map[string]any{kCode: -32601, kMessage: reason}
+	case strings.HasPrefix(reason, "invalid params for "):
+		return map[string]any{kCode: 4000, kMessage: reason}
 	case reason == errInternal:
 		return map[string]any{kCode: -32603, kMessage: reason}
 	}

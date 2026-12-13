@@ -24,7 +24,21 @@ func TestCompanionFirefox(t *testing.T) { t.Parallel(); companionUI(t, firefoxPa
 // A Hermes that does not report the new settings keeps them in the header menu and has no tab.
 func TestCompanionLegacyHermesChrome(t *testing.T) {
 	t.Parallel()
-	companionUI(t, chromePath(t), false, true)
+	companionUI(t, chromePath(t), false, "legacy")
+}
+
+// Hermes t86 reads the new settings but its companion.settings refuses them: the tab must not
+// show (the header panel stays), whatever companion.state reads.
+func TestCompanionReadsButCannotWriteKeepsTheHeaderPanelChrome(t *testing.T) {
+	t.Parallel()
+	companionUI(t, chromePath(t), false, "t86")
+}
+
+// A write the Hermes refuses after the tab showed reads plainly in the section, and the switch
+// goes back to what is saved.
+func TestCompanionRefusedSaveReadsPlainAndTheSwitchSnapsBackChrome(t *testing.T) {
+	t.Parallel()
+	companionUI(t, chromePath(t), false, "refused")
 }
 
 func TestCompanionEmptyChrome(t *testing.T)  { t.Parallel(); companionUI(t, chromePath(t), true) }
@@ -46,7 +60,7 @@ func TestCompanionAbsentChrome(t *testing.T) {
 	}
 }
 
-func companionUI(t *testing.T, bin string, empty bool, legacy ...bool) {
+func companionUI(t *testing.T, bin string, empty bool, variant ...string) {
 	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -61,12 +75,26 @@ func companionUI(t *testing.T, bin string, empty bool, legacy ...bool) {
 		e.gw.SetCompanion(gatewaytest.Companion{Settings: gateway.CompanionSettings{DailyCap: 3, ActiveStartHour: 8, ActiveEndHour: 21, Timezone: cmpZone}})
 	} else {
 		companionFixture(e)
-		if len(legacy) > 0 {
+		if len(variant) > 0 {
 			// Hermes before the new settings reports none of them.
-			e.gw.SetCompanion(gatewaytest.Companion{Threads: []gateway.CompanionThread{{ID: "t1", Title: "Pi order arrives Tue", Sub: "from pi-cluster"}},
-				Interests: []string{"Re:Zero light novels"}, Quiet: []string{"Sports scores"},
-				Settings: gateway.CompanionSettings{DailyCap: 3, ActiveStartHour: 8, ActiveEndHour: 21, Timezone: cmpZone}, SentToday: 2, Watching: 1})
-			mode = "legacy"
+			mode = variant[0]
+			switch mode {
+			case "legacy":
+				e.gw.SetCompanion(gatewaytest.Companion{Threads: []gateway.CompanionThread{{ID: "t1", Title: "Pi order arrives Tue", Sub: "from pi-cluster"}},
+					Interests: []string{"Re:Zero light novels"}, Quiet: []string{"Sports scores"},
+					Settings: gateway.CompanionSettings{DailyCap: 3, ActiveStartHour: 8, ActiveEndHour: 21, Timezone: cmpZone}, SentToday: 2, Watching: 1})
+			case "t86":
+				// Shaped like the real t86: reads every new field, refuses to write them, reports no writable keys.
+				c := companionFull()
+				c.Settings.Writable = nil
+				c.RejectKeys = []string{"enabled", "digest_time", "min_gap_hours", "sources", "user_name", "github_user", "covered_add", "covered_remove"}
+				e.gw.SetCompanion(c)
+				mode = "legacy"
+			case "refused":
+				c := companionFull()
+				c.RejectKeys = []string{"enabled", "digest_time"}
+				e.gw.SetCompanion(c)
+			}
 		}
 		// The Companion has a note newer than anything the user has read.
 		e.gw.AddSession(&gatewaytest.Session{ID: "p1", Title: "rezero-theories", Live: true, StartedAt: 700,
@@ -90,7 +118,7 @@ func companionUI(t *testing.T, bin string, empty bool, legacy ...bool) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if empty || len(legacy) > 0 {
+	if empty || len(variant) > 0 {
 		return
 	}
 	// The run changed the Companion's settings in Settings, Companion.

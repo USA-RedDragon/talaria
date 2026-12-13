@@ -20,8 +20,11 @@ type Companion struct {
 	Interests []string
 	Quiet     []string
 	Settings  gateway.CompanionSettings
-	SentToday int
-	Watching  int
+	// RejectKeys are companion.settings keys this Hermes refuses with the 4000 a params model with
+	// extra="forbid" answers, as Hermes t86 does for the keys it reads but cannot write.
+	RejectKeys []string
+	SentToday  int
+	Watching   int
 }
 
 type companionData struct {
@@ -219,6 +222,11 @@ func (g *Gateway) hCompanionSettings(_ *conn, p map[string]any) (any, string, fu
 		return nil, r, nil
 	}
 	d := g.companionData()
+	for _, k := range keys(p) {
+		if slices.Contains(d.RejectKeys, k) {
+			return nil, "invalid params for companion.settings: " + k + ": Extra inputs are not permitted — the client and the Hermes backend are out of sync (different versions); run `hermes update` and restart both", nil
+		}
+	}
 	if n, ok := num(p, "daily_cap"); ok {
 		d.Settings.DailyCap = int(n)
 	}

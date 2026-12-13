@@ -34,15 +34,47 @@ func companionRow(id, text, chat string) map[string]any {
 func companionFixture(e *hubEnv) {
 	e.gw.AddSession(&gatewaytest.Session{ID: cmpID, Title: titleCompanion, Live: true, StartedAt: float64(time.Now().Add(time.Hour).Unix()),
 		Messages: []map[string]any{companionRow(cmpNoteOne, cmpTextPi, "pi-cluster"), companionRow(cmpNoteTwo, cmpTextLse, "apartment-lease")}})
-	e.gw.SetCompanion(gatewaytest.Companion{
+	e.gw.SetCompanion(companionFull())
+}
+
+// companionFull is a Hermes that reads and writes every Companion setting.
+func companionFull() gatewaytest.Companion {
+	return gatewaytest.Companion{
 		Threads:   []gateway.CompanionThread{{ID: "t1", Title: "Pi order arrives Tue", Sub: "from pi-cluster · Nov 28"}},
 		Interests: []string{"Re:Zero light novels", "Home cluster upkeep"},
 		Quiet:     []string{"Sports scores"},
 		Settings: gateway.CompanionSettings{DailyCap: 3, ActiveStartHour: 8, ActiveEndHour: 21, Timezone: cmpZone,
 			MinGapHours: 2, Enabled: cmpEnabled(), DigestTime: "08:00", UserName: nameAlice, GithubUser: userAlice, Covered: []string{topicWeather},
-			Sources: map[string]bool{"loops": true, "github": true, "hn": true, "arxiv": true, "local_news": true, "homelab": false, "wire": false}},
+			Sources: map[string]bool{"loops": true, "github": true, "hn": true, "arxiv": true, "local_news": true, "homelab": false, "wire": false},
+			Writable: []string{"daily_cap", "active_start_hour", "active_end_hour", "enabled", "digest_time", "min_gap_hours", "sources",
+				"user_name", "github_user", "covered_add", "covered_remove"}},
 		SentToday: 2, Watching: 1,
-	})
+	}
+}
+
+// A refused save reads plainly: no gateway jargon, and no command the reader cannot run.
+func TestCompanionRefusedSettingsReadPlainly(t *testing.T) {
+	t.Parallel()
+	e := setup(t)
+	e.gw.AddSession(&gatewaytest.Session{ID: cmpID, Title: titleCompanion, Live: true, StartedAt: 800})
+	c := companionFull()
+	c.RejectKeys = []string{"enabled"}
+	e.gw.SetCompanion(c)
+	cl := client(t)
+	m := login(t, e, cl)
+	var out map[string]any
+	if s := companionCall(t, e, cl, m, http.MethodPost, "/api/companion/settings", map[string]any{"enabled": false}, &out); s != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", s)
+	}
+	msg, _ := out["error"].(string)
+	for _, bad := range []string{"hermes update", "gateway error", "out of sync", "Extra inputs", "4000"} {
+		if strings.Contains(msg, bad) {
+			t.Fatalf("the refusal shows %q: %s", bad, msg)
+		}
+	}
+	if !strings.Contains(msg, "doesn't support this setting yet") {
+		t.Fatalf("the refusal = %q", msg)
+	}
 }
 
 func companionCall(t *testing.T, e *hubEnv, c *http.Client, m me, method, path string, body any, out any) int {

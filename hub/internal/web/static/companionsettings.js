@@ -45,7 +45,7 @@ window.HubCompanionSettings = {
           err = "";
           if (ctx.changed) ctx.changed();
         } catch (e) {
-          err = "Could not change that: " + e.message;
+          err = "Couldn't save. " + e.message;
         }
         waiting--;
         busy = waiting > 0;

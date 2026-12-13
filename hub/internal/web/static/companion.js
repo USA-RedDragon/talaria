@@ -425,7 +425,7 @@ window.HubCompanion = (() => {
       S.latest = S.st.latest || S.latest;
       renderAll();
     } catch (e) {
-      ctx.banner("Could not change that: " + e.message, true);
+      ctx.banner("Couldn't save. " + e.message, true);
     }
   }
 
@@ -451,11 +451,19 @@ window.HubCompanion = (() => {
     return s;
   }
 
+  // Settings, Companion exists only for a Hermes that says it accepts every key the section saves
+  // (settings.writable): one that can read the new fields but not write them keeps the header panel.
+  const WRITES = ["enabled", "digest_time", "min_gap_hours", "sources", "user_name", "github_user", "covered_add", "covered_remove"];
+  function writesSettings(st) {
+    const s = st && st.settings;
+    return !!(s && s.sources && Array.isArray(s.writable) && WRITES.every((k) => s.writable.includes(k)));
+  }
+
   function renderMenu() {
     const p = panel();
     if (!p || !S.st) return;
     const st = S.st;
-    const moved = !!(st.settings && st.settings.sources);
+    const moved = writesSettings(st);
     const keep = p.querySelector("input[type=text]");
     const draft = keep ? keep.value : "";
     p.replaceChildren();
@@ -552,5 +560,5 @@ window.HubCompanion = (() => {
     return Object.assign({}, c, { origin_session: md.origin_session || c.origin_session });
   }
 
-  return { setup, meta, supported: () => S.supported, settingsReady: () => !!(S.supported && S.st && S.st.settings && S.st.settings.sources), backend: () => S.backend, note, listed, line, sync, send, active, isCompanion, refresh: () => load(S.version) };
+  return { setup, meta, supported: () => S.supported, settingsReady: () => !!(S.supported && writesSettings(S.st)), backend: () => S.backend, note, listed, line, sync, send, active, isCompanion, refresh: () => load(S.version) };
 })();

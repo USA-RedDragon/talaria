@@ -1,5 +1,7 @@
 package gateway
 
+import "slices"
+
 // The Companion's methods. The Companion is one chat per user (session id
 // CompanionSessionID) whose assistant rows are notes; the live state of each
 // note comes from companion.state, since rows are immutable. A gateway from
@@ -37,6 +39,19 @@ type CompanionSettings struct {
 	GithubUser  string          `json:"github_user,omitempty"`
 	Covered     []string        `json:"covered_topics,omitempty"`
 	Sources     map[string]bool `json:"sources,omitempty"`
+	// Writable lists the companion.settings keys this Hermes accepts. The page shows the settings
+	// it can save, so a Hermes that reads the new fields but cannot write them keeps the old panel.
+	Writable []string `json:"writable,omitempty"`
+}
+
+// WritesSettings reports whether companion.settings accepts everything Settings, Companion saves.
+func (s CompanionSettings) WritesSettings() bool {
+	for _, k := range []string{"enabled", "digest_time", "min_gap_hours", "sources", "user_name", "github_user", "covered_add", "covered_remove"} {
+		if !slices.Contains(s.Writable, k) {
+			return false
+		}
+	}
+	return true
 }
 
 // CompanionNote is one note's live state: open, done, snoozed or muted, with

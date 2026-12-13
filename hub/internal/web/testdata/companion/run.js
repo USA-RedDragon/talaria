@@ -225,6 +225,29 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
   assert.strictEqual(await ev(`document.querySelector('#set-companion [aria-label="Your name"]').value`), "Alice");
   assert.strictEqual(await ev(`document.querySelector('#set-companion [aria-label="Morning digest time"]').value`), "08:00");
   await shot("settings", async () => {}, true);
+  if (mode === "refused") {
+    // Hermes refuses the switch and the digest time: the section says so plainly and every control
+    // goes back to what is saved.
+    await ev(`(document.querySelector('#set-companion [aria-label="Companion"]').click(), 1)`);
+    await until(`document.querySelector("#set-companion p.err")`, "the refusal is shown in the section");
+    const refusal = await text("#set-companion p.err");
+    assert.ok(/Couldn.t save\. Hermes on this server doesn.t support this setting yet\./.test(refusal), "plain refusal: " + refusal);
+    for (const bad of ["hermes update", "gateway error", "out of sync", "Extra inputs", "4000", "companion.settings"]) {
+      assert.ok(!refusal.includes(bad), "the refusal shows " + bad + ": " + refusal);
+    }
+    assert.strictEqual(await ev(`document.querySelector('#set-companion [aria-label="Companion"]').checked`), true, "the switch snaps back to On");
+    assert.ok(/^On\./.test(await text("#set-companion .mainswitch small")), "the switch still says On");
+    await shot("settings-refused", async () => {}, true);
+    const set0 = (label, v) => ev(`(() => { const i = document.querySelector('#set-companion [aria-label="${label}"]'); i.value = ${q(v)}; i.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
+    await set0("Morning digest time", "09:30");
+    await until(`document.querySelector('#set-companion [aria-label="Morning digest time"]').value === "08:00" && document.querySelector("#set-companion p.err")`, "the time goes back to the saved one");
+    // A save Hermes accepts clears the message.
+    await set0("Your name", "Alice B");
+    await until(`!document.querySelector("#set-companion p.err") && document.querySelector('#set-companion [aria-label="Your name"]').value === "Alice B"`, "a good save clears the refusal");
+    console.log("ok");
+    c.close();
+    return;
+  }
   const set = (label, v) => ev(`(() => { const i = document.querySelector('#set-companion [aria-label="${label}"]'); i.value = ${q(v)}; i.dispatchEvent(new Event("change", { bubbles: true })); return 1; })()`);
   // The answer to the first change is held until a later change has answered, as a slow request would
   // be (or 1.5 s, which a page that sends one change at a time waits out): the section must still end
