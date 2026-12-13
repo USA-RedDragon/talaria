@@ -228,8 +228,8 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
   if (mode === "refused") {
     // Hermes refuses the switch and the digest time: the section says so plainly and every control
     // goes back to what is saved.
-    await ev(`(document.querySelector('#set-companion [aria-label="Companion"]').click(), 1)`);
-    await until(`document.querySelector("#set-companion p.err")`, "the refusal is shown in the section");
+    // A late redraw of the section can swallow one click on a slow runner: click again until Hermes' refusal shows.
+    await until(`(() => { if (document.querySelector("#set-companion p.err")) return true; const i = document.querySelector('#set-companion [aria-label="Companion"]'); if (i && !i.disabled) i.click(); return false; })()`, "the refusal is shown in the section");
     const refusal = await text("#set-companion p.err");
     assert.ok(/Couldn.t save\. Hermes on this server doesn.t support this setting yet\./.test(refusal), "plain refusal: " + refusal);
     for (const bad of ["hermes update", "gateway error", "out of sync", "Extra inputs", "4000", "companion.settings"]) {
