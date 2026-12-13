@@ -29,8 +29,6 @@ func companionRow(id, text, chat string) map[string]any {
 			"why": map[string]any{"reason": "you asked about it", keySession: "pi-cluster", "title": chat, "date": "Nov 28"}}}}
 }
 
-var cmpOn = true
-
 // companionFixture is the Companion session with two notes, and the state
 // the gateway keeps for them.
 func companionFixture(e *hubEnv) {
@@ -41,7 +39,7 @@ func companionFixture(e *hubEnv) {
 		Interests: []string{"Re:Zero light novels", "Home cluster upkeep"},
 		Quiet:     []string{"Sports scores"},
 		Settings: gateway.CompanionSettings{DailyCap: 3, ActiveStartHour: 8, ActiveEndHour: 21, Timezone: cmpZone,
-			MinGapHours: 2, Enabled: &cmpOn, DigestTime: "08:00", UserName: "Alice", GithubUser: "alice", Covered: []string{"weather"},
+			MinGapHours: 2, Enabled: cmpEnabled(), DigestTime: "08:00", UserName: "Alice", GithubUser: "alice", Covered: []string{"weather"},
 			Sources: map[string]bool{"loops": true, "github": true, "hn": true, "arxiv": true, "local_news": true, "homelab": false, "wire": false}},
 		SentToday: 2, Watching: 1,
 	})
@@ -217,3 +215,5 @@ func TestCompanionNeedsSignIn(t *testing.T) {
 		t.Fatalf("fresh without a CSRF token = %d (token %q)", resp.StatusCode, m.CSRF)
 	}
 }
+
+func cmpEnabled() *bool { on := true; return &on }

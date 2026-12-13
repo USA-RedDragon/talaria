@@ -569,7 +569,7 @@ func TestTheCompanionsJobsAreNotTheUsersToTouch(t *testing.T) {
 	e := setup(t, alice)
 	ctx := context.Background()
 	e.dash.Add(map[string]any{"id": "mine", kName: "Weekly backup check"})
-	ids := []string{}
+	ids := make([]string, 0, 3)
 	for _, role := range []string{"check", "digest", "discovery"} {
 		// A job named like the user's own is still the Companion's when it carries the marker, and
 		// one without the marker is the user's whatever its name.
