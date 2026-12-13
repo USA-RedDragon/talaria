@@ -33,7 +33,7 @@ internal/acphost/acphost.go	291	232
 internal/acphost/proc_unix.go	3	1
 internal/acphost/rewrite.go	260	237
 internal/acphost/sweep.go	30	28
-internal/acphost/sweep_linux.go	49	36
+internal/acphost/sweep_linux.go	49	35
 internal/allowlist/allowlist.go	27	26
 internal/attest/attest.go	141	123
 internal/attest/bundle.go	248	212
@@ -83,7 +83,7 @@ internal/executor/executor.go	141	127
 internal/executor/holder_unix.go	102	77
 internal/executor/punch_linux.go	8	7
 internal/executor/scope.go	82	75
-internal/executor/spool_unix.go	371	301
+internal/executor/spool_unix.go	371	300
 internal/filelock/filelock_unix.go	12	12
 internal/fstrack/adopt.go	55	39
 internal/fstrack/adopt_linux.go	211	122
@@ -92,7 +92,7 @@ internal/fstrack/client.go	67	54
 internal/fstrack/event.go	54	49
 internal/fstrack/install.go	48	37
 internal/fstrack/reduce.go	147	139
-internal/fstrack/selfupdate.go	29	24
+internal/fstrack/selfupdate.go	29	26
 internal/fstrack/server_linux.go	252	164
 internal/fstrack/source_linux.go	96	0
 internal/fstrack/tracer.go	56	54
