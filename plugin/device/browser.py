@@ -1025,11 +1025,7 @@ def taint_hosts() -> list[str]:
 
 def _hook_timeout() -> float:
     """Hermes's ``plugins.hook_callback_timeout``; 0 when hooks run without one."""
-    try:
-        from hermes_cli.plugins import _resolve_hook_callback_timeout
-        return max(0.0, float(_resolve_hook_callback_timeout()))
-    except Exception:
-        return 30.0
+    return _core()._hook_timeout()
 
 
 def _hook_wait() -> float:

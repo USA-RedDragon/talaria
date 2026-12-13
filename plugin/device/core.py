@@ -383,6 +383,15 @@ def reconnect_wait_seconds() -> float:
     return float(min(value, MAX_RECONNECT_WAIT_S))
 
 
+def _hook_timeout() -> float:
+    """Hermes's ``plugins.hook_callback_timeout``; 0 when hooks run without one."""
+    try:
+        from hermes_cli.plugins import _resolve_hook_callback_timeout
+        return max(0.0, float(_resolve_hook_callback_timeout()))
+    except Exception:
+        return 30.0
+
+
 def dev_static_tokens() -> bool:
     return settings().get("dev_static_tokens") is True
 
@@ -1132,11 +1141,13 @@ class Hub:
         return time.monotonic() - since < RECONNECT_RECENT_S
 
     def await_device(self, key: str, timeout: Optional[float] = None,
-                     known: bool = False) -> tuple[Optional[DeviceConn], float]:
+                     known: bool = False, mark_waited_out: bool = True) -> tuple[Optional[DeviceConn], float]:
         """``(connection, seconds waited)`` for the device with id or name ``key``. A device that
         is away but may come back (a gateway handoff, a hub restart) is waited for up to
         ``timeout`` (reconnect_wait_seconds); the connection is None when it did not come back.
-        ``known``: see _may_come_back."""
+        ``known``: see _may_come_back. ``mark_waited_out``: a wait that runs out makes later calls
+        fail at once until the device reconnects; a short wait (the pre_tool_call hook's) sets this
+        false so it does not decide for the handler's full wait."""
         limit = reconnect_wait_seconds() if timeout is None else timeout
         start = time.monotonic()
         with self._lock:
@@ -1148,7 +1159,8 @@ class Hub:
             while conn is None:
                 left = deadline - time.monotonic()
                 if left <= 0:
-                    self._waited_out.add(self._names.get(key, key))
+                    if mark_waited_out:
+                        self._waited_out.add(self._names.get(key, key))
                     logger.warning("device: %s did not reconnect within %ss", key, limit)
                     return None, time.monotonic() - start
                 self._arrived.wait(left)
@@ -1518,18 +1530,19 @@ class Hub:
             return False
 
     def run(self, device_id: str, cmd: str, cwd: str, timeout: float = 20,
-            stdin: Optional[str] = None) -> tuple[int, str, DeviceProcess]:
-        """Run a short command synchronously and return ``(code, output, process)``."""
+            stdin: Optional[str] = None, wait_slack: float = 5) -> tuple[int, str, DeviceProcess]:
+        """Run a short command synchronously and return ``(code, output, process)``. The device's own
+        ``timeout`` and ``wait_slack`` seconds after it are the longest this waits."""
         proc = self.start(device_id, cmd=cmd, cwd=cwd, login=False, timeout=timeout, stdin=stdin)
         # Read while the command runs: output past the pipe's buffer would block the pump thread.
         chunks: list[str] = []
         reader = threading.Thread(target=lambda: chunks.append(proc.stdout.read()), daemon=True,
                                   name=f"device-run-{proc.request_id[:8]}")
         reader.start()
-        if proc.wait(timeout + 5) is None:
+        if proc.wait(timeout + wait_slack) is None:
             proc.kill()
-            proc.wait(5)
-            reader.join(5)
+            proc.wait(min(5, max(0.2, wait_slack)))
+            reader.join(min(5, max(0.2, wait_slack)))
             return EXIT_KILLED, "timed out", proc
         reader.join()
         proc.stdout.close()
@@ -1954,6 +1967,42 @@ def resolve_current() -> Resolution:
     return resolve_session(current_session_id())
 
 
+@dataclass(frozen=True)
+class GuardBudget:
+    """What the pre_tool_call guard may spend: Hermes abandons a hook callback that runs past
+    ``plugins.hook_callback_timeout`` and blocks that tool's later calls while it backs off. The guard
+    ends inside half of that timeout; its waits for an away device take at most a quarter of it, in all."""
+    wait_until: float  # time.monotonic() deadline of every wait for the device
+    end: float  # time.monotonic() deadline of the whole guard
+
+    @classmethod
+    def start(cls) -> Optional["GuardBudget"]:
+        cap = _hook_timeout()
+        if cap <= 0:
+            return None
+        now = time.monotonic()
+        return cls(now + cap / 4, now + cap / 2)
+
+    def wait_left(self) -> float:
+        return max(0.0, self.wait_until - time.monotonic())
+
+    def left(self) -> float:
+        return max(0.0, self.end - time.monotonic())
+
+
+# Set while pre_tool_call runs; tool handlers run outside it and wait the full reconnect time.
+_GUARD: contextvars.ContextVar[Optional[GuardBudget]] = contextvars.ContextVar("hermes_device_guard", default=None)
+
+
+def _device_wait() -> tuple[Optional[float], bool]:
+    """``(timeout, mark_waited_out)`` for Hub.await_device: the full wait in a tool handler, what is
+    left of the guard's wait budget in the pre_tool_call hook."""
+    budget = _GUARD.get()
+    if budget is None:
+        return None, True
+    return budget.wait_left(), False
+
+
 # Seconds a terminal call's guard waited for the device, by session, for the command's note.
 _WAITED: dict[str, float] = {}
 _WAITED_LOCK = threading.Lock()
@@ -1966,10 +2015,12 @@ def await_resolution(res: Resolution) -> tuple[Resolution, float]:
     if res.state == STATE_BOUND and res.binding is not None:
         # A binding (stored, or a scheduled job's device) names a device this Hermes knows, also when
         # this process has not seen it connect yet (a gateway that took over from a carrier, 4.7 point 8).
-        _, waited = hub().await_device(res.binding.device_id, known=True)
+        timeout, mark = _device_wait()
+        _, waited = hub().await_device(res.binding.device_id, timeout=timeout, known=True, mark_waited_out=mark)
         return res, waited
     if res.state == STATE_FAIL_CLOSED and res.sandbox and fallback_device():
-        conn, waited = hub().await_device(fallback_device())
+        timeout, mark = _device_wait()
+        conn, waited = hub().await_device(fallback_device(), timeout=timeout, mark_waited_out=mark)
         if conn is not None and waited > 0:
             return resolve_session(res.session_id), waited
         return res, waited
@@ -2045,13 +2096,14 @@ def _sh(script: str, *args: str) -> str:
 
 
 def run_script(device_id: str, script: str, args: Iterable[str], cwd: str, timeout: float = 30,
-               stdin: Optional[str] = None, output_in_error: bool = True) -> tuple[int, str, str]:
+               stdin: Optional[str] = None, output_in_error: bool = True,
+               wait_slack: float = 5) -> tuple[int, str, str]:
     """Run a /bin/sh script on the device. Returns ``(code, output after the marker, error)``.
     The marker keeps shell startup noise out of the result. Without the marker the error is the
     output, unless output_in_error is false (for output that may hold file contents)."""
     mark = _MARK.format(uuid.uuid4().hex[:12])
     full = f"printf '%s\\n' {shlex.quote(mark)}\n{script}"
-    code, out, proc = hub().run(device_id, _sh(full, *args), cwd, timeout, stdin=stdin)
+    code, out, proc = hub().run(device_id, _sh(full, *args), cwd, timeout, stdin=stdin, wait_slack=wait_slack)
     idx = out.find(mark + "\n")
     body = out[idx + len(mark) + 1:] if idx >= 0 else ""
     err = proc.error or ("" if idx >= 0 or not output_in_error else out.strip())
@@ -2118,12 +2170,44 @@ done
 """
 
 
+def run_script_bounded(device_id: str, script: str, args: Iterable[str], cwd: str, timeout: float = 30,
+                       what: str = "answer") -> tuple[int, str, str]:
+    """run_script, and in the pre_tool_call hook one that ends inside the guard's budget (see GuardBudget):
+    the device's timeout and the wait after it come from what is left of it, and a worker keeps a step
+    that Hub.start itself holds up (a sandbox mkdir) inside it too. Raises DeviceError when it ran out."""
+    budget = _GUARD.get()
+    if budget is None:
+        return run_script(device_id, script, args, cwd, timeout)
+    left = budget.left()
+    if left <= 0.05:
+        raise DeviceError(f"device {device_id} did not answer in time to {what}")
+    timeout = min(timeout, max(0.05, left * 0.6))
+    box: list = []
+    ctx = contextvars.copy_context()
+
+    def work() -> None:
+        try:
+            box.append(ctx.run(run_script, device_id, script, args, cwd, timeout=timeout,
+                               wait_slack=max(0.0, left - timeout)))
+        except BaseException as exc:
+            box.append(exc)
+    threading.Thread(target=work, daemon=True, name="device-guard-rpc").start()
+    deadline = time.monotonic() + left
+    while not box and time.monotonic() < deadline:
+        time.sleep(0.005)
+    if not box:
+        raise DeviceError(f"device {device_id} did not answer in time to {what}")
+    if isinstance(box[0], BaseException):
+        raise box[0]
+    return box[0]
+
+
 def device_realpaths(res: Resolution, paths: list[str]) -> list[str]:
     """Each absolute device path with symlinks resolved on the device (missing tails kept)."""
     if not paths:
         return []
     b = res.binding
-    code, body, err = run_script(b.device_id, _RESOLVE, paths, cwd=b.dir)
+    code, body, err = run_script_bounded(b.device_id, _RESOLVE, paths, cwd=b.dir, what=f"check {', '.join(paths)}")
     out = [posixpath.normpath(p) for p in body.split("\0")[:len(paths)] if p]
     if code != 0 or len(out) != len(paths):
         raise DeviceError(err or f"device {b.device_id} could not resolve {', '.join(paths)} (exit {code})")
@@ -2170,7 +2254,9 @@ def read_device_file(res: Resolution, path: str, max_bytes: int = MAX_READ_BYTES
 
 
 def active_conn(res: Resolution) -> DeviceConn:
-    conn = hub().await_device(res.binding.device_id)[0] if res.binding else None
+    timeout, mark = _device_wait()
+    conn = (hub().await_device(res.binding.device_id, timeout=timeout, mark_waited_out=mark)[0]
+            if res.binding else None)
     if conn is None:
         device = res.binding.device_id if res.binding else "?"
         raise DeviceError(f"device {device} is not connected; session {res.session_id} cannot reach its files")
@@ -2238,9 +2324,10 @@ def device_homes(conn: DeviceConn) -> list[str]:
     would otherwise never match a path inside them."""
     home = posixpath.normpath(conn.home)
     if conn.real_home is None and conn.roots:
-        code, body, _err = run_script(conn.device_id, _REAL_HOME, [home], cwd=conn.roots[0], timeout=10)
+        code, body, _err = run_script_bounded(conn.device_id, _REAL_HOME, [home], cwd=conn.roots[0], timeout=10,
+                                              what="find its home folder")
         lines = [ln for ln in body.splitlines() if ln.startswith("/")]
-        if code != EXIT_LOST:
+        if code not in (EXIT_LOST, EXIT_KILLED):
             real = lines[-1] if code == 0 and lines else ""
             conn.real_home = real if real and posixpath.normpath(real) == real else ""
     return list(dict.fromkeys([home, *([conn.real_home] if conn.real_home else [])]))
@@ -3940,11 +4027,14 @@ def _block(message: str) -> dict:
 def pre_tool_call(tool_name: str = "", args: Optional[dict] = None, task_id: str = "", session_id: str = "",
                   **_kwargs) -> Optional[dict]:
     """The section 8.6 guard. Any exception blocks the call: Hermes runs a tool whose hook raised."""
+    token = _GUARD.set(GuardBudget.start())
     try:
         return _guard(tool_name, args if isinstance(args, dict) else {}, task_id)
     except Exception as exc:
         logger.warning("device: pre_tool_call guard failed for %s", tool_name, exc_info=True)
         return _block(f"talaria: {tool_name} refused because the device check failed: {exc}")
+    finally:
+        _GUARD.reset(token)
 
 
 def _guard(tool_name: str, args: dict, task_id: str) -> Optional[dict]:

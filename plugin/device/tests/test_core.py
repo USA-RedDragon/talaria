@@ -1087,6 +1087,117 @@ class GuardTests(Base):
         self.assertIsNone(self.guard("write_file", path="/etc/passwd", content="x"))
 
 
+class GuardBudgetTests(Base):
+    """The pre_tool_call guard ends well inside Hermes's hook callback timeout, whatever the device does:
+    a call past it makes Hermes block the tool for later calls."""
+    HOOK = 2.0
+
+    def setUp(self):
+        super().setUp()
+        self.bind()
+        for p in (mock.patch.object(core, "_record_cwd", lambda task, cwd: None),
+                  mock.patch("tools.file_tools_paths._terminal_env_type_for_task", lambda task_id="default": "device"),
+                  mock.patch.object(core, "_hook_timeout", lambda: self.HOOK)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.cfg["reconnect_wait_seconds"] = 5
+        # Other test files leave the handoff module marked as handing off, which stops every wait.
+        handoff = sys.modules.get("hermes_device_handoff")
+        if handoff is not None:
+            p = mock.patch.object(handoff, "handing_off", False)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def guard(self, tool, **args):
+        return core.pre_tool_call(tool_name=tool, args=args, task_id="t", session_id=self.session)
+
+    def test_guard_with_the_device_away_ends_inside_half_the_hook_timeout(self):
+        self.hub.detach(self.device.conn, resumable=True)
+        for tool, args in (("terminal", {"command": "pwd"}), ("process_manage", {"action": "list"}),
+                           ("read_file", {"path": "f.txt"}), ("read_terminal", {}), ("execute_code", {"code": "1"})):
+            start = time.monotonic()
+            self.guard(tool, **args)
+            self.assertLess(time.monotonic() - start, self.HOOK / 2, tool)
+
+    def test_a_guard_wait_that_runs_out_leaves_the_handler_wait_alone(self):
+        self.hub.detach(self.device.conn, resumable=True)
+        self.guard("terminal", command="pwd")
+        start = time.monotonic()
+        conn, waited = self.hub.await_device(self.device.conn.device_id, timeout=0.4, known=True)
+        self.assertIsNone(conn)
+        self.assertGreaterEqual(time.monotonic() - start, 0.35, "the device was marked waited out by the guard")
+        self.assertGreaterEqual(waited, 0.35)
+
+    def test_a_full_wait_that_runs_out_still_marks_the_device(self):
+        self.hub.detach(self.device.conn, resumable=True)
+        self.hub.await_device(self.device.conn.device_id, timeout=0.2, known=True)
+        start = time.monotonic()
+        self.hub.await_device(self.device.conn.device_id, timeout=0.4, known=True)
+        self.assertLess(time.monotonic() - start, 0.2)
+
+    def test_handler_still_waits_the_full_time_after_the_guard(self):
+        self.cfg["reconnect_wait_seconds"] = 5
+        env = self.env()
+        self.hub.detach(self.device.conn, resumable=True)
+        self.guard("terminal", command="echo hi")
+        conn = self.device.conn
+
+        def back():
+            time.sleep(1.5)
+            self.device.conn = self.device.make_conn(conn.device_id, conn.name, conn.tmp_dir, conn.home)
+            self.hub.attach(self.device.conn)
+        t = threading.Thread(target=back, daemon=True)
+        t.start()
+        self.addCleanup(t.join, 5)
+        r = env.execute("echo hi")
+        self.assertEqual(r["returncode"], 0)
+        self.assertIn("to reconnect]", r["output"])
+
+    def test_reconnect_ends_the_guard_wait_at_once(self):
+        self.HOOK = 40.0
+        self.cfg["reconnect_wait_seconds"] = 60
+        self.hub.detach(self.device.conn, resumable=True)
+        conn = self.device.conn
+
+        def back():
+            time.sleep(0.3)
+            self.device.conn = self.device.make_conn(conn.device_id, conn.name, conn.tmp_dir, conn.home)
+            self.hub.attach(self.device.conn)
+        t = threading.Thread(target=back, daemon=True)
+        t.start()
+        self.addCleanup(t.join, 5)
+        start = time.monotonic()
+        self.assertEqual(self.guard("read_file", path="f.txt"),
+                         {"action": "modify", "args": {"path": str(self.root / "f.txt")}})
+        self.assertLess(time.monotonic() - start, 2.0)
+
+    def test_write_file_guard_bounds_the_realpath_rpc_by_the_remaining_budget(self):
+        self.HOOK = 4.0
+        seen = []
+        real = core.run_script
+
+        def spy(device_id, script, args, cwd, timeout=30, **kw):
+            seen.append(timeout + kw.get("wait_slack", 5))
+            return real(device_id, script, args, cwd, timeout=timeout, **kw)
+        with mock.patch.object(core, "run_script", spy):
+            self.guard("write_file", path="new.txt", content="x")
+        self.assertTrue(seen)
+        for total in seen:
+            self.assertLessEqual(total, self.HOOK / 2)
+
+    def test_a_running_command_does_not_hold_up_other_guards(self):
+        self.HOOK = 4.0
+        env = self.env()
+        t = threading.Thread(target=lambda: env.execute("sleep 3"), daemon=True)
+        t.start()
+        self.addCleanup(t.join, 10)
+        time.sleep(0.3)
+        start = time.monotonic()
+        self.assertIsNone(self.guard("write_file", path=str(self.root / "w.txt"), content="x"))
+        self.guard("process_manage", action="list")
+        self.assertLess(time.monotonic() - start, 1.5)
+
+
 class ReaderTests(Base):
     def setUp(self):
         super().setUp()
