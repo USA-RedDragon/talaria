@@ -71,6 +71,7 @@ window.HubOrigin = (() => {
       display_text: str(m.display_text) || str(md.display_text),
       skill_text: str(m.skill_text),
       authorship: authorshipOf(m.authorship) || authorshipOf(md.authorship),
+      outcomes: Array.isArray(md.outcomes) ? md.outcomes : null,
     };
   }
 
@@ -286,8 +287,15 @@ window.HubOrigin = (() => {
     return v;
   }
 
+  // outcomes puts the stored outcome of a subagent's result over its card.
+  function outcomes(v, m) {
+    const o = row(m).outcomes;
+    if (o && v && v.notice && window.HubNotice.withOutcomes) v.notice = window.HubNotice.withOutcomes(v.notice, o);
+    return v;
+  }
+
   function classify(m) {
-    const v = classify1(m);
+    const v = outcomes(classify1(m), m);
     const text = str((m || {}).skill_text);
     if (text && str(m.display_kind).trim() === "skill_invocation" && v.show === "user") {
       const s = skillTurn(cutNotes(text));

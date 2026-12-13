@@ -170,6 +170,7 @@ window.HubNotice = (() => {
       const end = i + 1 < heads.length ? heads[i + 1].index : body.length;
       const text = body.slice(m.index + m[0].length, end).trim();
       const row = taskRow((m[4] || "").trim(), m[5], m[7] || "", m[6] || "", routeName(text, unitModel), text, m[1] === "⚠");
+      row.taskIndex = Number(m[2]) - 1;
       if (row.state === "bad") bad++;
       rows.push(row);
     });
@@ -227,6 +228,52 @@ window.HubNotice = (() => {
       return n;
     }
     return parseBatch(body);
+  }
+
+  // withOutcomes puts the structured outcome the row stored (display_metadata.outcomes,
+  // one { task_index, status, interrupted, stop_cause, partial } per child) over a notice
+  // parsed from text. A child the parent or the user stopped, or a restart did, is
+  // "stopped", not failed; the interrupt notice is not its result, only what it had
+  // written is. A row stored before the outcomes has none and keeps what its text says.
+  const stoppedBy = new Set(["requested", "gateway_shutdown"]);
+  const stopOf = (o) => (o && o.interrupted === true && stoppedBy.has(o.stop_cause) ? o : null);
+  function stoppedRow(r, o) {
+    const meta = (r.meta || []).slice();
+    meta[0] = "Stopped";
+    const out = Object.assign({}, r, { state: "stopped", meta, title: r.title.replace(/^Subagent failed\b/, "Subagent stopped") });
+    out.result = "Stopped before it finished" + (typeof o.partial === "string" && o.partial.trim() ? "\n\n" + o.partial.trim() : "");
+    delete out.taskIndex;
+    return out;
+  }
+  function withOutcomes(n, outcomes) {
+    if (!n || n.kind !== "delegation" || !Array.isArray(outcomes) || !outcomes.length) return n;
+    const by = new Map(outcomes.filter((o) => o && typeof o === "object").map((o) => [o.task_index, o]));
+    if (!n.rows) {
+      const o = stopOf(outcomes.length === 1 ? outcomes[0] : null);
+      return o ? stoppedRow(n, o) : n;
+    }
+    let stopped = 0;
+    const rows = n.rows.map((r) => {
+      const o = stopOf(by.get(r.taskIndex));
+      if (!o) return r;
+      stopped++;
+      return stoppedRow(r, o);
+    });
+    if (!stopped) return n;
+    const out = Object.assign({}, n, { rows });
+    const bad = rows.filter((r) => r.state === "bad").length;
+    const ok = rows.filter((r) => r.state === "ok").length;
+    if (bad === 0) {
+      out.state = ok === 0 ? "stopped" : "ok";
+      out.title = ok === 0 ? rows.length + " subagents stopped" : rows.length + " subagents finished" + (stopped ? ", " + stopped + " stopped" : "");
+    } else out.title = rows.length + " subagents finished, " + bad + " failed" + (stopped ? ", " + stopped + " stopped" : "");
+    out.meta = [];
+    if (ok > 0) out.meta.push(ok + " completed");
+    if (stopped > 0) out.meta.push(stopped + " stopped");
+    if (bad > 0) out.meta.push(bad + " failed");
+    const tail = (n.meta || []).filter((m) => / in all$/.test(m) || /^tasks? \d/.test(m));
+    out.meta.push(...tail);
+    return out;
   }
 
   function commandAndOutput(t, outHead) {
@@ -501,7 +548,7 @@ window.HubNotice = (() => {
   const icons = { delegation: "check", command: "terminal", agent: "message", notice: "info", compaction: "archive" };
 
   function iconName(n) {
-    if (n.kind === "delegation") return n.state === "bad" ? "alert" : "checkcircle";
+    if (n.kind === "delegation") return n.state === "bad" ? "alert" : n.state === "stopped" ? "stop" : "checkcircle";
     return icons[n.kind] || "info";
   }
 
@@ -588,7 +635,7 @@ window.HubNotice = (() => {
     const t = String(title || "").trim();
     if (kind !== "delegation") return t || "Notice from the agent";
     return t.replace(/^Subagent finished: /, "Finished: ").replace(/^Subagent resumed and finished: /, "Resumed and finished: ")
-      .replace(/^Subagent failed: /, "Failed: ") || "Subagent finished";
+      .replace(/^Subagent failed: /, "Failed: ").replace(/^Subagent stopped: /, "Stopped: ") || "Subagent finished";
   }
 
   // commandTitle is the title of a card: the command of a background
@@ -731,5 +778,5 @@ window.HubNotice = (() => {
     });
   }
 
-  return { parse, folded, card, stamp, metaLine, rename, delegations };
+  return { parse, withOutcomes, folded, card, stamp, metaLine, rename, delegations };
 })();
