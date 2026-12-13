@@ -29,7 +29,8 @@ func TestEveryMediaPageLineGetsItsCard(t *testing.T) {
 	dir := "/opt/data/hermes/cache/pages/hermes-device/mc1/"
 	files := []string{dir + "page-aaaaaaaaaaaaaaa1.html", dir + "page-aaaaaaaaaaaaaaa2.html", dir + "page-aaaaaaaaaaaaaaa3.html"}
 	titles := []string{"Profiles", "Companion", "Warnings"}
-	msgs := []map[string]any{{kRole: roleUser, kText: "make three mockups"}}
+	msgs := make([]map[string]any, 0, 1+2*len(files)+3)
+	msgs = append(msgs, map[string]any{kRole: roleUser, kText: "make three mockups"})
 	for i, f := range files {
 		e.gw.SetFile(f, []byte("<!doctype html><title>"+titles[i]+"</title><p>x</p>"))
 		id := "c" + string(rune('1'+i))
