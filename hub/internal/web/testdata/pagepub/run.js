@@ -30,6 +30,7 @@ async function shot(c, name) {
   await ev(`[...document.querySelectorAll("#sessions *")].filter((x) => x.children.length < 4 && x.textContent.trim().startsWith("Published")).pop().click()`);
   await until(ev, `!!document.querySelector(".tool-page .page-card")`, "the page card of the page_publish call");
 
+  await until(ev, `[...document.querySelectorAll(".page-card")].filter((x) => x.getBoundingClientRect().height > 0).every((x) => x.querySelector(".name").textContent === "Tracker")`, "the cards titled by the page");
   const cards = await ev(`(() => ({
     n: [...document.querySelectorAll(".page-card")].filter((x) => x.getBoundingClientRect().height > 0).length,
     name: document.querySelector(".tool-page .page-card .name").textContent,
