@@ -31,7 +31,7 @@ func cgroupProcs(dir string) []Proc {
 		if err != nil || !d.IsDir() {
 			return nil //nolint:nilerr // a cgroup that went away has no processes
 		}
-		b, err := os.ReadFile(filepath.Join(p, "cgroup.procs")) //nolint:gosec // a cgroup file
+		b, err := os.ReadFile(filepath.Join(p, "cgroup.procs"))
 		if err != nil {
 			return nil //nolint:nilerr // see above
 		}
@@ -49,10 +49,10 @@ func cgroupProcs(dir string) []Proc {
 
 func readProc(pid int) Proc {
 	p := Proc{PID: pid}
-	if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid)); err == nil { //nolint:gosec // /proc
+	if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid)); err == nil {
 		p.Comm = strings.TrimSpace(string(b))
 	}
-	if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid)); err == nil { //nolint:gosec // /proc
+	if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid)); err == nil {
 		p.Argv = strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")
 	}
 	return p
@@ -90,7 +90,7 @@ func stdioLinked(a, b int) bool {
 		case strings.HasPrefix(l, "pipe:["):
 			mine[l] = true
 		case l == "/dev/ptmx":
-			info, err := os.ReadFile(fmt.Sprintf("/proc/%d/fdinfo/%s", a, e.Name())) //nolint:gosec // /proc
+			info, err := os.ReadFile(fmt.Sprintf("/proc/%d/fdinfo/%s", a, e.Name()))
 			if err != nil {
 				continue
 			}
