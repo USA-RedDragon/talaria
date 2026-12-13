@@ -6,8 +6,8 @@
 # Built on Hermes Agent by Nous Research (MIT). Not affiliated with or endorsed by Nous Research.
 
 ARG HERMES_IMAGE=ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t84@sha256:42d8dfaeeb7355cdc7aa74b491b0d935900e2c677adc64df3231e7a152ae1b76
-ARG HUB_IMAGE=ghcr.io/usa-reddragon/talaria-hub:v0.26.195@sha256:363d7681cdf30a8bc36bc6e5744a1426876499a2a2cfb9a46effad32e398418b
-ARG DEVICE_IMAGE=ghcr.io/usa-reddragon/talaria:v0.32.52@sha256:eb9a58aeb413ec888bb8fd02e7aa6577ea7b7bc1e9e9cd1f10eab4bf0ed2a967
+ARG HUB_IMAGE=ghcr.io/usa-reddragon/talaria-hub:v0.26.196@sha256:c204caf908ad07dbc9490484eca2827aec699c79c365fd7f54e4541f2f28b8b7
+ARG DEVICE_IMAGE=ghcr.io/usa-reddragon/talaria:v0.32.53@sha256:32511a7cc78a6046f255ec6d4ff0e70a5adb766f6c3a099d956a616c6f847d34
 # SearXNG, the agent's web search: its code and package versions come from this image
 ARG SEARXNG_IMAGE=docker.io/searxng/searxng:2026.11.13-8a53a6aa5@sha256:82b222dd1854c43241874874fbc985006556230804dc819ef2a639eeb574d0e2
 ARG CADDY_IMAGE=docker.io/library/caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d

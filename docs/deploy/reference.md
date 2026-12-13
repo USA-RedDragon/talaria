@@ -99,7 +99,7 @@ type: application
 version: 0.4.1
 # The talaria-hub release that images.hub pins, without its v (deploy/hack/check-sync.sh checks it; deploy/hack/pin.sh
 # and the release workflows move both)
-appVersion: "0.26.195"
+appVersion: "0.26.196"
 home: https://github.com/USA-RedDragon/talaria
 sources:
   - https://github.com/USA-RedDragon/talaria
@@ -174,13 +174,13 @@ telegram:
   existingSecret: ""
 
 images:
-  hub: ghcr.io/usa-reddragon/talaria-hub:v0.26.195@sha256:363d7681cdf30a8bc36bc6e5744a1426876499a2a2cfb9a46effad32e398418b
+  hub: ghcr.io/usa-reddragon/talaria-hub:v0.26.196@sha256:c204caf908ad07dbc9490484eca2827aec699c79c365fd7f54e4541f2f28b8b7
   # -- Talaria Hermes: Hermes Agent with the Talaria patches (https://usa-reddragon.github.io/talaria/deploy/images.html)
   hermes: ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t84@sha256:42d8dfaeeb7355cdc7aa74b491b0d935900e2c677adc64df3231e7a152ae1b76
-  device: ghcr.io/usa-reddragon/talaria:v0.32.52@sha256:eb9a58aeb413ec888bb8fd02e7aa6577ea7b7bc1e9e9cd1f10eab4bf0ed2a967
+  device: ghcr.io/usa-reddragon/talaria:v0.32.53@sha256:32511a7cc78a6046f255ec6d4ff0e70a5adb766f6c3a099d956a616c6f847d34
   # -- The binary's file name at the root of the device image, for the image volume; "hermes-device" before v0.26.0
   deviceBinary: talaria
-  sandbox: ghcr.io/usa-reddragon/talaria-sandbox:v0.32.52@sha256:1278f7e31d9afb71cf312e32fd211c3eafa3db40a8d0d533f44548c72b377dc2
+  sandbox: ghcr.io/usa-reddragon/talaria-sandbox:v0.32.53@sha256:5bd8fd60a7393de527a665c504083de8396fea66d7c2101bc4baa296b5574f7f
   # -- SearXNG, the agent's web search (searxng below)
   searxng: docker.io/searxng/searxng:2026.11.13-8a53a6aa5@sha256:82b222dd1854c43241874874fbc985006556230804dc819ef2a639eeb574d0e2
   pullPolicy: IfNotPresent
@@ -323,8 +323,8 @@ docker.io/library/caddy:2.10-alpine
 docker.io/ollama/ollama:0.40.16
 docker.io/searxng/searxng:2026.11.13-8a53a6aa5
 ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t84
-ghcr.io/usa-reddragon/talaria-hub:v0.26.195
-ghcr.io/usa-reddragon/talaria-sandbox:v0.32.52
-ghcr.io/usa-reddragon/talaria:v0.32.52
+ghcr.io/usa-reddragon/talaria-hub:v0.26.196
+ghcr.io/usa-reddragon/talaria-sandbox:v0.32.53
+ghcr.io/usa-reddragon/talaria:v0.32.53
 ```
 <!-- /docgen:output -->
