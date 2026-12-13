@@ -120,9 +120,30 @@ type SessionTodos struct {
 	TodoState  *TodoState `json:"todo_state"`
 }
 
-// SubagentList is subagent.list's result.
+// FinishedSubagent is one finished subagent of subagent.list's "finished": a
+// subagent of this session that ended, from its stored delegate child and the
+// durable subagent record (gateway/session_finished_subagents.py). The owner
+// names only the session's own, and the child's history is read with
+// session.transcript and its SubagentID.
+type FinishedSubagent struct {
+	SubagentID     string   `json:"subagent_id"`
+	ParentID       *string  `json:"parent_id"`
+	Goal           string   `json:"goal"`
+	Model          *string  `json:"model"`
+	StartedAt      *float64 `json:"started_at"`
+	EndedAt        *float64 `json:"ended_at"`
+	Status         string   `json:"status"`
+	StopCause      *string  `json:"stop_cause"`
+	FailureReason  *string  `json:"failure_reason"`
+	ToolCount      *int     `json:"tool_count"`
+	ChildSessionID *string  `json:"child_session_id"`
+}
+
+// SubagentList is subagent.list's result. Finished is empty on an owner from
+// before the stored roster.
 type SubagentList struct {
-	Subagents []SubagentRow `json:"subagents"`
+	Subagents []SubagentRow      `json:"subagents"`
+	Finished  []FinishedSubagent `json:"finished"`
 }
 
 // SubagentTail is subagent.tail's result: the end of the child's live

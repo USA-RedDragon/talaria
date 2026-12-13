@@ -84,6 +84,14 @@ window.HubActivity = (ctx) => {
     }
   }
 
+  // endLine says how a listed subagent ended: its state word, with who stopped
+  // it or why it failed when the list knows.
+  function endLine(s, want) {
+    if (s.stop_cause === "gateway_shutdown") return "Stopped by a restart";
+    if (want === "bad" && s.failure_reason) return "Failed: " + String(s.failure_reason).replace(/_/g, " ");
+    return stateWord[want];
+  }
+
   // holdLine is the line of a subagent waiting on its background job: the
   // first command, cut short, and how many more there are.
   function holdLine(cmds) {
@@ -387,9 +395,10 @@ window.HubActivity = (ctx) => {
           if (r.state !== "wait") r.state = want;
         } else {
           r.state = want;
-          r.endedAt = r.endedAt || Date.now();
+          // A subagent the list gives as ended (stored data) says when and how it ended.
+          r.endedAt = r.endedAt || (s.ended_at ? s.ended_at * 1000 : Date.now());
           r.tool = null;
-          r.now = r.now || stateWord[want];
+          r.now = r.now || endLine(s, want);
         }
       }
       // The list names the last tool and what it was given. A page that missed the event has only this.

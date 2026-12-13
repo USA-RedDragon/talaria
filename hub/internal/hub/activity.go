@@ -81,8 +81,9 @@ type ActivityState struct {
 	Paused bool `json:"paused"`
 }
 
-// Subagent is one running subagent, from subagent.list. Finished
-// subagents are known only from their subagent.complete events.
+// Subagent is one subagent of the chat, from subagent.list: the running ones,
+// and the ones that ended, which the owner lists from stored data so a reload
+// or a return to the chat shows them again.
 type Subagent struct {
 	ID        string  `json:"id"`
 	ParentID  string  `json:"parent_id,omitempty"`
@@ -90,9 +91,15 @@ type Subagent struct {
 	Goal      string  `json:"goal"`
 	Model     string  `json:"model,omitempty"`
 	StartedAt float64 `json:"started_at,omitempty"`
-	Status    string  `json:"status"`
-	ToolCount int     `json:"tool_count"`
-	LastTool  string  `json:"last_tool,omitempty"`
+	// EndedAt, StopCause and FailureReason are known of a subagent that ended
+	// and is listed from stored data: when, who stopped it ("requested" or
+	// "gateway_shutdown") and why it failed.
+	EndedAt       float64 `json:"ended_at,omitempty"`
+	StopCause     string  `json:"stop_cause,omitempty"`
+	FailureReason string  `json:"failure_reason,omitempty"`
+	Status        string  `json:"status"`
+	ToolCount     int     `json:"tool_count"`
+	LastTool      string  `json:"last_tool,omitempty"`
 	// LastPreview is what that tool was given, such as a terminal's command.
 	LastPreview    string `json:"last_preview,omitempty"`
 	AcceptingSteer bool   `json:"accepting_steer"`

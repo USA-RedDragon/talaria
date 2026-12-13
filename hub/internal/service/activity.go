@@ -33,14 +33,21 @@ const reasonProcessNotFound = "process_not_found"
 func (s *Service) Activity(ctx context.Context, user, backendID, sessionID string) (hub.ActivityState, error) {
 	out := hub.ActivityState{Subagents: []hub.Subagent{}, Processes: []hub.Process{}}
 	err := s.withSession(ctx, user, backendID, sessionID, func(b *backend, ls *live) error {
-		subs, err := b.subagents(ctx, ls)
+		list, err := b.subagentList(ctx, ls)
 		if err != nil {
 			return err
 		}
-		for _, r := range subs {
+		for _, r := range list.Subagents {
 			sa := subagent(r)
 			s.keepProgress(ctx, hub.SubagentKey{User: user, BackendID: backendID, SessionID: sessionID, SubagentID: sa.ID}, &sa)
 			out.Subagents = append(out.Subagents, sa)
+		}
+		// The ones that ended come from the owner's stored data, so they stay
+		// listed after a reload or a return to the chat.
+		for _, f := range list.Finished {
+			if !slices.ContainsFunc(out.Subagents, func(r hub.Subagent) bool { return r.ID == f.SubagentID }) {
+				out.Subagents = append(out.Subagents, finishedSubagent(f))
+			}
 		}
 		var procs gateway.ProcessList
 		if err := b.read(ctx, ls, gateway.MethodProcessList, gateway.SessionParams{SessionID: ls.id}, &procs); err != nil {
@@ -94,12 +101,27 @@ type subagentProgress struct {
 	tools   int
 }
 
+// subagents are the session's running subagents: the ones a control call may act on.
 func (b *backend) subagents(ctx context.Context, ls *live) ([]gateway.SubagentRow, error) {
+	res, err := b.subagentList(ctx, ls)
+	return res.Subagents, err
+}
+
+// subagentList is subagent.list whole: the running subagents and the ones that ended.
+func (b *backend) subagentList(ctx context.Context, ls *live) (gateway.SubagentList, error) {
 	var res gateway.SubagentList
 	if err := b.read(ctx, ls, gateway.MethodSubagentList, gateway.SessionParams{SessionID: ls.id}, &res); err != nil {
-		return nil, refusal(err)
+		return res, refusal(err)
 	}
-	return res.Subagents, nil
+	return res, nil
+}
+
+// finishedSubagent is a subagent of the chat that ended, as the owner lists it
+// from stored data: it takes no message and has no tail.
+func finishedSubagent(f gateway.FinishedSubagent) hub.Subagent {
+	return hub.Subagent{ID: f.SubagentID, ParentID: deref(f.ParentID), Goal: f.Goal, Model: deref(f.Model),
+		StartedAt: deref(f.StartedAt), EndedAt: deref(f.EndedAt), Status: f.Status, StopCause: deref(f.StopCause),
+		FailureReason: deref(f.FailureReason), ToolCount: deref(f.ToolCount), ChildSessionID: deref(f.ChildSessionID)}
 }
 
 func deref[T any](p *T) T {

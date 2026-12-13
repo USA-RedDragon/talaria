@@ -161,6 +161,9 @@ type Session struct {
 	// Subagents are the subagents the session runs, as subagent.list
 	// lists them.
 	Subagents []gateway.SubagentRow
+	// Finished are the subagents of the session that ended, as subagent.list
+	// lists them from stored data.
+	Finished []gateway.FinishedSubagent
 	// children are the stored transcripts of its subagents, by id.
 	children map[string]*child
 	// todos is the stored to-do list of the session, and childTodos the

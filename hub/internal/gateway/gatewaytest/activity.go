@@ -62,7 +62,11 @@ func (g *Gateway) hSubagentList(_ *conn, p map[string]any) (any, string, func())
 	if rows == nil {
 		rows = []gateway.SubagentRow{}
 	}
-	return map[string]any{"subagents": rows, "delegations": []any{}}, "", nil
+	finished := s.Finished
+	if finished == nil {
+		finished = []gateway.FinishedSubagent{}
+	}
+	return map[string]any{"subagents": rows, "delegations": []any{}, "finished": finished}, "", nil
 }
 
 func (s *Session) subagent(id string) int {

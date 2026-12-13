@@ -28,6 +28,8 @@ const (
 	statusRunning = "running"
 	// statusWaiting is the status of a subagent that ended its turn waiting on a background job.
 	statusWaiting = "waiting"
+	// statusDone is a finished subagent's status.
+	statusDone = "completed"
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -443,5 +445,40 @@ func TestActivityKeepsStartAndToolsAcrossARestart(t *testing.T) {
 	}
 	if s := list(e2.svc, realStart+2000, 50); s.ToolCount != 50 {
 		t.Fatalf("a higher count = %d", s.ToolCount)
+	}
+}
+
+// The subagents that ended are listed by the owner from stored data, so a
+// reload or a return to the chat shows them with how they ended, and the
+// hub passes on only the session's own.
+func TestActivityListsFinishedSubagentsFromStoredData(t *testing.T) {
+	t.Parallel()
+	e := setup(t, service.Options{})
+	e.gw.AddSession(&gatewaytest.Session{ID: sOther, Live: true,
+		Finished: []gateway.FinishedSubagent{{SubagentID: subOther, Goal: "other chat", Status: statusDone}}})
+	e.gw.AddSession(&gatewaytest.Session{ID: sLive, Live: true,
+		Subagents: []gateway.SubagentRow{{SubagentID: subMine, Goal: "Still running", Status: ptr(statusRunning), AcceptingSteer: ptr(true), StartedAt: ptr(1700000000.5)}},
+		Finished: []gateway.FinishedSubagent{
+			{SubagentID: "sa-0-done", Goal: "Finished work", Model: ptr("qwen"), Status: statusDone, StartedAt: ptr(1700000001.0), EndedAt: ptr(1700000009.0),
+				ToolCount: ptr(4), ChildSessionID: ptr("child-1")},
+			{SubagentID: "sa-0-cut", ParentID: ptr(subMine), Goal: "Stopped work", Status: "interrupted", StopCause: ptr("requested"),
+				StartedAt: ptr(1700000002.0), EndedAt: ptr(1700000004.0)},
+		}})
+	st, err := e.svc.Activity(context.Background(), userAlice, backendPC, sLive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]hub.Subagent{}
+	for _, s := range st.Subagents {
+		got[s.ID] = s
+	}
+	done, cut := got["sa-0-done"], got["sa-0-cut"]
+	if len(st.Subagents) != 3 || got[subMine].Status != statusRunning || done.Status != statusDone || done.Goal != "Finished work" ||
+		done.Model != "qwen" || done.EndedAt != 1700000009.0 || done.StartedAt != 1700000001.0 || done.ToolCount != 4 || done.ChildSessionID != "child-1" ||
+		cut.Status != "interrupted" || cut.StopCause != "requested" || cut.ParentID != subMine || cut.AcceptingSteer || done.AcceptingSteer {
+		t.Fatalf("subagents = %+v", st.Subagents)
+	}
+	if _, leaked := got[subOther]; leaked {
+		t.Fatalf("another chat's finished subagent leaked: %+v", st.Subagents)
 	}
 }
