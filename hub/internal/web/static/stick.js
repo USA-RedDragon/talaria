@@ -43,6 +43,13 @@ window.HubStick = (log, o) => {
   const now = o.now || Date.now;
   const hold = o.hold || 1200;
   let until = 0;
+  // grace is how many frames the reader's gesture is still heard for, however
+  // late they come: a busy machine draws a frame every few hundred ms, and a
+  // scroll the browser applies a frame after the wheel is the reader's even
+  // when the page judges it after until has passed.
+  let grace = 0;
+  let graceId = 0;
+  const hearing = (t) => t < until || grace > 0;
   // way is the direction the reader's gesture heard until `until` goes in:
   // -1 up, 1 down, 0 not known (a drag of the scrollbar, a press).
   let way = 0;
@@ -86,6 +93,10 @@ window.HubStick = (log, o) => {
       else if (held()) { note(); pinSoon(); } else set(log.scrollHeight);
       return;
     }
+    // The reader scrolled and the scroll event has not come yet: the log is
+    // where the reader put it, and putting it back at the anchor would undo
+    // the reader's scroll.
+    if (hearing(now()) && Math.abs(log.scrollTop - rec.top) >= 1) { scrolled(); if (pinned || !anchor) return; }
     const at = anchor ? o.place(anchor.n, log) : null;
     if (at === null) {
       take();
@@ -114,7 +125,7 @@ window.HubStick = (log, o) => {
     // in Firefox with a slow wheel: 3800 px).
     const clamped = top < r.top && log.scrollHeight < r.h && gap() < 1;
     // said: the reader was heard when this scroll came.
-    const said = t < until && !clamped;
+    const said = hearing(t) && !clamped;
     if (said) until = Math.max(until, t + 300);
     // A log at its end thrown to its very top while its content changed,
     // with no wheel, touch, key or press: the page redrew it (a snapshot
@@ -199,6 +210,9 @@ window.HubStick = (log, o) => {
   function heard(ms, dir) {
     until = now() + (ms || hold);
     way = dir < 0 ? -1 : dir > 0 ? 1 : 0;
+    const id = ++graceId;
+    grace = 1;
+    frame(() => frame(() => frame(() => { if (id === graceId) grace = 0; })));
     fresh = 0;
     acted = true;
   }
@@ -234,6 +248,7 @@ window.HubStick = (log, o) => {
     // The reader asked for the end: a wheel or a fling still going on does
     // not take it back.
     until = 0;
+    grace = 0;
     way = 0;
     pinned = true;
     anchor = null;

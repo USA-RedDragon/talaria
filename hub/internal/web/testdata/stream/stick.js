@@ -506,5 +506,36 @@ const wheelTo = (x, top) => {
   assert.ok(log.scrollTop <= left, "the log is not put back at its end once the fling is over");
   assert.strictEqual(s.pinned(), false);
 }
+// A scroll the browser applies a frame after the wheel is the reader's even
+// when a busy machine draws that frame long after the wheel: the reader's
+// way down to the end takes the end, and a sync that comes first does not
+// put the log back where it was.
+{
+  const log = new Log([500, 500, 500], 600);
+  let t = 0;
+  const frames = [];
+  const probe = (l) => ({ n: 0, off: -l.top });
+  const place = (n, l) => -l.top;
+  const s = HubStick(log, { probe, place, now: () => t, raf: (fn) => frames.push(fn), hold: 400 });
+  const run = () => { const f = frames.splice(0); f.forEach((fn) => fn()); };
+  s.pin();
+  s.release();
+  s.heard(400, -1);
+  log.scrollTop = 300;
+  s.scrolled();
+  run(); run(); run(); run();
+  t += 5000;
+  assert.strictEqual(s.pinned(), false);
+  s.heard(400, 1);
+  log.scrollTop = 900; // applied by the browser; its event is not judged yet
+  t += 900; // the machine is busy: the frame comes late
+  s.sync();
+  assert.strictEqual(log.scrollTop, 900, "a late sync leaves the log where the reader scrolled it");
+  assert.strictEqual(s.pinned(), true, "the reader's late-judged scroll to the end takes the end");
+  // Frames later the gesture is over: a scroll nobody announced is not heard.
+  run(); run(); run(); run();
+  t += 900;
+  assert.strictEqual(s.hearing(), false);
+}
 console.log("ok");
 })();
