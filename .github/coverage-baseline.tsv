@@ -1,4 +1,4 @@
-assertion/assertion.go	106	88
+assertion/assertion.go	106	89
 cmd/acp.go	29	1
 cmd/acphost.go	57	23
 cmd/autoupdate.go	75	58
@@ -33,7 +33,7 @@ internal/acpbridge/place.go	160	146
 internal/acphost/acphost.go	291	232
 internal/acphost/proc_unix.go	3	1
 internal/acphost/rewrite.go	260	237
-internal/acphost/sweep.go	30	28
+internal/acphost/sweep.go	30	25
 internal/acphost/sweep_linux.go	49	35
 internal/allowlist/allowlist.go	27	26
 internal/attest/attest.go	141	123
@@ -71,7 +71,7 @@ internal/claudeusage/timeline.go	96	86
 internal/config/config.go	113	100
 internal/config/load.go	18	17
 internal/daemonstate/daemonstate.go	17	13
-internal/device/device.go	835	735
+internal/device/device.go	835	734
 internal/device/files.go	156	118
 internal/device/files_unix.go	5	4
 internal/device/mcp.go	69	60
@@ -88,8 +88,8 @@ internal/executor/punch_linux.go	8	7
 internal/executor/scope.go	82	75
 internal/executor/spool_unix.go	402	327
 internal/filelock/filelock_unix.go	12	12
-internal/fstrack/adopt.go	66	50
-internal/fstrack/adopt_linux.go	236	148
+internal/fstrack/adopt.go	69	53
+internal/fstrack/adopt_linux.go	239	148
 internal/fstrack/bpfobj/fstrack_bpfel.go	16	0
 internal/fstrack/client.go	71	58
 internal/fstrack/event.go	54	49
