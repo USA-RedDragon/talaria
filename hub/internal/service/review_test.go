@@ -127,3 +127,25 @@ func TestReviewLeftoversRefusedIsReported(t *testing.T) {
 		return err == nil && got.State == hub.ReviewFailed && got.Message != ""
 	})
 }
+
+// The hub misses a turn's end (its subscription was dropped), and only the
+// next snapshot says the chat is idle: a review that waited for the turn
+// goes out then, not never.
+func TestReviewLeftoversRunsWhenASnapshotShowsTheMissedTurnEnd(t *testing.T) {
+	t.Parallel()
+	e := runningEnv(t, service.Options{})
+	e.gw.HoldTurns = true
+	ctx := context.Background()
+	ch, stop, err := e.svc.Attach(ctx, userAlice, backendPC, sRunning, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	next(t, ch)
+	if st, err := e.svc.ReviewLeftovers(ctx, userAlice, backendPC, sRunning, reviewKind, reviewText); err != nil || st.State != hub.ReviewQueued {
+		t.Fatalf("review of a busy chat = %+v %v", st, err)
+	}
+	e.gw.FinishReplyOffline(sRunning, "done")
+	e.gw.RetireSubscriptions(ctx, sRunning)
+	waitFor(t, "the review to go out after the snapshot", func() bool { return len(reviewSubmits(e)) == 1 })
+}

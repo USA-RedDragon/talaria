@@ -2052,8 +2052,14 @@ func (b *backend) subscribed(ctx context.Context, c *gateway.Client, ls *live, s
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
 	ls.title = title
-	if snap.Running && ls.turnStart.IsZero() {
+	switch {
+	case snap.Running && ls.turnStart.IsZero():
 		ls.turnStart = time.Now()
+	case !snap.Running:
+		// The turn ended while the hub missed its message.complete (a dropped
+		// subscription): the snapshot is the only word of it, and a turnStart
+		// left set keeps the chat busy for ever, so queued commands never run.
+		ls.turnStart = time.Time{}
 	}
 	sameEpoch := ls.epoch == snap.ReplayEpoch
 	ls.subID, ls.epoch, ls.gwSeq = snap.SubscriptionID, snap.ReplayEpoch, snap.LastSequence

@@ -903,6 +903,21 @@ func (g *Gateway) FinishReply(sessionID, text string) {
 	g.settleTransfersLocked(s, "steered")
 }
 
+// FinishReplyOffline ends the session's turn as FinishReply does, but no
+// subscriber is told: the hub misses message.complete and learns that the
+// turn ended only from its next snapshot (see RetireSubscriptions).
+func (g *Gateway) FinishReplyOffline(sessionID, text string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s := g.sessions[sessionID]
+	subs := s.subs
+	s.subs = map[*conn]string{}
+	s.Running = false
+	s.Messages = append(s.Messages, map[string]any{kRole: kAssistant, kText: text})
+	g.publishLocked(s, "message.complete", map[string]any{kText: text, kStatus: kComplete})
+	s.subs = subs
+}
+
 func (g *Gateway) login(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Provider, Username, Password string
