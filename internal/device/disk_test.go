@@ -57,7 +57,7 @@ func readDisk(ctx context.Context, t *testing.T, conn *websocket.Conn) protocol.
 // again every ping interval with the new numbers.
 func TestSendsDiskReports(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root := realRoot(t)
 	fake := &statFake{stats: map[string]device.DiskStat{
 		"/home/alice/disk": {Free: 500, Total: 1000, FS: "a"},
 		root:               {Free: 30, Total: 1000, FS: "b"},
@@ -89,7 +89,7 @@ func TestSendsDiskReports(t *testing.T) {
 // A device whose statfs fails everywhere says nothing.
 func TestNoDiskReportWithoutStats(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root := realRoot(t)
 	finished := make(chan struct{})
 	var seen atomic.Bool
 	f := &fakeHub{handler: func(ctx context.Context, conn *websocket.Conn, _ protocol.Hello) {

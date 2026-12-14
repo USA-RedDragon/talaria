@@ -3,6 +3,7 @@
 package device
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -14,7 +15,10 @@ const alice = "/home/alice"
 
 func TestDiskPathsCoverHomeSpoolAndRoots(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	allow, err := allowlist.New([]string{root})
 	if err != nil {
 		t.Fatal(err)
