@@ -176,9 +176,35 @@ def _stored_routes(session_id: str) -> Optional[list[str]]:
     return None
 
 
-def routes_note(listed: list[str], opts: Mapping[str, dict]) -> Optional[str]:
+def _full_config() -> Mapping[str, Any]:
+    """The whole config (``model_profiles`` lives at its top level); {} when unreadable."""
+    try:
+        from hermes_cli.config import load_config_readonly
+        cfg = load_config_readonly()
+    except Exception:
+        return {}
+    return cfg if isinstance(cfg, Mapping) else {}
+
+
+def _state(session_id: str, delegation: Mapping[str, Any]) -> dict[str, Any]:
+    return _core().chat_state(session_id, {**_full_config(), "delegation": delegation})
+
+
+#: Profile settings and chat overrides that change what a chat on Auto may do; a chat with any of them gets the note.
+SHAPING_SETTINGS = ("subagents", "subagent_routes", "route_auto", "route_descriptions")
+
+
+def _shaped(state: Mapping[str, Any]) -> bool:
+    if state["stored_choice"] or state["choice"] != _core().AUTO:
+        return True
+    if any(state["settings"].get(key) for key in SHAPING_SETTINGS):
+        return True
+    return any(state["overrides"].get(key) for key in ("route_auto", "route_descriptions"))
+
+
+def routes_note(listed: list[str], opts: Mapping[str, dict], auto: Optional[list[str]] = None) -> Optional[str]:
     """For an Auto chat whose stored schema misses current routes: the routes it may pass now."""
-    auto = [name for name, o in opts.items() if o["auto"]]
+    auto = [name for name, o in opts.items() if o["auto"]] if auto is None else auto
     if not [name for name in auto if name not in listed]:
         return None
     current = ", ".join(f"`{name}` ({opts[name]['title']})" for name in auto)
@@ -196,15 +222,14 @@ def _on_pre_llm_call(session_id: Any = None, platform: Any = "", conversation_hi
         return {"context": waiting.GUIDANCE} if _setting("wait_guidance") else None
     core = _core()
     parts = []
-    choice, _ = core.stored_choice(session_id)
     from tools.delegate_tool_config import _load_config
-    opts = core.options(_load_config())
-    choice = choice if choice and core.valid_choice(choice, opts) else (core.AUTO if choice else None)
-    if choice:
-        parts.append(core.note(choice, opts))
-    if choice in (None, core.AUTO) and opts and not _noted(conversation_history, ROUTES_MARK):
+    state = _state(session_id, _load_config())
+    opts, choice = state["opts"], state["choice"]
+    if _shaped(state):
+        parts.append(core.note(choice, opts, state["auto"], state["descriptions"]))
+    if choice == core.AUTO and opts and not _noted(conversation_history, ROUTES_MARK):
         listed = _listed_routes(session_id)
-        note = routes_note(listed, opts) if listed is not None else None
+        note = routes_note(listed, opts, state["auto"]) if listed is not None else None
         if note:
             parts.append(note)
     if _setting("wait_guidance") and not waiting.has_guidance(conversation_history):
@@ -238,7 +263,7 @@ def _provider():
             return "The agent picks a named model route per subagent, within what each chat allows."
 
         def task_parameters(self, config: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
-            opts = _core().options(config)
+            opts = _core().options(config, _core().load_profiles())
             if not opts:
                 return {}
             lines = ["Which model route runs this subagent. Omit for the chat's default route.",
@@ -247,7 +272,7 @@ def _provider():
             return {PARAMETER: {"type": "string", "enum": list(opts), "description": "\n".join(lines)}}
 
         def description(self, config: Mapping[str, Any]) -> str:
-            if not _core().options(config):
+            if not _core().options(config, _core().load_profiles()):
                 return ""
             return ("Each task may set `option` to run that subagent on one of the listed routes. The user can pin a "
                     "chat's subagents to one route, allow only one helper, or turn subagents off; a note in the user's "
@@ -255,11 +280,9 @@ def _provider():
 
         def route_task(self, task: Mapping[str, Any], config: Mapping[str, Any]) -> dict[str, Any]:
             core = _core()
-            opts = core.options(config)
             sid = _session_id()
-            choice, ids = core.stored_choice(sid)
-            if not choice or not core.valid_choice(choice, opts):
-                choice = core.AUTO
+            state = _state(sid, config)
+            opts, choice, ids = state["opts"], state["choice"], state["ids"]
             chosen = task.get(PARAMETER) or ""
             if choice == core.NONE:
                 raise DelegationRouteError(
@@ -281,11 +304,18 @@ def _provider():
                         f"time. Wait for its result, or leave `option` out to use your own model.")
                 _helper_started(sid)
                 return {**opts[helper]["route"], "label": label}
-            if chosen in opts and not opts[chosen]["auto"]:
-                allowed = ", ".join(f"`{n}`" for n, o in opts.items() if o["auto"])
+            if chosen in opts and chosen not in state["auto"]:
+                allowed = "".join(f"`{n}`, " for n in state["auto"])
+                switched = chosen in (state["overrides"].get("route_auto") or {}) or chosen in (
+                    state["settings"].get("route_auto") or {})
+                if opts[chosen]["auto"] or switched:
+                    raise DelegationRouteError(
+                        f"Route `{chosen}` is switched off for Auto in this chat. Pick one of {allowed}or leave "
+                        f"`option` out." if allowed else
+                        f"Route `{chosen}` is switched off for Auto in this chat. Leave `option` out.")
                 raise DelegationRouteError(
-                    f"Route `{chosen}` runs only when the user pins this chat's subagents to it. Pick one of {allowed}, "
-                    f"or leave `option` out.")
+                    f"Route `{chosen}` runs only when the user pins this chat's subagents to it. Pick one of "
+                    f"{allowed}or leave `option` out.")
             if not chosen:
                 chosen = core.default_route(config, opts)
             if not chosen:
