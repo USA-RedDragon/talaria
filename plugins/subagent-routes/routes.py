@@ -310,6 +310,154 @@ def update_profiles(edit) -> Any:
     return result
 
 
+# --- profiles and a chat's resolved settings ---
+
+DEFAULT_ID = "default"
+DEFAULT_NAME = "Default"
+DEPLOYMENT_PREFIX = "d_"
+
+
+def _names(value: Any) -> list[str]:
+    if isinstance(value, str):
+        value = [value]
+    return [v.strip() for v in value if isinstance(v, str) and v.strip()] if isinstance(value, list) else []
+
+
+def _match(raw: Any) -> dict[str, list[str]]:
+    raw = raw if isinstance(raw, Mapping) else {}
+    return {"providers": _names(raw.get("providers")), "models": _names(raw.get("models"))}
+
+
+def profile_list(cfg: Mapping[str, Any], store: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Every profile in match order: the deployment's ``model_profiles`` (read-only), the store's, then Default
+    (the deployment's entry named Default, if any, with the store's ``default.settings`` on top)."""
+    deployment = cfg.get("model_profiles") if isinstance(cfg, Mapping) else None
+    out: list[dict[str, Any]] = []
+    default = {"id": DEFAULT_ID, "name": DEFAULT_NAME, "source": "default", "match": {"providers": ["*"], "models": []},
+               "settings": {}, "fence": False, "read_only": False}
+    for entry in deployment if isinstance(deployment, list) else []:
+        name = _text(entry, "name") if isinstance(entry, Mapping) else ""
+        if not name:
+            continue
+        settings = dict(entry.get("settings")) if isinstance(entry.get("settings"), Mapping) else {}
+        if name == DEFAULT_NAME:
+            default.update(match=_match(entry.get("match")), settings=settings)
+            continue
+        out.append({"id": DEPLOYMENT_PREFIX + name, "name": name, "source": "deployment",
+                    "match": _match(entry.get("match")), "settings": settings,
+                    "fence": settings.get("fence") is True, "read_only": True})
+    for entry in (store or {}).get("profiles") or []:
+        if isinstance(entry, Mapping) and isinstance(entry.get("id"), str):
+            settings = dict(entry.get("settings")) if isinstance(entry.get("settings"), Mapping) else {}
+            out.append({"id": entry["id"], "name": _text(entry, "name") or entry["id"], "source": "hub",
+                        "match": _match(entry.get("match")), "settings": settings, "fence": False,
+                        "read_only": False})
+    stored_default = ((store or {}).get("default") or {}).get("settings")
+    if isinstance(stored_default, Mapping):
+        default["settings"] = {**default["settings"], **stored_default}
+    out.append(default)
+    return out
+
+
+def matches(profile: Mapping[str, Any], provider: str, model: str) -> bool:
+    match = profile.get("match") or {}
+    provs = [p.lower() for p in match.get("providers") or []]
+    mods = [m.lower() for m in match.get("models") or []]
+    provider, model = provider.lower(), model.lower()
+    return "*" in provs or bool(provider and provider in provs) or bool(
+        model and (model in mods or f"{provider}/{model}" in mods))
+
+
+def chat_main(session_id: str) -> tuple[str, str]:
+    """The chat's main provider and model, from its session row ("" when unknown)."""
+    try:
+        with _db() as db:
+            row = db.get_session(session_id) or {}
+    except Exception as exc:
+        logger.warning("subagent-routes: could not read the session %s: %s", session_id, exc)
+        return "", ""
+    provider = row.get("billing_provider") if isinstance(row.get("billing_provider"), str) else ""
+    if not provider:
+        try:
+            config = json.loads(row.get("model_config") or "null")
+        except (TypeError, ValueError):
+            config = None
+        provider = config.get("provider") if isinstance(config, dict) and isinstance(config.get("provider"), str) else ""
+    model = row.get("model") if isinstance(row.get("model"), str) else ""
+    return provider.strip(), model.strip()
+
+
+def chat_entry(session_id: str, store: Mapping[str, Any]) -> tuple[Optional[dict[str, Any]], list[str]]:
+    """The store's entry for the chat ``session_id`` belongs to (walking up its compression parents) and its ids."""
+    chats = (store or {}).get("chats") or {}
+    if not session_id:
+        return None, []
+    if not chats:
+        return None, [session_id]
+    ids = lineage(tip(session_id))
+    for sid in ids:
+        if isinstance(chats.get(sid), dict):
+            return chats[sid], ids
+    return None, ids
+
+
+def _bool_map(value: Any) -> dict[str, bool]:
+    return {k: v for k, v in value.items() if isinstance(v, bool)} if isinstance(value, Mapping) else {}
+
+
+def chat_state(session_id: str, cfg: Mapping[str, Any], store: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
+    """Everything a chat's subagents follow: its effective profile (a matching fenced deployment profile, else the
+    picked one, else the first match), the routes in the chat's order (the profile's first; a fenced chat sees only
+    its profile's), the ones Auto may pick (chat switch > profile switch > the route's ``auto``), the description in
+    force per route (chat > profile > shared) and the Subagents choice (stored, else the profile's ``subagents``)."""
+    store = load_profiles() if store is None else store
+    delegation = cfg.get("delegation") if isinstance(cfg, Mapping) else None
+    opts = options(delegation if isinstance(delegation, Mapping) else {}, store)
+    profiles = profile_list(cfg, store)
+    entry, _ = chat_entry(session_id, store)
+    entry = entry or {}
+    provider, model = chat_main(session_id) if session_id else ("", "")
+    fence = next((p for p in profiles if p["fence"] and matches(p, provider, model)), None)
+    picked = entry.get("profile") if isinstance(entry.get("profile"), str) else None
+    by_id = {p["id"]: p for p in profiles}
+    if fence is not None:
+        profile = fence
+    elif picked in by_id:
+        profile = by_id[picked]
+    else:
+        profile = next((p for p in profiles if matches(p, provider, model)), profiles[-1])
+    settings = profile["settings"]
+    overrides = entry.get("overrides") if isinstance(entry.get("overrides"), Mapping) else {}
+    listed = settings.get("subagent_routes")
+    if isinstance(listed, list):
+        wanted = set(_names(listed))
+        profile_routes = [n for n in opts if n in wanted]
+    else:
+        profile_routes = list(opts)
+    order = profile_routes + ([] if profile["fence"] else [n for n in opts if n not in profile_routes])
+    chat_auto, profile_auto = _bool_map(overrides.get("route_auto")), _bool_map(settings.get("route_auto"))
+    auto = [n for n in order if chat_auto.get(n, profile_auto.get(n, opts[n]["auto"]))]
+    descriptions = {n: opts[n]["description"] for n in opts}
+    profile_text = settings.get("route_descriptions") if isinstance(settings.get("route_descriptions"), Mapping) else {}
+    for n, value in profile_text.items():
+        text = _text(value, "text") if isinstance(value, Mapping) else ""
+        if n in descriptions and text:
+            descriptions[n] = text
+    chat_text = overrides.get("route_descriptions") if isinstance(overrides.get("route_descriptions"), Mapping) else {}
+    for n, value in chat_text.items():
+        if n in descriptions and isinstance(value, str) and value.strip():
+            descriptions[n] = " ".join(value.split())
+    stored, ids = stored_choice(session_id)
+    fallback = settings.get("subagents") if isinstance(settings.get("subagents"), str) else AUTO
+    choice = stored if stored and valid_choice(stored, opts) else (
+        AUTO if stored else (fallback if valid_choice(fallback, opts) else AUTO))
+    return {"opts": opts, "profiles": profiles, "profile": profile, "picked": picked,
+            "locked": fence is not None, "offered": [fence] if fence is not None else profiles,
+            "entry": entry, "overrides": overrides, "settings": settings, "profile_routes": profile_routes,
+            "order": order, "auto": auto, "descriptions": descriptions, "choice": choice,
+            "stored_choice": stored, "ids": ids or [session_id]}
+
+
 # --- session lineage ---
 
 class _StoreReads:
