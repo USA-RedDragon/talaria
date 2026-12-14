@@ -246,3 +246,16 @@ def test_session_delete_drops_the_chat_entry(client, routes, monkeypatch):
     plugin = load("subagent-routes", "__init__.py", "hermes_subagent_routes_plugin")
     plugin._on_session_delete(session_id="s1")
     assert "s1" not in routes.load_profiles()["chats"]
+
+
+def test_renaming_a_route_carries_profile_and_chat_references(client, routes):
+    client.post(f"{BASE}/routes", json={"name": "new", "description": "N.", "provider": "z", "model": "z-1"})
+    pid = _new_profile(client, subagent_routes=["new"], route_auto={"new": False},
+                       route_descriptions={"new": {"text": "Ours."}}, subagents="new")
+    client.put(f"{BASE}/sessions/s1", json={"profile": pid, "route_auto": {"new": True}})
+    client.put(f"{BASE}/routes/new", json={"name": "newer"})
+    profile = next(p for p in client.get(f"{BASE}/settings").json()["profiles"] if p["id"] == pid)
+    assert profile["settings"]["subagent_routes"] == ["newer"] and profile["settings"]["subagents"] == "newer"
+    assert profile["settings"]["route_auto"] == {"newer": False}
+    assert list(profile["settings"]["route_descriptions"]) == ["newer"]
+    assert client.get(f"{BASE}/sessions/s1").json()["overrides"]["route_auto"] == {"newer": True}

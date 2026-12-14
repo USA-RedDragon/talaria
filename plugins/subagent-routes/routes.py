@@ -553,8 +553,26 @@ def save_route(data: dict[str, Any], cfg: Mapping[str, Any], name: Optional[str]
             raise StoreError("exists", f"A route named `{target}` already exists.", 409)
         routes.pop(name, None)
         data["route_order"] = [target if n == name else n for n in data.get("route_order") or []]
+        _rename_references(data, name, target)
     routes[target] = entry
     return target
+
+
+def _holders(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every profile's settings and every chat's overrides in the store."""
+    out = [data.get("default", {}).get("settings") or {}, *(p.get("settings") or {} for p in data.get("profiles") or [])]
+    return out + [entry.get("overrides") or {} for entry in (data.get("chats") or {}).values()]
+
+
+def _rename_references(data: dict[str, Any], old: str, new: str) -> None:
+    for holder in _holders(data):
+        if isinstance(holder.get("subagent_routes"), list):
+            holder["subagent_routes"] = [new if n == old else n for n in holder["subagent_routes"]]
+        for key in ("route_auto", "route_descriptions"):
+            if isinstance(holder.get(key), dict) and old in holder[key]:
+                holder[key] = {new if n == old else n: v for n, v in holder[key].items()}
+        if holder.get("subagents") in (old, HELP + old):
+            holder["subagents"] = new if holder["subagents"] == old else HELP + new
 
 
 def delete_route(data: dict[str, Any], cfg: Mapping[str, Any], name: str) -> None:
@@ -567,13 +585,10 @@ def delete_route(data: dict[str, Any], cfg: Mapping[str, Any], name: str) -> Non
     else:
         routes.pop(name, None)
     data["route_order"] = [n for n in data.get("route_order") or [] if n != name]
-    settings = [data.get("default", {}).get("settings") or {}, *(p.get("settings") or {} for p in data["profiles"])]
-    for st in settings:
-        _forget_route(st, name)
-        if st.get("subagents") in (name, HELP + name):
-            st.pop("subagents")
-    for entry in (data.get("chats") or {}).values():
-        _forget_route(entry.get("overrides") or {}, name)
+    for holder in _holders(data):
+        _forget_route(holder, name)
+        if holder.get("subagents") in (name, HELP + name):
+            holder.pop("subagents")
 
 
 def _forget_route(holder: dict[str, Any], name: str) -> None:
