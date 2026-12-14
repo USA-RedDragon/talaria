@@ -472,6 +472,128 @@ def chat_state(session_id: str, cfg: Mapping[str, Any], store: Optional[Mapping[
             "stored_choice": stored, "ids": ids or [session_id]}
 
 
+# --- edits the dashboard API makes to the store ---
+
+class StoreError(Exception):
+    """A refused edit: ``code`` and ``message`` are the API's 400/404/409 answer."""
+
+    def __init__(self, code: str, message: str, status: int = 400):
+        super().__init__(message)
+        self.code, self.message, self.status = code, message, status
+
+
+_NAME_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")
+ROUTE_TEXT_FIELDS = ("title", "description", "provider", "model", "base_url")
+ROUTE_FLAGS = ("auto", "helper")
+
+
+def _route_name(name: Any) -> str:
+    if not isinstance(name, str) or not name or len(name) > 64 or not set(name) <= _NAME_CHARS:
+        raise StoreError("bad_route", "A route name is 1-64 letters, digits, dots, dashes or underscores.")
+    if name.startswith(HELP) or name in (AUTO, NONE):
+        raise StoreError("bad_route", f"`{name}` is reserved for a Subagents choice.")
+    return name
+
+
+def _route_fields(body: Mapping[str, Any]) -> dict[str, Any]:
+    fields: dict[str, Any] = {}
+    for key in ROUTE_TEXT_FIELDS:
+        if key in body:
+            if not isinstance(body[key], str):
+                raise StoreError("bad_route", f"`{key}` must be text.")
+            fields[key] = " ".join(body[key].split())
+    for key in ROUTE_FLAGS:
+        if key in body:
+            if not isinstance(body[key], bool):
+                raise StoreError("bad_route", f"`{key}` must be true or false.")
+            fields[key] = body[key]
+    return fields
+
+
+def _config_routes(cfg: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    delegation = cfg.get("delegation") if isinstance(cfg, Mapping) else None
+    return options(delegation if isinstance(delegation, Mapping) else {})
+
+
+def save_route(data: dict[str, Any], cfg: Mapping[str, Any], name: Optional[str], body: Any) -> str:
+    """Add a hub route (``name`` None: ``body.name``) or edit route ``name`` (``body.name`` renames a hub route).
+    A deployment route keeps its name and connection. A changed description stamps ``description_at``."""
+    if not isinstance(body, Mapping):
+        raise StoreError("bad_route", "Send the route as a JSON object.")
+    fields = _route_fields(body)
+    deployment = _config_routes(cfg)
+    current = options(cfg.get("delegation") or {}, data) if isinstance(cfg, Mapping) else {}
+    routes = data.setdefault("routes", {})
+    now = int(time.time())
+    if name is None:
+        new = _route_name(body.get("name"))
+        if new in current or new in deployment:
+            raise StoreError("exists", f"A route named `{new}` already exists.", 409)
+        entry = {**fields, "description_at": now, "deleted": False}
+        if _option(new, entry, "hub") is None:
+            raise StoreError("bad_route", "A route needs a description, a model and a connection or base URL.")
+        routes[new] = entry
+        return new
+    if name not in current:
+        raise StoreError("not_found", f"There is no route `{name}`.", 404)
+    target = _route_name(body.get("name", name))
+    if name in deployment:
+        base = deployment[name]
+        if target != name or any(k in fields and fields[k] != base.get(k, "") for k in CONNECTION_FIELDS):
+            raise StoreError("read_only", "This route's name and connection are set in the deployment config.")
+        fields = {k: v for k, v in fields.items() if k not in CONNECTION_FIELDS}
+    entry = dict(routes.get(name) or {})
+    if "description" in fields and fields["description"] != current[name]["description"]:
+        fields["description_at"] = now
+    entry.update(fields)
+    if name not in deployment and _option(target, entry, "hub") is None:
+        raise StoreError("bad_route", "A route needs a description, a model and a connection or base URL.")
+    if target != name:
+        if target in current or target in deployment:
+            raise StoreError("exists", f"A route named `{target}` already exists.", 409)
+        routes.pop(name, None)
+        data["route_order"] = [target if n == name else n for n in data.get("route_order") or []]
+    routes[target] = entry
+    return target
+
+
+def delete_route(data: dict[str, Any], cfg: Mapping[str, Any], name: str) -> None:
+    current = options(cfg.get("delegation") or {}, data) if isinstance(cfg, Mapping) else {}
+    if name not in current:
+        raise StoreError("not_found", f"There is no route `{name}`.", 404)
+    routes = data.setdefault("routes", {})
+    if name in _config_routes(cfg):
+        routes[name] = {**(routes.get(name) or {}), "deleted": True}
+    else:
+        routes.pop(name, None)
+    data["route_order"] = [n for n in data.get("route_order") or [] if n != name]
+
+
+def shared_changed(profile: Mapping[str, Any], opts: Mapping[str, dict]) -> list[str]:
+    """Routes whose shared description changed after the profile reworded it."""
+    texts = profile["settings"].get("route_descriptions")
+    out = []
+    for name, value in texts.items() if isinstance(texts, Mapping) else ():
+        base = value.get("base_at") if isinstance(value, Mapping) else None
+        if name in opts and isinstance(base, int) and opts[name]["description_at"] > base:
+            out.append(name)
+    return out
+
+
+def profile_rows(cfg: Mapping[str, Any], data: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The profiles as the hub's settings show them."""
+    opts = options(cfg.get("delegation") or {}, data) if isinstance(cfg, Mapping) else {}
+    return [{**p, "shared_changed": shared_changed(p, opts)} for p in profile_list(cfg, data)]
+
+
+def route_rows(cfg: Mapping[str, Any], data: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The routes as the hub's settings show them."""
+    opts = options(cfg.get("delegation") or {}, data) if isinstance(cfg, Mapping) else {}
+    return [{"name": n, "title": o["title"], "model": o["model"], "provider": o["provider"],
+             "base_url": o["base_url"], "description": o["description"], "auto": o["auto"], "helper": o["helper"],
+             "source": o["source"], "description_at": o["description_at"]} for n, o in opts.items()]
+
+
 # --- session lineage ---
 
 class _StoreReads:

@@ -1,10 +1,14 @@
 """subagent-routes routes for hermes-hub, mounted at /api/plugins/subagent-routes/ behind dashboard sign-in: the
-Subagents choice of one chat and the choices the picker offers."""
+shared subagent routes and the model profiles (``/settings``, ``/routes``, ``/profiles``) and one chat's Subagents
+choice, profile and overrides (``/sessions/{id}``). They write ``$HERMES_HOME/model-profiles.json``; the hub checks
+who may call which (route writes: admins)."""
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import sys
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -23,19 +27,73 @@ def _core():
     return module
 
 
-def _delegation() -> dict:
+def _config() -> dict:
     from hermes_cli.config import load_config_readonly
-    delegation = load_config_readonly().get("delegation") or {}
-    return delegation if isinstance(delegation, dict) else {}
+    cfg = load_config_readonly()
+    cfg = cfg if isinstance(cfg, dict) else {}
+    delegation = cfg.get("delegation")
+    return {**cfg, "delegation": delegation if isinstance(delegation, dict) else {}}
 
 
-def _options():
-    return _core().options(_delegation())
+def _error(exc) -> JSONResponse:
+    return JSONResponse({"error": exc.code, "message": exc.message}, status_code=exc.status)
 
+
+async def _body(request: Request) -> Any:
+    try:
+        return await request.json()
+    except Exception:
+        return None
+
+
+def _settings() -> dict:
+    core = _core()
+    cfg, data = _config(), core.load_profiles()
+    return {"routes": core.route_rows(cfg, data), "profiles": core.profile_rows(cfg, data)}
+
+
+async def _edit(edit) -> Any:
+    """Run ``edit(store, config)`` under the store lock; a StoreError becomes the error answer."""
+    core = _core()
+    cfg = _config()
+    try:
+        return await asyncio.to_thread(core.update_profiles, lambda data: edit(data, cfg))
+    except core.StoreError as exc:
+        return _error(exc)
+
+
+# --- shared routes and profiles ---
+
+@router.get("/settings")
+def get_settings() -> dict:
+    return _settings()
+
+
+@router.post("/routes")
+async def add_route(request: Request):
+    body = await _body(request)
+    done = await _edit(lambda data, cfg: _core().save_route(data, cfg, None, body))
+    return done if isinstance(done, JSONResponse) else _settings()
+
+
+@router.put("/routes/{name}")
+async def edit_route(name: str, request: Request):
+    body = await _body(request)
+    done = await _edit(lambda data, cfg: _core().save_route(data, cfg, name, body))
+    return done if isinstance(done, JSONResponse) else _settings()
+
+
+@router.delete("/routes/{name}")
+async def remove_route(name: str):
+    done = await _edit(lambda data, cfg: _core().delete_route(data, cfg, name))
+    return done if isinstance(done, JSONResponse) else _settings()
+
+
+# --- one chat ---
 
 def _answer(session_id: str) -> dict:
     core = _core()
-    delegation = _delegation()
+    delegation = _config()["delegation"]
     opts = core.options(delegation)
     return {"choice": core.choice_for(session_id, opts), "choices": core.choices(opts)}
 
@@ -47,14 +105,10 @@ def get_choice(session_id: str) -> dict:
 
 @router.put("/sessions/{session_id}")
 async def put_choice(session_id: str, request: Request):
-    try:
-        body = await request.json()
-    except Exception:
-        body = None
+    body = await _body(request)
     choice = body.get("choice") if isinstance(body, dict) else None
     core = _core()
-    if not isinstance(choice, str) or not core.valid_choice(choice, _options()):
+    if not isinstance(choice, str) or not core.valid_choice(choice, core.options(_config()["delegation"])):
         return JSONResponse({"error": "bad_choice", "message": "That is not a Subagents choice here."}, status_code=400)
-    import asyncio
     await asyncio.to_thread(core.set_choice, session_id, choice)
     return _answer(session_id)
