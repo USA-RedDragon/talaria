@@ -22,7 +22,7 @@ func TestPendingInputsListInTheOrderTheyWereSent(t *testing.T) {
 			}
 		}
 		sess, _ := e.gw.Session(sLive)
-		var want []string
+		want := make([]string, 0, len(sess.Pending))
 		for _, p := range sess.Pending {
 			want = append(want, p.AdmissionID)
 		}
@@ -30,7 +30,7 @@ func TestPendingInputsListInTheOrderTheyWereSent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var ids []string
+		ids := make([]string, 0, len(got))
 		for _, in := range got {
 			ids = append(ids, in.ID)
 		}
