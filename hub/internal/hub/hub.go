@@ -228,6 +228,11 @@ type PromptResult struct {
 	// Deferred is true for a slash command that waits for the running turn
 	// to end: the hub holds it, and ID is its submission ID.
 	Deferred bool
+	// Unconfirmed is a slash command the hub sent and Hermes did not answer
+	// in time. Hermes may have run it: it is neither failed nor sent again,
+	// Output says what happened, and the chat shows the stored command when
+	// Hermes wrote one.
+	Unconfirmed bool
 }
 
 type submissionKey struct{}

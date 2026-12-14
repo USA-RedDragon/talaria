@@ -1718,6 +1718,11 @@ window.HubChatSession = (() => {
               chat.cmdKeep = (chat.cmdKeep || []).filter((n) => n !== bubble && n !== line);
               chat.commandDeferred(r.id || cid, text, cmd, bubble, line);
               line = null;
+            } else if (r && r.status === "unconfirmed") {
+              // Hermes did not answer in time and may have run it: it is neither failed nor sent again.
+              // The stored command row draws when Hermes wrote one.
+              endLine(r.output || "Hermes did not answer in time. The command may still run.");
+              if (r.id) (chat.sentCmds = chat.sentCmds || new Set()).add(r.id);
             } else if (r && r.status === "command") endLine(window.HubCmd.result(cmd, r.output));
             else if (r && r.notice) {
               // Hermes ran the command and stored the typed line with its notice as one row: it is a

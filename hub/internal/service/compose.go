@@ -17,10 +17,53 @@ import (
 
 var _ hub.ChatActions = (*Service)(nil)
 
-// errCommandAway is a slash command sent while the backend is away: Hermes
-// runs a command at once, so the hub cannot hold it.
-var errCommandAway = fmt.Errorf("%w: The agent is restarting or cannot be reached. Run the command again when it is back",
+// commandAway is a slash command sent while the backend is away: Hermes
+// runs a command at once, so the hub cannot hold it. Nothing was sent, so
+// it is safe to run again.
+func (b *backend) commandAway(err error) error {
+	return fmt.Errorf("%w: %s. Run the command again in a moment", hub.ErrBackendAway, awayText(err, b.svc.opts.CallTimeout))
+}
+
+// errCommandHeld is a command refused because messages wait for Hermes.
+var errCommandHeld = fmt.Errorf("%w: Messages are waiting for the agent to come back. Run the command again in a moment",
 	hub.ErrBackendAway)
+
+// cmdRunKeep is how long the hub remembers a command it ran, so a page that
+// sends it again under the same ID gets its answer and Hermes does not run it
+// twice.
+const cmdRunKeep = 10 * time.Minute
+
+// cmdRun is one slash command under one ID: every send of it waits on the
+// same run.
+type cmdRun struct {
+	done chan struct{}
+	res  hub.PromptResult
+	err  error
+	at   time.Time
+}
+
+func (s *Service) cmdRunFor(key string) (*cmdRun, bool) {
+	s.cmdRunsMu.Lock()
+	defer s.cmdRunsMu.Unlock()
+	if r, ok := s.cmdRuns[key]; ok {
+		return r, false
+	}
+	if s.cmdRuns == nil {
+		s.cmdRuns = map[string]*cmdRun{}
+	}
+	for k, r := range s.cmdRuns {
+		select {
+		case <-r.done:
+			if time.Since(r.at) > cmdRunKeep {
+				delete(s.cmdRuns, k)
+			}
+		default:
+		}
+	}
+	r := &cmdRun{done: make(chan struct{})}
+	s.cmdRuns[key] = r
+	return r, true
+}
 
 // hiddenKey marks a prompt a recorded command started: it is submitted with
 // display_kind hidden, so the command's own row is the only thing shown.
@@ -52,20 +95,61 @@ func (s *Service) command(ctx context.Context, b *backend, user, sessionID, id, 
 		}
 		return res, err
 	}
+	// One run per ID: a send of the same command again (the page's retry
+	// after a timeout, a second tab) waits on the run, and Hermes gets the
+	// command once.
+	key := b.cfg.ID + "\x00" + sessionID + "\x00" + id
+	run, first := s.cmdRunFor(key)
+	if first {
+		rctx := context.WithoutCancel(ctx)
+		if !s.background(func() {
+			run.res, run.err = s.runCommand(rctx, b, user, sessionID, id, text)
+			run.at = time.Now()
+			if run.err != nil {
+				// Nothing was sent, or Hermes refused it: a retry may run it.
+				s.cmdRunsMu.Lock()
+				delete(s.cmdRuns, key)
+				s.cmdRunsMu.Unlock()
+			}
+			close(run.done)
+		}) {
+			return hub.PromptResult{}, hub.ErrShuttingDown
+		}
+	}
+	select {
+	case <-run.done:
+		return run.res, run.err
+	case <-ctx.Done():
+		return hub.PromptResult{}, ctx.Err()
+	}
+}
+
+// runCommand is command past the dedupe.
+func (s *Service) runCommand(ctx context.Context, b *backend, user, sessionID, id, text string) (hub.PromptResult, error) {
 	if b.heldCount(sessionID) > 0 {
-		return hub.PromptResult{}, errCommandAway
+		return hub.PromptResult{}, errCommandHeld
 	}
 	ls, err := b.session(ctx, sessionID)
 	if err != nil {
 		if gateway.Retryable(err) {
-			return hub.PromptResult{}, errCommandAway
+			return hub.PromptResult{}, b.commandAway(err)
 		}
 		return hub.PromptResult{}, refusal(err)
 	}
 	var res gateway.SlashExecResult
-	err = b.call(ctx, ls, gateway.MethodSlashExec,
+	wait := max(s.opts.LongCallTimeout, s.opts.CallTimeout)
+	err = b.callWithin(ctx, ls, wait, gateway.MethodSlashExec,
 		gateway.SlashExecParams{SessionID: ls.id, Command: strings.TrimPrefix(strings.TrimSpace(text), "/")}, &res)
 	ls.unpin()
+	if err != nil && (errors.Is(err, gateway.ErrStalled) || errors.Is(err, context.DeadlineExceeded) ||
+		(errors.Is(err, gateway.ErrClosed) && !gateway.Retryable(err))) {
+		// The request went out and Hermes did not answer: it may have run it.
+		// Not failed, and not sent again.
+		b.log.Warn("slash command unanswered", "session", sessionID, "error", err.Error())
+		go b.reconcileCommand(ctx, ls)
+		return hub.PromptResult{Command: true, Unconfirmed: true,
+			Output: awayText(err, wait) + ". The command may still run; the chat shows it when it does."}, nil
+	}
 	var r *gateway.RPCError
 	switch {
 	case errors.As(err, &r) && (r.Message == gateway.ReasonUnsupportedCommand || r.Message == "command_unavailable"):
@@ -78,7 +162,7 @@ func (s *Service) command(ctx context.Context, b *backend, user, sessionID, id, 
 		}
 		return hub.PromptResult{}, hub.ErrUnknownCommand
 	case err != nil && gateway.Retryable(err):
-		return hub.PromptResult{}, errCommandAway
+		return hub.PromptResult{}, b.commandAway(err)
 	case err != nil:
 		return hub.PromptResult{}, refusal(err)
 	}
@@ -492,12 +576,12 @@ const (
 // answer is its report.
 func (s *Service) compress(ctx context.Context, b *backend, sessionID, arg string) (hub.PromptResult, error) {
 	if b.heldCount(sessionID) > 0 {
-		return hub.PromptResult{}, errCommandAway
+		return hub.PromptResult{}, errCommandHeld
 	}
 	ls, err := b.session(ctx, sessionID)
 	if err != nil {
 		if gateway.Retryable(err) {
-			return hub.PromptResult{}, errCommandAway
+			return hub.PromptResult{}, b.commandAway(err)
 		}
 		return hub.PromptResult{}, refusal(err)
 	}
@@ -508,7 +592,7 @@ func (s *Service) compress(ctx context.Context, b *backend, sessionID, arg strin
 	raw, err := b.mutateRawWithin(ctx, ls, compressTimeout, gateway.OpCompress, gateway.CompressPayload{Focus: arg}, true)
 	if err != nil {
 		if gateway.Retryable(err) {
-			return hub.PromptResult{}, errCommandAway
+			return hub.PromptResult{}, b.commandAway(err)
 		}
 		return hub.PromptResult{}, refusal(err)
 	}
@@ -619,4 +703,27 @@ func catalogCommands(res gateway.CatalogResult) []hub.Command {
 		}
 	}
 	return out
+}
+
+// reconcileCommand takes the chat's snapshot again a few times after a command
+// went unanswered, so a command Hermes ran after all shows as stored.
+func (b *backend) reconcileCommand(ctx context.Context, ls *live) {
+	for _, d := range []time.Duration{5 * time.Second, 45 * time.Second} {
+		select {
+		case <-ctx.Done():
+			return
+		case <-b.svc.ctx.Done():
+			return
+		case <-time.After(d):
+		}
+		ls.mu.Lock()
+		retired := ls.retired
+		if !retired {
+			ls.resnapshotLocked()
+		}
+		ls.mu.Unlock()
+		if retired {
+			return
+		}
+	}
 }

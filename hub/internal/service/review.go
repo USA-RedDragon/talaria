@@ -41,7 +41,7 @@ func (s *Service) ReviewLeftovers(ctx context.Context, user, backendID, sessionI
 	ls, err := b.session(ctx, sessionID)
 	if err != nil {
 		if gateway.Retryable(err) {
-			return hub.ReviewState{}, errCommandAway
+			return hub.ReviewState{}, b.commandAway(err)
 		}
 		return hub.ReviewState{}, refusal(err)
 	}

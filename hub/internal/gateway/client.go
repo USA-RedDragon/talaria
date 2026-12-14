@@ -637,9 +637,21 @@ func (c *Client) Call(ctx context.Context, method string, params, out any) error
 	case <-ctx.Done():
 		c.mu.Lock()
 		delete(c.pending, id)
+		// The gateway answers one request at a time: a request that waited
+		// behind an older one that is still unanswered is held by that one,
+		// not stuck itself. Ending the connection for it would send the
+		// older request again on a new connection, one full read of the chat
+		// each time; the older request's own deadline decides.
+		behind := false
+		for older := range c.pending {
+			if older < id {
+				behind = true
+				break
+			}
+		}
 		c.mu.Unlock()
 		waited := time.Since(sent)
-		if stallAfter > 0 && waited >= stallAfter && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if stallAfter > 0 && !behind && waited >= stallAfter && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return fmt.Errorf("%s: %w", method, c.stall(method, waited))
 		}
 		return fmt.Errorf("%s: %w", method, ctx.Err())

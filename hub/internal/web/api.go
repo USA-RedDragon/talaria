@@ -379,6 +379,9 @@ const (
 	// promptDeferred is a slash command the hub holds until the chat's turn
 	// ends.
 	promptDeferred = "deferred"
+	// promptUnconfirmed is a slash command Hermes did not answer in time:
+	// not failed, and not sent again.
+	promptUnconfirmed = "unconfirmed"
 )
 
 type promptJSON struct {

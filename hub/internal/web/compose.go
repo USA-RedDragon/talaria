@@ -654,6 +654,8 @@ func toPromptJSON(res hub.PromptResult) promptJSON {
 		out.Status, out.HeldUntil = promptHeld, res.HeldUntil
 	case res.Deferred:
 		out.Status = promptDeferred
+	case res.Unconfirmed:
+		out.Status, out.Output = promptUnconfirmed, res.Output
 	case res.Command:
 		out.Status, out.Output = promptCommand, res.Output
 	}

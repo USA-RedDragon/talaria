@@ -51,6 +51,10 @@ type Options struct {
 	ViewerBuffer int
 	// CallTimeout bounds each gateway request.
 	CallTimeout time.Duration
+	// LongCallTimeout bounds the requests Hermes may legitimately take long
+	// to answer, session.resume of a very long chat and slash.exec, which
+	// CallTimeout would cut short and send again. Default 2 minutes.
+	LongCallTimeout time.Duration
 	// StallAfter is how long a gateway request may go unanswered before
 	// its deadline also ends the connection, so later requests go out on a
 	// new one (see gateway.Client.Call). Default gateway.DefaultStallAfter.
@@ -138,6 +142,11 @@ type Options struct {
 
 // Service is the hub core.
 type Service struct {
+	// cmdRuns are the slash commands run lately, by backend, chat and ID
+	// (cmdRunsMu).
+	cmdRunsMu sync.Mutex
+	cmdRuns   map[string]*cmdRun
+
 	backends map[string]*backend
 	order    []string
 	dir      Directory
@@ -209,6 +218,9 @@ func New(cfgs []config.Backend, dir Directory, opts Options) *Service {
 	}
 	if opts.CallTimeout == 0 {
 		opts.CallTimeout = 30 * time.Second
+	}
+	if opts.LongCallTimeout == 0 {
+		opts.LongCallTimeout = 2 * time.Minute
 	}
 	if opts.StallAfter == 0 {
 		opts.StallAfter = gateway.DefaultStallAfter
@@ -501,7 +513,7 @@ func reason(err error) string {
 	case errors.Is(err, gateway.ErrStalled), errors.Is(err, context.DeadlineExceeded):
 		return "The agent is not answering"
 	case gateway.Retryable(err):
-		return "The agent is restarting or cannot be reached"
+		return awayText(err, 0)
 	}
 	return err.Error()
 }
@@ -1160,10 +1172,15 @@ func (s *Service) input(ctx context.Context, user, backendID, sessionID, inputID
 }
 
 type backend struct {
-	svc    *Service
-	cfg    config.Backend
-	dialer Dialer
-	log    *slog.Logger
+	// resumes are the backoffs of resumes Hermes did not answer in time, by
+	// session. They outlive the live session, which a failed resume removes
+	// from the map (resumeMu).
+	resumeMu sync.Mutex
+	resumes  map[string]*resumeBackoff
+	svc      *Service
+	cfg      config.Backend
+	dialer   Dialer
+	log      *slog.Logger
 
 	dialMu  sync.Mutex
 	mu      sync.Mutex
@@ -1418,6 +1435,80 @@ func (b *backend) close() {
 		c.Close()
 	}
 	b.wake()
+}
+
+// longTimeout bounds a request Hermes may take long to answer, as the resume
+// of a very long chat: CallTimeout would cut it off and send it again.
+func (b *backend) longTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), max(b.svc.opts.LongCallTimeout, b.svc.opts.CallTimeout))
+}
+
+// b0 is the wait an error reports, which the callers of awayText do not
+// know here: the long bound.
+type resumeBackoff struct {
+	err   error
+	retry time.Time
+	fails int
+}
+
+// resumeBackoff is the error to give a viewer instead of a new resume, while
+// the backoff of the session's last failed resume runs; nil when none runs.
+func (b *backend) resumeBackoff(id string) error {
+	b.resumeMu.Lock()
+	defer b.resumeMu.Unlock()
+	if r := b.resumes[id]; r != nil && r.err != nil && time.Now().Before(r.retry) {
+		return r.err
+	}
+	return nil
+}
+
+// noteResume records how a resume went and returns the error to report: an
+// answer clears the backoff, a timeout or a stall starts or doubles it (2 s up
+// to 30 s) and is reported as a timeout, never as a lost connection a caller
+// would retry at once.
+func (b *backend) noteResume(id string, err error) error {
+	b.resumeMu.Lock()
+	defer b.resumeMu.Unlock()
+	if err == nil {
+		delete(b.resumes, id)
+		return nil
+	}
+	if !errors.Is(err, gateway.ErrStalled) && !errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if b.resumes == nil {
+		b.resumes = map[string]*resumeBackoff{}
+	}
+	r := b.resumes[id]
+	if r == nil {
+		r = &resumeBackoff{}
+		b.resumes[id] = r
+	}
+	r.fails++
+	r.err = fmt.Errorf("session.resume: %s: %w", awayText(err, 0), context.DeadlineExceeded)
+	r.retry = time.Now().Add(min(time.Second<<min(r.fails, 5), 30*time.Second))
+	return r.err
+}
+
+// awayText says why Hermes could not take a request, in words for a person.
+// It names a restart only when the hub knows of one: a gateway that is not
+// ready or drains, or one that closed its socket to restart. wait is how long
+// the request waited, 0 when unknown.
+func awayText(err error, wait time.Duration) string {
+	var rerr *gateway.RPCError
+	switch {
+	case errors.Is(err, gateway.ErrStalled), errors.Is(err, context.DeadlineExceeded):
+		if wait > 0 {
+			return fmt.Sprintf("Hermes did not answer within %d s", int(wait.Round(time.Second)/time.Second))
+		}
+		return "Hermes did not answer in time"
+	case errors.Is(err, gateway.ErrNotReady), errors.As(err, &rerr) && rerr.Message == gateway.ReasonRuntimeDraining,
+		gateway.RestartClose(err):
+		return "The agent is restarting"
+	case errors.Is(err, gateway.ErrUnreachable):
+		return "The agent cannot be reached"
+	}
+	return "The connection to the agent was lost"
 }
 
 func (b *backend) timeout(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -1896,8 +1987,16 @@ func (b *backend) ensure(ctx context.Context, ls *live) (*gateway.Client, error)
 	recovering := ls.client != nil && !stale
 	epoch, last, oldSub := ls.epoch, ls.gwSeq, ls.subID
 	ls.mu.Unlock()
+	if err := b.resumeBackoff(ls.id); err != nil {
+		// Hermes did not answer the last resume in time: do not send another
+		// before the backoff ends. Every viewer shares this answer.
+		ls.abort()
+		return nil, err
+	}
 	cctx, cancel := b.timeout(ctx)
-	defer cancel()
+	defer func() { cancel() }()
+	rctx, rcancel := b.longTimeout(ctx)
+	defer rcancel()
 	if stale && ls.client == c && oldSub != "" {
 		_ = c.Call(cctx, gateway.MethodSessionDetach, gateway.DetachParams{SessionID: ls.id, SubscriptionID: oldSub}, nil)
 	}
@@ -1911,10 +2010,15 @@ func (b *backend) ensure(ctx context.Context, ls *live) (*gateway.Client, error)
 			}
 			ls.mu.Unlock()
 			var snap gateway.Snapshot
-			if err := c.Call(cctx, gateway.MethodSessionResume, gateway.ResumeParams{SessionID: ls.id}, &snap); err != nil {
+			if err := c.Call(rctx, gateway.MethodSessionResume, gateway.ResumeParams{SessionID: ls.id}, &snap); err != nil {
+				err = b.noteResume(ls.id, err)
 				ls.abort()
 				return nil, err
 			}
+			_ = b.noteResume(ls.id, nil)
+			// The resume may have used most of cctx's time: the calls after it get their own.
+			cancel()
+			cctx, cancel = b.timeout(ctx)
 			b.reasoning(cctx, c, ls.id)
 			ls.mu.Lock()
 			ls.subID = snap.SubscriptionID
@@ -1934,10 +2038,14 @@ func (b *backend) ensure(ctx context.Context, ls *live) (*gateway.Client, error)
 		}
 	}
 	var snap gateway.Snapshot
-	if err := c.Call(cctx, gateway.MethodSessionResume, gateway.ResumeParams{SessionID: ls.id}, &snap); err != nil {
+	if err := c.Call(rctx, gateway.MethodSessionResume, gateway.ResumeParams{SessionID: ls.id}, &snap); err != nil {
+		err = b.noteResume(ls.id, err)
 		ls.abort()
 		return nil, err
 	}
+	_ = b.noteResume(ls.id, nil)
+	cancel()
+	cctx, cancel = b.timeout(ctx)
 	if snap.SessionID != "" && snap.SessionID != ls.id {
 		b.mu.Lock()
 		b.sessions[snap.SessionID] = ls

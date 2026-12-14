@@ -90,7 +90,7 @@ func (s *Service) deferred(ctx context.Context, b *backend, sessionID, id, text 
 	ls, err := b.session(ctx, sessionID)
 	if err != nil {
 		if gateway.Retryable(err) {
-			return hub.PromptResult{}, errCommandAway
+			return hub.PromptResult{}, b.commandAway(err)
 		}
 		return hub.PromptResult{}, refusal(err)
 	}
