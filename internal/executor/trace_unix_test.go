@@ -19,7 +19,10 @@ import (
 )
 
 // watchID is the id of the fake tracer's watches.
-const watchID = "w-1"
+const (
+	watchID  = "w-1"
+	exitZero = "exit 0"
+)
 
 // fakeTracer records the watches the spool asks for.
 type fakeTracer struct {
@@ -120,7 +123,7 @@ func TestSpoolWithoutAScopeIsNotTraced(t *testing.T) {
 	tr := &fakeTracer{}
 	sp := newSpool(t, t.TempDir(), nil)
 	sp.Tracer = tr
-	p, err := sp.Start("1", "bash", executor.Request{Cmd: "exit 0", Cwd: t.TempDir()}, func([]byte) {})
+	p, err := sp.Start("1", "bash", executor.Request{Cmd: exitZero, Cwd: t.TempDir()}, func([]byte) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +184,7 @@ func TestSpoolLeavesItsOwnFilesOutOfTheTrace(t *testing.T) {
 	spoolDir := t.TempDir()
 	tr := &fakeTracer{extra: []string{filepath.Join(spoolDir, "x", "pid"), filepath.Join(spoolDir, "x"), spoolDir + "-not/f"}}
 	sp := tracedSpool(t, spoolDir, tr)
-	p, err := sp.Start("1", "bash", executor.Request{Cmd: "exit 0", Cwd: t.TempDir()}, func([]byte) {})
+	p, err := sp.Start("1", "bash", executor.Request{Cmd: exitZero, Cwd: t.TempDir()}, func([]byte) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +210,7 @@ func TestSpoolKeepsTheWatchWhileTheScopeStillHoldsProcesses(t *testing.T) {
 	var busy atomic.Bool
 	busy.Store(true)
 	sp.Busy = func(string, int) bool { return busy.Load() }
-	p, err := sp.Start("1", "bash", executor.Request{Cmd: "exit 0", Cwd: t.TempDir(), LateTrace: true}, func([]byte) {})
+	p, err := sp.Start("1", "bash", executor.Request{Cmd: exitZero, Cwd: t.TempDir(), LateTrace: true}, func([]byte) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,8 +239,8 @@ func TestSpoolEndsTheWatchAtOnceWithoutLateTraceOrSurvivors(t *testing.T) {
 	t.Parallel()
 	ownCgroup(t)
 	for name, req := range map[string]executor.Request{
-		"no capability": {Cmd: "exit 0", LateTrace: false},
-		"no survivors":  {Cmd: "exit 0", LateTrace: true},
+		"no capability": {Cmd: exitZero, LateTrace: false},
+		"no survivors":  {Cmd: exitZero, LateTrace: true},
 	} {
 		tr := &fakeTracer{}
 		sp := tracedSpool(t, t.TempDir(), tr)

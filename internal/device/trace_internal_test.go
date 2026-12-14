@@ -24,13 +24,13 @@ func TestTraceMessageKeepsExistingTopsWithSizes(t *testing.T) {
 		t.Fatal(err)
 	}
 	uid := uint32(os.Getuid()) //nolint:gosec // a uid
-	rep := &fstrack.Report{Mode: "lsm", Result: fstrack.Result{Created: []fstrack.Top{
+	rep := &fstrack.Report{Mode: fstrack.ModeLSM, Result: fstrack.Result{Created: []fstrack.Top{
 		{Path: filepath.Join(home, "d"), UID: uid, UIDs: []uint32{uid}},
 		{Path: filepath.Join(home, "file"), UID: uid, UIDs: []uint32{uid}},
 		{Path: filepath.Join(home, "gone"), UID: uid, UIDs: []uint32{uid}},
 	}}}
 	tr := traceMessage(rep, traceContext{uid: uid, roots: []string{home}})
-	if tr.Mode != "lsm" || len(tr.Created) != 2 || tr.More != 0 || tr.Lost != 0 {
+	if tr.Mode != fstrack.ModeLSM || len(tr.Created) != 2 || tr.More != 0 || tr.Lost != 0 {
 		t.Fatalf("trace %+v", tr)
 	}
 	d, f := tr.Created[0], tr.Created[1]
@@ -93,7 +93,7 @@ func TestTraceMessageCarriesPathsTheCommandMadeAndRemoved(t *testing.T) {
 	home := t.TempDir()
 	uid := uint32(os.Getuid()) //nolint:gosec // a uid
 	gone := filepath.Join(home, ".cache", "build")
-	rep := &fstrack.Report{Mode: "lsm", Result: fstrack.Result{Vanished: []fstrack.Top{
+	rep := &fstrack.Report{Mode: fstrack.ModeLSM, Result: fstrack.Result{Vanished: []fstrack.Top{
 		{Path: gone, UID: uid, UIDs: []uint32{uid}},
 		{Path: "relative", UID: uid},
 	}}}

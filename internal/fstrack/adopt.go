@@ -66,20 +66,18 @@ var dockerScope = regexp.MustCompile(`^docker-([0-9a-f]{64})\.scope$`)
 
 var userUnitPrefix = regexp.MustCompile(`^/user\.slice/user-([0-9]+)\.slice/user@[0-9]+\.service/`)
 
-// systemdRunValueOpts are the systemd-run options whose value is the next
-// argument.
-var systemdRunValueOpts = map[string]bool{
-	"-u": true, "--unit": true, "-p": true, "--property": true, "-E": true, "--setenv": true,
-	"--description": true, "--slice": true, "--slice-inherit": false, "--uid": true, "--gid": true,
-	"-M": true, "--machine": true, "-H": true, "--host": true, "--working-directory": true,
-	"--service-type": true, "--nice": true, "--on-active": true, "--on-boot": true,
-	"--on-startup": true, "--on-unit-active": true, "--on-unit-inactive": true, "--on-calendar": true,
-	"--timer-property": true, "--json": false, "-t": false, "--same-dir": false, "-d": false,
-	"--collect": false, "-G": false, "-r": false, "--expand-environment": false,
-	"--description=": false, "--job-mode": true, "--exec-user": true, "--unit-type": true,
-	"-C": true, "--root": true, "--background": true, "--on-clock-change": false, "--on-timezone-change": false,
-	"--wait": false, "--pipe": false, "--pty": false, "--scope": false, "--no-block": false,
-	"-P": false, "-q": false, "--quiet": false, "--user": false, "--system": false,
+// systemdRunTakesValue reports whether a systemd-run option takes its value
+// as the next argument.
+func systemdRunTakesValue(opt string) bool {
+	switch opt {
+	case "-u", "--unit", "-p", "--property", "-E", "--setenv", "--description", "--slice",
+		"--uid", "--gid", "-M", "--machine", "-H", "--host", "--working-directory",
+		"--service-type", "--nice", "--on-active", "--on-boot", "--on-startup",
+		"--on-unit-active", "--on-unit-inactive", "--on-calendar", "--timer-property",
+		"--job-mode", "--exec-user", "--unit-type", "-C", "--root", "--background":
+		return true
+	}
+	return false
 }
 
 // systemdRunUnit returns the unit the systemd-run command line names, ""
@@ -100,7 +98,7 @@ func systemdRunUnit(argv []string) string {
 		case strings.HasPrefix(a, "-u") && !strings.HasPrefix(a, "--") && len(a) > 2:
 			return a[2:]
 		case strings.HasPrefix(a, "-"):
-			if !strings.Contains(a, "=") && systemdRunValueOpts[a] {
+			if !strings.Contains(a, "=") && systemdRunTakesValue(a) {
 				i++
 			}
 		default:
@@ -121,7 +119,7 @@ func systemdRunScope(argv []string) bool {
 		case a == "--scope":
 			return true
 		case strings.HasPrefix(a, "-"):
-			if !strings.Contains(a, "=") && systemdRunValueOpts[a] {
+			if !strings.Contains(a, "=") && systemdRunTakesValue(a) {
 				i++
 			}
 		default:

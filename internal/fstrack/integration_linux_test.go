@@ -434,8 +434,10 @@ func TestIntegrationRootInTheUsersScope(t *testing.T) {
 // and dropped again when nothing proves it belongs to the command: a
 // decoy that is no systemd-run unit or container is never attributed.
 func TestIntegrationNewCgroupWithoutProofIsNotAttributed(t *testing.T) {
+	t.Parallel()
 	for _, mode := range modes() {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			r := newRig(t, mode)
 			watched := r.scope("watched.scope")
 			id := r.watch(watched)

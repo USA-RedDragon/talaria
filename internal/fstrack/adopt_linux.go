@@ -113,21 +113,25 @@ func stdioLinked(a, b int) bool {
 	return false
 }
 
-func (s *Server) docker(id string) (DockerInfo, error) {
+func (s *Server) docker(ctx context.Context, id string) (DockerInfo, error) {
 	if s.o.Docker != nil {
 		return s.o.Docker(id)
 	}
-	return dockerInspect(dockerSocket, id)
+	return dockerInspect(ctx, dockerSocket, id)
 }
 
-func dockerInspect(socket, id string) (DockerInfo, error) {
+func dockerInspect(ctx context.Context, socket, id string) (DockerInfo, error) {
 	cl := &http.Client{Timeout: 700 * time.Millisecond, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "unix", socket)
 		},
 	}}
-	resp, err := cl.Get("http://docker/containers/" + id + "/json")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/containers/"+id+"/json", nil)
+	if err != nil {
+		return DockerInfo{}, err
+	}
+	resp, err := cl.Do(req)
 	if err != nil {
 		return DockerInfo{}, err
 	}
@@ -164,7 +168,7 @@ func dockerInspect(socket, id string) (DockerInfo, error) {
 func within(p, dir string) bool { return p == dir || strings.HasPrefix(p, dir+"/") }
 
 // cgroupMade decides what a new cgroup is. s.mu is held.
-func (s *Server) cgroupMade(e Event) {
+func (s *Server) cgroupMade(ctx context.Context, e Event) {
 	p := path.Clean("/" + e.Path)
 	a := &adoption{id: e.Cgroup, path: p, uid: -1}
 	for _, w := range s.watches {
@@ -218,7 +222,7 @@ func (s *Server) cgroupMade(e Event) {
 		}
 	}
 	if g := dockerScope.FindStringSubmatch(base); !keep && g != nil {
-		keep = s.dockerOwner(a, g[1])
+		keep = s.dockerOwner(ctx, a, g[1])
 	}
 	if !keep {
 		_, _ = s.src.Unwatch(a.id)
@@ -229,7 +233,7 @@ func (s *Server) cgroupMade(e Event) {
 
 // dockerOwner ties a container to the one watch whose docker command names
 // it. It notes on the watches that run a docker command when it cannot.
-func (s *Server) dockerOwner(a *adoption, id string) bool {
+func (s *Server) dockerOwner(ctx context.Context, a *adoption, id string) bool {
 	type cand struct {
 		w *watch
 		p Proc
@@ -246,7 +250,7 @@ func (s *Server) dockerOwner(a *adoption, id string) bool {
 		return false
 	}
 	var owners []*watch
-	info, err := s.docker(id)
+	info, err := s.docker(ctx, id)
 	if err == nil {
 		for _, c := range cands {
 			if dockerLinks(c.p, info) && !containsWatch(owners, c.w) {

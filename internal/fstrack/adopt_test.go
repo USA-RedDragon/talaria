@@ -25,6 +25,13 @@ const (
 
 // adoptRig runs a server whose watched commands' processes, pipes and docker
 // containers are stubs.
+const (
+	testVersion = "v-test"
+	commDocker  = "docker"
+	imgName     = "img"
+	runCmd      = "run"
+)
+
 type adoptRig struct {
 	*harness
 	root   string
@@ -42,7 +49,7 @@ func newAdoptRig(t *testing.T) *adoptRig {
 	r := &adoptRig{root: root, procs: map[string][]fstrack.Proc{}, linked: map[[2]int]bool{},
 		docker: map[string]fstrack.DockerInfo{}}
 	src := newFake()
-	srv := fstrack.NewServer(src, fstrack.ServerOptions{CgroupRoot: root, Version: "v-test", SkipFSCheck: true,
+	srv := fstrack.NewServer(src, fstrack.ServerOptions{CgroupRoot: root, Version: testVersion, SkipFSCheck: true,
 		DrainTimeout: 2 * time.Second,
 		Procs: func(cg string) []fstrack.Proc {
 			r.mu.Lock()
@@ -105,7 +112,7 @@ func created(t *testing.T, c *fstrack.Client, w string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out []string
+	out := make([]string, 0, len(rep.Created))
 	for _, c := range rep.Created {
 		out = append(out, c.Path)
 	}
@@ -148,7 +155,7 @@ func TestDockerContainerNamingTheCommandsBindMountIsAttributed(t *testing.T) {
 	t.Parallel()
 	r := newAdoptRig(t)
 	c := r.client(1000)
-	_, w := r.command(c, "a", fstrack.Proc{PID: 20, Comm: "docker", Argv: []string{"docker", "run", "--rm", "-v", "/h/spare/data:/data", "img", "touch", "/data/f"}})
+	_, w := r.command(c, "a", fstrack.Proc{PID: 20, Comm: commDocker, Argv: []string{commDocker, runCmd, "--rm", "-v", "/h/spare/data:/data", imgName, "touch", "/data/f"}})
 	r.docker[dockerID] = fstrack.DockerInfo{Name: "/zealous", Sources: []string{"/h/spare/data"}}
 	r.made(700, "/system.slice/docker-"+dockerID+".scope")
 	r.creates(700, 701, "/h/spare/data/f")
@@ -161,7 +168,7 @@ func TestDockerContainerNamedByTheCommandIsAttributed(t *testing.T) {
 	t.Parallel()
 	r := newAdoptRig(t)
 	c := r.client(1000)
-	_, w := r.command(c, "a", fstrack.Proc{PID: 20, Comm: "docker", Argv: []string{"docker", "run", "--name=job1", "img"}})
+	_, w := r.command(c, "a", fstrack.Proc{PID: 20, Comm: commDocker, Argv: []string{commDocker, runCmd, "--name=job1", imgName}})
 	r.docker[dockerID] = fstrack.DockerInfo{Name: "/job1"}
 	r.made(700, "/system.slice/docker-"+dockerID+".scope")
 	r.creates(700, 701, "/h/spare/out")
@@ -174,7 +181,7 @@ func TestUnprovenDockerContainerIsNotAttributedAndSaysSo(t *testing.T) {
 	t.Parallel()
 	r := newAdoptRig(t)
 	c := r.client(1000)
-	_, w := r.command(c, "a", fstrack.Proc{PID: 20, Comm: "docker", Argv: []string{"docker", "run", "img"}})
+	_, w := r.command(c, "a", fstrack.Proc{PID: 20, Comm: commDocker, Argv: []string{commDocker, runCmd, imgName}})
 	r.docker[dockerID] = fstrack.DockerInfo{Name: "/other", Sources: []string{"/h/elsewhere"}}
 	r.made(700, "/system.slice/docker-"+dockerID+".scope")
 	r.creates(700, 701, "/h/spare/out")

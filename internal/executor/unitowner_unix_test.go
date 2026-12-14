@@ -67,7 +67,7 @@ func TestSpoolFollowsAUnitTheCommandStartedAndRecordsItsOwner(t *testing.T) {
 	unitRuns.Store(true)
 	sp.Busy = func(cg string, _ int) bool { return cg == unitCg && unitRuns.Load() }
 	owner := executor.Owner{Chat: testChat, By: "sa-1-w", Session: "sess-w"}
-	p, err := sp.Start("1", "bash", executor.Request{Cmd: "exit 0", Cwd: t.TempDir(), LateTrace: true, Owner: owner}, func([]byte) {})
+	p, err := sp.Start("1", "bash", executor.Request{Cmd: exitZero, Cwd: t.TempDir(), LateTrace: true, Owner: owner}, func([]byte) {})
 	if err != nil {
 		t.Fatal(err)
 	}

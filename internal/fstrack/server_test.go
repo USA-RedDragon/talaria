@@ -131,7 +131,7 @@ func newHarness(t *testing.T, root string) *harness {
 func newHarnessWith(t *testing.T, root string, tune func(*fstrack.ServerOptions)) *harness {
 	t.Helper()
 	src := newFake()
-	o := fstrack.ServerOptions{CgroupRoot: root, Version: "v-test", SkipFSCheck: true, DrainTimeout: 2 * time.Second}
+	o := fstrack.ServerOptions{CgroupRoot: root, Version: testVersion, SkipFSCheck: true, DrainTimeout: 2 * time.Second}
 	if tune != nil {
 		tune(&o)
 	}
@@ -170,7 +170,7 @@ func TestHelloReportsTheMode(t *testing.T) {
 	root, _, _ := cgroupTree(t)
 	h := newHarness(t, root)
 	c := h.client(1000)
-	if c.Mode() != "lsm" || c.ServerVersion() != "v-test" {
+	if c.Mode() != "lsm" || c.ServerVersion() != testVersion {
 		t.Errorf("mode %q version %q", c.Mode(), c.ServerVersion())
 	}
 }

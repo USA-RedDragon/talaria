@@ -163,11 +163,11 @@ func (s *Server) Run(ctx context.Context) {
 			}
 			return
 		}
-		s.handle(e)
+		s.handle(ctx, e)
 	}
 }
 
-func (s *Server) handle(e Event) {
+func (s *Server) handle(ctx context.Context, e Event) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.events++
@@ -185,10 +185,10 @@ func (s *Server) handle(e Event) {
 	}
 	switch e.Kind {
 	case KindCgMkdir:
-		s.cgroupMade(e)
+		s.cgroupMade(ctx, e)
 	case KindCgRmdir:
 		s.cgroupGone(e.Cgroup)
-	default:
+	case KindAttempt, KindResult:
 		if c, ok := s.pair.Add(e); ok {
 			s.route(c)
 		}
