@@ -33,9 +33,14 @@ const MSGS = ["queued one", "queued two", "queued three"];
   await until(ev, `!document.getElementById("composer").hidden`, "the chat");
   await ev(`(() => { const i = document.getElementById("input"); i.value = "run slow"; i.dispatchEvent(new Event("input")); document.getElementById("send").click(); return 1; })()`);
   await open();
-  for (const text of MSGS) {
+  for (const [n, text] of MSGS.entries()) {
     await ev(`(() => { const i = document.getElementById("input"); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event("input")); document.getElementById("send").click(); return 1; })()`);
     await until(ev, `[...document.querySelectorAll("#log .msg.user")].some((b) => b.textContent.includes(${JSON.stringify(text)}))`, "the bubble of " + text);
+    // The page posts each send as it is made, so two sent before the hub
+    // answered the first may be admitted in either order. Send the next one
+    // only once this one waits in the hub's queue: the order the user sent
+    // them in is then the order the hub holds them in.
+    await until(ev, `document.querySelectorAll("#log .queued").length >= ${n + 1}`, "the hub to queue " + text);
   }
   await until(ev, `document.querySelectorAll("#log .queued").length >= 3`, "all three to wait");
   if (reload === "reload") {
