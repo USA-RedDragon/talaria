@@ -218,6 +218,9 @@ window.HubChatView = (() => {
     // before the steps the hub replays) would end up out of sight.
     add(node) {
       if (this.sink) return this.sink.appendChild(node);
+      // A stored row's node keeps the row's time, so a command that was sent later is placed below
+      // a notice or card that has no time line of its own, not above it (placeKept).
+      if (node.dataset && !node.dataset.rowAt && window.HubTimes.valid(this.at)) node.dataset.rowAt = String(this.at);
       return this.putNode(node, this.waiting() || this.statusLine());
     }
 

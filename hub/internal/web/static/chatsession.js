@@ -787,6 +787,15 @@ window.HubChatSession = (() => {
         this.onLoad = null;
       }
 
+      // timedAnchors are the nodes that say when they happened: time lines, and rows with no time line
+      // after them (a compaction notice, a goal card), which keep the stored row's time.
+      timedAnchors() {
+        return [...this.log.children].filter((x) => (x.classList.contains("when") && x.dataset.at) ||
+          (x.dataset.rowAt && !(x.nextSibling && x.nextSibling.classList && x.nextSibling.classList.contains("when"))));
+      }
+
+      anchorAt(x) { return Number(x.dataset.at || x.dataset.rowAt); }
+
       // placeKept draws the page's own command bubbles and result lines again after a snapshot, each where
       // it was sent: Hermes keeps no row for a command, so the snapshot has none of them, and at the end of
       // the log they would sit below every message that came after, however long ago they were sent. A
@@ -820,10 +829,10 @@ window.HubChatSession = (() => {
             prev = n;
             continue;
           }
-          const lines = [...this.log.children].filter((x) => x.classList.contains("when") && x.dataset.at);
-          const next = lines.find((x) => Number(x.dataset.at) > at);
+          const lines = this.timedAnchors();
+          const next = lines.find((x) => this.anchorAt(x) > at);
           if (next) {
-            const before = lines.filter((x) => Number(x.dataset.at) <= at).pop();
+            const before = lines.filter((x) => this.anchorAt(x) <= at).pop();
             let ref = before ? before.nextSibling : this.log.firstChild;
             while (ref && placed.has(ref)) ref = ref.nextSibling;
             this.putNode(n, ref);
