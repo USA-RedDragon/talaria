@@ -430,7 +430,8 @@ def chat_state(session_id: str, cfg: Mapping[str, Any], store: Optional[Mapping[
     profiles = profile_list(cfg, store)
     entry, _ = chat_entry(session_id, store)
     entry = entry or {}
-    provider, model = chat_main(session_id) if session_id else ("", "")
+    # with Default alone every chat has it, so the session row is not read
+    provider, model = chat_main(session_id) if session_id and len(profiles) > 1 else ("", "")
     fence = next((p for p in profiles if p["fence"] and matches(p, provider, model)), None)
     picked = entry.get("profile") if isinstance(entry.get("profile"), str) else None
     by_id = {p["id"]: p for p in profiles}
