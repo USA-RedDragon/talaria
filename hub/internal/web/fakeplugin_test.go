@@ -26,7 +26,9 @@ type fakePlugin struct {
 	mu sync.Mutex
 	// old is a plugin from before model profiles: /sessions answers only the
 	// choice and its choices, and /settings is not there.
-	old        bool
+	old bool
+	// routesOnly is a plugin from before the profiles API (r3): /settings answers the routes alone.
+	routesOnly bool
 	clock      int
 	next       int
 	routes     []map[string]any // route rows, in order
@@ -115,13 +117,13 @@ func ref(p, m string) map[string]any { return map[string]any{fieldProv: p, keyMo
 // fakeOpts picks the fixture: deployment adds the read-only, fenced "Open
 // models" profile; onlyDefault leaves out Security work.
 type fakeOpts struct {
-	old, deployment, onlyDefault bool
-	main                         func(sid string) (string, string)
+	old, deployment, onlyDefault, routesOnly bool
+	main                                     func(sid string) (string, string)
 }
 
 // newFakePlugin has the mockup's routes and profiles.
 func newFakePlugin(o fakeOpts) *fakePlugin {
-	p := &fakePlugin{old: o.old, clock: 3, next: 1, chats: map[string]*fakeChat{}, choices: map[string]string{}, main: o.main}
+	p := &fakePlugin{old: o.old, routesOnly: o.routesOnly, clock: 3, next: 1, chats: map[string]*fakeChat{}, choices: map[string]string{}, main: o.main}
 	route := func(name, title, prov, model, desc string, auto, helper bool) map[string]any {
 		return map[string]any{fieldName: name, kTitle: title, keyModel: model, fieldProv: prov, fieldBaseURL: "", keyDesc: desc,
 			kAuto: auto, kHelper: helper, kSource: modeHub, kDescAt: 1}
@@ -423,6 +425,9 @@ func (p *fakePlugin) settings() map[string]any {
 			c[k] = v
 		}
 		routes = append(routes, c)
+	}
+	if p.routesOnly {
+		return map[string]any{kRoutes: routes}
 	}
 	return map[string]any{kRoutes: routes, kProfiles: p.profileRows()}
 }

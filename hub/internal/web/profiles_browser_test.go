@@ -27,9 +27,17 @@ import (
 // PROFILES_SHOTS leaves out the deployment profile, as the mockup has none.
 func profilesEnv(t *testing.T) (*hubEnv, map[string]*fakePlugin) {
 	t.Helper()
-	deployment := os.Getenv("PROFILES_SHOTS") == ""
-	plugins := map[string]*fakePlugin{"pc": newFakePlugin(fakeOpts{deployment: deployment}),
-		backendHome: newFakePlugin(fakeOpts{deployment: deployment})}
+	return profilesEnvWith(t, fakeOpts{})
+}
+
+// profilesEnvWith is profilesEnv with every backend's plugin built from o
+// (its deployment flag is set here).
+func profilesEnvWith(t *testing.T, o fakeOpts) (*hubEnv, map[string]*fakePlugin) {
+	t.Helper()
+	o.deployment = os.Getenv("PROFILES_SHOTS") == ""
+	deployment := o.deployment
+	plugins := map[string]*fakePlugin{"pc": newFakePlugin(o), backendHome: newFakePlugin(o)}
+	_ = deployment
 	var e *hubEnv
 	var lk sync.RWMutex
 	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {

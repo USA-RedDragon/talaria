@@ -125,7 +125,8 @@ window.HubProfiles = (() => {
           const all = await api("GET", "/api/backends");
           st.backends = all.map((b) => ({ id: b.id, name: b.name || b.id }));
         }
-        let ids = st.backends.map((b) => b.id);
+        // Only the backends whose plugin backs profiles: the hub shows no screen an agent server cannot serve.
+        let ids = st.backends.map((b) => b.id).filter((id) => ((ctx.me() || {}).model_settings_backends || []).includes(id));
         if (kind === "routes") ids = ids.filter((id) => ((ctx.me() || {}).models_admin_backends || []).includes(id));
         p.ids = ids;
         if (!ids.includes(p.backend)) p.backend = ids.includes(ctx.me().default_backend) ? ctx.me().default_backend : ids[0] || "";

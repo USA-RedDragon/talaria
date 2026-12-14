@@ -197,6 +197,7 @@ type Server struct {
 	claudeCode   hub.ClaudeCode
 	subagents    hub.SubagentRoutes
 	modelSet     hub.ModelSettings
+	modelCaps    modelCaps
 	chats        hub.ChatStore
 	pruneMu      sync.Mutex
 	// checked is when each marked chat the list lacked may be asked about again.

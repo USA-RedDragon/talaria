@@ -275,6 +275,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	sess, _ := s.session(r)
 	modelBackends := s.modelAdminBackends(r.Context(), sess.User)
 	agentBackends := s.agentAdminBackends(r.Context(), sess.User)
+	profileBackends := s.profileBackends(r.Context(), sess.User)
 	steps := s.telegramSteps
 	if s.telegram != nil {
 		steps = s.telegram.Steps()
@@ -286,7 +287,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"claude": s.hasClaude(r.Context(), sess.User), "claude_admin": s.isClaudeAdmin(sess.User), "telegram_steps": steps, "version": s.version, "install": s.install,
 		"scheduled": s.scheduled != nil, "prompts": s.prompts != nil, "partners": s.partners != nil,
 		"auth": s.mode, "admin": s.accounts != nil && s.isAdmin(r.Context(), sess.User), "password": s.mode == config.AuthLocal && sess.Account,
-		"models_admin": len(modelBackends) > 0, "models_admin_backends": modelBackends, "model_settings": s.modelSet != nil,
+		"models_admin": len(modelBackends) > 0, "models_admin_backends": modelBackends, "model_settings": len(profileBackends) > 0, "model_settings_backends": profileBackends,
 		"agent": s.agent != nil, "skill_shares": s.agent != nil && s.skillShares != nil, "agent_admin": len(agentBackends) > 0, "agent_admin_backends": agentBackends,
 		"skill_share_backends": s.skillTargets(r.Context(), sess.User),
 		"telegram_admin":       s.telegram != nil && s.isAdmin(r.Context(), sess.User),
