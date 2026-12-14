@@ -71,16 +71,28 @@ func TestOpenMidTurnKeepsTheThinking(t *testing.T) {
 			e.gw.InflightTurn = true
 			e.gw.AddSession(&gatewaytest.Session{ID: "s-think", Live: true, Running: !warm,
 				Messages: []map[string]any{{kRole: roleUser, kText: "go"}}})
+			var first <-chan hub.Event
+			var stop1 func()
 			if warm {
-				first, stop1, err := e.svc.Attach(context.Background(), userAlice, backendPC, "s-think", 0)
+				var err error
+				first, stop1, err = e.svc.Attach(context.Background(), userAlice, backendPC, "s-think", 0)
 				if err != nil {
 					t.Fatal(err)
 				}
 				until(t, first, hub.KindSnapshot)
-				stop1()
 				e.gw.SetRunning("s-think", true)
 			}
 			thinkingTurn(e, "s-think", 40)
+			if warm {
+				// The hub takes the events in on its own goroutine. Open the
+				// chat only once the first viewer has seen the turn's last
+				// event: by then the 32-event buffer has dropped the turn's
+				// start, the state this case is about. Opened sooner, the
+				// buffer is empty and the viewer gets one snapshot, then the
+				// live events, which is also right but not what is tested.
+				until(t, first, hub.KindMessageDelta)
+				stop1()
+			}
 			ch, stop, err := e.svc.Attach(context.Background(), userAlice, backendPC, "s-think", 0)
 			if err != nil {
 				t.Fatal(err)
