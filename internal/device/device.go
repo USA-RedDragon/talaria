@@ -147,7 +147,7 @@ type Options struct {
 	// protocol.Version. Tests use it to act as an older client.
 	MaxVersion int
 	// DiskStat, for tests, replaces the measuring of a path's file system
-	// for the disk report (docs/protocol.md section 4.14).
+	// for the disk report (docs/protocol.md section 4.15).
 	DiskStat func(path string) (DiskStat, error)
 	// OnWelcome, when set, is called with each accepted welcome, before
 	// the leg serves requests. It must not block.
