@@ -39,30 +39,60 @@ def _text(entry: Mapping[str, Any], key: str) -> str:
     return " ".join(value.split()) if isinstance(value, str) else ""
 
 
-def options(delegation: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
-    """``{name: option}`` from ``delegation.backends.model_map.options`` in config order. An entry without a name,
-    description, model, or provider/base_url, or with a repeated name, is skipped."""
+#: The fields of a route the store may change; a deployment route keeps its connection (``CONNECTION_FIELDS``).
+EDIT_FIELDS = ("title", "description", "provider", "model", "base_url", "auto", "helper", "description_at")
+CONNECTION_FIELDS = ("provider", "model", "base_url")
+
+
+def _option(name: str, entry: Mapping[str, Any], source: str) -> Optional[dict[str, Any]]:
+    description, model = _text(entry, "description"), _text(entry, "model")
+    if not (name and description and model and (_text(entry, "provider") or _text(entry, "base_url"))):
+        return None
+    if name.startswith(HELP) or name in (AUTO, NONE):
+        return None
+    route = {k: entry[k].strip() for k in ROUTE_FIELDS if isinstance(entry.get(k), str) and entry[k].strip()}
+    if isinstance(entry.get("fallback_providers"), list):
+        route["fallback_providers"] = list(entry["fallback_providers"])
+    at = entry.get("description_at")
+    return {"name": name, "description": description, "route": route, "model": model,
+            "title": _text(entry, "title") or model, "helper": entry.get("helper") is True,
+            "provider": _text(entry, "provider"), "base_url": _text(entry, "base_url"), "via": _text(entry, "via"),
+            "line": _text(entry, "line"), "emphasis": _text(entry, "emphasis"),
+            "auto": entry.get("auto") is not False, "source": source,
+            "description_at": at if isinstance(at, int) and not isinstance(at, bool) else 0}
+
+
+def options(delegation: Mapping[str, Any], store: Optional[Mapping[str, Any]] = None) -> dict[str, dict[str, Any]]:
+    """``{name: option}`` from ``delegation.backends.model_map.options`` in config order, with the store's
+    ``routes`` overlay (model-profiles.json) on top when ``store`` is given: an entry edits a deployment route's
+    text and switches (never its connection), adds a hub route, or removes a route (``deleted``); ``route_order``
+    puts the names it lists first. An entry without a name, description, model, or provider/base_url, or with a
+    repeated name, is skipped."""
     backends = delegation.get("backends") if isinstance(delegation, Mapping) else None
     settings = backends.get(BACKEND) if isinstance(backends, Mapping) else None
     raw = settings.get("options") if isinstance(settings, Mapping) else None
-    out: dict[str, dict[str, Any]] = {}
+    config: dict[str, Mapping[str, Any]] = {}
     for entry in raw if isinstance(raw, list) else []:
-        if not isinstance(entry, Mapping):
+        if isinstance(entry, Mapping) and _text(entry, "name") and _text(entry, "name") not in config:
+            config[_text(entry, "name")] = entry
+    overlay = (store or {}).get("routes") if isinstance(store, Mapping) else None
+    overlay = {k: v for k, v in overlay.items() if isinstance(v, Mapping)} if isinstance(overlay, Mapping) else {}
+    out: dict[str, dict[str, Any]] = {}
+    for name in [*config, *(n for n in overlay if n not in config)]:
+        edit = overlay.get(name) or {}
+        if edit.get("deleted") is True:
             continue
-        name, description, model = _text(entry, "name"), _text(entry, "description"), _text(entry, "model")
-        if not (name and description and model and (_text(entry, "provider") or _text(entry, "base_url"))):
-            continue
-        if name in out or name.startswith(HELP) or name in (AUTO, NONE):
-            continue
-        route = {k: entry[k].strip() for k in ROUTE_FIELDS if isinstance(entry.get(k), str) and entry[k].strip()}
-        if isinstance(entry.get("fallback_providers"), list):
-            route["fallback_providers"] = list(entry["fallback_providers"])
-        out[name] = {"name": name, "description": description, "route": route, "model": model,
-                     "title": _text(entry, "title") or model, "helper": entry.get("helper") is True,
-                     "provider": _text(entry, "provider"), "via": _text(entry, "via"),
-                     "line": _text(entry, "line"), "emphasis": _text(entry, "emphasis"),
-                     "auto": entry.get("auto") is not False}
-    return out
+        if name in config:
+            merged = {**config[name], **{k: v for k, v in edit.items() if k in EDIT_FIELDS
+                                         and k not in CONNECTION_FIELDS}}
+            option = _option(name, merged, "deployment")
+        else:
+            option = _option(name, {k: v for k, v in edit.items() if k in EDIT_FIELDS}, "hub")
+        if option is not None:
+            out[name] = option
+    order = (store or {}).get("route_order") if isinstance(store, Mapping) else None
+    first = [n for n in order if isinstance(n, str) and n in out] if isinstance(order, list) else []
+    return {n: out[n] for n in dict.fromkeys([*first, *out])}
 
 
 def default_route(delegation: Mapping[str, Any], opts: Mapping[str, dict]) -> str:
@@ -198,6 +228,79 @@ def _write(session_id: str, choice: Optional[str]) -> None:
         tmp.write_text(json.dumps({"sessions": sessions}, sort_keys=True))
         os.chmod(tmp, 0o600)
         os.replace(tmp, path)
+
+
+# --- the model profiles store ---
+
+_pcache_lock = threading.Lock()
+_pcache: dict[str, Any] = {"key": None, "data": None}
+
+
+def profiles_path() -> Path:
+    from hermes_constants import get_hermes_home
+    return Path(get_hermes_home()) / "model-profiles.json"
+
+
+def _empty_store() -> dict[str, Any]:
+    return {"version": 1, "routes": {}, "route_order": [], "default": {"settings": {}}, "profiles": [], "chats": {}}
+
+
+def _clean_store(data: Any) -> dict[str, Any]:
+    out = _empty_store()
+    if not isinstance(data, dict):
+        return out
+    for key, kind in (("routes", dict), ("route_order", list), ("profiles", list), ("chats", dict)):
+        if isinstance(data.get(key), kind):
+            out[key] = data[key]
+    default = data.get("default")
+    if isinstance(default, dict) and isinstance(default.get("settings"), dict):
+        out["default"] = {"settings": default["settings"]}
+    out["profiles"] = [p for p in out["profiles"] if isinstance(p, dict) and isinstance(p.get("id"), str)]
+    out["chats"] = {k: v for k, v in out["chats"].items() if isinstance(v, dict)}
+    return out
+
+
+def load_profiles() -> dict[str, Any]:
+    """``$HERMES_HOME/model-profiles.json`` (a fresh copy; an empty store when it is missing or unreadable)."""
+    path = profiles_path()
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return _empty_store()
+    key = (st.st_mtime_ns, st.st_size, st.st_ino)
+    with _pcache_lock:
+        if _pcache["key"] == key:
+            return json.loads(_pcache["data"])
+    try:
+        data = _clean_store(json.loads(path.read_text()))
+    except (OSError, ValueError):
+        logger.warning("subagent-routes: %s is unreadable; using the deployment config only", path)
+        data = _empty_store()
+    text = json.dumps(data)
+    with _pcache_lock:
+        _pcache.update(key=key, data=text)
+    return json.loads(text)
+
+
+def update_profiles(edit) -> Any:
+    """Run ``edit(store)`` on the store under ``model-profiles.lock`` and write the result atomically (0600).
+    Returns what ``edit`` returns."""
+    path = profiles_path()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(path.with_suffix(".lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            data = load_profiles()
+            result = edit(data)
+            tmp = path.with_suffix(".tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as fh:
+                fh.write(json.dumps(data, sort_keys=True, indent=1))
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, path)
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+    return result
 
 
 # --- session lineage ---
