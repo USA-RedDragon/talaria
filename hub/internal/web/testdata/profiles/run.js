@@ -17,6 +17,8 @@ const shots = process.env.PROFILES_SHOTS || "";
 const { connect } = require("../cdp.js").launch(bin, dir);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const J = JSON.stringify;
+// Without shots the fixture also has the deployment's read-only "Open models".
+const base = shots ? 2 : 3;
 
 (async () => {
   const c = await connect();
@@ -127,14 +129,20 @@ const J = JSON.stringify;
 
     // ---- screens 3 and 4: the profiles
     await tab("profiles");
-    await until(`${seen("profiles", ".card")}.length === 3`, "three profile cards");
-    const deploy = await ev(`${card("profiles", "Open models")}.innerText`);
-    assert.ok(deploy.includes("Set in the deployment config") && !/Edit|Delete/.test(deploy), "a deployment profile is read-only: " + deploy);
+    await until(`${seen("profiles", ".card")}.length === ${base}`, "the profile cards");
+    if (!shots) {
+      const deploy = await ev(`${card("profiles", "Open models")}.innerText`);
+      assert.ok(deploy.includes("Set in the deployment config") && !/Edit|Delete/.test(deploy), "a deployment profile is read-only: " + deploy);
+    }
     assert.ok((await ev(`${card("profiles", "Default")}.innerText`)).includes("Used for new chats"), "Default is marked");
+    // Default's match is the plugin's providers ["*"]: every connection, no chip.
+    assert.ok(await ev(`${card("profiles", "Default")}.innerText.includes("Every connection.") && !${card("profiles", "Default")}.querySelector(".chip")`), "Default is on every connection");
+    // The plugin lists Default last (match order); the list shows it first, as the mockup.
+    assert.strictEqual(await ev(`${seen("profiles", ".card h4")}[0].firstChild.textContent`), "Default", "Default comes first");
     await shot("s3");
     await press(`${seen("profiles", ".card button")}.find((b) => b.getAttribute("aria-label") === "Edit Security work")`, "Edit Security work");
     await until(`${seen("profiles", "h2")}.some((h) => h.textContent === "Edit profile")`, "Edit profile");
-    assert.ok((await ev(`document.getElementById("pv4").textContent`)).includes("- haiku: Claude Haiku 5.5. Fast route for volume work."), "profile wording in the preview");
+    assert.ok((await ev(`document.getElementById("pv4").textContent`)).includes("- haiku: Claude Haiku 5.5. Fast route for volume work and many parallel tasks"), "profile wording in the preview");
     assert.ok((await ev(`${pane("profiles")}.innerText`)).includes("Shared text changed"), "Shared text changed");
     await shot("s4");
     // Standing-rule extraction lists the subagent routes (by title), and reads back what the profile saved.
@@ -146,7 +154,7 @@ const J = JSON.stringify;
     // Back to the instance default: saved as unset.
     await choose(ruleSel, "");
     await press(`document.getElementById("profile-save")`, "Save profile");
-    await until(`${seen("profiles", ".card")}.length === 3`, "back on the profile list");
+    await until(`${seen("profiles", ".card")}.length === ${base}`, "back on the profile list");
 
     await press(`document.getElementById("profile-new")`, "New profile");
     await fill(`document.getElementById("profile-name")`, "Night shift");
@@ -168,26 +176,26 @@ const J = JSON.stringify;
     assert.ok(await ev(`${box('input[data-provider="claude-pool"]')}.checked && !${box('input[data-provider="claude-pool"]')}.indeterminate`), "all ticked again");
     await choose(`${pane("profiles")}.querySelector("select[aria-label=Thinking]")`, "low");
     await press(`document.getElementById("profile-save")`, "Save profile");
-    await until(`${seen("profiles", ".card")}.length === 4`, "the new profile card");
+    await until(`${seen("profiles", ".card")}.length === ${base + 1}`, "the new profile card");
     // Duplicate, then delete the copy.
     await press(`${seen("profiles", ".card button")}.find((b) => b.getAttribute("aria-label") === "Duplicate Night shift")`, "Duplicate");
     await until(`${seen("profiles", ".card h4")}.some((h) => h.firstChild.textContent === "Night shift copy")`, "the copy");
     await press(`${seen("profiles", ".card button")}.find((b) => b.getAttribute("aria-label") === "Delete Night shift copy")`, "Delete copy");
     await press(`${seen("profiles", ".card button")}.find((b) => b.getAttribute("aria-label") === "Delete Night shift copy")`, "Delete copy again");
-    await until(`${seen("profiles", ".card")}.length === 4`, "the copy is gone");
+    await until(`${seen("profiles", ".card")}.length === ${base + 1}`, "the copy is gone");
     // Edit the new profile: single Kimi K3 only (saved with its provider unticked).
     await press(`${seen("profiles", ".card button")}.find((b) => b.getAttribute("aria-label") === "Edit Night shift")`, "Edit Night shift");
     await until(`document.getElementById("profile-save")`, "the form");
     assert.strictEqual(await ev(`${box("select[aria-label='Standing-rule extraction']")}.value`), "", "unset reads back as Default");
     await choose(box("select[aria-label='Standing-rule extraction']"), "haiku");
     await press(`document.getElementById("profile-save")`, "Save profile");
-    await until(`${seen("profiles", ".card")}.length === 4`, "saved with a rule-extraction route");
+    await until(`${seen("profiles", ".card")}.length === ${base + 1}`, "saved with a rule-extraction route");
     await press(`${seen("profiles", ".card button")}.find((b) => b.getAttribute("aria-label") === "Edit Night shift")`, "Edit Night shift again");
     await until(`document.getElementById("profile-save")`, "the form again");
     assert.strictEqual(await ev(`${box("select[aria-label='Standing-rule extraction']")}.value`), "haiku", "reads haiku back");
     await press(box(`input[data-provider="claude-pool"]`), "untick Claude pool");
     await press(`${seen("profiles", "button")}.find((b) => b.textContent === "Cancel")`, "Cancel without saving");
-    await until(`${seen("profiles", ".card")}.length === 4`, "back");
+    await until(`${seen("profiles", ".card")}.length === ${base + 1}`, "back");
     // Mobile width keeps the pane readable.
     await view(390, 900, false);
     await sleep(200);
@@ -199,22 +207,22 @@ const J = JSON.stringify;
     const code = await ev(`(async () => { const me = await (await fetch("/api/me")).json(); const r = await fetch("/api/backends/pc/routes", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": me.csrf }, body: JSON.stringify({ name: "x" }) }); return r.status; })()`);
     assert.strictEqual(code, 403, "the hub refuses a route change");
     await tab("profiles");
-    await until(`${seen("profiles", ".card")}.length === 3`, "three profile cards");
+    await until(`${seen("profiles", ".card")}.length === ${base}`, "the profile cards");
     await press(`document.getElementById("profile-new")`, "New profile");
     await fill(`document.getElementById("profile-name")`, "Mine");
     await press(`document.getElementById("profile-save")`, "Save profile");
-    await until(`${seen("profiles", ".card")}.length === 4`, "the new profile");
+    await until(`${seen("profiles", ".card")}.length === ${base + 1}`, "the new profile");
     await press(`${seen("profiles", ".card button")}.find((b) => b.getAttribute("aria-label") === "Edit Mine")`, "Edit Mine");
     await fill(`document.getElementById("profile-name")`, "Mine two");
     await press(`document.getElementById("profile-save")`, "Save profile");
     await until(`${seen("profiles", ".card h4")}.some((h) => h.firstChild.textContent === "Mine two")`, "renamed");
     await press(`${seen("profiles", ".card button")}.find((b) => b.getAttribute("aria-label") === "Delete Mine two")`, "Delete");
     await press(`${seen("profiles", ".card button")}.find((b) => b.getAttribute("aria-label") === "Delete Mine two")`, "Delete again");
-    await until(`${seen("profiles", ".card")}.length === 3`, "deleted");
+    await until(`${seen("profiles", ".card")}.length === ${base}`, "deleted");
     await press(`document.getElementById("profile-new")`, "New profile");
     await fill(`document.getElementById("profile-name")`, "Mine");
     await press(`document.getElementById("profile-save")`, "Save profile");
-    await until(`${seen("profiles", ".card")}.length === 4`, "kept");
+    await until(`${seen("profiles", ".card")}.length === ${base + 1}`, "kept");
   }
-  function descHaikuText() { return "Claude Haiku 5.5. Fast and the cheapest Claude route. Volume work and many parallel tasks."; }
+  function descHaikuText() { return "Claude Haiku 5.5. Fast and the cheapest Claude route. Volume work and many parallel tasks: searches, reading and summarizing files, data gathering, simple code changes and checks."; }
 })().catch((e) => { console.error(e.stack || e); process.exit(1); });

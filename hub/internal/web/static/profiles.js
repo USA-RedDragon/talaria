@@ -366,15 +366,20 @@ window.HubProfiles = (() => {
       nw.id = "profile-new";
       top.append(t, nw);
       h.append(top);
-      for (const pr of profiles()) {
+      // The plugin lists profiles in match order, Default last; the list
+      // shows Default first, as the one new chats use.
+      const listed = [...profiles()].sort((x, y) => (y.source === "default") - (x.source === "default"));
+      for (const pr of listed) {
         const c = div("card");
         c.dataset.id = pr.id;
         const hd = el("h4", "", pr.name);
         if (pr.source === "default") hd.append(" ", el("span", "tag", "Used for new chats"));
         c.append(hd);
         const m = pr.match || {};
-        if ((m.providers || []).length || (m.models || []).length) c.append(connChips(m));
-        c.append(div("muted", ((m.providers || []).length || (m.models || []).length ? "" : "Every connection. ") + cardText(pr, routes(), names)));
+        // A match on "*" (Default's) or on nothing is every connection.
+        const some = !(m.providers || []).includes("*") && ((m.providers || []).length || (m.models || []).length);
+        if (some) c.append(connChips(m));
+        c.append(div("muted", (some ? "" : "Every connection. ") + cardText(pr, routes(), names)));
         if (pr.source === "deployment") c.append(div("muted", "Set in the deployment config"));
         const rw = div("row");
         if (pr.source !== "deployment") {
@@ -391,7 +396,9 @@ window.HubProfiles = (() => {
         }
         const dup = btn("link", "Duplicate", () => {
           const copy = JSON.parse(JSON.stringify(pr));
-          save("profiles", "POST", "/profiles", { name: pr.name + " copy", match: copy.match, settings: copy.settings });
+          // A copy of Default does not take its "*": it would match every chat before Default.
+          const match = { providers: ((copy.match || {}).providers || []).filter((x) => x !== "*"), models: (copy.match || {}).models || [] };
+          save("profiles", "POST", "/profiles", { name: pr.name + " copy", match, settings: copy.settings });
         });
         dup.setAttribute("aria-label", "Duplicate " + pr.name);
         rw.append(dup);

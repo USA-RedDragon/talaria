@@ -15,6 +15,7 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/agentcfg/agentcfgtest"
 	"github.com/USA-RedDragon/talaria/hub/internal/config"
 	"github.com/USA-RedDragon/talaria/hub/internal/device"
+	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
 	"github.com/USA-RedDragon/talaria/hub/internal/store"
@@ -46,8 +47,7 @@ func profilesRun(t *testing.T, mode string) {
 	if err != nil {
 		t.Skip("node is not installed")
 	}
-	subs := newProfSubs()
-	subs.one = mode == modeOne
+	plugin := newFakePlugin(fakeOpts{old: mode == modeOld, onlyDefault: mode == modeOne})
 	var admins []string
 	if mode == modeNonAdmin {
 		admins = []string{userBob + "=pc"}
@@ -61,32 +61,38 @@ func profilesRun(t *testing.T, mode string) {
 		cfg.UI.DefaultBackends = []string{userAlice + "=pc"}
 		opts.Agent = agentcfg.New(agentcfg.Options{Access: lockedAccess{&mu, lateAccess{&e, &lk}},
 			Requesters: map[string]device.Requester{"pc": pc}})
-		if mode == modeOld {
-			opts.Subagents = &fakeSubagents{choice: map[string]string{}}
-		} else {
-			opts.Subagents = subs
-		}
+		svc := fakePlugins(lateAccess{&e, &lk}, map[string]*fakePlugin{"pc": plugin})
+		opts.Subagents, opts.ModelSettings = svc, svc
 	})
 	mu.Unlock()
+	// The plugin reads a chat's main model from its session row.
+	plugin.main = func(sid string) (string, string) {
+		if s, ok := e.gw.Session(sid); ok {
+			return s.Provider, s.Model
+		}
+		return "", ""
+	}
+	// The mockup's connections and models.
+	e.gw.Providers = mockProviders()
 	e.gw.AddSession(&gatewaytest.Session{ID: "s1", Title: "Auth bypass notes", Live: true, StartedAt: 100,
-		Model: modelBig, Provider: provLocal, Effort: "xhigh",
+		Model: modKimi, Provider: provDeep, Effort: "xhigh",
 		Messages: []map[string]any{{kRole: roleUser, kText: "Summarise the findings so far, then have a subagent re-check the token handling."},
 			{kRole: roleAssistant, kText: "Three issues so far: a missing token check, a verbose error page, and an old admin route."}}})
-	// The backend's profiles, as the Settings lane's
-	// GET /api/backends/{b}/model-settings answers them.
 	hubH := e.ui.Handler()
 	e.front.to(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/backends/pc/model-settings" && mode != modeOld {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(subs.document())
-			return
-		}
 		// The models of a chat that does not exist yet, which a hub with the
 		// Claude plugin lists, for the page chat before its first message.
 		if r.URL.Path == "/api/backends/pc/models" {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(hub.NewChatModels{Models: hub.Models{Provider: provLocal, Model: modelSmall, Providers: []hub.ModelProvider{
-				{ID: provLocal, Name: "Local", Models: []hub.ModelChoice{{ID: modelSmall}, {ID: modelBig, Reasoning: true}}}}}})
+			ps := []hub.ModelProvider{}
+			for _, p := range mockProviders() {
+				mp := hub.ModelProvider{ID: p.Slug, Name: p.Name}
+				for _, m := range p.Models {
+					mp.Models = append(mp.Models, hub.ModelChoice{ID: m, Reasoning: true})
+				}
+				ps = append(ps, mp)
+			}
+			_ = json.NewEncoder(w).Encode(hub.NewChatModels{Models: hub.Models{Provider: provClaude, Model: modSonnet, Providers: ps}})
 			return
 		}
 		hubH.ServeHTTP(w, r)
@@ -97,13 +103,13 @@ func profilesRun(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	puts := subs.allPuts()
+	puts := plugin.allPuts()
 	want := map[string][]string{
 		modeTwo: {`s1 {"route_auto":{"haiku":false}}`, `s1 {"route_auto":{"haiku":null}}`,
 			`s1 {"route_descriptions":{"haiku":"` + reword + `"}}`, `s1 {"route_descriptions":{"haiku":null}}`,
-			`s1 {"auxiliary":{"approval":{"provider":"local","model":"big"},"compression":{"provider":"local","model":"big"},"goal_judge":{"provider":"local","model":"big"},"title_generation":{"provider":"local","model":"big"}}}`,
+			`s1 {"auxiliary":{"approval":{"provider":"deepinfra","model":"Kimi K3"},"compression":{"provider":"deepinfra","model":"Kimi K3"},"goal_judge":{"provider":"deepinfra","model":"Kimi K3"},"title_generation":{"provider":"deepinfra","model":"Kimi K3"}}}`,
 			`s1 {"auxiliary":{"approval":null,"compression":null,"goal_judge":null,"title_generation":null}}`,
-			`s1 {"choice":"auto"}`, `s1 {"choice":"kimi"}`, `s1 {"profile":"default"}`, `s1 {"profile":"p_sec"}`},
+			`s1 {"choice":"auto"}`, `s1 {"choice":"kimi"}`, `s1 {"profile":"default"}`, `s1 {"profile":"` + secID + `"}`},
 		modeNonAdmin: {`s1 {"route_descriptions":{"haiku":"` + reword + `"}}`},
 	}[mode]
 	for _, w := range want {
@@ -116,8 +122,8 @@ func profilesRun(t *testing.T, mode string) {
 	}
 	if mode == modeTwo {
 		s, _ := e.gw.Session("s1")
-		if s.Model != modelBig || s.Effort != effHigh {
-			t.Errorf("after picking Security work again the chat runs %s/%s, want big/high", s.Model, s.Effort)
+		if s.Model != modKimi || s.Effort != effHigh {
+			t.Errorf("after picking Security work again the chat runs %s/%s, want Kimi K3/high", s.Model, s.Effort)
 		}
 		var newChat string
 		for _, p := range puts {
@@ -144,3 +150,23 @@ const (
 
 // reword is the chat's own wording of haiku in testdata/profileschat/run.js.
 const reword = "Claude Haiku 5.5. Bulk reading and searches only; hand anything with judgment to a stronger route."
+
+// mockProviders are the mockup's connections: Claude pool, DeepInfra and
+// Custom endpoint, with their models.
+func mockProviders() []gateway.ModelProvider {
+	yes := true
+	caps := func(ms ...string) map[string]gateway.ModelCapabilities {
+		out := map[string]gateway.ModelCapabilities{}
+		for _, m := range ms {
+			out[m] = gateway.ModelCapabilities{Reasoning: true}
+		}
+		return out
+	}
+	return []gateway.ModelProvider{
+		{Slug: provClaude, Name: "Claude pool", Authenticated: &yes, Models: []string{modHaiku, modSonnet, modOpus, modFable},
+			Capabilities: caps(modHaiku, modSonnet, modOpus, modFable)},
+		{Slug: provDeep, Name: "DeepInfra", Authenticated: &yes, Models: []string{"Kimi K3.1 Pro", modKimi, modFlash},
+			Capabilities: caps("Kimi K3.1 Pro", modKimi, modFlash)},
+		{Slug: provCustom, Name: "Custom endpoint", Authenticated: &yes, Models: []string{modQwen}, Capabilities: caps(modQwen)},
+	}
+}

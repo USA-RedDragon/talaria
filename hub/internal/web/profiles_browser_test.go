@@ -23,9 +23,13 @@ import (
 // profilesEnv is a hub with two backends, each with its own routes and
 // profiles: alice uses pc and is no models admin; bob uses home and is its
 // models admin.
-func profilesEnv(t *testing.T) (*hubEnv, *settingsHermes) {
+//
+// PROFILES_SHOTS leaves out the deployment profile, as the mockup has none.
+func profilesEnv(t *testing.T) (*hubEnv, map[string]*fakePlugin) {
 	t.Helper()
-	hermes := newSettingsHermes(map[string]string{"pc": userAlice, backendHome: userBob})
+	deployment := os.Getenv("PROFILES_SHOTS") == ""
+	plugins := map[string]*fakePlugin{"pc": newFakePlugin(fakeOpts{deployment: deployment}),
+		backendHome: newFakePlugin(fakeOpts{deployment: deployment})}
 	var e *hubEnv
 	var lk sync.RWMutex
 	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
@@ -37,7 +41,8 @@ func profilesEnv(t *testing.T) (*hubEnv, *settingsHermes) {
 		opts.Models = models.New(models.Options{Access: lateAccess{&e, &lk}, Backends: cfg.Backends,
 			Requesters: map[string]device.Requester{"pc": modelstest.New(), backendHome: modelstest.New()}})
 		opts.Claude = claude.New(claude.Options{Access: lateAccess{&e, &lk}, Requesters: rs})
-		opts.ModelSettings = hermes
+		svc := fakePlugins(lateAccess{&e, &lk}, plugins)
+		opts.ModelSettings, opts.Subagents = svc, svc
 	})
 	yes := true
 	cg := claudetest.NewChatGPT(e.gw)
@@ -49,7 +54,7 @@ func profilesEnv(t *testing.T) (*hubEnv, *settingsHermes) {
 		{Slug: provCustom, Name: "Custom endpoint", Authenticated: &yes, Models: []string{modQwen}},
 	}
 	cg.Unlock()
-	return e, hermes
+	return e, plugins
 }
 
 func runProfiles(t *testing.T, e *hubEnv, role string) {
@@ -68,16 +73,9 @@ func runProfiles(t *testing.T, e *hubEnv, role string) {
 	}
 }
 
-func settingsOf(t *testing.T, h *settingsHermes, backend string) (routes, profiles []map[string]any) {
+func settingsOf(t *testing.T, h map[string]*fakePlugin, backend string) (routes, profiles []map[string]any) {
 	t.Helper()
-	p := h.of(backend)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	var doc struct{ Routes, Profiles []map[string]any }
-	if err := json.Unmarshal(p.doc(), &doc); err != nil {
-		t.Fatal(err)
-	}
-	return doc.Routes, doc.Profiles
+	return h[backend].doc()
 }
 
 func names(list []map[string]any) string {
@@ -122,7 +120,7 @@ func TestProfilesAdminChrome(t *testing.T) {
 	}
 	// A route made in the browser is sent with the picked model's label as its title.
 	posted := false
-	for _, c := range h.of(backendHome).calls {
+	for _, c := range h[backendHome].allCalls() {
 		if body, ok := strings.CutPrefix(c, "POST /routes "); ok {
 			var in map[string]any
 			if err := json.Unmarshal([]byte(body), &in); err != nil || in["title"] == nil || in["title"] == "" {
@@ -134,7 +132,7 @@ func TestProfilesAdminChrome(t *testing.T) {
 	if !posted {
 		t.Fatal("no route was created")
 	}
-	if mine == nil || names(profiles) != "Default,Security work,Open models,Night shift" {
+	if mine == nil || names(profiles) != wantProfiles("Night shift") {
 		t.Fatalf("profiles = %s", names(profiles))
 	}
 	m, _ := mine["match"].(map[string]any)
@@ -145,7 +143,7 @@ func TestProfilesAdminChrome(t *testing.T) {
 		t.Fatalf("models = %v (a single model is saved as provider/model)", m)
 	}
 	// Nothing reached the other backend.
-	if _, p := settingsOf(t, h, "pc"); names(p) != "Default,Security work,Open models" {
+	if _, p := settingsOf(t, h, "pc"); names(p) != wantProfiles() {
 		t.Fatalf("pc profiles = %s", names(p))
 	}
 }
@@ -171,12 +169,23 @@ func TestProfilesUserChrome(t *testing.T) {
 	if len(routes) != 6 || routes[0]["description"] != descHaiku {
 		t.Fatalf("a non-admin changed the routes: %v", routes[0])
 	}
-	if names(profiles) != "Default,Security work,Open models,Mine" {
+	if names(profiles) != wantProfiles("Mine") {
 		t.Fatalf("profiles = %s", names(profiles))
 	}
-	for _, c := range h.of("pc").calls {
+	for _, c := range h["pc"].allCalls() {
 		if strings.Contains(c, " routes") || strings.Contains(c, " /routes") {
 			t.Fatalf("a route change reached Hermes: %s", c)
 		}
 	}
+}
+
+// wantProfiles is the plugin's profile order after the run: the
+// deployment's, the store's (Security work, then the new ones), Default.
+func wantProfiles(made ...string) string {
+	out := []string{}
+	if os.Getenv("PROFILES_SHOTS") == "" {
+		out = append(out, "Open models")
+	}
+	out = append(append(append(out, nameSec), made...), nameDefault)
+	return strings.Join(out, ",")
 }

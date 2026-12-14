@@ -79,7 +79,7 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
   if (!multi) {
     for (const id of ["#model-chg", "#effort-chg", "#subagents-chg"]) assert.strictEqual(await shown(id), false, id + " stays hidden");
   } else {
-    assert.strictEqual(await ev(`document.getElementById("profile").value`), "p_sec");
+    assert.strictEqual(await ev(`document.getElementById("profile").value`), "p_5ec0de0f1ce5");
     assert.deepStrictEqual(await ev(`[...document.getElementById("profile").options].map((o) => o.textContent)`), ["Security work", "Default"]);
     assert.strictEqual(await shown("#model-chg"), false, "the model is the profile's");
     await until(`!document.getElementById("effort-chg").hidden`, "the thinking change line");
@@ -93,7 +93,7 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
   if (mode === "one") assert.ok(!list.includes("----") && !list.includes("Other routes"), "with only Default every route is in the profile:\n" + list);
   if (multi) {
     assert.strictEqual(list, ["Auto (model chooses)", "[Every subagent on]", "  Haiku 5.5", "  DeepSeek V4.1 Flash", "  Kimi K3 *", "No subagents", "----",
-      "[Other routes, every subagent on]", "  Sonnet 5.5", "  Opus 5.5"].join("\n"));
+      "[Other routes, every subagent on]", "  Sonnet 5.5", "  Opus 5.5", "  Fable 5.2"].join("\n"));
   }
   if (mode === "two") {
     // As the mockup: Auto for this chat, not the profile's Kimi K3.
@@ -117,21 +117,21 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
     assert.ok(at(/Before risky commands/) < at(/^Helpers/) && at(/^Helpers/) < at(/^Subagent routes/) && at(/^Subagent routes/) < at(/^Route descriptions/), "section order: " + h);
     if (mode !== "nonadmin") assert.ok(at(/Route descriptions/) < at(/^Tools/), "Tools after the new sections: " + h);
     const pn = mode === "one" ? "Default" : "Security work";
-    assert.strictEqual(h[at(/^Subagent routes/)], "Subagent routes3 of 5 on");
+    assert.strictEqual(h[at(/^Subagent routes/)], "Subagent routes4 of 6 on");
     assert.ok((await text("#qpanel")).includes("Starts from the " + pn + " profile. Changes here are for this chat only."));
     assert.ok((await text("#qpanel")).includes("Auto may pick the routes that are on, for this chat. Those in " + pn + " come first."));
     const helpers = await ev(`(() => { const s = document.querySelector('#qpanel select[aria-label="All helpers"]'); return [s.value, s.selectedOptions[0].textContent]; })()`);
-    assert.deepStrictEqual(helpers, mode === "one" ? ["mixed", "Different for each helper"] : ["local\nsmall", "small"]);
+    assert.deepStrictEqual(helpers, mode === "one" ? ["mixed", "Different for each helper"] : ["custom-endpoint\nQwen3.6 35B A3B", "Qwen3.6 35B A3B"]);
     const descs = await ev(`[...document.querySelectorAll("#qpanel .qdesc > summary")].map((s) => s.textContent)`);
-    assert.deepStrictEqual(descs, mode === "one" ? ["haiku", "flash", "kimi", "sonnet", "opus"] : ["haiku", "flash", "kimi"]);
+    assert.deepStrictEqual(descs, mode === "one" ? ["haiku", "flash", "kimi", "sonnet", "opus", "fable"] : ["haiku", "flash", "kimi"]);
   }
   if (mode === "two") {
     // Switch haiku off for this chat, change the helpers and reword haiku, as the mockup.
     await click('#qpanel input[aria-label="Auto may pick haiku"]');
-    await until(`/2 of 5 on/.test(document.querySelector("#qpanel").textContent)`, "the count after the switch");
+    await until(`/3 of 6 on/.test(document.querySelector("#qpanel").textContent)`, "the count after the switch");
     await until(`document.querySelector('#qpanel input[aria-label="Auto may pick haiku"]').closest("label").textContent.includes("Changed for this chat Profile: on")`, "the switch's change line");
-    await pick('#qpanel select[aria-label="All helpers"]', "local\nbig");
-    await until(`[...document.querySelectorAll("#qpanel .qchg")].some((p) => p.textContent === "Changed for this chat Profile: small Use profile setting")`, "the helpers change line");
+    await pick('#qpanel select[aria-label="All helpers"]', "deepinfra\nKimi K3");
+    await until(`[...document.querySelectorAll("#qpanel .qchg")].some((p) => p.textContent === "Changed for this chat Profile: Qwen3.6 35B A3B Use profile setting")`, "the helpers change line");
   }
   if (mode === "two" || mode === "nonadmin") {
     await ev(`document.querySelector("#qpanel .qdesc").open = true`);
@@ -177,22 +177,22 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
   if (mode === "two") {
     // Back to the profile's settings, one by one.
     await click('#qpanel input[aria-label="Auto may pick haiku"] ~ * button, #qpanel label.switch:has(input[aria-label="Auto may pick haiku"]) button.link');
-    await until(`/3 of 5 on/.test(document.querySelector("#qpanel").textContent)`, "haiku back to the profile's");
+    await until(`/4 of 6 on/.test(document.querySelector("#qpanel").textContent)`, "haiku back to the profile's");
     await click("#qpanel .qdesc .qchg button.link");
     await until(`document.querySelector("#qpanel .qdesc > summary").textContent === "haiku"`, "haiku's wording back");
     await click("#qpanel .qhelpers > .qchg button.link");
-    await until(`document.querySelector('#qpanel select[aria-label="All helpers"]').value === "local\\nsmall"`, "the helpers back");
+    await until(`document.querySelector('#qpanel select[aria-label="All helpers"]').value === "custom-endpoint\\nQwen3.6 35B A3B"`, "the helpers back");
   }
   await click('#qpanel button[aria-label="Close"]');
   await until(`document.getElementById("qpanel").hidden`, "the sheet closed");
 
   if (mode === "two") {
     // Model and thinking back to the profile's.
-    await pick("#model", "local\nsmall");
+    await pick("#model", "deepinfra\nDeepSeek V4.1 Flash");
     await until(`!document.getElementById("model-chg").hidden`, "the model change line");
-    assert.strictEqual(await text("#model-chg"), "Changed for this chat Profile: big Use profile setting");
+    assert.strictEqual(await text("#model-chg"), "Changed for this chat Profile: Kimi K3 Use profile setting");
     await click("#model-chg button");
-    await until(`document.getElementById("model-chg").hidden && document.getElementById("model").value === "local\\nbig"`, "the model back");
+    await until(`document.getElementById("model-chg").hidden && document.getElementById("model").value === "deepinfra\\nKimi K3"`, "the model back");
     await click("#effort-chg button");
     await until(`document.getElementById("effort-chg").hidden && document.getElementById("effort").value === "high"`, "the thinking back");
     await click("#subagents-chg button");
@@ -202,7 +202,7 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
     await until(`document.getElementById("subagents").value === "auto" && document.getElementById("effort-chg").hidden`, "the Default profile");
     await pick("#effort", "low");
     await sleep(300);
-    await pick("#profile", "p_sec");
+    await pick("#profile", "p_5ec0de0f1ce5");
     await until(`document.getElementById("effort").value === "high" && document.getElementById("subagents").value === "kimi"`, "Security work again");
 
     // ---- the new chat: the page chat before its first message.
@@ -211,8 +211,8 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
     await click("#infoline");
     await until(`!document.getElementById("profile-row").hidden && document.getElementById("profile").options.length === 2`, "the new chat's Profile picker");
     assert.strictEqual(await ev(`document.getElementById("profile").value`), "default", "new chats start on Default");
-    await pick("#profile", "p_sec");
-    await until(`document.getElementById("model").value === "local\\nbig" && document.getElementById("effort").value === "high"`, "the profile's model and thinking");
+    await pick("#profile", "p_5ec0de0f1ce5");
+    await until(`document.getElementById("model").value === "deepinfra\\nKimi K3" && document.getElementById("effort").value === "high"`, "the profile's model and thinking");
     await pick("#profile", "default");
     await ev(`(() => { const i = document.getElementById("input"); i.value = "Hello."; i.form.requestSubmit(); return 1; })()`);
     try {

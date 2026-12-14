@@ -97,15 +97,15 @@ func TestSubagentsAPI(t *testing.T) {
 // a route's wording or a helper, null for the profile's setting.
 func TestSubagentsAPIChanges(t *testing.T) {
 	t.Parallel()
-	subs := newProfSubs()
+	subs := newFakePlugin(fakeOpts{main: func(string) (string, string) { return provDeep, modKimi }})
 	e := setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
 		cfg.Backends[0].Users = []string{userAlice}
-		opts.Subagents = subs
+		opts.Subagents = fakePlugins(allowAll{}, map[string]*fakePlugin{"pc": subs})
 	})
 	alice := client(t)
 	m := login(t, e, alice)
 	u := e.url + "/api/sessions/pc/s1/subagents"
-	if resp, body := get(t, alice, u); resp.StatusCode != http.StatusOK || !strings.Contains(body, `"profile":{"id":"p_sec"`) ||
+	if resp, body := get(t, alice, u); resp.StatusCode != http.StatusOK || !strings.Contains(body, `"profile":{"id":"`+secID+`"`) ||
 		!strings.Contains(body, `"sep":true`) || !strings.Contains(body, `"routes":[`) {
 		t.Fatalf("get = %d %s", resp.StatusCode, body)
 	}
@@ -113,7 +113,7 @@ func TestSubagentsAPIChanges(t *testing.T) {
 		{`{"route_auto":{"haiku":false}}`, `s1 {"route_auto":{"haiku":false}}`, `"route_auto":{"haiku":false}`},
 		{`{"route_descriptions":{"haiku":"Bulk only."}}`, `s1 {"route_descriptions":{"haiku":"Bulk only."}}`, `"haiku":"Bulk only."`},
 		{`{"route_descriptions":{"haiku":null}}`, `s1 {"route_descriptions":{"haiku":null}}`, `"route_descriptions":{}`},
-		{`{"auxiliary":{"approval":{"provider":"local","model":"big"}}}`, `s1 {"auxiliary":{"approval":{"provider":"local","model":"big"}}}`, `"approval":{"provider":"local","model":"big"}`},
+		{`{"auxiliary":{"approval":{"provider":"local","model":"big"}}}`, `s1 {"auxiliary":{"approval":{"provider":"local","model":"big"}}}`, `"approval":{"model":"big","provider":"local"}`},
 		{`{"profile":"default"}`, `s1 {"profile":"default"}`, `"profile":{"id":"default"`},
 		{`{"choice":"haiku"}`, `s1 {"choice":"haiku"}`, `"choice":"haiku"`},
 	} {
