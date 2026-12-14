@@ -225,9 +225,12 @@ type Server struct {
 	version          string
 	install          string
 	telegramSteps    string
-	ready            atomic.Bool
-	draining         chan struct{}
-	drainOnce        sync.Once
+	// diskWarnPercent and diskWarnFreeGB are device.disk_warn_percent and
+	// device.disk_warn_free_gb, which /api/me gives the page.
+	diskWarnPercent, diskWarnFreeGB int
+	ready                           atomic.Bool
+	draining                        chan struct{}
+	drainOnce                       sync.Once
 }
 
 // New returns a Server.
@@ -296,6 +299,7 @@ func New(cfg *config.Config, opts Options) (*Server, error) {
 		draining:    make(chan struct{}),
 		instance:    uuid.NewString()[:8],
 		version:     opts.Version, telegramSteps: telegramSteps(cfg), install: cfg.UI.Install,
+		diskWarnPercent: cfg.Device.DiskWarnPercent, diskWarnFreeGB: cfg.Device.DiskWarnFreeGB,
 	}, nil
 }
 

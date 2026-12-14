@@ -344,13 +344,21 @@
     return "";
   }
 
+  // diskWarn draws the early warning that a computer is almost out of disk
+  // space in the page's banner, under its own key.
+  const diskWarn = window.HubDiskWarn.create({ banner: (...a) => banner(...a), clearBanner: (k) => clearBanner(k), hidden: () => $("banner").hidden, owner: () => bannerKey });
+
   async function loadComputers() {
+    let got = true;
     try {
       computers = await api("GET", "/api/computers");
     } catch (_) {
       computers = [];
+      got = false;
     }
     chats.showChevron(computers.length > 0);
+    // A read that failed says nothing about the disks: the warning stays as it was.
+    if (got && me && me.disk_warn) diskWarn.update(computers, me.disk_warn);
   }
 
   let placing = false;
@@ -3715,6 +3723,8 @@
       if (me.computers) loadComputers().then(() => { if (lastList) drawList(); });
       if (me.devices) prefs.refreshDevices();
     };
+    // A computer's disk fills while the page is open: read the computers again every minute.
+    if (me.computers && me.disk_warn) setInterval(() => { if (!document.hidden) loadComputers(); }, 60000);
     if (pageMode) {
       document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshList(); });
       setInterval(() => { if (!document.hidden && !stream) refreshList(); }, 60000);

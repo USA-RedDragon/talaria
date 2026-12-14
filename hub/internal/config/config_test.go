@@ -237,6 +237,9 @@ func TestDeviceSettings(t *testing.T) {
 		{envDeviceEnabled: valTrue, envSigningKey: testPub},
 		{envDeviceEnabled: valTrue, envSigningKey: "c2hvcnQ="},
 		{"HUB_DEVICE_TRUSTED_PROXIES": "not-a-cidr"},
+		{"HUB_DEVICE_DISK_WARN_PERCENT": "101"},
+		{"HUB_DEVICE_DISK_WARN_PERCENT": "-1"},
+		{"HUB_DEVICE_DISK_WARN_FREE_GB": "-5"},
 	} {
 		env := secrets()
 		for k, v := range bad {
@@ -245,6 +248,23 @@ func TestDeviceSettings(t *testing.T) {
 		if _, err := load(t, env, file); !errors.Is(err, config.ErrDevice) {
 			t.Fatalf("%v: err = %v", bad, err)
 		}
+	}
+}
+
+func TestDiskWarnSettings(t *testing.T) {
+	t.Parallel()
+	cfg, err := load(t, secrets(), file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Device.DiskWarnPercent != 5 || cfg.Device.DiskWarnFreeGB != 20 {
+		t.Fatalf("defaults = %d %% and %d GB", cfg.Device.DiskWarnPercent, cfg.Device.DiskWarnFreeGB)
+	}
+	env := secrets()
+	env["HUB_DEVICE_DISK_WARN_PERCENT"], env["HUB_DEVICE_DISK_WARN_FREE_GB"] = "10", "0"
+	cfg, err = load(t, env, file)
+	if err != nil || cfg.Device.DiskWarnPercent != 10 || cfg.Device.DiskWarnFreeGB != 0 {
+		t.Fatalf("set = %+v, %v", cfg.Device, err)
 	}
 }
 

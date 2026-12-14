@@ -175,6 +175,20 @@ type Computer struct {
 	Roots               []string
 	// Recent are the latest directories chats started or moved to on it.
 	Recent []string
+	// Disk is the device's latest report of its fullest file system, nil
+	// while it is offline or has sent none.
+	Disk *DiskUsage
+}
+
+// DiskUsage is a device's report of the free space on the file system
+// that holds its home, its command spool or its chat folders and has the
+// lowest share free.
+type DiskUsage struct {
+	// Free and Total are in bytes.
+	Free, Total uint64
+	// Path is the path that was measured, At when the hub got the report.
+	Path string
+	At   time.Time
 }
 
 // Folder is one directory of a computer and its subdirectories.

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
 )
@@ -24,6 +25,15 @@ type computerJSON struct {
 	Home        string   `json:"home,omitempty"`
 	Roots       []string `json:"roots"`
 	Recent      []string `json:"recent"`
+	// Disk is the device's latest report of its fullest file system.
+	Disk *diskJSON `json:"disk,omitempty"`
+}
+
+type diskJSON struct {
+	Free  uint64    `json:"free"`
+	Total uint64    `json:"total"`
+	Path  string    `json:"path"`
+	At    time.Time `json:"at"`
 }
 
 func (s *Server) backendName(id string) string {
@@ -47,6 +57,9 @@ func (s *Server) handleComputers(w http.ResponseWriter, r *http.Request) {
 	for _, c := range cs {
 		j := computerJSON{ID: c.ID, Name: c.Name, BackendID: c.BackendID, BackendName: s.backendName(c.BackendID), Online: c.Online,
 			Hostname: c.Hostname, OS: c.OS, Home: c.Home, Roots: c.Roots, Recent: c.Recent}
+		if c.Disk != nil {
+			j.Disk = &diskJSON{Free: c.Disk.Free, Total: c.Disk.Total, Path: c.Disk.Path, At: c.Disk.At}
+		}
 		if j.Roots == nil {
 			j.Roots = []string{}
 		}

@@ -177,13 +177,15 @@ type telegramShadow struct {
 }
 
 type deviceShadow struct {
-	Enabled         *bool          `json:"enabled"          toml:"enabled"          yaml:"enabled"`
-	SigningKey      *string        `json:"signing_key"      toml:"signing_key"      yaml:"signing_key"`
-	SigningKeyFile  *string        `json:"signing_key_file" toml:"signing_key_file" yaml:"signing_key_file"`
-	PairingTTL      *impl.Duration `json:"pairing_ttl"      toml:"pairing_ttl"      yaml:"pairing_ttl"`
-	PollInterval    *impl.Duration `json:"poll_interval"    toml:"poll_interval"    yaml:"poll_interval"`
-	RecheckInterval *impl.Duration `json:"recheck_interval" toml:"recheck_interval" yaml:"recheck_interval"`
-	TrustedProxies  *[]string      `json:"trusted_proxies"  toml:"trusted_proxies"  yaml:"trusted_proxies"`
+	Enabled         *bool          `json:"enabled"           toml:"enabled"           yaml:"enabled"`
+	SigningKey      *string        `json:"signing_key"       toml:"signing_key"       yaml:"signing_key"`
+	SigningKeyFile  *string        `json:"signing_key_file"  toml:"signing_key_file"  yaml:"signing_key_file"`
+	PairingTTL      *impl.Duration `json:"pairing_ttl"       toml:"pairing_ttl"       yaml:"pairing_ttl"`
+	PollInterval    *impl.Duration `json:"poll_interval"     toml:"poll_interval"     yaml:"poll_interval"`
+	RecheckInterval *impl.Duration `json:"recheck_interval"  toml:"recheck_interval"  yaml:"recheck_interval"`
+	DiskWarnPercent *int           `json:"disk_warn_percent" toml:"disk_warn_percent" yaml:"disk_warn_percent"`
+	DiskWarnFreeGB  *int           `json:"disk_warn_free_gb" toml:"disk_warn_free_gb" yaml:"disk_warn_free_gb"`
+	TrustedProxies  *[]string      `json:"trusted_proxies"   toml:"trusted_proxies"   yaml:"trusted_proxies"`
 }
 
 type notifyShadow struct {
@@ -341,6 +343,10 @@ func configApplyDefaults(cfg *Config, sep string, set configulator.SetOrigin) er
 	set("device.poll_interval", configulator.LayerDefault, "default tag")
 	cfg.Device.RecheckInterval = time.Duration(int64(10000000000))
 	set("device.recheck_interval", configulator.LayerDefault, "default tag")
+	cfg.Device.DiskWarnPercent = 5
+	set("device.disk_warn_percent", configulator.LayerDefault, "default tag")
+	cfg.Device.DiskWarnFreeGB = 20
+	set("device.disk_warn_free_gb", configulator.LayerDefault, "default tag")
 	cfg.Notify.RemindAfter = time.Duration(int64(300000000000))
 	set("notify.remind_after", configulator.LayerDefault, "default tag")
 	cfg.Notify.WatchInterval = time.Duration(int64(15000000000))
@@ -922,6 +928,14 @@ func (s *configShadow) applyTo(cfg *Config, _ string, set configulator.SetOrigin
 			}
 			cfg.Device.RecheckInterval = v
 			set("device.recheck_interval", configulator.LayerFile, file)
+		}
+		if s.Device.DiskWarnPercent != nil {
+			cfg.Device.DiskWarnPercent = *s.Device.DiskWarnPercent
+			set("device.disk_warn_percent", configulator.LayerFile, file)
+		}
+		if s.Device.DiskWarnFreeGB != nil {
+			cfg.Device.DiskWarnFreeGB = *s.Device.DiskWarnFreeGB
+			set("device.disk_warn_free_gb", configulator.LayerFile, file)
 		}
 		if s.Device.TrustedProxies != nil {
 			cfg.Device.TrustedProxies = *s.Device.TrustedProxies
@@ -1565,6 +1579,32 @@ func configApplyEnv(cfg *Config, ec configulator.EnvContext, set configulator.Se
 		cfg.Device.RecheckInterval = d
 		set("device.recheck_interval", configulator.LayerEnv, n)
 	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "device", "disk_warn_percent"); ok {
+		p, err := strconv.ParseInt(v, 10, strconv.IntSize)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "device.disk_warn_percent",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Device.DiskWarnPercent = int(p)
+		set("device.disk_warn_percent", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "device", "disk_warn_free_gb"); ok {
+		p, err := strconv.ParseInt(v, 10, strconv.IntSize)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "device.disk_warn_free_gb",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.Device.DiskWarnFreeGB = int(p)
+		set("device.disk_warn_free_gb", configulator.LayerEnv, n)
+	}
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "device", "trusted_proxies"); ok {
 		lst := impl.SplitList(v, ec.ArraySeparator)
 		cfg.Device.TrustedProxies = lst
@@ -1755,6 +1795,8 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"device" + o.Separator + "pairing_ttl",
 		"device" + o.Separator + "poll_interval",
 		"device" + o.Separator + "recheck_interval",
+		"device" + o.Separator + "disk_warn_percent",
+		"device" + o.Separator + "disk_warn_free_gb",
 		"device" + o.Separator + "trusted_proxies",
 		"notify" + o.Separator + "vapid_private_key",
 		"notify" + o.Separator + "vapid_private_key_file",
@@ -1865,20 +1907,22 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.Duration(names[77], time.Duration(int64(600000000000)), "How long a pairing code from talaria setup or talaria login stays valid")
 	fs.Duration(names[78], time.Duration(int64(5000000000)), "How often a device may poll while it waits for the user to confirm pairing")
 	fs.Duration(names[79], time.Duration(int64(10000000000)), "How often the hub checks that each open device connection's device is not revoked and that its user may still use its backend. A revoke closes the device's connections on the replica that served it at once, and on other replicas within this time")
-	fs.StringSlice(names[80], nil, "CIDRs of proxies in front of the hub, such as 10.0.0.0/8. For a request from one of them the hub takes the device's address from X-Forwarded-For. Empty: the address of the TCP peer")
-	fs.String(names[81], "", "Web Push (VAPID) private key: a P-256 key as a PEM block (openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt) or the raw 32 bytes in base64url. Empty with no vapid_private_key_file: no Web Push. Keep it: a new key ends every browser's subscription")
-	fs.String(names[82], "", "File that holds notify.vapid_private_key. Wins over vapid_private_key")
-	fs.String(names[83], "", "How push services can reach the hub's operator: a mailto: or https: URL. Default http.public_url when that is https. With neither, the hub logs a warning and runs without Web Push")
-	fs.Duration(names[84], time.Duration(int64(300000000000)), "How long an approval or question waits before the hub reminds its person once. 0 is the default")
-	fs.Duration(names[85], time.Duration(int64(15000000000)), "How often the hub looks for running chats that nobody has open, to see their approvals and questions. 0 is the default")
-	fs.Duration(names[86], time.Duration(int64(60000000000)), "How often the hub reads each backend's scheduled jobs for their results and failures. 0 is the default")
-	fs.StringSlice(names[87], nil, "Who may sign the Claude accounts of a backend in from the hub, as user=backend pairs. They see the sign-in controls and get the sign-in notices; the backend's other users see only usage. Empty: nobody")
-	fs.String(names[88], "", "IANA time zone of the reset times of Claude usage windows and of the days of Claude Code usage. Default: ui.time_zone")
-	fs.StringSlice(names[89], nil, "Who may connect models to a backend's Hermes from the hub (Settings > Models, Connect a model), as user=backend pairs, the same form as claude.admins. Once set, only these pairs may, also for hub admins. Empty: the hub's admins (auth.admins and accounts marked admin), on every backend they use")
-	fs.StringSlice(names[90], nil, "Who may change a backend's agent from the hub (Settings > Agent, Skills and tools, Diagnostics, and the switches in a chat), as user=backend pairs, the same form as models.admins. Once set, only these pairs may, also for hub admins. Empty: the hub's admins, on every backend they use")
-	fs.StringSlice(names[91], nil, "Agent settings the install owns, shown read-only in Settings with \"Set in the deployment config\": approvals.mode, compression.enabled, compression.threshold, timezone, soul (the personality), tools.<toolset>, skills.<skill> or mcp_servers.<name>. A key also locks the keys under it. The Helm chart sets the keys of hermes.config here")
-	fs.Bool(names[92], true, "Check Talaria's public releases once a day (read only) and show admins a banner when the hub, the agent or a computer is behind. Members never see it")
-	fs.String(names[93], "", "Releases feed to check, in the GitHub releases API form. Empty: Talaria's own repository")
+	fs.Var(impl.NewInt(5), names[80], "The chat pages warn that a computer is almost out of disk space when the file system that holds its home, command spool or chat folders has less free space than this percentage of its size, or less than disk_warn_free_gb, whichever is larger. 0 turns this part off. From 0 to 100")
+	fs.Var(impl.NewInt(20), names[81], "The free space in GB below which the chat pages warn that a computer is almost out of disk space (see disk_warn_percent). 0 turns this part off")
+	fs.StringSlice(names[82], nil, "CIDRs of proxies in front of the hub, such as 10.0.0.0/8. For a request from one of them the hub takes the device's address from X-Forwarded-For. Empty: the address of the TCP peer")
+	fs.String(names[83], "", "Web Push (VAPID) private key: a P-256 key as a PEM block (openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt) or the raw 32 bytes in base64url. Empty with no vapid_private_key_file: no Web Push. Keep it: a new key ends every browser's subscription")
+	fs.String(names[84], "", "File that holds notify.vapid_private_key. Wins over vapid_private_key")
+	fs.String(names[85], "", "How push services can reach the hub's operator: a mailto: or https: URL. Default http.public_url when that is https. With neither, the hub logs a warning and runs without Web Push")
+	fs.Duration(names[86], time.Duration(int64(300000000000)), "How long an approval or question waits before the hub reminds its person once. 0 is the default")
+	fs.Duration(names[87], time.Duration(int64(15000000000)), "How often the hub looks for running chats that nobody has open, to see their approvals and questions. 0 is the default")
+	fs.Duration(names[88], time.Duration(int64(60000000000)), "How often the hub reads each backend's scheduled jobs for their results and failures. 0 is the default")
+	fs.StringSlice(names[89], nil, "Who may sign the Claude accounts of a backend in from the hub, as user=backend pairs. They see the sign-in controls and get the sign-in notices; the backend's other users see only usage. Empty: nobody")
+	fs.String(names[90], "", "IANA time zone of the reset times of Claude usage windows and of the days of Claude Code usage. Default: ui.time_zone")
+	fs.StringSlice(names[91], nil, "Who may connect models to a backend's Hermes from the hub (Settings > Models, Connect a model), as user=backend pairs, the same form as claude.admins. Once set, only these pairs may, also for hub admins. Empty: the hub's admins (auth.admins and accounts marked admin), on every backend they use")
+	fs.StringSlice(names[92], nil, "Who may change a backend's agent from the hub (Settings > Agent, Skills and tools, Diagnostics, and the switches in a chat), as user=backend pairs, the same form as models.admins. Once set, only these pairs may, also for hub admins. Empty: the hub's admins, on every backend they use")
+	fs.StringSlice(names[93], nil, "Agent settings the install owns, shown read-only in Settings with \"Set in the deployment config\": approvals.mode, compression.enabled, compression.threshold, timezone, soul (the personality), tools.<toolset>, skills.<skill> or mcp_servers.<name>. A key also locks the keys under it. The Helm chart sets the keys of hermes.config here")
+	fs.Bool(names[94], true, "Check Talaria's public releases once a day (read only) and show admins a banner when the hub, the agent or a computer is behind. Members never see it")
+	fs.String(names[95], "", "Releases feed to check, in the GitHub releases API form. Empty: Talaria's own repository")
 	return nil
 }
 
@@ -2842,6 +2886,30 @@ func configApplyPFlags(cfg *Config, fs *pflag.FlagSet, o *cpflag.Options, _ stri
 		}
 		cfg.Device.RecheckInterval = v
 		set("device.recheck_interval", configulator.LayerCLI, "--"+n)
+	}
+	if n := "device" + o.Separator + "disk_warn_percent"; fs.Changed(n) {
+		v, err := fs.GetInt(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "device.disk_warn_percent",
+				Source: "--" + n,
+			}
+		}
+		cfg.Device.DiskWarnPercent = v
+		set("device.disk_warn_percent", configulator.LayerCLI, "--"+n)
+	}
+	if n := "device" + o.Separator + "disk_warn_free_gb"; fs.Changed(n) {
+		v, err := fs.GetInt(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "device.disk_warn_free_gb",
+				Source: "--" + n,
+			}
+		}
+		cfg.Device.DiskWarnFreeGB = v
+		set("device.disk_warn_free_gb", configulator.LayerCLI, "--"+n)
 	}
 	if n := "device" + o.Separator + "trusted_proxies"; fs.Changed(n) {
 		v, err := fs.GetStringSlice(n)
@@ -5656,6 +5724,46 @@ func (s *deviceShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 			default:
 				return configJSONError(path+".recheck_interval", v, fmt.Errorf("expected a text scalar (e.g. \"30s\"), got %v", v.Kind()))
 			}
+		case "disk_warn_percent":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindNumber:
+				raw, err := v.Int()
+				if err != nil {
+					return configJSONError(path+".disk_warn_percent", v, err)
+				}
+				if raw < math.MinInt || raw > math.MaxInt {
+					return configJSONError(path+".disk_warn_percent", v, fmt.Errorf("%d overflows int", raw))
+				}
+				num := int(raw)
+				s.DiskWarnPercent = &num
+			default:
+				return configJSONError(path+".disk_warn_percent", v, fmt.Errorf("expected a number, got %v", v.Kind()))
+			}
+		case "disk_warn_free_gb":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindNumber:
+				raw, err := v.Int()
+				if err != nil {
+					return configJSONError(path+".disk_warn_free_gb", v, err)
+				}
+				if raw < math.MinInt || raw > math.MaxInt {
+					return configJSONError(path+".disk_warn_free_gb", v, fmt.Errorf("%d overflows int", raw))
+				}
+				num := int(raw)
+				s.DiskWarnFreeGB = &num
+			default:
+				return configJSONError(path+".disk_warn_free_gb", v, fmt.Errorf("expected a number, got %v", v.Kind()))
+			}
 		case "trusted_proxies":
 			if dec.PeekKind() == jsontext.KindNull {
 				if _, err := dec.ReadToken(); err != nil {
@@ -6163,6 +6271,8 @@ func (c *Config) PrintConfig() string {
 	fmt.Fprintf(&b, "device.pairing_ttl = %v\n", c.Device.PairingTTL)
 	fmt.Fprintf(&b, "device.poll_interval = %v\n", c.Device.PollInterval)
 	fmt.Fprintf(&b, "device.recheck_interval = %v\n", c.Device.RecheckInterval)
+	fmt.Fprintf(&b, "device.disk_warn_percent = %v\n", c.Device.DiskWarnPercent)
+	fmt.Fprintf(&b, "device.disk_warn_free_gb = %v\n", c.Device.DiskWarnFreeGB)
 	fmt.Fprintf(&b, "device.trusted_proxies = %v\n", c.Device.TrustedProxies)
 	b.WriteString("notify.vapid_private_key = (redacted)\n")
 	fmt.Fprintf(&b, "notify.vapid_private_key_file = %v\n", c.Notify.VAPIDPrivateKeyFile)

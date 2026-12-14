@@ -61,11 +61,21 @@ type computersEnv struct {
 // over the fake plugin, and one paired computer of alice's that is online.
 func setupComputers(t *testing.T) *computersEnv {
 	t.Helper()
+	return setupComputersWith(t, func(c hub.Computers) hub.Computers { return c }, nil)
+}
+
+// setupComputersWith is setupComputers with the computers the page reads
+// passed through wrap, and the config changed by cfgFn.
+func setupComputersWith(t *testing.T, wrap func(hub.Computers) hub.Computers, cfgFn func(*config.Config)) *computersEnv {
+	t.Helper()
 	var e *hubEnv
 	var lk sync.RWMutex
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
 	pub, _ := key.Public().(ed25519.PublicKey)
 	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, st *store.Store) {
+		if cfgFn != nil {
+			cfgFn(cfg)
+		}
 		cfg.Backends[0].Devices = true
 		cfg.Backends[0].ServiceDevices = []config.ServiceDevice{{ID: sandboxPC, Name: "Sandbox", Token: "hdt_" + strings.Repeat("s", 40)}}
 		b := cfg.Backends[0]
@@ -76,7 +86,7 @@ func setupComputers(t *testing.T) *computersEnv {
 			t.Fatal(err)
 		}
 		t.Cleanup(d.Drain)
-		opts.Devices, opts.DeviceAPI, opts.Computers, opts.LoginGrants = st, d.Handler(), d, d
+		opts.Devices, opts.DeviceAPI, opts.Computers, opts.LoginGrants = st, d.Handler(), wrap(d), d
 	})
 	plugin := devicetest.NewPlugin(e.gw, "pc", pub)
 	ctx := context.Background()

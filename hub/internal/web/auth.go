@@ -280,8 +280,12 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	if s.telegram != nil {
 		steps = s.telegram.Steps()
 	}
+	var diskWarn any
+	if s.computers != nil {
+		diskWarn = map[string]int{"percent": s.diskWarnPercent, "free_gb": s.diskWarnFreeGB}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"user": sess.User, "display": sess.Display, "groups": sess.Groups, "csrf": sess.CSRF,
-		"default_backend": s.defaults[sess.User], "devices": s.devices != nil, "computers": s.computers != nil,
+		"default_backend": s.defaults[sess.User], "devices": s.devices != nil, "computers": s.computers != nil, "disk_warn": diskWarn,
 		"memory": s.memory != nil, "usage": s.insights != nil || s.claudeCode != nil, "claude_code": s.claudeCode != nil,
 		"files": s.files != nil, "notify": s.notices != nil, "leftovers": s.hasLeftovers(),
 		"claude": s.hasClaude(r.Context(), sess.User), "claude_admin": s.isClaudeAdmin(sess.User), "telegram_steps": steps, "version": s.version, "install": s.install,

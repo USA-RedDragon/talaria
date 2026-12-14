@@ -301,6 +301,8 @@ type Device struct {
 	PairingTTL      time.Duration `name:"pairing_ttl" default:"10m" description:"How long a pairing code from talaria setup or talaria login stays valid"`
 	PollInterval    time.Duration `name:"poll_interval" default:"5s" description:"How often a device may poll while it waits for the user to confirm pairing"`
 	RecheckInterval time.Duration `name:"recheck_interval" default:"10s" description:"How often the hub checks that each open device connection's device is not revoked and that its user may still use its backend. A revoke closes the device's connections on the replica that served it at once, and on other replicas within this time"`
+	DiskWarnPercent int           `name:"disk_warn_percent" default:"5" description:"The chat pages warn that a computer is almost out of disk space when the file system that holds its home, command spool or chat folders has less free space than this percentage of its size, or less than disk_warn_free_gb, whichever is larger. 0 turns this part off. From 0 to 100"`
+	DiskWarnFreeGB  int           `name:"disk_warn_free_gb" default:"20" description:"The free space in GB below which the chat pages warn that a computer is almost out of disk space (see disk_warn_percent). 0 turns this part off"`
 	TrustedProxies  []string      `name:"trusted_proxies" description:"CIDRs of proxies in front of the hub, such as 10.0.0.0/8. For a request from one of them the hub takes the device's address from X-Forwarded-For. Empty: the address of the TCP peer"`
 }
 
@@ -593,6 +595,9 @@ func (c *Config) validateDevices() error {
 	d := &c.Device
 	if d.PairingTTL < 0 || d.PollInterval < 0 || d.RecheckInterval < 0 {
 		return fmt.Errorf("%w: device.pairing_ttl, poll_interval and recheck_interval must not be negative", ErrDevice)
+	}
+	if d.DiskWarnPercent < 0 || d.DiskWarnPercent > 100 || d.DiskWarnFreeGB < 0 {
+		return fmt.Errorf("%w: device.disk_warn_percent must be from 0 to 100 and device.disk_warn_free_gb must not be negative", ErrDevice)
 	}
 	if d.PairingTTL == 0 {
 		d.PairingTTL = defaultPairingTTL

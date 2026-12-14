@@ -233,6 +233,7 @@ func (s *Server) Computers(ctx context.Context, user string) ([]hub.Computer, er
 		c := hub.Computer{ID: d.ID, Name: d.Name, BackendID: d.BackendID, Hostname: d.Hostname, OS: d.OS}
 		if cd, ok := conns[d.ID]; ok {
 			c.Online, c.Home, c.Roots = true, cd.Home, cd.Roots
+			c.Disk = s.disk(d.ID)
 		}
 		if c.Recent, err = s.store.DeviceDirs(ctx, d.ID); err != nil {
 			return nil, err

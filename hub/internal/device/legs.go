@@ -1,6 +1,7 @@
 package device
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -172,6 +173,7 @@ func (l *leg) run() {
 		delete(l.s.legs, l.dev.ID)
 	}
 	l.s.mu.Unlock()
+	l.s.dropDisk(l)
 	c := l.closed
 	l.s.log.Info("device leg closed", "leg", l.name, "device", l.dev.ID, "code", int(c.code), "reason", c.reason,
 		"backend_code", int(c.upCode), "closed_by", c.by)
@@ -275,6 +277,9 @@ func (l *leg) pump(src, dst *websocket.Conn, fromDevice bool) {
 			l.ended(err, fromDevice)
 			return
 		}
+		if fromDevice && l.takeDisk(typ, data) {
+			continue
+		}
 		if err := dst.Write(l.ctx, typ, data); err != nil {
 			l.ended(err, !fromDevice)
 			return
@@ -284,6 +289,66 @@ func (l *leg) pump(src, dst *websocket.Conn, fromDevice bool) {
 			l.recordHello(typ, data)
 		}
 	}
+}
+
+// maxDiskMessage is the most bytes a disk report has; a longer message is
+// not one.
+const maxDiskMessage = 1024
+
+// takeDisk keeps the disk report of a paired device's exec leg and says
+// so, so that pump does not forward it: the plugin has no use for it.
+func (l *leg) takeDisk(typ websocket.MessageType, data []byte) bool {
+	if typ != websocket.MessageText || len(data) > maxDiskMessage || !bytes.Contains(data, []byte(`"`+protocol.TypeDisk+`"`)) {
+		return false
+	}
+	var env protocol.Envelope
+	if json.Unmarshal(data, &env) != nil || env.Type != protocol.TypeDisk {
+		return false
+	}
+	if !l.records() {
+		return true
+	}
+	var d protocol.DiskFree
+	if json.Unmarshal(data, &d) != nil || d.Total == 0 {
+		return true
+	}
+	l.s.setDisk(l, hub.DiskUsage{Free: d.Free, Total: d.Total, Path: clip(d.Path, 4096), At: l.s.opts.Now()})
+	return true
+}
+
+// setDisk keeps the latest disk report of the leg's device.
+func (s *Server) setDisk(l *leg, d hub.DiskUsage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.disks[l.dev.ID] = diskEntry{leg: l, usage: d}
+}
+
+// dropDisk forgets the report of a leg that ended, unless a newer leg of
+// the device has reported since.
+func (s *Server) dropDisk(l *leg) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e, ok := s.disks[l.dev.ID]; ok && e.leg == l {
+		delete(s.disks, l.dev.ID)
+	}
+}
+
+// disk is the latest disk report of a device with an open exec leg.
+func (s *Server) disk(id string) *hub.DiskUsage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.disks[id]
+	if !ok {
+		return nil
+	}
+	d := e.usage
+	return &d
+}
+
+// diskEntry is a disk report and the leg that sent it.
+type diskEntry struct {
+	leg   *leg
+	usage hub.DiskUsage
 }
 
 // recordHello keeps the OS, architecture and talaria version of the hello
