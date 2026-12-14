@@ -4,6 +4,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 )
@@ -57,9 +58,10 @@ func TestPageSendNeedsUserActivationChrome(t *testing.T) {
 	e.gw.AddSession(&gatewaytest.Session{ID: "s9", Title: "Pages to click", Live: true, StartedAt: 900, Messages: []map[string]any{
 		{kRole: roleUser, kText: "make the click page"}, {kRole: roleAssistant, kText: reply}}})
 	prof := t.TempDir()
+	start := time.Now()
 	out, err := browserCmd(t.Context(), t, node, filepath.Join("testdata", "pageact", "run.js"), bin, e.url, prof).CombinedOutput()
 	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
+		t.Fatalf("%v\n%s\n%s", err, out, hubDiag(e.gw, start))
 	}
 }
 
@@ -75,9 +77,10 @@ func TestPageSendNeedsUserActivationFirefox(t *testing.T) {
 	e.gw.AddSession(&gatewaytest.Session{ID: "s9", Title: "Pages to click", Live: true, StartedAt: 900, Messages: []map[string]any{
 		{kRole: roleUser, kText: "make the click page"}, {kRole: roleAssistant, kText: reply}}})
 	prof := t.TempDir()
+	start := time.Now()
 	out, err := browserCmd(t.Context(), t, node, filepath.Join("testdata", "pageact", "run.js"), bin, e.url, prof).CombinedOutput()
 	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
+		t.Fatalf("%v\n%s\n%s", err, out, hubDiag(e.gw, start))
 	}
 }
 

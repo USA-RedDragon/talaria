@@ -95,6 +95,9 @@ type Call struct {
 	Params map[string]any
 	// Raw is the whole message as the gateway got it.
 	Raw json.RawMessage
+	// At is when the fake received it; Answered is when it wrote the
+	// answer (zero while unanswered, or when the answer was dropped).
+	At, Answered time.Time
 }
 
 // Session is a fake gateway session.
@@ -1078,7 +1081,8 @@ func (g *Gateway) ws(w http.ResponseWriter, r *http.Request) {
 			_ = ws.Close(websocket.StatusServiceRestart, "")
 			return
 		}
-		g.calls = append(g.calls, Call{Method: req.Method, Params: req.Params, Raw: append(json.RawMessage(nil), data...)})
+		g.calls = append(g.calls, Call{Method: req.Method, Params: req.Params, Raw: append(json.RawMessage(nil), data...), At: time.Now()})
+		callIdx := len(g.calls) - 1
 		var members map[string]json.RawMessage
 		_ = json.Unmarshal(data, &members)
 		if members["method"] == nil {
@@ -1113,6 +1117,9 @@ func (g *Gateway) ws(w http.ResponseWriter, r *http.Request) {
 		} else {
 			c.send(r.Context(), map[string]any{kJSONRPC: jsonRPCVersion, "id": req.ID, kResult: result})
 		}
+		g.mu.Lock()
+		g.calls[callIdx].Answered = time.Now()
+		g.mu.Unlock()
 		if after != nil {
 			go after()
 		}

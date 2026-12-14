@@ -52,7 +52,7 @@ process.on("exit", (code) => { if (!finished && code === 0) { console.error("a t
       if (await ev(expr)) return;
       await sleep(50);
     }
-    const seen = await ev(`JSON.stringify({ res: window.__res.filter((m) => m.t).slice(-6), posts: window.__posts.length, input: document.getElementById('input').value, note: (document.querySelector(".pageview-note") || {}).textContent, active: navigator.userActivation.isActive, focus: document.activeElement && document.activeElement.tagName })`).catch((e) => String(e));
+    const seen = await ev(`JSON.stringify({ res: window.__res.filter((m) => m.t).slice(-6), posts: window.__posts.length, input: document.getElementById('input').value, note: (document.querySelector(".pageview-note") || {}).textContent, active: navigator.userActivation.isActive, focus: document.activeElement && document.activeElement.tagName, prompt_fetches: (window.__fetches || []).map((f) => ({ start: f.start, ms: f.end === undefined ? "pending" : f.end - f.start, status: f.status, err: f.err, text: f.text })), now: Math.round(performance.now()) })`).catch((e) => String(e));
     if (process.env.PAGEACT_SHOT && c.shot) require("fs").writeFileSync(process.env.PAGEACT_SHOT, Buffer.from(await c.shot(), "base64"));
     throw new Error("timed out waiting for " + what + "; hub saw " + seen);
   };
@@ -94,7 +94,19 @@ process.on("exit", (code) => { if (!finished && code === 0) { console.error("a t
       window.__posts = []; window.__res = [];
       addEventListener("pointerdown", () => { window.__hub = (window.__hub || 0) + 1; }, true);
       const f = window.fetch;
-      window.fetch = (u, o) => { if (String(u).endsWith("/prompt") && o && typeof o.body === "string") window.__posts.push(JSON.parse(o.body)); return f.call(window, u, o); };
+      // Every /prompt fetch is timed (ms of performance.now), so a wait that
+      // times out can say whether the hub's answer was slow or never came.
+      window.__fetches = [];
+      window.fetch = (u, o) => {
+        if (!(String(u).endsWith("/prompt") && o && typeof o.body === "string")) return f.call(window, u, o);
+        const body = JSON.parse(o.body);
+        window.__posts.push(body);
+        const rec = { start: Math.round(performance.now()), text: String(body.text).replace(/^[^\\n]*\\n/, "").slice(0, 20) };
+        window.__fetches.push(rec);
+        const p = f.call(window, u, o);
+        p.then((r) => { rec.status = r.status; rec.end = Math.round(performance.now()); }, (e) => { rec.err = String(e); rec.end = Math.round(performance.now()); });
+        return p;
+      };
       addEventListener("message", (e) => { if (e.data && (e.data.t || e.data.rects)) window.__res.push(e.data); });
       [...document.querySelectorAll("#sessions *")].filter((x) => x.children.length < 4 && x.textContent.trim().startsWith("Pages")).pop().click();
     })()`);
