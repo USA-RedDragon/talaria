@@ -315,6 +315,14 @@ func (s *Server) marked(ctx context.Context, user string, ss []hub.Session, fres
 		if marks != nil && whole {
 			s.pruneMarks(ctx, user, ss, marks)
 		}
+	} else if marks != nil {
+		// The newest page is the hub's copy while Hermes is slow (or away), and it holds none of the
+		// older chats: with no earlier whole list to keep (a hub that just started, a first page),
+		// the pinned chats would be missing until the next read. Look for them as far as a stale read
+		// lets, never dropping marks for what that read does not find, and the list stays not whole.
+		octx, cancel := context.WithTimeout(ctx, staleOlderWait)
+		ss, _ = s.withOlder(octx, user, ss, marks, also)
+		cancel()
 	}
 	out = make([]sessionJSON, 0, len(ss))
 	for _, x := range ss {
@@ -404,6 +412,9 @@ func keepLast(body, last []sessionJSON, ue *hub.UnreachableError, marksLost bool
 	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
 	return out
 }
+
+// staleOlderWait is how long a list answered from the hub's copy waits to add the older pinned chats.
+const staleOlderWait = 5 * time.Second
 
 // maxAlso bounds the chats a page asks for by name.
 const maxAlso = 8
