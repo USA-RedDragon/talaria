@@ -77,6 +77,12 @@ const (
 	// leg that negotiated CapabilityProcOwner.
 	TypeProcOwner       = "proc_owner"
 	TypeProcOwnerResult = "proc_owner_result"
+	// TypeFileRemove asks the device to remove one file, link or folder
+	// tree (docs/protocol.md section 4.14). It needs no command and so no
+	// spool folder: it works when the disk is full. The device answers
+	// with exactly one TypeFileResult. Only on a leg that negotiated
+	// CapabilityFileRemove.
+	TypeFileRemove = "file_remove"
 )
 
 // Capabilities a device offers in Hello.Capabilities. The plugin answers
@@ -104,6 +110,8 @@ const (
 	// CapabilityProcOwner: the device serves TypeProcOwner and keeps the
 	// owner an Exec carries for as long as a process of its scope runs.
 	CapabilityProcOwner = "proc_owner"
+	// CapabilityFileRemove: the device serves TypeFileRemove.
+	CapabilityFileRemove = "file_remove"
 )
 
 // Limits of file reads.
@@ -589,6 +597,15 @@ type MCPResult struct {
 // FileStat asks for the facts of the file at Path (an absolute, clean
 // path).
 type FileStat struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	Path string `json:"path"`
+}
+
+// FileRemove asks the device to remove Path (an absolute, clean path): a
+// file or link, or a folder with everything in it. A link is removed, not
+// what it points to. A path that is already gone is a success.
+type FileRemove struct {
 	Type string `json:"type"`
 	ID   string `json:"id"`
 	Path string `json:"path"`

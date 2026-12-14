@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/USA-RedDragon/talaria/internal/allowlist"
@@ -82,7 +83,12 @@ func (s *session) fileRequest(ctx context.Context, typ string, data []byte) {
 	reply := func(code, msg string) {
 		_ = s.send(ctx, protocol.FileResult{Type: protocol.TypeFileResult, ID: req.ID, Code: code, Error: msg})
 	}
-	if !s.fileRead {
+	if typ == protocol.TypeFileRemove {
+		if !s.fileRemove {
+			reply(protocol.FileRefused, fmt.Sprintf("device %s refused: this exec leg has no file_remove", s.name))
+			return
+		}
+	} else if !s.fileRead {
 		reply(protocol.FileRefused, fmt.Sprintf("device %s refused: this exec leg has no file reads", s.name))
 		return
 	}
@@ -125,9 +131,12 @@ func (s *session) fileRequest(ctx context.Context, typ string, data []byte) {
 			res json.RawMessage
 			err error
 		)
-		if typ == protocol.TypeFileStat {
+		switch typ {
+		case protocol.TypeFileStat:
 			res, err = s.c.fileStat(cctx, req.Path)
-		} else {
+		case protocol.TypeFileRemove:
+			res, err = s.c.fileRemove(cctx, req.Path)
+		default:
 			res, err = s.serveFileRead(ctx, cctx, req)
 		}
 		s.bmu.Lock()
@@ -298,4 +307,82 @@ func (s *session) sendBinary(ctx context.Context, data []byte) error {
 // isLoop reports whether err is what O_NOFOLLOW gives for a symbolic link.
 func isLoop(err error) bool {
 	return errors.Is(err, syscall.ELOOP)
+}
+
+// fileRemove answers a file_remove: it removes what the plugin has already
+// decided the chat may lose (ownership and approval are checked there), and
+// refuses what the device never lets go: a root, home, the state folder
+// that holds the command spool, and anything that holds one of them. It
+// makes no folder and starts no command, so it works on a full disk.
+func (c *Client) fileRemove(ctx context.Context, wire string) (json.RawMessage, error) {
+	local := wire
+	if ws := c.opts.WinShell; ws != nil {
+		if path.Clean(wire) != wire || !path.IsAbs(wire) {
+			return nil, refusedFile("the path must be absolute and clean")
+		}
+		l, ferr := ws.FromWire(wire)
+		if ferr != nil {
+			return nil, refusedFile("%v", ferr)
+		}
+		local = l
+	} else if !filepath.IsAbs(wire) || filepath.Clean(wire) != wire {
+		return nil, refusedFile("the path must be absolute and clean")
+	}
+	dir, derr := c.opts.Allow.Check(filepath.Dir(local))
+	switch {
+	case errors.Is(derr, allowlist.ErrOutside):
+		return nil, refusedFile("the path is outside the folders this device allows")
+	case errors.Is(derr, fs.ErrNotExist):
+		return json.Marshal(fileRemoveResult{Existed: false})
+	case derr != nil:
+		return nil, failedFile("%v", derr)
+	}
+	real := filepath.Join(dir, filepath.Base(local))
+	if why := c.keepsFolder(real); why != "" {
+		return nil, refusedFile("%s", why)
+	}
+	if ctx.Err() != nil {
+		return nil, errCancelled()
+	}
+	if _, err := os.Lstat(real); errors.Is(err, fs.ErrNotExist) {
+		return json.Marshal(fileRemoveResult{Existed: false})
+	}
+	if err := os.RemoveAll(real); err != nil {
+		return nil, failedFile("remove: %v", err)
+	}
+	if _, err := os.Lstat(real); err == nil {
+		return nil, failedFile("%s is still there", wire)
+	}
+	return json.Marshal(fileRemoveResult{Existed: true})
+}
+
+// fileRemoveResult is the result of a successful file_remove.
+type fileRemoveResult struct {
+	Existed bool `json:"existed"`
+}
+
+// keepsFolder says why real may not be removed: it is, or holds, a root,
+// the home folder, or the state folder with the command spool.
+func (c *Client) keepsFolder(real string) string {
+	holds := func(keep string) bool {
+		if keep == "" {
+			return false
+		}
+		if r, err := filepath.EvalSymlinks(keep); err == nil {
+			keep = r
+		}
+		return keep == real || strings.HasPrefix(keep, strings.TrimSuffix(real, string(filepath.Separator))+string(filepath.Separator))
+	}
+	for _, root := range c.opts.Allow.Roots() {
+		if holds(root) {
+			return "the path is, or holds, a folder this device allows"
+		}
+	}
+	if holds(c.opts.Home) {
+		return "the path is, or holds, the home folder"
+	}
+	if sp := c.opts.Spool; sp != nil && holds(filepath.Dir(sp.Dir)) {
+		return "the path holds the device's own state"
+	}
+	return ""
 }

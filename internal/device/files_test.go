@@ -32,8 +32,14 @@ type fileConn struct {
 // the plugin on its leg. It returns when fn does.
 func withFileDevice(t *testing.T, root string, fn func(fc *fileConn)) {
 	t.Helper()
+	withCapDevice(t, root, []string{protocol.CapabilityFileRead}, fn)
+}
+
+// withCapDevice is withFileDevice with the capabilities the plugin accepts.
+func withCapDevice(t *testing.T, root string, caps []string, fn func(fc *fileConn)) {
+	t.Helper()
 	done := make(chan struct{})
-	f := &fakeHub{capabilities: []string{protocol.CapabilityFileRead}, handler: func(ctx context.Context, conn *websocket.Conn, _ protocol.Hello) {
+	f := &fakeHub{capabilities: caps, handler: func(ctx context.Context, conn *websocket.Conn, _ protocol.Hello) {
 		conn.SetReadLimit(1 << 20)
 		fn(&fileConn{t: t, ctx: ctx, conn: conn})
 		close(done)

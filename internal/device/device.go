@@ -297,6 +297,7 @@ func (c *Client) Hello() protocol.Hello {
 	if !c.opts.NoFileRead {
 		h.Capabilities = append(h.Capabilities, protocol.CapabilityFileRead)
 	}
+	h.Capabilities = append(h.Capabilities, protocol.CapabilityFileRemove)
 	if c.opts.Spool != nil {
 		h.Capabilities = append(h.Capabilities, protocol.CapabilityProcOwner)
 	}
@@ -447,6 +448,8 @@ type session struct {
 	fileCalls map[string]context.CancelFunc
 	// lateTrace is true when the leg negotiated protocol.CapabilityLateTrace.
 	lateTrace bool
+	// fileRemove is true when the leg negotiated protocol.CapabilityFileRemove.
+	fileRemove bool
 	// procOwner is true when the leg negotiated protocol.CapabilityProcOwner.
 	procOwner bool
 }
@@ -603,6 +606,7 @@ func (c *Client) serveOnce(ctx context.Context) (time.Duration, error) {
 	s.fileRead = !c.opts.NoFileRead && slices.Contains(welcome.Capabilities, protocol.CapabilityFileRead)
 	s.lateTrace = slices.Contains(welcome.Capabilities, protocol.CapabilityLateTrace)
 	s.procOwner = slices.Contains(welcome.Capabilities, protocol.CapabilityProcOwner)
+	s.fileRemove = slices.Contains(welcome.Capabilities, protocol.CapabilityFileRemove)
 	if s.lateTrace {
 		c.late.Store(s)
 		defer c.late.CompareAndSwap(s, nil)
@@ -748,7 +752,7 @@ func (s *session) readLoop(ctx context.Context) error {
 			s.browserCall(ctx, req)
 		case protocol.TypeMCP:
 			s.mcpRequest(ctx, data)
-		case protocol.TypeFileStat, protocol.TypeFileRead:
+		case protocol.TypeFileStat, protocol.TypeFileRead, protocol.TypeFileRemove:
 			s.fileRequest(ctx, env.Type, data)
 		case protocol.TypeProcOwner:
 			s.procOwnerRequest(ctx, data)
