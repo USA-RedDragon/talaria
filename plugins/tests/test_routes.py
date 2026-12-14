@@ -145,3 +145,15 @@ def test_unreadable_store_means_auto(store):
     path.parent.mkdir(parents=True)
     path.write_text("{not json")
     assert store.stored_choice("s3")[0] is None
+
+
+def test_choices_put_profile_routes_first_and_others_after_a_line(routes):
+    opts = routes.options(CONFIG)
+    rows = routes.choices(opts, ["mid", "strong"], profile_routes=["mid", "strong"])
+    assert [(r["id"], r["group"], r.get("sep", False)) for r in rows] == [
+        ("auto", "", False), ("mid", "Every subagent on", False), ("strong", "Every subagent on", False),
+        ("help-strong", "Ask for help", False), ("none", "", False),
+        ("cheap", "Other routes, every subagent on", True), ("local", "Other routes, every subagent on", False),
+        ("paid", "Other routes, every subagent on", False)]
+    assert rows[0]["line"] == "The model picks a route for each subagent: Mid or Strong."
+    assert rows[5]["line"] == "Every subagent runs on Cheap One, through acme." and rows[5]["em"] == "Cheap One"

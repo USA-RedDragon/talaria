@@ -130,30 +130,44 @@ def picker_line(titles: list[str]) -> str:
     return f"The model picks a route for each subagent: {pick_list(titles)}."
 
 
-def choices(opts: Mapping[str, dict], auto: Optional[list[str]] = None) -> list[dict[str, str]]:
+def _route_choice(o: Mapping[str, Any], group: str) -> dict[str, Any]:
+    if o["line"]:
+        line, em = o["line"], o["emphasis"]
+    elif o["via"]:
+        line, em = f"Every subagent runs on {o['title']}, through {o['via']}.", o["title"]
+    elif o["provider"]:
+        line, em = f"Every subagent runs on {o['title']}, through {o['provider']}.", o["title"]
+    else:
+        line, em = f"Every subagent runs on {o['title']}.", o["title"]
+    return {"id": o["name"], "label": o["title"], "group": group, "line": line, "em": em}
+
+
+OTHER_GROUP = "Other routes, every subagent on"
+
+
+def choices(opts: Mapping[str, dict], auto: Optional[list[str]] = None, profile_routes: Optional[list[str]] = None,
+            others: bool = True) -> list[dict[str, Any]]:
     """What the hub's Subagents picker offers, in order, each with the line it shows under the pickers. ``em`` is
     the part of the line the hub shows in bold. A route's own ``line`` and ``emphasis`` replace both. ``auto`` is
-    the chat's routes Auto may pick, in the chat's order (default: every route with ``auto`` on)."""
+    the chat's routes Auto may pick, in the chat's order (default: every route with ``auto`` on). The profile's
+    routes (``profile_routes``, default all) come first; the other routes follow ``No subagents`` in their own
+    group, the first with ``sep`` (the hub draws a line before it); ``others=False`` (a fenced chat) leaves them out."""
     titles = [opts[name]["title"] for name in _auto_names(opts, auto)]
     out = [{"id": AUTO, "label": "Auto (model chooses)", "group": "", "line": picker_line(titles), "em": ""}]
-    for o in opts.values():
-        if o["line"]:
-            line, em = o["line"], o["emphasis"]
-        elif o["via"]:
-            line, em = f"Every subagent runs on {o['title']}, through {o['via']}.", o["title"]
-        elif o["provider"]:
-            line, em = f"Every subagent runs on {o['title']}, through {o['provider']}.", o["title"]
-        else:
-            line, em = f"Every subagent runs on {o['title']}.", o["title"]
-        out.append({"id": o["name"], "label": o["title"], "group": "Every subagent on", "line": line, "em": em})
-    for o in opts.values():
+    mine = [n for n in opts if profile_routes is None or n in profile_routes]
+    for name in mine:
+        out.append(_route_choice(opts[name], "Every subagent on"))
+    for o in (opts[n] for n in mine):
         if o["helper"]:
             out.append({"id": HELP + o["name"], "label": f"{_short(o['title'])} when stuck", "group": "Ask for help",
                         "line": f"Subagents run on the chat's own model; when stuck, it may ask {o['title']} for help, "
                                 f"at most one at a time.", "em": o["title"]})
     out.append({"id": NONE, "label": "No subagents", "group": "", "line": "This chat does not start subagents.",
                 "em": ""})
-    return out
+    rest = [_route_choice(o, OTHER_GROUP) for n, o in opts.items() if n not in mine] if others else []
+    if rest:
+        rest[0]["sep"] = True
+    return out + rest
 
 
 def note(choice: str, opts: Mapping[str, dict], auto: Optional[list[str]] = None,
