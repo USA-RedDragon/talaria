@@ -153,3 +153,50 @@ def test_chat_main_reads_the_session_row(routes, monkeypatch):
     assert routes.chat_main("a") == ("acme", "m-1")
     assert routes.chat_main("b") == ("", "k")
     assert routes.chat_main("missing") == ("", "")
+
+
+def _row_reads(routes, monkeypatch, row):
+    import contextlib
+
+    class Reads:
+        def get_session(self, sid):
+            return row
+
+    monkeypatch.setattr(routes, "_db", lambda: contextlib.nullcontext(Reads()))
+
+
+JUDGE = {"id": "s", "model": "judge-1", "billing_provider": "custom", "billing_base_url": "http://judge:8080/v1"}
+
+
+def test_chat_main_names_the_configured_custom_provider(routes, monkeypatch):
+    import hermes_cli.runtime_provider_custom as custom
+
+    seen = []
+
+    def identity(provider, requested, base_url, model=None, **kw):
+        seen.append((provider, requested, base_url, model))
+        return "local-judge"
+
+    monkeypatch.setattr(custom, "session_provider_identity", identity)
+    _row_reads(routes, monkeypatch, {**JUDGE, "model_config": '{"provider": "local-judge"}'})
+    main = routes.chat_main("s")
+    assert main == ("local-judge", "judge-1")
+    assert seen == [("custom", "local-judge", "http://judge:8080/v1", "judge-1")]
+    profile = {"match": {"providers": ["local-judge"]}}
+    assert routes.matches(profile, *main)
+
+
+def test_chat_main_falls_back_to_the_config_entry_with_that_base_url(routes, monkeypatch):
+    monkeypatch.setitem(__import__("sys").modules, "hermes_cli.runtime_provider_custom", None)  # not importable
+    cfg = {"custom_providers": [{"name": "other", "base_url": "http://x/v1"},
+                                {"name": "local-judge", "base_url": "http://judge:8080/v1/"}]}
+    monkeypatch.setattr("hermes_cli.config.load_config_readonly", lambda: cfg)
+    _row_reads(routes, monkeypatch, JUDGE)
+    assert routes.chat_main("s") == ("local-judge", "judge-1")
+
+
+def test_chat_main_keeps_custom_when_no_entry_owns_the_url(routes, monkeypatch):
+    monkeypatch.setitem(__import__("sys").modules, "hermes_cli.runtime_provider_custom", None)
+    monkeypatch.setattr("hermes_cli.config.load_config_readonly", lambda: {})
+    _row_reads(routes, monkeypatch, JUDGE)
+    assert routes.chat_main("s") == ("custom", "judge-1")

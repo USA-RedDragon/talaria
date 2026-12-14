@@ -259,3 +259,12 @@ def test_renaming_a_route_carries_profile_and_chat_references(client, routes):
     assert profile["settings"]["route_auto"] == {"newer": False}
     assert list(profile["settings"]["route_descriptions"]) == ["newer"]
     assert client.get(f"{BASE}/sessions/s1").json()["overrides"]["route_auto"] == {"newer": True}
+
+
+def test_renaming_a_route_rewrites_the_chats_pinned_to_it(client, routes):
+    new = {"name": "kimi", "title": "Kimi", "description": "K.", "provider": "zed", "model": "z-1"}
+    assert client.post(f"{BASE}/routes", json=new).status_code == 200
+    for sid, choice in (("a", "kimi"), ("b", "help-kimi"), ("c", "cheap")):
+        routes.set_choice(sid, choice)
+    assert client.put(f"{BASE}/routes/kimi", json={"name": "kimi2"}).status_code == 200
+    assert {sid: routes.stored_choice(sid)[0] for sid in "abc"} == {"a": "kimi2", "b": "help-kimi2", "c": "cheap"}

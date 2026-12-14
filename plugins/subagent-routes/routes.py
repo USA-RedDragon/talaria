@@ -251,6 +251,20 @@ def _write(session_id: str, choice: Optional[str]) -> None:
         os.replace(tmp, path)
 
 
+def rename_choice(old: str, new: str) -> None:
+    """Point every chat pinned to route ``old`` (``old`` or ``help-old``) at ``new``."""
+    renamed = {old: new, HELP + old: HELP + new}
+    with _locked() as path:
+        sessions = dict(_read())
+        moved = {sid: {**v, "choice": renamed[v["choice"]]} for sid, v in sessions.items() if v["choice"] in renamed}
+        if not moved:
+            return
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"sessions": {**sessions, **moved}}, sort_keys=True))
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+
+
 # --- the model profiles store ---
 
 _pcache_lock = threading.Lock()
@@ -391,14 +405,48 @@ def chat_main(session_id: str) -> tuple[str, str]:
         logger.warning("subagent-routes: could not read the session %s: %s", session_id, exc)
         return "", ""
     provider = row.get("billing_provider") if isinstance(row.get("billing_provider"), str) else ""
-    if not provider:
-        try:
-            config = json.loads(row.get("model_config") or "null")
-        except (TypeError, ValueError):
-            config = None
-        provider = config.get("provider") if isinstance(config, dict) and isinstance(config.get("provider"), str) else ""
+    try:
+        config = json.loads(row.get("model_config") or "null")
+    except (TypeError, ValueError):
+        config = None
+    config = config if isinstance(config, dict) else {}
+    if not provider and isinstance(config.get("provider"), str):
+        provider = config["provider"]
     model = row.get("model") if isinstance(row.get("model"), str) else ""
-    return provider.strip(), model.strip()
+    provider, model = provider.strip(), model.strip()
+    if provider.lower() == "custom":
+        provider = _named_custom(provider, config, row.get("billing_base_url"), model) or provider
+    return provider, model
+
+
+def _named_custom(provider: str, config: Mapping[str, Any], base_url: Any, model: str) -> str:
+    """The name of the configured custom provider a chat runs on ("" when none): the session row stores the bare
+    class ``custom``, but profiles match the name the user gave it (``local-judge``)."""
+    base_url = base_url.strip() if isinstance(base_url, str) else ""
+    requested = next((config[k] for k in ("requested_provider", "provider") if isinstance(config.get(k), str)), "")
+    try:
+        from hermes_cli.runtime_provider_custom import session_provider_identity
+        named = session_provider_identity(provider, requested, base_url, model).removeprefix("custom:")
+        return "" if named.lower() == "custom" else named
+    except Exception:
+        pass
+    if not base_url:
+        return ""
+    try:
+        from hermes_cli.config import load_config_readonly
+        cfg = load_config_readonly()
+    except Exception:
+        return ""
+    want = base_url.rstrip("/").lower()
+    entries = cfg.get("custom_providers") or []
+    named = cfg.get("providers")
+    if isinstance(named, Mapping):
+        entries = [*entries, *({"name": k, **v} for k, v in named.items() if isinstance(v, Mapping))]
+    for entry in entries if isinstance(entries, list) else []:
+        url = entry.get("base_url") or entry.get("api") or entry.get("url") if isinstance(entry, Mapping) else None
+        if isinstance(url, str) and url.rstrip("/").lower() == want and isinstance(entry.get("name"), str):
+            return entry["name"].strip()
+    return ""
 
 
 def chat_entry(session_id: str, store: Mapping[str, Any]) -> tuple[Optional[dict[str, Any]], list[str]]:
@@ -555,6 +603,7 @@ def save_route(data: dict[str, Any], cfg: Mapping[str, Any], name: Optional[str]
         routes.pop(name, None)
         data["route_order"] = [target if n == name else n for n in data.get("route_order") or []]
         _rename_references(data, name, target)
+        rename_choice(name, target)
     routes[target] = entry
     return target
 
