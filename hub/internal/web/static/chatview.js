@@ -219,8 +219,10 @@ window.HubChatView = (() => {
     add(node) {
       if (this.sink) return this.sink.appendChild(node);
       // A stored row's node keeps the row's time, so a command that was sent later is placed below
-      // a notice or card that has no time line of its own, not above it (placeKept).
-      if (node.dataset && !node.dataset.rowAt && window.HubTimes.valid(this.at)) node.dataset.rowAt = String(this.at);
+      // a notice or card that has no time line of its own, not above it (placeKept). A tool card is
+      // not such a node: it is drawn from the call's events (live, or in a subagent's steps), never
+      // from one stored row, so its look does not depend on when this view drew it.
+      if (node.dataset && !node.dataset.tool && !node.dataset.rowAt && window.HubTimes.valid(this.at)) node.dataset.rowAt = String(this.at);
       return this.putNode(node, this.waiting() || this.statusLine());
     }
 
