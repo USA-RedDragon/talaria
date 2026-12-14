@@ -43,7 +43,7 @@ internal/device/devicetest/logingrants.go	69	65
 internal/device/files.go	180	140
 internal/device/gateway.go	419	331
 internal/device/leftovers.go	15	15
-internal/device/legs.go	179	163
+internal/device/legs.go	179	162
 internal/device/logingrants.go	68	64
 internal/device/pair.go	52	29
 internal/device/plugin.go	115	99
@@ -51,7 +51,7 @@ internal/device/rpc.go	229	210
 internal/device/sessioncheck.go	23	22
 internal/device/usage.go	50	40
 internal/device/views.go	19	19
-internal/gateway/client.go	298	260
+internal/gateway/client.go	298	254
 internal/gateway/companion.go	4	0
 internal/gateway/gatewaytest/activity.go	167	145
 internal/gateway/gatewaytest/companion.go	146	128
@@ -59,7 +59,7 @@ internal/gateway/gatewaytest/compose.go	287	257
 internal/gateway/gatewaytest/fake.go	982	909
 internal/gateway/gatewaytest/files.go	59	54
 internal/gateway/gatewaytest/listpush.go	48	48
-internal/gateway/gatewaytest/mutate.go	180	162
+internal/gateway/gatewaytest/mutate.go	189	170
 internal/gateway/gatewaytest/runtime.go	22	19
 internal/gateway/gatewaytest/source.go	27	9
 internal/gateway/gatewaytest/subagents.go	71	66
@@ -116,8 +116,8 @@ internal/scheduled/scheduledtest/scheduledtest.go	183	171
 internal/scheduled/service.go	503	447
 internal/secretbox/secretbox.go	37	31
 internal/server/server.go	40	0
-internal/service/activity.go	225	201
-internal/service/actpush.go	43	42
+internal/service/activity.go	225	199
+internal/service/actpush.go	43	40
 internal/service/agents.go	228	209
 internal/service/attach.go	108	95
 internal/service/claude.go	41	34
@@ -125,13 +125,13 @@ internal/service/cmdq.go	187	140
 internal/service/companion.go	30	26
 internal/service/compose.go	363	317
 internal/service/files.go	118	90
-internal/service/handover.go	162	141
+internal/service/handover.go	162	135
 internal/service/hold.go	238	207
 internal/service/inputs.go	15	14
 internal/service/listpush.go	231	192
-internal/service/live.go	564	502
+internal/service/live.go	575	512
 internal/service/logingrant.go	88	75
-internal/service/manage.go	194	181
+internal/service/manage.go	195	182
 internal/service/media.go	182	152
 internal/service/modelask.go	24	21
 internal/service/observe.go	61	50
@@ -141,10 +141,10 @@ internal/service/pdf.go	74	55
 internal/service/review.go	75	55
 internal/service/rows.go	22	21
 internal/service/seenimages.go	29	21
-internal/service/service.go	1225	1143
+internal/service/service.go	1225	1144
 internal/service/stagecache.go	36	30
 internal/service/stopsend.go	93	77
-internal/service/subagentlog.go	204	172
+internal/service/subagentlog.go	204	174
 internal/service/subagentstream.go	81	69
 internal/service/toolout.go	39	32
 internal/service/turn.go	79	72
@@ -152,9 +152,9 @@ internal/service/views.go	152	131
 internal/store/accounts.go	192	161
 internal/store/agents.go	85	73
 internal/store/answers.go	22	20
-internal/store/chats.go	88	73
+internal/store/chats.go	88	72
 internal/store/claudecode.go	97	79
-internal/store/commands.go	53	43
+internal/store/commands.go	53	42
 internal/store/device.go	200	166
 internal/store/import.go	74	61
 internal/store/lock.go	55	48
@@ -199,7 +199,7 @@ internal/web/accounts.go	255	192
 internal/web/activity.go	154	104
 internal/web/admin.go	119	81
 internal/web/agent.go	278	197
-internal/web/api.go	375	297
+internal/web/api.go	375	299
 internal/web/assets.go	40	36
 internal/web/auth.go	146	113
 internal/web/authpages.go	44	40
@@ -208,7 +208,7 @@ internal/web/chattopics.go	41	38
 internal/web/claude.go	95	78
 internal/web/claudecode.go	30	19
 internal/web/companion.go	134	110
-internal/web/compose.go	337	289
+internal/web/compose.go	337	286
 internal/web/computers.go	106	78
 internal/web/cookies.go	49	43
 internal/web/devices.go	186	137
@@ -236,7 +236,7 @@ internal/web/snapcache.go	53	50
 internal/web/snapsplit.go	65	56
 internal/web/stream.go	32	30
 internal/web/subagents.go	19	17
-internal/web/subagentstream.go	120	86
+internal/web/subagentstream.go	120	88
 internal/web/swrcache.go	71	68
 internal/web/timing.go	24	23
 internal/web/toolout.go	97	87
