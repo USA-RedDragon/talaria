@@ -135,7 +135,11 @@ func RunHolder(dir string) int {
 		for {
 			n, err := pr.Read(buf)
 			if n > 0 && !failed {
-				if _, werr := out.Write(buf[:n]); werr != nil {
+				w, werr := out.Write(buf[:n])
+				if werr != nil && isNoSpace(werr) && releaseReserve(dir) {
+					_, werr = out.Write(buf[w:n])
+				}
+				if werr != nil {
 					// Keep reading, so the command does not block on a
 					// full pipe.
 					logf("write the output: %v", werr)
@@ -171,7 +175,7 @@ func RunHolder(dir string) int {
 
 func writeFileAtomic(path, data string) error {
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(data), 0o600); err != nil {
+	if err := writeFileSpace(tmp, []byte(data), 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)

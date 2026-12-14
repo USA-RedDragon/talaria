@@ -31,6 +31,12 @@ const TimeoutGrace = 10 * time.Second
 // Hermes uses for an interrupted command.
 const ExitKilled = protocol.ExitKilled
 
+// DefaultSlots and DefaultSlotSize are the pool the daemon keeps.
+const (
+	DefaultSlots    = 4
+	DefaultSlotSize = 1 << 20
+)
+
 // Request is one command to run.
 type Request struct {
 	Cmd     string

@@ -545,6 +545,8 @@ func commandSpool(stateDir string, scope *executor.Scope) (*executor.Spool, func
 	if err != nil {
 		return none("cannot create the command spool", "error", err)
 	}
+	// Slots that keep commands starting on a full disk (executor/reserve_unix.go).
+	sp.Reserve(executor.DefaultSlots, executor.DefaultSlotSize)
 	release, err := sp.Lock(spoolLockWait)
 	if err != nil {
 		return none("the command spool is in use", "error", err)

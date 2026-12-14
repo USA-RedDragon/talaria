@@ -71,3 +71,12 @@ func (*Spool) RecordUnitOwner(fstrack.Unit, Owner) error { return nil }
 
 // ForgetUnitOwners is unused outside Unix.
 func (*Spool) ForgetUnitOwners(time.Duration) {}
+
+// Reserve does nothing: there is no spool.
+func (*Spool) Reserve(int, int64) {}
+
+// TopUp does nothing: there is no spool.
+func (*Spool) TopUp() {}
+
+// Slots is 0: there is no spool.
+func (*Spool) Slots() int { return 0 }

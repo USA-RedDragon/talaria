@@ -128,6 +128,8 @@ type Spool struct {
 	CgroupRoot string
 
 	ownersSwept atomic.Int64
+	// pool is the set of reserved slots (reserve_unix.go).
+	pool reserved
 }
 
 // NewSpool returns the spool in dir, created with mode 0700, whose holder
@@ -190,8 +192,8 @@ func (sp *Spool) start(id, shell string, req Request, out func([]byte), grace ti
 	if _, err := exec.LookPath(argv[0]); err != nil {
 		return nil, err
 	}
-	dir := filepath.Join(sp.Dir, newDirName())
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	dir, err := sp.makeCommandDir()
+	if err != nil {
 		return nil, err
 	}
 	fail := func(err error) (*Process, error) {
@@ -211,7 +213,7 @@ func (sp *Spool) start(id, shell string, req Request, out func([]byte), grace ti
 		sp.sweepOwners()
 	}
 	if req.Stdin != nil {
-		if err := os.WriteFile(filepath.Join(dir, stdinFile), []byte(*req.Stdin), 0o600); err != nil {
+		if err := writeFileSpace(filepath.Join(dir, stdinFile), []byte(*req.Stdin), 0o600); err != nil {
 			return fail(err)
 		}
 	}
@@ -389,7 +391,7 @@ func (sp *Spool) Adoptable() []Adoptable {
 	var out []Adoptable
 	for _, e := range entries {
 		dir := filepath.Join(sp.Dir, e.Name())
-		if !e.IsDir() {
+		if !e.IsDir() || e.Name() == reserveDir {
 			continue
 		}
 		a, ok := loadAdoptable(dir)
@@ -845,7 +847,7 @@ func writeJSONFile(path string, v any) error {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if err := writeFileSpace(tmp, data, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
