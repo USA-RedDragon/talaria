@@ -14,11 +14,11 @@ window.HubProfiles = (() => {
   const EFFORTS = [["", "Default"], ["none", "Off"], ["minimal", "Minimal"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]];
   const APPROVALS = [["manual", "Approve every time"], ["smart", "Approve when risky"], ["off", "Never require approval"]];
   // HELPERS are the helper tasks of Choose each helper, by their auxiliary key.
-  const HELPERS = [["title_generation", "Chat titles"], ["compression", "Summaries"], ["rule_extraction", "Standing-rule extraction"],
+  const HELPERS = [["title_generation", "Chat titles"], ["compression", "Summaries"],
     ["goal_judge", "Goal checks"], ["approval", "Risky-action review"]];
   const SHARED = "Shared text changed";
   // HELPER_WORDS name a helper task in a profile's summary line.
-  const HELPER_WORDS = { title_generation: "titles", compression: "summaries", rule_extraction: "standing rules", goal_judge: "checks", approval: "risky-action review" };
+  const HELPER_WORDS = { title_generation: "titles", compression: "summaries", goal_judge: "checks", approval: "risky-action review" };
 
   // ---------- the text the main model reads (pure) ----------
   const titleOf = (r) => r.title || r.model;
@@ -77,6 +77,8 @@ window.HubProfiles = (() => {
       const and = (l) => (l.length < 2 ? l.join("") : l.slice(0, -1).join(", ") + " and " + l[l.length - 1]);
       parts.push("Helpers: " + groups.map((g) => names(g.v) + " for " + and(g.tasks)).join(", ") + ".");
     }
+    const extract = s.rule_extractor_routes || [];
+    if (extract.length) parts.push("Standing rules extracted on " + extract.map((n) => { const r = routes.find((x) => x.name === n); return r ? titleOf(r) : n; }).join(", ") + ".");
     const chosen = s.subagent_routes || [];
     parts.push("Subagents: " + subLabel(s.subagents) + (chosen.length ? "; routes " + chosen.join(", ") : ", all routes") + ".");
     return parts.join(" ");
@@ -266,9 +268,12 @@ window.HubProfiles = (() => {
         ms.value = list.some((m) => m.id === r.model) ? r.model : (list[0] || {}).id || "";
         r.model = ms.value;
       };
-      cs.onchange = () => { r.provider = cs.value; fillModels(); pv(); };
-      ms.onchange = () => { r.model = ms.value; pv(); };
+      // A route's title is its model's label, set when the model is picked.
+      const retitle = () => { const o = ms.selectedOptions[0]; r.title = o ? o.textContent : r.model; };
+      cs.onchange = () => { r.provider = cs.value; fillModels(); retitle(); pv(); };
+      ms.onchange = () => { r.model = ms.value; retitle(); pv(); };
       fillModels();
+      if (!p.editing) retitle();
       if (readonlyConn) { cs.disabled = ms.disabled = true; }
       kv(h, "Connection", cs, readonlyConn ? "Set in the deployment config" : "");
       kv(h, "Model", ms, "Any model the connection lists.");
@@ -310,7 +315,7 @@ window.HubProfiles = (() => {
       const sv = btn("primary", "Save route", () => {
         const body = { description: r.description, auto: !!r.auto, helper: !!r.helper };
         // A route of the deployment config keeps its name and connection.
-        if (!readonlyConn) Object.assign(body, { name: r.name, provider: r.provider, model: r.model });
+        if (!readonlyConn) Object.assign(body, { name: r.name, provider: r.provider, model: r.model, title: r.title || r.model });
         if (p.editing) save("routes", "PUT", "/routes/" + E(p.editing), body, () => { p.view = ""; });
         else save("routes", "POST", "/routes", body, () => { p.view = ""; });
       });
@@ -494,6 +499,17 @@ window.HubProfiles = (() => {
         hd.append(q);
       }
       h.append(hd);
+      // Standing-rule extraction runs on a subagent route; unset is the instance's default.
+      const xs = el("select", "f");
+      xs.setAttribute("aria-label", "Standing-rule extraction");
+      const xo = (v, l) => { const o = el("option", "", l); o.value = v; xs.append(o); };
+      xo("", "Default");
+      const picked = (s.rule_extractor_routes || [])[0] || "";
+      for (const r of routes()) xo(r.name, titleOf(r));
+      if (picked && !route(picked)) xo(picked, picked);
+      xs.value = picked;
+      xs.onchange = () => { if (xs.value) s.rule_extractor_routes = [xs.value]; else delete s.rule_extractor_routes; };
+      row("Standing-rule extraction", xs);
 
       // subagents
       h.append(div("sec", "Subagents"));

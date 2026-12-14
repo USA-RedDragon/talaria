@@ -61,14 +61,14 @@ func newPluginSettings() *pluginSettings {
 		{"id": "default", "name": "Default", "source": "default", "match": map[string]any{"providers": []string{}, "models": []string{}},
 			"settings": map[string]any{"main": ref(provClaude, modSonnet), "auxiliary": map[string]any{
 				"title_generation": ref(provClaude, modHaiku), "compression": ref(provClaude, modHaiku),
-				"goal_judge": ref(provCustom, modQwen), "approval": ref(provCustom, modQwen), "rule_extraction": ref(provCustom, modQwen)}},
+				"goal_judge": ref(provCustom, modQwen), "approval": ref(provCustom, modQwen)}},
 			"fence": false, "read_only": false, "shared_changed": []string{}},
 		{"id": profID, "name": "Security work", "source": "hub",
 			"match": map[string]any{"providers": []string{provCustom}, "models": []string{provDeep + "/" + modKimi, provDeep + "/" + modFlash}},
 			"settings": map[string]any{"main": ref(provDeep, modKimi), "reasoning_effort": "high", "approvals": "smart",
 				"auxiliary": map[string]any{"title_generation": ref(provCustom, modQwen), "compression": ref(provCustom, modQwen),
-					"goal_judge": ref(provCustom, modQwen), "approval": ref(provCustom, modQwen), "rule_extraction": ref(provCustom, modQwen)},
-				"subagents": "kimi", "subagent_routes": []string{"haiku", "flash", "kimi"},
+					"goal_judge": ref(provCustom, modQwen), "approval": ref(provCustom, modQwen)},
+				"subagents": "kimi", "rule_extractor_routes": []string{"kimi"}, "subagent_routes": []string{"haiku", "flash", "kimi"},
 				"route_descriptions": map[string]any{"haiku": map[string]any{"text": "Claude Haiku 5.5. Fast route for volume work. Use it for the bulk reading; keep reasoning on Kimi K3.", "base_at": 1}},
 				"max_spawn_depth":    2, "max_concurrent_children": 10},
 			"fence": false, "read_only": false, "shared_changed": []string{"haiku"}},
@@ -169,7 +169,10 @@ func (p *pluginSettings) changeRoute(method string, parts []string, in map[strin
 			return badReq("bad_name", "A route needs its own name.")
 		}
 		p.clock++
-		in["title"], in["source"], in["base_url"], in["description_at"] = in["model"], "hub", "", p.clock
+		if t, _ := in["title"].(string); strings.TrimSpace(t) == "" {
+			in["title"] = in["model"]
+		}
+		in["source"], in["base_url"], in["description_at"] = "hub", "", p.clock
 		p.routes = append(p.routes, in)
 	case http.MethodPut:
 		i := p.findRoute(parts[1])
@@ -181,12 +184,14 @@ func (p *pluginSettings) changeRoute(method string, parts []string, in map[strin
 			p.clock++
 			r["description_at"] = p.clock
 		}
-		for _, k := range []string{"name", "provider", "model", "description", "auto", "helper"} {
+		for _, k := range []string{"name", "provider", "model", "title", "description", "auto", "helper"} {
 			if v, ok := in[k]; ok {
 				r[k] = v
 			}
 		}
-		r["title"] = r["model"]
+		if t, _ := r["title"].(string); t == "" {
+			r["title"] = r["model"]
+		}
 	case http.MethodDelete:
 		if i := p.findRoute(parts[1]); i >= 0 {
 			p.routes = slices.Delete(p.routes, i, i+1)
@@ -204,6 +209,9 @@ func (p *pluginSettings) changeProfile(method string, parts []string, in map[str
 		if n, _ := in["name"].(string); strings.TrimSpace(n) == "" {
 			return badReq("bad_name", "A profile needs a name.")
 		}
+		if err := p.checkSettings(in["settings"]); err != nil {
+			return err
+		}
 		p.next++
 		in["id"], in["source"], in["fence"], in["read_only"], in["shared_changed"] = "p_n"+strconv.Itoa(p.next), "hub", false, false, []string{}
 		p.profiles = append(p.profiles, in)
@@ -211,6 +219,9 @@ func (p *pluginSettings) changeProfile(method string, parts []string, in map[str
 		i := find(parts[1])
 		if i < 0 || p.profiles[i]["read_only"] == true {
 			return badReq("read_only", "That profile is set in the deployment config.")
+		}
+		if err := p.checkSettings(in["settings"]); err != nil {
+			return err
 		}
 		for _, k := range []string{"name", "match", "settings"} {
 			if v, ok := in[k]; ok {
@@ -223,6 +234,46 @@ func (p *pluginSettings) changeProfile(method string, parts []string, in map[str
 			return badReq("cannot_delete", "Only a profile made here can be deleted.")
 		}
 		p.profiles = slices.Delete(p.profiles, i, i+1)
+	}
+	return nil
+}
+
+// checkSettings refuses what the plugin's validate_settings refuses: a
+// top-level key it does not know, a helper task other than its four, and a
+// rule_extractor_routes entry that is not an existing route.
+func (p *pluginSettings) checkSettings(v any) error {
+	if v == nil {
+		return nil
+	}
+	set, ok := v.(map[string]any)
+	if !ok {
+		return badReq("bad_settings", "Settings are a JSON object.")
+	}
+	known := []string{"main", "reasoning_effort", "approvals", "auxiliary", "subagents", "subagent_routes", "route_auto",
+		"route_descriptions", "max_spawn_depth", "max_concurrent_children", "rule_extractor_routes"}
+	for k, item := range set {
+		if !slices.Contains(known, k) {
+			return badReq("bad_settings", "`"+k+"` is not a profile setting.")
+		}
+		switch k {
+		case "auxiliary":
+			aux, _ := item.(map[string]any)
+			for task := range aux {
+				if !slices.Contains([]string{"title_generation", "compression", "goal_judge", "approval"}, task) {
+					return badReq("bad_settings", "`auxiliary."+task+"` is not a helper task.")
+				}
+			}
+		case "subagent_routes", "rule_extractor_routes":
+			list, ok := item.([]any)
+			if !ok {
+				return badReq("bad_settings", "`"+k+"` lists route names.")
+			}
+			for _, n := range list {
+				if name, _ := n.(string); p.findRoute(name) < 0 {
+					return badReq("bad_settings", "`"+k+"` lists route names.")
+				}
+			}
+		}
 	}
 	return nil
 }

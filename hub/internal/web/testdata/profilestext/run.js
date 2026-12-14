@@ -42,8 +42,16 @@ assert.strictEqual(P.subLabel("kimi"), "every subagent on kimi");
 // The card's summary line.
 const names = (v) => v.model;
 const q = { provider: "custom", model: "Qwen" };
-assert.strictEqual(P.cardText({ settings: { main: { provider: "d", model: "Kimi K3" }, auxiliary: { title_generation: q, compression: q, rule_extraction: q, goal_judge: q, approval: q }, subagents: "kimi", subagent_routes: ["haiku", "kimi"] } }, R, names),
+assert.strictEqual(P.cardText({ settings: { main: { provider: "d", model: "Kimi K3" }, auxiliary: { title_generation: q, compression: q, goal_judge: q, approval: q }, subagents: "kimi", subagent_routes: ["haiku", "kimi"] } }, R, names),
   "Main model Kimi K3. All helpers on Qwen. Subagents: every subagent on kimi; routes haiku, kimi.");
 const h = { provider: "c", model: "Haiku" };
 assert.strictEqual(P.cardText({ settings: { auxiliary: { title_generation: h, compression: h, goal_judge: q, approval: q } } }, R, names),
   "Helpers: Haiku for titles and summaries, Qwen for checks and risky-action review. Subagents: Auto, all routes.");
+
+// Standing-rule extraction is a subagent route, not a helper model.
+assert.strictEqual(P.cardText({ settings: { rule_extractor_routes: ["kimi"] } }, R, names),
+  "Standing rules extracted on Kimi K3. Subagents: Auto, all routes.");
+assert.strictEqual(P.cardText({ settings: { rule_extractor_routes: ["gone"] } }, R, names),
+  "Standing rules extracted on gone. Subagents: Auto, all routes.");
+assert.strictEqual(P.cardText({ settings: { auxiliary: { rule_extraction: q } } }, R, names),
+  "Subagents: Auto, all routes.", "the old auxiliary key is ignored");

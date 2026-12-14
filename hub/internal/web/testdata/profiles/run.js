@@ -137,7 +137,15 @@ const J = JSON.stringify;
     assert.ok((await ev(`document.getElementById("pv4").textContent`)).includes("- haiku: Claude Haiku 5.5. Fast route for volume work."), "profile wording in the preview");
     assert.ok((await ev(`${pane("profiles")}.innerText`)).includes("Shared text changed"), "Shared text changed");
     await shot("s4");
-    await press(btn("profiles", "Cancel"), "Cancel");
+    // Standing-rule extraction lists the subagent routes (by title), and reads back what the profile saved.
+    const ruleSel = `${pane("profiles")}.querySelector("select[aria-label='Standing-rule extraction']")`;
+    assert.strictEqual(await ev(`${ruleSel}.options[0].textContent`), "Default");
+    assert.strictEqual(await ev(`${ruleSel}.querySelector("option[value=kimi]").textContent`), "Kimi K3", "route titles");
+    assert.strictEqual(await ev(`${ruleSel}.value`), "kimi", "reads rule_extractor_routes back");
+    assert.deepStrictEqual(await ev(`[...${ruleSel}.options].slice(1).map((o) => o.value)`), ["haiku", "flash", "kimi", "sonnet", "opus", "fable"]);
+    // Back to the instance default: saved as unset.
+    await choose(ruleSel, "");
+    await press(`document.getElementById("profile-save")`, "Save profile");
     await until(`${seen("profiles", ".card")}.length === 3`, "back on the profile list");
 
     await press(`document.getElementById("profile-new")`, "New profile");
@@ -170,6 +178,13 @@ const J = JSON.stringify;
     // Edit the new profile: single Kimi K3 only (saved with its provider unticked).
     await press(`${seen("profiles", ".card button")}.find((b) => b.getAttribute("aria-label") === "Edit Night shift")`, "Edit Night shift");
     await until(`document.getElementById("profile-save")`, "the form");
+    assert.strictEqual(await ev(`${box("select[aria-label='Standing-rule extraction']")}.value`), "", "unset reads back as Default");
+    await choose(box("select[aria-label='Standing-rule extraction']"), "haiku");
+    await press(`document.getElementById("profile-save")`, "Save profile");
+    await until(`${seen("profiles", ".card")}.length === 4`, "saved with a rule-extraction route");
+    await press(`${seen("profiles", ".card button")}.find((b) => b.getAttribute("aria-label") === "Edit Night shift")`, "Edit Night shift again");
+    await until(`document.getElementById("profile-save")`, "the form again");
+    assert.strictEqual(await ev(`${box("select[aria-label='Standing-rule extraction']")}.value`), "haiku", "reads haiku back");
     await press(box(`input[data-provider="claude-pool"]`), "untick Claude pool");
     await press(`${seen("profiles", "button")}.find((b) => b.textContent === "Cancel")`, "Cancel without saving");
     await until(`${seen("profiles", ".card")}.length === 4`, "back");

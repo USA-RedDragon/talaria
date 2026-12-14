@@ -104,11 +104,35 @@ func TestProfilesAdminChrome(t *testing.T) {
 	if d, _ := routes[0]["description"].(string); !strings.Contains(d, "Edited in the browser.") || num(routes[0]["description_at"]) <= 3 {
 		t.Fatalf("haiku = %v", routes[0])
 	}
-	var mine map[string]any
+	var mine, security map[string]any
 	for _, p := range profiles {
-		if p["name"] == "Night shift" {
+		switch p["name"] {
+		case "Night shift":
 			mine = p
+		case "Security work":
+			security = p
 		}
+	}
+	// Standing-rule extraction is the profile's rule_extractor_routes: a route name, or unset for the instance default.
+	if set, _ := mine["settings"].(map[string]any); strings.Join(toStrings(set["rule_extractor_routes"]), ",") != "haiku" {
+		t.Fatalf("Night shift settings = %v", mine["settings"])
+	}
+	if set, _ := security["settings"].(map[string]any); set["rule_extractor_routes"] != nil {
+		t.Fatalf("Default for rule extraction was not saved as unset: %v", security["settings"])
+	}
+	// A route made in the browser is sent with the picked model's label as its title.
+	posted := false
+	for _, c := range h.of(backendHome).calls {
+		if body, ok := strings.CutPrefix(c, "POST /routes "); ok {
+			var in map[string]any
+			if err := json.Unmarshal([]byte(body), &in); err != nil || in["title"] == nil || in["title"] == "" {
+				t.Fatalf("new route body = %s", body)
+			}
+			posted = true
+		}
+	}
+	if !posted {
+		t.Fatal("no route was created")
 	}
 	if mine == nil || names(profiles) != "Default,Security work,Open models,Night shift" {
 		t.Fatalf("profiles = %s", names(profiles))
