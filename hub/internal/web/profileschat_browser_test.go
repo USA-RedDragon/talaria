@@ -30,14 +30,14 @@ import (
 //   - two: Default and Security work; the Profile picker, the "Changed for
 //     this chat" lines, the select's second group, the sheet's switches and
 //     wording, and the new chat's Profile picker.
-//   - user: two, seen by a user who is not the agent's admin; they reword a
+//   - nonadmin: two, seen by a user who is not the agent's admin; they reword a
 //     route for their own chat.
 //
 // PROFILE_SHOTS, when set to a folder, saves screenshots of the screens.
-func TestProfilesOldPluginChrome(t *testing.T)   { t.Parallel(); profilesRun(t, "old") }
-func TestProfilesOnlyDefaultChrome(t *testing.T) { t.Parallel(); profilesRun(t, "one") }
-func TestProfilesTwoChrome(t *testing.T)         { t.Parallel(); profilesRun(t, "two") }
-func TestProfilesNonAdminChrome(t *testing.T)    { t.Parallel(); profilesRun(t, "user") }
+func TestProfilesOldPluginChrome(t *testing.T)   { t.Parallel(); profilesRun(t, modeOld) }
+func TestProfilesOnlyDefaultChrome(t *testing.T) { t.Parallel(); profilesRun(t, modeOne) }
+func TestProfilesTwoChrome(t *testing.T)         { t.Parallel(); profilesRun(t, modeTwo) }
+func TestProfilesNonAdminChrome(t *testing.T)    { t.Parallel(); profilesRun(t, modeNonAdmin) }
 
 func profilesRun(t *testing.T, mode string) {
 	t.Helper()
@@ -47,9 +47,9 @@ func profilesRun(t *testing.T, mode string) {
 		t.Skip("node is not installed")
 	}
 	subs := newProfSubs()
-	subs.one = mode == "one"
+	subs.one = mode == modeOne
 	var admins []string
-	if mode == "user" {
+	if mode == modeNonAdmin {
 		admins = []string{userBob + "=pc"}
 	}
 	pc := agentcfgtest.New()
@@ -61,7 +61,7 @@ func profilesRun(t *testing.T, mode string) {
 		cfg.UI.DefaultBackends = []string{userAlice + "=pc"}
 		opts.Agent = agentcfg.New(agentcfg.Options{Access: lockedAccess{&mu, lateAccess{&e, &lk}},
 			Requesters: map[string]device.Requester{"pc": pc}})
-		if mode == "old" {
+		if mode == modeOld {
 			opts.Subagents = &fakeSubagents{choice: map[string]string{}}
 		} else {
 			opts.Subagents = subs
@@ -69,14 +69,14 @@ func profilesRun(t *testing.T, mode string) {
 	})
 	mu.Unlock()
 	e.gw.AddSession(&gatewaytest.Session{ID: "s1", Title: "Auth bypass notes", Live: true, StartedAt: 100,
-		Model: "big", Provider: "local", Effort: "xhigh",
+		Model: modelBig, Provider: provLocal, Effort: "xhigh",
 		Messages: []map[string]any{{kRole: roleUser, kText: "Summarise the findings so far, then have a subagent re-check the token handling."},
 			{kRole: roleAssistant, kText: "Three issues so far: a missing token check, a verbose error page, and an old admin route."}}})
 	// The backend's profiles, as the Settings lane's
 	// GET /api/backends/{b}/model-settings answers them.
 	hubH := e.ui.Handler()
 	e.front.to(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/backends/pc/model-settings" && mode != "old" {
+		if r.URL.Path == "/api/backends/pc/model-settings" && mode != modeOld {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(subs.document())
 			return
@@ -85,8 +85,8 @@ func profilesRun(t *testing.T, mode string) {
 		// Claude plugin lists, for the page chat before its first message.
 		if r.URL.Path == "/api/backends/pc/models" {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(hub.NewChatModels{Models: hub.Models{Provider: "local", Model: "small", Providers: []hub.ModelProvider{
-				{ID: "local", Name: "Local", Models: []hub.ModelChoice{{ID: "small"}, {ID: "big", Reasoning: true}}}}}})
+			_ = json.NewEncoder(w).Encode(hub.NewChatModels{Models: hub.Models{Provider: provLocal, Model: modelSmall, Providers: []hub.ModelProvider{
+				{ID: provLocal, Name: "Local", Models: []hub.ModelChoice{{ID: modelSmall}, {ID: modelBig, Reasoning: true}}}}}})
 			return
 		}
 		hubH.ServeHTTP(w, r)
@@ -99,24 +99,24 @@ func profilesRun(t *testing.T, mode string) {
 	}
 	puts := subs.allPuts()
 	want := map[string][]string{
-		"two": {`s1 {"route_auto":{"haiku":false}}`, `s1 {"route_auto":{"haiku":null}}`,
+		modeTwo: {`s1 {"route_auto":{"haiku":false}}`, `s1 {"route_auto":{"haiku":null}}`,
 			`s1 {"route_descriptions":{"haiku":"` + reword + `"}}`, `s1 {"route_descriptions":{"haiku":null}}`,
 			`s1 {"auxiliary":{"approval":{"provider":"local","model":"big"},"compression":{"provider":"local","model":"big"},"goal_judge":{"provider":"local","model":"big"},"title_generation":{"provider":"local","model":"big"}}}`,
 			`s1 {"auxiliary":{"approval":null,"compression":null,"goal_judge":null,"title_generation":null}}`,
 			`s1 {"choice":"auto"}`, `s1 {"choice":"kimi"}`, `s1 {"profile":"default"}`, `s1 {"profile":"p_sec"}`},
-		"user": {`s1 {"route_descriptions":{"haiku":"` + reword + `"}}`},
+		modeNonAdmin: {`s1 {"route_descriptions":{"haiku":"` + reword + `"}}`},
 	}[mode]
 	for _, w := range want {
 		if !slices.Contains(puts, w) {
 			t.Errorf("the plugin never got %s; got %v", w, puts)
 		}
 	}
-	if (mode == "old" || mode == "one") && len(puts) > 0 {
+	if (mode == modeOld || mode == modeOne) && len(puts) > 0 {
 		t.Errorf("the page changed something: %v", puts)
 	}
-	if mode == "two" {
+	if mode == modeTwo {
 		s, _ := e.gw.Session("s1")
-		if s.Model != "big" || s.Effort != "high" {
+		if s.Model != modelBig || s.Effort != effHigh {
 			t.Errorf("after picking Security work again the chat runs %s/%s, want big/high", s.Model, s.Effort)
 		}
 		var newChat string
@@ -133,6 +133,14 @@ func profilesRun(t *testing.T, mode string) {
 		t.Fatalf("no result:\n%s", out)
 	}
 }
+
+// The backends testdata/profileschat/run.js runs against.
+const (
+	modeOld      = "old"
+	modeOne      = "one"
+	modeTwo      = "two"
+	modeNonAdmin = "nonadmin"
+)
 
 // reword is the chat's own wording of haiku in testdata/profileschat/run.js.
 const reword = "Claude Haiku 5.5. Bulk reading and searches only; hand anything with judgment to a stronger route."

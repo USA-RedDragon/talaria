@@ -14,11 +14,14 @@ import (
 // plugin's session API answers (GET/PUT /sessions/{sid}). With one profile
 // it has only Default, as a backend that ships no others.
 type profSubs struct {
-	mu       sync.Mutex
-	one      bool
-	chats    map[string]*profChat
-	puts     []string
-	backends []string
+	mu    sync.Mutex
+	one   bool
+	chats map[string]*profChat
+	puts  []string
+	// The Security work profile: its routes, Auto switches and wording.
+	secRoutes []string
+	secAuto   map[string]bool
+	secDesc   map[string]string
 }
 
 type profChat struct {
@@ -34,32 +37,44 @@ type profRoute struct {
 	auto, helper                       bool
 }
 
-var profRoutes = []profRoute{
-	{"haiku", "Haiku 5.5", "small", "local", "Claude Haiku 5.5. Fast and the cheapest Claude route.", true, false},
-	{"flash", "DeepSeek V4.1 Flash", "remote", "cloud", "DeepSeek V4.1 Flash on DeepInfra, pay per token and very cheap.", false, false},
-	{"kimi", "Kimi K3", "big", "local", "Kimi K3 on DeepInfra, pay per token.", false, false},
-	{"sonnet", "Sonnet 5.5", "big", "local", "Claude Sonnet 5.5. Normal coding and analysis.", true, false},
-	{"opus", "Opus 5.5", "big", "local", "Claude Opus 5.5. Hard judgment only.", true, true},
+func profRoutes() []profRoute {
+	return []profRoute{
+		{routeHaiku, "Haiku 5.5", modelSmall, provLocal, "Claude Haiku 5.5. Fast and the cheapest Claude route.", true, false},
+		{"flash", "DeepSeek V4.1 Flash", "remote", "cloud", "DeepSeek V4.1 Flash on DeepInfra, pay per token and very cheap.", false, false},
+		{routeKimi, "Kimi K3", modelBig, provLocal, "Kimi K3 on DeepInfra, pay per token.", false, false},
+		{"sonnet", "Sonnet 5.5", modelBig, provLocal, "Claude Sonnet 5.5. Normal coding and analysis.", true, false},
+		{"opus", "Opus 5.5", modelBig, provLocal, "Claude Opus 5.5. Hard judgment only.", true, true},
+	}
 }
 
-// profSecurity is the second profile: three routes, its own model,
-// thinking, helpers and the wording of one route.
-var profSecurity = struct {
-	routes []string
-	auto   map[string]bool
-	desc   map[string]string
-}{[]string{"haiku", "flash", "kimi"}, map[string]bool{}, map[string]string{"haiku": "Claude Haiku 5.5. Fast route for volume work; keep reasoning on Kimi K3."}}
+// helperTasks are the helper models a profile sets.
+func helperTasks() []string {
+	return []string{"title_generation", "compression", "goal_judge", "approval"}
+}
 
-var helperTasks = []string{"title_generation", "compression", "goal_judge", "approval"}
+const (
+	routeHaiku  = "haiku"
+	profDefault = "default"
+	profSec     = "p_sec"
+	nameDefault = "Default"
+	nameSec     = "Security work"
+	effHigh     = "high"
+	modelSmall  = "small"
+	routeKimi   = "kimi"
+	provLocal   = "local"
+)
 
-func newProfSubs() *profSubs { return &profSubs{chats: map[string]*profChat{}} }
+func newProfSubs() *profSubs {
+	return &profSubs{chats: map[string]*profChat{}, secRoutes: []string{routeHaiku, "flash", routeKimi}, secAuto: map[string]bool{},
+		secDesc: map[string]string{routeHaiku: "Claude Haiku 5.5. Fast route for volume work; keep reasoning on Kimi K3."}}
+}
 
 func (f *profSubs) chat(s string) *profChat {
 	c := f.chats[s]
 	if c == nil {
-		c = &profChat{profile: "default", auto: map[string]bool{}, desc: map[string]string{}, aux: map[string]hub.ModelRef{}}
+		c = &profChat{profile: profDefault, auto: map[string]bool{}, desc: map[string]string{}, aux: map[string]hub.ModelRef{}}
 		if !f.one {
-			c.profile = "p_sec"
+			c.profile = profSec
 		}
 		f.chats[s] = c
 	}
@@ -68,10 +83,10 @@ func (f *profSubs) chat(s string) *profChat {
 
 func (f *profSubs) answer(s string) hub.Subagents {
 	c := f.chat(s)
-	sec := c.profile == "p_sec"
-	in := func(n string) bool { return !sec || slices.Contains(profSecurity.routes, n) }
+	sec := c.profile == profSec
+	in := func(n string) bool { return !sec || slices.Contains(f.secRoutes, n) }
 	var inP, out []profRoute
-	for _, r := range profRoutes {
+	for _, r := range profRoutes() {
 		if in(r.name) {
 			inP = append(inP, r)
 		} else {
@@ -79,7 +94,7 @@ func (f *profSubs) answer(s string) hub.Subagents {
 		}
 	}
 	profAuto := func(r profRoute) bool {
-		if v, ok := profSecurity.auto[r.name]; ok && sec {
+		if v, ok := f.secAuto[r.name]; ok && sec {
 			return v
 		}
 		return r.auto
@@ -119,38 +134,38 @@ func (f *profSubs) answer(s string) hub.Subagents {
 	}
 	profChoice := hub.SubagentsAuto
 	settings := map[string]any{}
-	name := "Default"
+	name := nameDefault
 	if sec {
-		profChoice, name = "kimi", "Security work"
+		profChoice, name = routeKimi, nameSec
 		aux := map[string]any{}
-		for _, t := range helperTasks {
-			aux[t] = map[string]string{"provider": "local", "model": "small"}
+		for _, t := range helperTasks() {
+			aux[t] = map[string]string{fieldProv: provLocal, keyModel: modelSmall}
 		}
-		settings = map[string]any{"main": map[string]string{"provider": "local", "model": "big"}, "reasoning_effort": "high",
-			"auxiliary": aux, "subagents": "kimi"}
+		settings = map[string]any{"main": map[string]string{fieldProv: provLocal, keyModel: modelBig}, "reasoning_effort": effHigh,
+			"auxiliary": aux, "subagents": routeKimi}
 	}
 	choice := c.choice
 	if choice == "" {
 		choice = profChoice
 	}
-	routes := []map[string]any{}
-	for _, r := range profRoutes {
+	routes := make([]map[string]any, 0, len(profRoutes()))
+	for _, r := range profRoutes() {
 		dp := ""
 		if sec {
-			dp = profSecurity.desc[r.name]
+			dp = f.secDesc[r.name]
 		}
-		routes = append(routes, map[string]any{"name": r.name, "title": r.title, "model": r.model, "provider": r.provider,
+		routes = append(routes, map[string]any{fieldName: r.name, kTitle: r.title, keyModel: r.model, fieldProv: r.provider,
 			"in_profile": in(r.name), "auto_profile": profAuto(r), "auto": r.auto,
-			"description_profile": dp, "description": r.desc})
+			"description_profile": dp, keyDesc: r.desc})
 	}
 	aux := map[string]any{}
 	for k, v := range c.aux {
 		aux[k] = v
 	}
 	ov := map[string]any{"route_auto": c.auto, "route_descriptions": c.desc, "auxiliary": aux}
-	profiles := []hub.ProfileRef{{ID: "default", Name: "Default"}}
+	profiles := []hub.ProfileRef{{ID: profDefault, Name: nameDefault}}
 	if !f.one {
-		profiles = []hub.ProfileRef{{ID: "p_sec", Name: "Security work"}, {ID: "default", Name: "Default"}}
+		profiles = []hub.ProfileRef{{ID: profSec, Name: nameSec}, {ID: profDefault, Name: nameDefault}}
 	}
 	return hub.Subagents{Choice: choice, Choices: choices, ChoiceProfile: profChoice,
 		Profile: &hub.ProfileRef{ID: c.profile, Name: name}, Profiles: profiles,
@@ -158,7 +173,10 @@ func (f *profSubs) answer(s string) hub.Subagents {
 }
 
 func rawJSON(v any) json.RawMessage {
-	b, _ := json.Marshal(v)
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
 	return b
 }
 
@@ -178,14 +196,13 @@ func (f *profSubs) SetChatSubagents(ctx context.Context, user, backendID, sessio
 func (f *profSubs) ChangeChatSubagents(_ context.Context, _, _, session string, ch hub.SubagentsChange) (hub.Subagents, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	b, _ := json.Marshal(ch)
-	f.puts = append(f.puts, session+" "+string(b))
+	f.puts = append(f.puts, session+" "+string(rawJSON(ch)))
 	c := f.chat(session)
 	switch {
 	case ch.Choice != "":
 		c.choice = ch.Choice
 	case ch.Profile != "":
-		if ch.Profile != "default" && ch.Profile != "p_sec" {
+		if ch.Profile != profDefault && ch.Profile != profSec {
 			return hub.Subagents{}, hub.ErrBadValue
 		}
 		*c = profChat{profile: ch.Profile, auto: map[string]bool{}, desc: map[string]string{}, aux: map[string]hub.ModelRef{}}
@@ -226,14 +243,14 @@ func (f *profSubs) allPuts() []string {
 func (f *profSubs) document() map[string]any {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	def := map[string]any{"id": "default", "name": "Default", "source": "default", "settings": map[string]any{}}
+	def := map[string]any{"id": profDefault, fieldName: nameDefault, "source": profDefault, "settings": map[string]any{}}
 	if f.one {
 		return map[string]any{"routes": []any{}, "profiles": []any{def}}
 	}
 	sec := f.answer("__profile_p_sec")
 	delete(f.chats, "__profile_p_sec")
 	return map[string]any{"routes": []any{}, "profiles": []any{
-		map[string]any{"id": "p_sec", "name": "Security work", "source": "hub", "settings": sec.ProfileSettings}, def}}
+		map[string]any{"id": profSec, fieldName: nameSec, "source": modeHub, "settings": sec.ProfileSettings}, def}}
 }
 
 func (f *profSubs) lastPut() string {

@@ -22,7 +22,17 @@ const (
 	bare        = "bare"
 	haiku       = "haiku"
 	haikuName   = "Haiku 5.5"
+	kimi        = "kimi"
 )
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
 
 type access struct{}
 
@@ -141,13 +151,12 @@ func TestChatSubagentsProfilesPassThrough(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := json.Marshal(got)
+	b := mustJSON(t, got)
 	var want, have map[string]any
 	_ = json.Unmarshal([]byte(profAnswer), &want)
 	_ = json.Unmarshal(b, &have)
 	for _, k := range []string{"choice_profile", "profile", "profiles", "profile_locked", "profile_settings", "routes", "overrides", "choices"} {
-		w, _ := json.Marshal(want[k])
-		h, _ := json.Marshal(have[k])
+		w, h := mustJSON(t, want[k]), mustJSON(t, have[k])
 		if string(w) != string(h) {
 			t.Errorf("%s = %s, want %s", k, h, w)
 		}
@@ -163,7 +172,7 @@ func TestChatSubagentsOldPluginAddsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := json.Marshal(got)
+	b := mustJSON(t, got)
 	for _, k := range []string{"choice_profile", "profile", "profile_locked", "profile_settings", "routes", "overrides", "sep"} {
 		if strings.Contains(string(b), `"`+k+`"`) {
 			t.Errorf("answer has %s: %s", k, b)
@@ -181,10 +190,10 @@ func TestChangeChatSubagents(t *testing.T) {
 	on, text := true, "Bulk reading only."
 	changes := []hub.SubagentsChange{
 		{Profile: "p_1"},
-		{RouteAuto: map[string]*bool{"haiku": &on, "kimi": nil}},
-		{RouteDescriptions: map[string]*string{"haiku": &text, "kimi": nil}},
+		{RouteAuto: map[string]*bool{haiku: &on, kimi: nil}},
+		{RouteDescriptions: map[string]*string{haiku: &text, kimi: nil}},
 		{Auxiliary: map[string]*hub.ModelRef{"compression": {Provider: "custom", Model: "qwen"}, "approval": nil}},
-		{Choice: "kimi"},
+		{Choice: kimi},
 	}
 	want := []string{`{"profile":"p_1"}`, `{"route_auto":{"haiku":true,"kimi":null}}`,
 		`{"route_descriptions":{"haiku":"Bulk reading only.","kimi":null}}`,

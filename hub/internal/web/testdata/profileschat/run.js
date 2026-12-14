@@ -9,7 +9,8 @@
 const assert = require("assert");
 const fs = require("fs");
 const [bin, url, dir, mode] = process.argv.slice(2);
-const shots = process.env.PROFILE_SHOTS || "";
+// Only the two-profile run draws the screens the mockup shows.
+const shots = mode === "two" ? process.env.PROFILE_SHOTS || "" : "";
 const open = require("../cdp.js").launch(bin, dir);
 const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything with judgment to a stronger route.";
 
@@ -43,6 +44,9 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
     for (const w of [1280, 390]) {
       for (const theme of ["light", "dark"]) {
         await width(w, theme === "dark");
+        // The mockup draws the chat without the Activity panel. (A click
+        // outside the sheet closes it, so not while the sheet is open.)
+        await ev(`(() => { const a = document.getElementById("act"); if (document.getElementById("qpanel").hidden && a && a.getBoundingClientRect().width > 0 && getComputedStyle(a).display !== "none") document.getElementById("actclose").click(); return 1; })()`);
         if (fn) await fn(w);
         await sleep(250);
         const r = await c.send("Page.captureScreenshot", { format: "png" });
@@ -64,11 +68,11 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
   await ev(`location.hash = "#/s/pc/s1"`);
   await until(`!document.getElementById("info").hidden && document.getElementById("infoline").textContent.length > 0`, "the chat strip");
   await sleep(300);
-  await shot("5a-closed");
+  if (shots) await ev(`(document.getElementById("actclose").click(), 1)`);
   await click("#infoline");
   await until(`document.getElementById("info").open && document.getElementById("model").options.length > 0 && !document.getElementById("subagents-row").hidden`, "the open strip");
   await sleep(300);
-  const multi = mode === "two" || mode === "user";
+  const multi = mode === "two" || mode === "nonadmin";
 
   // ---- 5a: the strip
   assert.strictEqual(await shown("#profile-row"), multi, "the Profile picker shows only with two or more profiles");
@@ -97,9 +101,6 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
     await until(`!document.getElementById("subagents-chg").hidden`, "the Subagents change line");
     assert.strictEqual(await text("#subagents-chg"), "Changed for this chat Profile: Kimi K3 Use profile setting");
   }
-  await shot("5a-open");
-  if (shots) fs.writeFileSync(`${shots}/hub-5b-options-${mode}.txt`, (await optionList("#subagents")) + "\n");
-  await shot("5b", async () => { await ev(`document.getElementById("subagents").scrollIntoView({ block: "center" })`); });
 
   // ---- 5c: the sheet
   await click("#qpbtn");
@@ -114,7 +115,7 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
     const h = await heads();
     const at = (re) => h.findIndex((x) => re.test(x));
     assert.ok(at(/Before risky commands/) < at(/^Helpers/) && at(/^Helpers/) < at(/^Subagent routes/) && at(/^Subagent routes/) < at(/^Route descriptions/), "section order: " + h);
-    if (mode !== "user") assert.ok(at(/Route descriptions/) < at(/^Tools/), "Tools after the new sections: " + h);
+    if (mode !== "nonadmin") assert.ok(at(/Route descriptions/) < at(/^Tools/), "Tools after the new sections: " + h);
     const pn = mode === "one" ? "Default" : "Security work";
     assert.strictEqual(h[at(/^Subagent routes/)], "Subagent routes3 of 5 on");
     assert.ok((await text("#qpanel")).includes("Starts from the " + pn + " profile. Changes here are for this chat only."));
@@ -132,7 +133,7 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
     await pick('#qpanel select[aria-label="All helpers"]', "local\nbig");
     await until(`[...document.querySelectorAll("#qpanel .qchg")].some((p) => p.textContent === "Changed for this chat Profile: small Use profile setting")`, "the helpers change line");
   }
-  if (mode === "two" || mode === "user") {
+  if (mode === "two" || mode === "nonadmin") {
     await ev(`document.querySelector("#qpanel .qdesc").open = true`);
     await ev(`(() => { const t = document.querySelector('#qpanel textarea[aria-label="Description of haiku"]'); t.focus(); t.value = ${JSON.stringify(REWORD)}; t.dispatchEvent(new Event("input", { bubbles: true })); t.dispatchEvent(new Event("change", { bubbles: true })); t.blur(); return 1; })()`);
     await until(`document.querySelector("#qpanel .qdesc > summary").textContent === "haiku (changed for this chat)"`, "the reworded route");
@@ -145,15 +146,33 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
     for (const w of [1280, 390]) {
       for (const theme of ["light", "dark"]) {
         await width(w, theme === "dark");
-        await ev(`(() => { const p = document.getElementById("qpanel"); p.style.maxHeight = "none"; p.style.position = "static"; return 1; })()`);
-        await sleep(250);
-        const box = await ev(`(() => { const r = document.getElementById("qpanel").getBoundingClientRect(); return { x: r.x, y: r.y + scrollY, width: r.width, height: r.height }; })()`);
-        const r = await c.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: Object.assign(box, { scale: 1 }) });
+        const tall = await ev(`(() => { const p = document.getElementById("qpanel"); p.style.maxHeight = "none"; return p.scrollHeight; })()`);
+        await c.send("Emulation.setDeviceMetricsOverride", { width: w, height: tall + 420, deviceScaleFactor: w < 500 ? 2 : 1, mobile: w < 500 });
+        await sleep(400);
+        const box = await ev(`(() => { const r = document.getElementById("qpanel").getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
+        const r = await c.send("Page.captureScreenshot", { format: "png", clip: Object.assign(box, { scale: 1 }) });
         fs.writeFileSync(`${shots}/hub-5c-full-${w}-${theme}.png`, Buffer.from(r.data, "base64"));
-        await ev(`(() => { const p = document.getElementById("qpanel"); p.style.maxHeight = ""; p.style.position = ""; return 1; })()`);
+        await ev(`(() => { document.getElementById("qpanel").style.maxHeight = ""; return 1; })()`);
       }
     }
     await width(1280, false);
+  }
+  if (mode === "two" && shots) {
+    // The strip as the mockup draws it: after the changes, from a fresh load.
+    await ev(`location.reload()`);
+    await sleep(500);
+    await until(`document.getElementById("info").open && !document.getElementById("subagents-chg").hidden`, "the reloaded strip");
+    await click("#infoline");
+    await until(`!document.getElementById("info").open`, "the closed strip");
+    await shot("5a-closed");
+    await click("#infoline");
+    await until(`document.getElementById("info").open && !document.getElementById("subagents-chg").hidden`, "the open strip again");
+    await shot("5a-open");
+    fs.writeFileSync(`${shots}/hub-5b-options-${mode}.txt`, (await optionList("#subagents")) + "\n");
+    await shot("5b", async () => { await ev(`document.getElementById("subagents").focus()`); });
+    await ev(`document.getElementById("subagents").blur()`);
+    await click("#qpbtn");
+    await until(`[...document.querySelectorAll("#qpanel h3")].some((h) => /Route descriptions/.test(h.textContent))`, "the sheet again");
   }
   if (mode === "two") {
     // Back to the profile's settings, one by one.
