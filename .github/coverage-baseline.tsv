@@ -1,4 +1,4 @@
-assertion/assertion.go	106	89
+assertion/assertion.go	106	88
 cmd/acp.go	29	1
 cmd/acphost.go	57	23
 cmd/autoupdate.go	75	58
@@ -89,11 +89,12 @@ internal/executor/scope.go	82	75
 internal/executor/spool_unix.go	402	327
 internal/filelock/filelock_unix.go	12	12
 internal/fstrack/adopt.go	66	50
-internal/fstrack/adopt_linux.go	225	137
+internal/fstrack/adopt_linux.go	236	148
 internal/fstrack/bpfobj/fstrack_bpfel.go	16	0
 internal/fstrack/client.go	71	58
 internal/fstrack/event.go	54	49
 internal/fstrack/install.go	48	37
+internal/fstrack/pseudofs_linux.go	11	10
 internal/fstrack/reduce.go	180	168
 internal/fstrack/selfupdate.go	29	24
 internal/fstrack/server_linux.go	278	188
