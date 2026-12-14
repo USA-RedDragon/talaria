@@ -50,9 +50,19 @@ func profilesEnv(t *testing.T) (*hubEnv, map[string]*fakePlugin) {
 	cg.Model, cg.Provider = modSonnet, provClaude
 	cg.Rows = []claude.ProviderRow{
 		{Slug: provClaude, Name: "Claude pool", Authenticated: &yes, Models: []string{modHaiku, modSonnet, modOpus, modFable}},
+	}
+	// The mockup's other Claude connections.
+	for _, n := range []string{"credits", "caam", "ja2000aag", "jaam", "jamaag"} {
+		name := "Claude API (" + n + ")"
+		if n == "credits" {
+			name = "Claude API credits"
+		}
+		cg.Rows = append(cg.Rows, claude.ProviderRow{Slug: "claude-api-" + n, Name: name, Authenticated: &yes, Models: []string{modHaiku, modSonnet, modOpus, modFable}})
+	}
+	cg.Rows = append(cg.Rows, []claude.ProviderRow{
 		{Slug: provDeep, Name: "DeepInfra", Authenticated: &yes, Models: []string{"Kimi K3.1 Pro", modKimi, modFlash}},
 		{Slug: provCustom, Name: "Custom endpoint", Authenticated: &yes, Models: []string{modQwen}},
-	}
+	}...)
 	cg.Unlock()
 	return e, plugins
 }

@@ -183,7 +183,22 @@ window.HubProfiles = (() => {
       if (kind === "routes") (p.view === "edit" ? drawEditRoute : drawRoutes)(p);
       else (p.view === "edit" ? drawEditProfile : drawProfiles)(p);
       if (p.note) p.box.append(el("p", "err", p.note));
+      fitAll(p.box);
+      if (!p.fits) {
+        // Textareas grow with their text, as the mockup draws them: on
+        // typing, when a details opens, and when the pane changes width.
+        p.fits = true;
+        p.box.addEventListener("input", (e) => { if (e.target.tagName === "TEXTAREA") fit(e.target); });
+        p.box.addEventListener("toggle", () => fitAll(p.box), true);
+        new ResizeObserver(() => fitAll(p.box)).observe(p.box);
+      }
     }
+    function fit(t) {
+      if (!t.getClientRects().length) return;
+      t.style.height = "auto";
+      t.style.height = t.scrollHeight + (t.offsetHeight - t.clientHeight) + "px";
+    }
+    function fitAll(box) { for (const t of box.querySelectorAll("textarea")) fit(t); }
 
     // ---------- 1 · routes list ----------
     function flags(r) {
@@ -701,7 +716,10 @@ window.HubProfiles = (() => {
         preview();
       };
       rs.onclick = () => { delete s.route_descriptions[r.name]; ta.value = r.description; refresh(); preview(); };
-      lab.append(el("span", "", "Description the main model reads for " + r.name), tag, rs);
+      // The tag and its link stay on one line, as the mockup draws them.
+      const pair = el("span", "pair");
+      pair.append(tag, rs);
+      lab.append(el("span", "", "Description the main model reads for " + r.name), pair);
       w.append(lab, ta);
       det.append(w);
       refresh();

@@ -2114,6 +2114,9 @@ pre.diff.tool-box { tab-size: 4; }
 #set-companion .fields.off { opacity: .5; }
 
 /* Settings > Profiles and Subagent routes (profiles.js), from mockup v9 screens 1-4. */
+/* Block flow inside the pane, as the mockup: blocks keep their own margins, no flex gap. */
+.set-pane.pf { gap: 0; }
+.pf .row > .grow > .hint { margin-bottom: .75rem; }
 .pf .row { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
 .pf .grow { flex: 1; min-width: 0; }
 .pf h4 { margin: 0 0 .15rem; font-size: 1rem; }
@@ -2143,6 +2146,7 @@ pre.diff.tool-box { tab-size: 4; }
 .pf textarea { font: inherit; width: 100%; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); padding: .5rem; resize: vertical; line-height: 1.4; }
 .pf .ov { margin: .5rem 0; }
 .pf .ov .lab { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; font-weight: 500; margin-bottom: .25rem; }
+.pf .ov .lab .pair { display: inline-flex; gap: .5rem; align-items: center; white-space: nowrap; }
 .pf .read { background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: .65rem; margin: .4rem 0; font: .82rem/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pf .actions { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .9rem; }
 .pf button.danger-btn { color: var(--warn); border-color: var(--warn); }

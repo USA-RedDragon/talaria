@@ -66,6 +66,8 @@ const base = shots ? 2 : 3;
     const g = (on) => ev(`(() => { const d = document.getElementById("settings"), set = (n, k, v) => (${on} ? n.style.setProperty(k, v, "important") : n.style.removeProperty(k));
       set(d, "height", "auto"); set(d, "max-height", "none"); set(d, "margin-top", "12px"); set(d, "margin-bottom", "12px"); set(d, "grid-template-rows", "auto auto"); set(d, "align-content", "start"); set(d, "min-height", innerWidth < 700 ? innerHeight + "px" : "0"); set(d, "top", "0"); set(d, "bottom", "auto");
       for (const n of d.querySelectorAll(".set-panes, .set-tabs")) set(n, "overflow", "visible"); return true; })()`);
+    // No hover highlight where the last click left the mouse.
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
     for (const w of [390, 1280]) {
       for (const dark of [false, true]) {
         await view(w, 900, dark);
@@ -144,13 +146,33 @@ const base = shots ? 2 : 3;
     await until(`${seen("profiles", "h2")}.some((h) => h.textContent === "Edit profile")`, "Edit profile");
     assert.ok((await ev(`document.getElementById("pv4").textContent`)).includes("- haiku: Claude Haiku 5.5. Fast route for volume work and many parallel tasks"), "profile wording in the preview");
     assert.ok((await ev(`${pane("profiles")}.innerText`)).includes("Shared text changed"), "Shared text changed");
+    // As the mockup: "Use shared text" sits on the line of the "Changed for this profile" tag.
+    for (const w of [1280, 390]) {
+      await view(w, 900, false);
+      await sleep(150);
+      const gap = await ev(`(() => { const b = ${btn("profiles", "Use shared text")}, t = b.parentNode.querySelector(".tag"); const r = b.getBoundingClientRect(), s = t.getBoundingClientRect(); return Math.abs((r.top + r.bottom) / 2 - (s.top + s.bottom) / 2); })()`);
+      assert.ok(gap < 6, `at ${w}px "Use shared text" is ${gap}px off the tag's line`);
+      // Textareas fit their text, as the mockup draws them.
+      const clipped = await ev(`${seen("profiles", "textarea")}.filter((t) => t.scrollHeight > t.clientHeight + 2).map((t) => t.getAttribute("aria-label"))`);
+      assert.deepStrictEqual(clipped, [], `at ${w}px textareas clip their text`);
+    }
+    await view(1280, 900, false);
+    // As the mockup's block flow: a section's hint sits right under its heading.
+    const under = await ev(`(() => { const s = ${seen("profiles", ".sec")}.find((n) => n.textContent === "Use this profile for chats on"); return s.nextElementSibling.getBoundingClientRect().top - s.getBoundingClientRect().bottom; })()`);
+    assert.ok(under <= 7, `the hint is ${under}px under its heading`);
     await shot("s4");
     // Standing-rule extraction lists the subagent routes (by title), and reads back what the profile saved.
     const ruleSel = `${pane("profiles")}.querySelector("select[aria-label='Standing-rule extraction']")`;
     assert.strictEqual(await ev(`${ruleSel}.options[0].textContent`), "Default");
     assert.strictEqual(await ev(`${ruleSel}.querySelector("option[value=kimi]").textContent`), "Kimi K3", "route titles");
-    assert.strictEqual(await ev(`${ruleSel}.value`), "kimi", "reads rule_extractor_routes back");
+    assert.strictEqual(await ev(`${ruleSel}.value`), "", "unset is the instance default");
     assert.deepStrictEqual(await ev(`[...${ruleSel}.options].slice(1).map((o) => o.value)`), ["haiku", "flash", "kimi", "sonnet", "opus", "fable"]);
+    await choose(ruleSel, "kimi");
+    await press(`document.getElementById("profile-save")`, "Save profile");
+    await until(`${seen("profiles", ".card")}.length === ${base}`, "back on the profile list");
+    await press(`${seen("profiles", ".card button")}.find((b) => b.getAttribute("aria-label") === "Edit Security work")`, "Edit Security work again");
+    await until(`document.getElementById("profile-save")`, "the form");
+    assert.strictEqual(await ev(`${ruleSel}.value`), "kimi", "reads rule_extractor_routes back");
     // Back to the instance default: saved as unset.
     await choose(ruleSel, "");
     await press(`document.getElementById("profile-save")`, "Save profile");

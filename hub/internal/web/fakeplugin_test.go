@@ -149,7 +149,7 @@ func newFakePlugin(o fakeOpts) *fakePlugin {
 			kSettings: map[string]any{kMain: ref(provDeep, modKimi), "reasoning_effort": effHigh, "approvals": kSmart,
 				kAux: map[string]any{"title_generation": ref(provCustom, modQwen), "compression": ref(provCustom, modQwen),
 					"goal_judge": ref(provCustom, modQwen), "approval": ref(provCustom, modQwen)},
-				kSubagents: routeKimi, kRuleRoutes: []any{routeKimi}, kSubRoutes: []any{routeHaiku, "flash", routeKimi},
+				kSubagents: routeKimi, kSubRoutes: []any{routeHaiku, "flash", routeKimi},
 				kRouteDesc:        map[string]any{routeHaiku: map[string]any{keyText: secHaiku, kBaseAt: 1}},
 				"max_spawn_depth": 2, "max_concurrent_children": 10}}}
 	}
