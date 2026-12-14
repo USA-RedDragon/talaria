@@ -277,7 +277,7 @@ func TestBrowserNeedsNoSignIn(t *testing.T) {
 	opts.Browser = newFakeBrowser(true)
 	start(t, opts)
 	for _, typ := range recv(t, got) {
-		if typ != protocol.TypeBrowserStatus && typ != protocol.TypeBrowserResult {
+		if typ != protocol.TypeBrowserStatus && typ != protocol.TypeBrowserResult && typ != protocol.TypeDisk {
 			t.Errorf("device sent %s", typ)
 		}
 	}

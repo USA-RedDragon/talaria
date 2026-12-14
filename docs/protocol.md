@@ -462,6 +462,14 @@ A command needs a folder of its own in the device's command spool, and a full di
 
 **`file_remove`** (<!-- docgen:const pkg=protocol name=TypeFileRemove code=false -->file_remove<!-- /docgen:const -->, plugin to device): `{"type": "file_remove", "id": "<32 hex>", "path": "/abs/clean/path"}`. The device answers with exactly one `file_result`: `{"ok": true, "result": {"existed": true}}` once the path is gone (`existed` is false when it was gone already), else `ok: false` with `code` `refused` (the path is not absolute and clean, is outside the device roots, or is, or holds, a root, the home folder or the device's state folder with the command spool) or `failed`. The last part of the path is never followed: a link is removed, not its target. The plugin has already decided that the chat owns the path and that the user or agent may delete it; ownership and approval checks do not move to the device. It counts as one of the four file requests a leg serves at once.
 
+### 4.15 Disk report (`disk`, device to hub)
+
+The device tells the hub how full its disks are, so the chat pages can warn before a command cannot start. It needs no capability: the hub is the only reader.
+
+**`disk`** (<!-- docgen:const pkg=protocol name=TypeDisk code=false -->disk<!-- /docgen:const -->, device to hub): `{"type": "disk", "path": "/home/alice", "free": 3200000000, "total": 1800000000000}`. The device measures the file systems that hold its home (`hello.home`), its command spool (`<state>/commands`, when it has one) and its allowed roots (`hello.roots`), counts each file system once (by device id on Unix, by volume on Windows), and reports the one with the lowest share of free space: `path` is the first path measured on it, `free` the bytes its user can use (quotas count on Windows) and `total` its size. A path it cannot measure and a file system of size 0 are skipped; with nothing measured it sends nothing. It sends the report right after the `welcome` (and the `resume`), and again every ping interval (<!-- docgen:const pkg=protocol name=PingInterval print=config -->`25s`<!-- /docgen:const -->).
+
+The hub keeps the latest report of each paired device's exec leg in memory, shows it to the user's pages on `GET /api/computers` as `disk` (`free`, `total`, `path`, `at`) while the device is online, and forgets it when the leg ends. It does not forward the message: the plugin never sees it. A hub from before this section forwards it to the plugin, which ignores message types it does not know (`Hub.on_message`), so a new device works with an older hub and plugin. The warning itself is the page's: it compares `free` with `max(total * device.disk_warn_percent / 100, device.disk_warn_free_gb GB)`, both given on `GET /api/me` as `disk_warn`.
+
 ## 5. Gateway leg and the chat splice
 
 ### 5.1 Legs

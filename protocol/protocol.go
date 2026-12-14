@@ -83,6 +83,10 @@ const (
 	// with exactly one TypeFileResult. Only on a leg that negotiated
 	// CapabilityFileRemove.
 	TypeFileRemove = "file_remove"
+	// TypeDisk is the device's report of the free space on the file
+	// system that is fullest (section 4.15). It goes device to hub; the
+	// hub keeps it and does not forward it.
+	TypeDisk = "disk"
 )
 
 // Capabilities a device offers in Hello.Capabilities. The plugin answers
@@ -504,6 +508,17 @@ const ExitReasonOOM = "oom"
 type Ping struct {
 	Type string `json:"type"`
 	Seq  int64  `json:"seq"`
+}
+
+// DiskFree is the device's report of the free space on the file system
+// with the lowest share of free space among those that hold its home, its
+// command spool and its allowed roots (TypeDisk). Free counts what the
+// device's user can use. Path is the path that was measured.
+type DiskFree struct {
+	Type  string `json:"type"`
+	Path  string `json:"path"`
+	Free  uint64 `json:"free"`
+	Total uint64 `json:"total"`
 }
 
 // Resume (version 3) lists the commands the plugin still waits for after a

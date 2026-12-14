@@ -146,6 +146,9 @@ type Options struct {
 	// MaxVersion is the newest protocol version to offer. Defaults to
 	// protocol.Version. Tests use it to act as an older client.
 	MaxVersion int
+	// DiskStat, for tests, replaces the measuring of a path's file system
+	// for the disk report (docs/protocol.md section 4.14).
+	DiskStat func(path string) (DiskStat, error)
 	// OnWelcome, when set, is called with each accepted welcome, before
 	// the leg serves requests. It must not block.
 	OnWelcome func(protocol.Welcome)
@@ -620,6 +623,7 @@ func (c *Client) serveOnce(ctx context.Context) (time.Duration, error) {
 	if s.browser {
 		s.wg.Go(func() { s.browserStatus(connCtx) })
 	}
+	s.wg.Go(func() { s.diskReports(connCtx) })
 	s.wg.Go(func() { s.controlPings(connCtx) })
 	s.wg.Go(func() { s.appPings(connCtx) })
 	err = s.readLoop(connCtx)
