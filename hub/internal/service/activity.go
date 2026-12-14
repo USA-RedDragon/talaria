@@ -413,6 +413,16 @@ func (b *backend) capable(ctx context.Context, c *gateway.Client, capability str
 	return slices.Contains(b.caps, capability)
 }
 
+// resumeParams is session.resume's params for a session on c: with the
+// tail window when the gateway takes it, else the whole transcript (an
+// older Hermes refuses a parameter it does not know).
+func (b *backend) resumeParams(ctx context.Context, c *gateway.Client, sessionID string) gateway.ResumeParams {
+	if b.capable(ctx, c, gateway.CapResumeTail) {
+		return gateway.TailResumeParams(sessionID)
+	}
+	return gateway.ResumeParams{SessionID: sessionID}
+}
+
 // Todos reads the stored to-do list of the session, or of one of its
 // subagents (session.todos). A backend that does not know the method, or a
 // subagent with no stored list, reads as an empty list, never an error.

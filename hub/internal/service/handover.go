@@ -188,7 +188,7 @@ func (b *backend) move(ctx context.Context, ls *live, from, c *gateway.Client) e
 		}
 	}
 	var snap gateway.Snapshot
-	if err := c.Call(cctx, gateway.MethodSessionResume, gateway.ResumeParams{SessionID: ls.id}, &snap); err != nil {
+	if err := c.Call(cctx, gateway.MethodSessionResume, b.resumeParams(cctx, c, ls.id), &snap); err != nil {
 		abort("")
 		return err
 	}

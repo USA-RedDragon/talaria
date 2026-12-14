@@ -1178,6 +1178,22 @@ func num(p map[string]any, k string) (int64, bool) {
 	return int64(f), ok
 }
 
+// tailRows is the newest w rows of msgs, each with its row_id and the first
+// with archived_truncated, as Hermes leaves older rows out of a snapshot.
+func tailRows(msgs []map[string]any, w int) []map[string]any {
+	from := len(msgs) - w
+	cut := make([]map[string]any, 0, w)
+	for i, m := range msgs[from:] {
+		r := maps.Clone(m)
+		r[kRowID] = rowID(m, from+i)
+		if i == 0 {
+			r["archived_truncated"] = true
+		}
+		cut = append(cut, r)
+	}
+	return cut
+}
+
 func (g *Gateway) snapshotLocked(c *conn, s *Session) map[string]any {
 	// A connection that resumes a session it is subscribed to again gets
 	// the subscription it has, as Hermes' session authority answers.
@@ -1195,17 +1211,7 @@ func (g *Gateway) snapshotLocked(c *conn, s *Session) map[string]any {
 		msgs = []map[string]any{}
 	}
 	if w := s.ResumeWindow; w > 0 && len(msgs) > w {
-		from := len(msgs) - w
-		cut := make([]map[string]any, 0, w)
-		for i, m := range msgs[from:] {
-			r := maps.Clone(m)
-			r[kRowID] = rowID(m, from+i)
-			if i == 0 {
-				r["archived_truncated"] = true
-			}
-			cut = append(cut, r)
-		}
-		msgs = cut
+		msgs = tailRows(msgs, w)
 	}
 	pending := s.Pending
 	if pending == nil {
@@ -1479,6 +1485,11 @@ func (g *Gateway) hSessionResume(c *conn, p map[string]any) (any, string, func()
 	}
 	s.Live = true
 	snap := g.snapshotLocked(c, s)
+	// tail_rows, as Hermes answers it: the newest rows, the chat's count.
+	if rows, _ := p["tail_rows"].(float64); rows > 0 && s.ResumeWindow == 0 && int(rows) < len(s.Messages) {
+		snap["messages"] = tailRows(s.Messages, int(rows))
+		snap["message_count"] = len(s.Messages)
+	}
 	if g.ResendOnResume == 0 || !s.Running {
 		return snap, "", nil
 	}

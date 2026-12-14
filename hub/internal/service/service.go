@@ -918,8 +918,12 @@ func (s *Service) PendingPrompts(ctx context.Context, user, backendID, sessionID
 // ones the hub lacks (announced, as addPrompts does), then returns
 // promptID if the hub holds it now.
 func (b *backend) refetchPrompt(ctx context.Context, ls *live, promptID string) (gateway.Prompt, bool) {
+	c, err := b.ensure(ctx, ls)
+	if err != nil {
+		return gateway.Prompt{}, false
+	}
 	var snap gateway.Snapshot
-	if err := b.call(ctx, ls, gateway.MethodSessionResume, gateway.ResumeParams{SessionID: ls.id}, &snap); err != nil {
+	if err := b.call(ctx, ls, gateway.MethodSessionResume, b.resumeParams(ctx, c, ls.id), &snap); err != nil {
 		return gateway.Prompt{}, false
 	}
 	ls.mu.Lock()
@@ -2010,7 +2014,7 @@ func (b *backend) ensure(ctx context.Context, ls *live) (*gateway.Client, error)
 			}
 			ls.mu.Unlock()
 			var snap gateway.Snapshot
-			if err := c.Call(rctx, gateway.MethodSessionResume, gateway.ResumeParams{SessionID: ls.id}, &snap); err != nil {
+			if err := c.Call(rctx, gateway.MethodSessionResume, b.resumeParams(rctx, c, ls.id), &snap); err != nil {
 				err = b.noteResume(ls.id, err)
 				ls.abort()
 				return nil, err
@@ -2038,7 +2042,7 @@ func (b *backend) ensure(ctx context.Context, ls *live) (*gateway.Client, error)
 		}
 	}
 	var snap gateway.Snapshot
-	if err := c.Call(rctx, gateway.MethodSessionResume, gateway.ResumeParams{SessionID: ls.id}, &snap); err != nil {
+	if err := c.Call(rctx, gateway.MethodSessionResume, b.resumeParams(rctx, c, ls.id), &snap); err != nil {
 		err = b.noteResume(ls.id, err)
 		ls.abort()
 		return nil, err
