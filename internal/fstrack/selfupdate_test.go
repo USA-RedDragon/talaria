@@ -66,8 +66,8 @@ func TestWatchBinaryWaitsForRunningWatchesThenGivesUpAtMaxWait(t *testing.T) {
 	time.Sleep(30 * time.Millisecond)
 	replaceBin(t, p)
 	select {
-	case <-done:
-		t.Fatal("restarted with watches in flight before MaxWait")
+	case err := <-done:
+		t.Fatalf("restarted with watches in flight before MaxWait: %v", err)
 	case <-time.After(100 * time.Millisecond):
 	}
 	active.Store(0)
