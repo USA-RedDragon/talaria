@@ -139,11 +139,25 @@ type FinishedSubagent struct {
 	ChildSessionID *string  `json:"child_session_id"`
 }
 
-// SubagentList is subagent.list's result. Finished is empty on an owner from
-// before the stored roster.
+// SubagentList is subagent.list's result. Finished is one page of the ones
+// that ended, newest first (empty on an owner from before the stored roster).
+// FinishedTotal counts all of them and FinishedNext is the opaque cursor of the
+// page after this one, empty on the last. An owner from before the pages
+// sends every finished subagent and neither of the two.
 type SubagentList struct {
-	Subagents []SubagentRow      `json:"subagents"`
-	Finished  []FinishedSubagent `json:"finished"`
+	Subagents     []SubagentRow      `json:"subagents"`
+	Finished      []FinishedSubagent `json:"finished"`
+	FinishedTotal int                `json:"finished_total"`
+	FinishedNext  string             `json:"finished_next"`
+}
+
+// FinishedPageParams is subagent.list's and process.list's params for a page
+// of the finished ones after a cursor an earlier answer gave. The first page
+// is asked with SessionParams alone: an owner from before the pages refuses
+// params it does not know.
+type FinishedPageParams struct {
+	SessionID     string `json:"session_id"`
+	FinishedAfter string `json:"finished_after"`
 }
 
 // SubagentTail is subagent.tail's result: the end of the child's live
@@ -180,8 +194,13 @@ type ProcessRow struct {
 }
 
 // ProcessList is process.list's result.
+// Processes holds the running ones and the registry's finished ones with the
+// first page only, then one page of the retained receipts; FinishedTotal counts
+// the receipts and FinishedNext is the cursor of the page after this one.
 type ProcessList struct {
-	Processes []ProcessRow `json:"processes"`
+	Processes     []ProcessRow `json:"processes"`
+	FinishedTotal int          `json:"finished_total"`
+	FinishedNext  string       `json:"finished_next"`
 }
 
 // ProcessKillParams is process.kill's params.

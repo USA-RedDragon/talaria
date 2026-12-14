@@ -2,8 +2,10 @@ package service_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -480,5 +482,103 @@ func TestActivityListsFinishedSubagentsFromStoredData(t *testing.T) {
 	}
 	if _, leaked := got[subOther]; leaked {
 		t.Fatalf("another chat's finished subagent leaked: %+v", st.Subagents)
+	}
+}
+
+// A chat with over a thousand finished subagents and commands: opening the
+// panel asks Hermes for the running ones and the first page of the finished
+// ones, with no page params at all (an older Hermes refuses them); the next
+// page is read only when asked, by the cursor Hermes gave, and the pages tile
+// the list with no row repeated or skipped. A cursor that is not the chat's is
+// a bad value, not a server error.
+func TestActivityPagesTheFinishedOnes(t *testing.T) {
+	t.Parallel()
+	const n = 1500
+	e := setup(t, service.Options{})
+	finished := make([]gateway.FinishedSubagent, 0, n)
+	procs := make([]gateway.ProcessRow, 0, n+1)
+	for i := range n {
+		at := 1700000000.0 + float64(i)
+		finished = append(finished, gateway.FinishedSubagent{SubagentID: fmt.Sprintf("sa-%04d", i), Goal: fmt.Sprintf("Lane %d", i), Status: statusDone,
+			StartedAt: ptr(at - 5), EndedAt: ptr(at)})
+		procs = append(procs, gateway.ProcessRow{SessionID: fmt.Sprintf("proc_%04d", i), Command: fmt.Sprintf("make %d", i), Status: "exited",
+			ExitCode: ptr(0), ExitedAt: ptr(at)})
+	}
+	procs = append(procs, gateway.ProcessRow{SessionID: "proc_run", Command: "sleep 600", Status: statusRunning})
+	e.gw.AddSession(&gatewaytest.Session{ID: sLive, Live: true,
+		Subagents: []gateway.SubagentRow{{SubagentID: subMine, Goal: "Still running", Status: ptr(statusRunning), AcceptingSteer: ptr(true), StartedAt: ptr(1700000000.5)}},
+		Finished:  finished, Processes: procs})
+	st, err := e.svc.Activity(context.Background(), userAlice, backendPC, sLive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Subagents) != 51 || st.SubagentsTotal != n || st.SubagentsNext == "" || st.ProcessesTotal != n || st.ProcessesNext == "" || len(st.Processes) != 51 {
+		t.Fatalf("first page: %d subagents (total %d), %d commands (total %d)", len(st.Subagents), st.SubagentsTotal, len(st.Processes), st.ProcessesTotal)
+	}
+	first := st.Subagents[1]
+	if first.ID != "sa-1499" || first.Goal != "Lane 1499" {
+		t.Fatalf("the newest finished subagent is first, with its goal: %+v", first)
+	}
+	opened := len(e.gw.Calls())
+	for _, c := range e.gw.Calls() {
+		if _, ok := c.Params["finished_after"]; ok || len(c.Params) != 1 && (c.Method == gateway.MethodSubagentList || c.Method == gateway.MethodProcessList) {
+			t.Fatalf("opening the panel asked for more than the first page: %s %v", c.Method, c.Params)
+		}
+	}
+	pages := readAllPages(t, e, st, n)
+	pg, err := e.svc.ActivityMore(context.Background(), userAlice, backendPC, sLive, hub.ActivityProcesses, st.ProcessesNext)
+	if err != nil || len(pg.Processes) != 50 || pg.Processes[0].ID != "proc_1449" || pg.Total != n {
+		t.Fatalf("second page of commands: %v %d %+v", err, len(pg.Processes), pg.Processes[:1])
+	}
+	if got := len(e.gw.Calls()); got != opened+pages { // each later page of subagents, then one page of commands
+		t.Fatalf("calls after opening = %d, want one per page asked (%d)", got-opened, pages)
+	}
+	checkBadCursors(t, e)
+}
+
+// readAllPages reads every page of the finished subagents after the first and
+// checks they tile the list: no row twice, none missing. It returns how many
+// pages there were, the first included.
+func readAllPages(t *testing.T, e *env, st hub.ActivityState, n int) int {
+	t.Helper()
+	seen := map[string]int{}
+	for _, s := range st.Subagents[1:] {
+		seen[s.ID]++
+	}
+	cur, pages := st.SubagentsNext, 1
+	for cur != "" {
+		pg, err := e.svc.ActivityMore(context.Background(), userAlice, backendPC, sLive, hub.ActivitySubagents, cur)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pg.Total != n || len(pg.Subagents) > 50 {
+			t.Fatalf("page %d: total %d, %d rows", pages, pg.Total, len(pg.Subagents))
+		}
+		for _, s := range pg.Subagents {
+			seen[s.ID]++
+		}
+		cur, pages = pg.Next, pages+1
+	}
+	if len(seen) != n || pages != n/50 {
+		t.Fatalf("pages tile %d of %d subagents in %d pages", len(seen), n, pages)
+	}
+	for id, c := range seen {
+		if c != 1 {
+			t.Fatalf("%s came %d times", id, c)
+		}
+	}
+	return pages
+}
+
+// checkBadCursors checks a cursor that is none of the chat's is a bad value.
+func checkBadCursors(t *testing.T, e *env) {
+	t.Helper()
+	for _, bad := range []string{"garbage", base64.RawURLEncoding.EncodeToString([]byte(`["process","other",1,"x"]`))} {
+		if _, err := e.svc.ActivityMore(context.Background(), userAlice, backendPC, sLive, hub.ActivitySubagents, bad); !errors.Is(err, hub.ErrBadValue) {
+			t.Fatalf("cursor %q = %v, want a bad value", bad, err)
+		}
+	}
+	if _, err := e.svc.ActivityMore(context.Background(), userAlice, backendPC, sLive, hub.ActivitySubagents, ""); !errors.Is(err, hub.ErrBadValue) {
+		t.Fatalf("no cursor = %v", err)
 	}
 }

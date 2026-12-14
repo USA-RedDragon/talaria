@@ -31,7 +31,7 @@ func refusal(err error) error {
 	switch r.Message {
 	case gateway.ReasonSessionBusy, gateway.ReasonUnknownExecution:
 		return fmt.Errorf("%w: %s", hub.ErrBusy, r.Message)
-	case gateway.ReasonInvalidParams, gateway.ReasonModelResolution:
+	case gateway.ReasonInvalidParams, gateway.ReasonInvalidCursor, gateway.ReasonModelResolution:
 		return fmt.Errorf("%w: %s", hub.ErrBadValue, r.Message)
 	case gateway.ReasonNotFound:
 		return fmt.Errorf("%w: %s", hub.ErrUnknownSession, r.Message)

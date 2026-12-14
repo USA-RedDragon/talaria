@@ -56,6 +56,25 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
+// handleActivityMore answers with the page of the chat's finished subagents
+// (?kind=subagents) or commands (?kind=processes) after the cursor in ?after:
+// the one an earlier answer gave as its next. The panel asks only when the user
+// asks for more.
+func (s *Server) handleActivityMore(w http.ResponseWriter, r *http.Request) {
+	a, ok := s.svc.(hub.ActivityPager)
+	if !ok {
+		errorJSON(w, http.StatusNotFound, "this hub does not page activity")
+		return
+	}
+	q := r.URL.Query()
+	page, err := a.ActivityMore(r.Context(), userFrom(r), r.PathValue("backend"), r.PathValue("session"), q.Get("kind"), q.Get("after"))
+	if err != nil {
+		s.activityFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
 // handleTodos answers with the chat's stored to-do list, or with
 // ?subagent=ID that subagent's. A chat with no list, and a backend that
 // cannot read lists, answer an empty list.

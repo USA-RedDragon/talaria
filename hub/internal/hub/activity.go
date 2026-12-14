@@ -75,10 +75,41 @@ type ToolMover interface {
 
 // ActivityState is what a session runs beside its turns now.
 type ActivityState struct {
-	Subagents []Subagent `json:"subagents"`
-	Processes []Process  `json:"processes"`
+	// Subagents are the running ones and the first page of the finished ones;
+	// Processes the running and the first page of the finished commands.
+	// SubagentsTotal and ProcessesTotal count every finished one of the chat,
+	// and SubagentsNext and ProcessesNext are the cursors of the page after,
+	// empty on the last (ActivityPager.ActivityMore reads it).
+	Subagents      []Subagent `json:"subagents"`
+	Processes      []Process  `json:"processes"`
+	SubagentsTotal int        `json:"subagents_total"`
+	SubagentsNext  string     `json:"subagents_next,omitempty"`
+	ProcessesTotal int        `json:"processes_total"`
+	ProcessesNext  string     `json:"processes_next,omitempty"`
 	// Paused is true while Hermes starts no new subagents on the backend.
 	Paused bool `json:"paused"`
+}
+
+// ActivityPage is one page of a chat's finished subagents or commands, after a
+// cursor. Total counts all of them; Next is the cursor of the page after, empty
+// on the last. The cursor means nothing to the page: it hands it back as it came.
+type ActivityPage struct {
+	Subagents []Subagent `json:"subagents"`
+	Processes []Process  `json:"processes"`
+	Total     int        `json:"total"`
+	Next      string     `json:"next,omitempty"`
+}
+
+// ActivityKind names a list of finished items the activity panel pages.
+const (
+	ActivitySubagents = "subagents"
+	ActivityProcesses = "processes"
+)
+
+// ActivityPager is the optional part of Activity that reads the page of
+// finished subagents or commands after a cursor, when the user asks for it.
+type ActivityPager interface {
+	ActivityMore(ctx context.Context, user, backendID, sessionID, kind, after string) (ActivityPage, error)
 }
 
 // Subagent is one subagent of the chat, from subagent.list: the running ones,

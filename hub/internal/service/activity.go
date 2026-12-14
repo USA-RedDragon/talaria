@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,10 +34,12 @@ const reasonProcessNotFound = "process_not_found"
 func (s *Service) Activity(ctx context.Context, user, backendID, sessionID string) (hub.ActivityState, error) {
 	out := hub.ActivityState{Subagents: []hub.Subagent{}, Processes: []hub.Process{}}
 	err := s.withSession(ctx, user, backendID, sessionID, func(b *backend, ls *live) error {
-		list, err := b.subagentList(ctx, ls)
+		list, err := b.subagentList(ctx, ls, "")
 		if err != nil {
 			return err
 		}
+		capFinished(&list)
+		out.SubagentsTotal, out.SubagentsNext = list.FinishedTotal, list.FinishedNext
 		for _, r := range list.Subagents {
 			sa := subagent(r)
 			s.keepProgress(ctx, hub.SubagentKey{User: user, BackendID: backendID, SessionID: sessionID, SubagentID: sa.ID}, &sa)
@@ -49,10 +52,11 @@ func (s *Service) Activity(ctx context.Context, user, backendID, sessionID strin
 				out.Subagents = append(out.Subagents, finishedSubagent(f))
 			}
 		}
-		var procs gateway.ProcessList
-		if err := b.read(ctx, ls, gateway.MethodProcessList, gateway.SessionParams{SessionID: ls.id}, &procs); err != nil {
-			return refusal(err)
+		procs, err := b.processList(ctx, ls, "")
+		if err != nil {
+			return err
 		}
+		out.ProcessesTotal, out.ProcessesNext = procs.FinishedTotal, procs.FinishedNext
 		for _, p := range procs.Processes {
 			out.Processes = append(out.Processes, process(p))
 		}
@@ -61,6 +65,55 @@ func (s *Service) Activity(ctx context.Context, user, backendID, sessionID strin
 			err := b.read(ctx, ls, gateway.MethodDelegationStatus, map[string]any{}, &st)
 			return st.Paused, err
 		})
+		return nil
+	})
+	return out, err
+}
+
+// firstPage is how many finished subagents the panel takes from an owner that
+// does not page: the newest ones.
+const firstPage = 50
+
+// capFinished keeps the first page of an owner from before the pages, which
+// lists every finished subagent of the chat (over a thousand locked the panel).
+func capFinished(list *gateway.SubagentList) {
+	if list.FinishedTotal > 0 || len(list.Finished) <= firstPage {
+		return
+	}
+	list.FinishedTotal = len(list.Finished)
+	slices.SortStableFunc(list.Finished, func(a, b gateway.FinishedSubagent) int {
+		return cmp.Compare(deref(b.EndedAt), deref(a.EndedAt))
+	})
+	list.Finished = list.Finished[:firstPage]
+}
+
+// ActivityMore is the page of the chat's finished subagents or commands after
+// the cursor an earlier answer gave. Nothing reads it before the user asks.
+func (s *Service) ActivityMore(ctx context.Context, user, backendID, sessionID, kind, after string) (hub.ActivityPage, error) {
+	out := hub.ActivityPage{Subagents: []hub.Subagent{}, Processes: []hub.Process{}}
+	if after == "" || (kind != hub.ActivitySubagents && kind != hub.ActivityProcesses) {
+		return out, fmt.Errorf("%w: a kind and a cursor are needed", hub.ErrBadValue)
+	}
+	err := s.withSession(ctx, user, backendID, sessionID, func(b *backend, ls *live) error {
+		if kind == hub.ActivitySubagents {
+			list, err := b.subagentList(ctx, ls, after)
+			if err != nil {
+				return err
+			}
+			for _, f := range list.Finished {
+				out.Subagents = append(out.Subagents, finishedSubagent(f))
+			}
+			out.Total, out.Next = list.FinishedTotal, list.FinishedNext
+			return nil
+		}
+		procs, err := b.processList(ctx, ls, after)
+		if err != nil {
+			return err
+		}
+		for _, p := range procs.Processes {
+			out.Processes = append(out.Processes, process(p))
+		}
+		out.Total, out.Next = procs.FinishedTotal, procs.FinishedNext
 		return nil
 	})
 	return out, err
@@ -103,17 +156,37 @@ type subagentProgress struct {
 
 // subagents are the session's running subagents: the ones a control call may act on.
 func (b *backend) subagents(ctx context.Context, ls *live) ([]gateway.SubagentRow, error) {
-	res, err := b.subagentList(ctx, ls)
+	res, err := b.subagentList(ctx, ls, "")
 	return res.Subagents, err
 }
 
-// subagentList is subagent.list whole: the running subagents and the ones that ended.
-func (b *backend) subagentList(ctx context.Context, ls *live) (gateway.SubagentList, error) {
+// subagentList is subagent.list: the running subagents and one page of the ones
+// that ended, the first or, with a cursor, the one after it.
+func (b *backend) subagentList(ctx context.Context, ls *live, after string) (gateway.SubagentList, error) {
 	var res gateway.SubagentList
-	if err := b.read(ctx, ls, gateway.MethodSubagentList, gateway.SessionParams{SessionID: ls.id}, &res); err != nil {
+	if err := b.read(ctx, ls, gateway.MethodSubagentList, pageParams(ls, after), &res); err != nil {
 		return res, refusal(err)
 	}
 	return res, nil
+}
+
+// processList is process.list: the running commands and one page of the ones
+// that finished.
+func (b *backend) processList(ctx context.Context, ls *live, after string) (gateway.ProcessList, error) {
+	var res gateway.ProcessList
+	if err := b.read(ctx, ls, gateway.MethodProcessList, pageParams(ls, after), &res); err != nil {
+		return res, refusal(err)
+	}
+	return res, nil
+}
+
+// pageParams are the params of a read of the first page (the session alone, which
+// every owner takes) or of the page after a cursor.
+func pageParams(ls *live, after string) any {
+	if after == "" {
+		return gateway.SessionParams{SessionID: ls.id}
+	}
+	return gateway.FinishedPageParams{SessionID: ls.id, FinishedAfter: after}
 }
 
 // finishedSubagent is a subagent of the chat that ended, as the owner lists it

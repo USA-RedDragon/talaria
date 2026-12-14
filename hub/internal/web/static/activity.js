@@ -25,6 +25,8 @@ window.HubActivity = (ctx) => {
   const live = new Set(["run", "wait", "queued", "hold"]);
   const stateWord = { run: "Running", queued: "Starting", ok: "Done", bad: "Failed", hold: "Waiting", wait: "Needs you", stopped: "Stopped" };
   const tailMax = 200;
+  // finishedPage is how many finished items the owner sends in a page (50 by default).
+  const finishedPage = 50;
   const narrow = () => matchMedia("(max-width: 900px)").matches;
 
   // S is the activity of the open chat. It is cleared when another chat
@@ -34,6 +36,9 @@ window.HubActivity = (ctx) => {
   function fresh(chat) {
     return { chat, subs: new Map(), bgs: new Map(), open: new Set(), paused: false, turn: null,
       usage: null, running: false, error: "", failingSince: 0, loaded: false, polled: 0, timer: 0, tick: 0, pushed: 0,
+      // The finished subagents and commands the chat has (total), the opaque cursor of the page after the ones
+      // loaded (next), and whether the user loaded a page past the first (paged: a fresh first page then keeps it).
+      fin: { subagents: { total: 0, next: "", paged: false }, processes: { total: 0, next: "", paged: false } }, finBusy: false, moreBtn: null,
       approvals: new Map(), asked: new Set(), minis: new Map(), raw: new Set(), nodes: new Map(), heads: new Map(), sumKey: "", fed: 0,
       // The chat's list ({ items, rev }, null for none), how many events brought it, whether the
       // server cannot read lists, what is open (notes, a subagent's list, the folded done items), the
@@ -356,8 +361,19 @@ window.HubActivity = (ctx) => {
   }
 
   // merge takes a GET .../activity answer.
-  function merge(st) {
-    S.paused = !!st.paused;
+  // takePages notes the finished counts and cursors of a first page. A cursor the user already moved on from stays.
+  function takePages(st) {
+    for (const [kind, total, next] of [["subagents", st.subagents_total, st.subagents_next], ["processes", st.processes_total, st.processes_next]]) {
+      const f = S.fin[kind];
+      f.total = total || 0;
+      if (!f.paged) f.next = next || "";
+    }
+  }
+
+  // merge takes a GET .../activity answer, or with part a page of finished ones (activity/more): a page
+  // lists some rows only, so it says nothing of the paused switch or of the rows it leaves out.
+  function merge(st, part) {
+    if (!part) { S.paused = !!st.paused; takePages(st); }
     const seen = new Set();
     for (const s of st.subagents || []) {
       seen.add(s.id);
@@ -408,7 +424,7 @@ window.HubActivity = (ctx) => {
     }
     // One answer without a subagent proves nothing. After two, verify() asks
     // Hermes whether it still runs before the row says it ended.
-    for (const r of S.subs.values()) {
+    for (const r of part ? [] : S.subs.values()) {
       if (!seen.has(r.id) && live.has(r.state) && Date.now() - r.startedAt > 5000) r.missed = (r.missed || 0) + 1;
     }
     const procs = new Set();
@@ -433,7 +449,7 @@ window.HubActivity = (ctx) => {
         if (r.state !== "ok") r.tail.push(["e", how]);
       }
     }
-    for (const r of S.bgs.values()) {
+    for (const r of part ? [] : S.bgs.values()) {
       if (r.kind === "command" && !procs.has(r.id) && r.state === "run" && Date.now() - r.startedAt > 10000) {
         r.state = "ok";
         r.endedAt = r.endedAt || Date.now();
@@ -1319,12 +1335,67 @@ window.HubActivity = (ctx) => {
     return byParent;
   }
 
-  function section(body, title, rows, tree) {
+  // finTotal is how many finished subagents and commands the chat has, the ones not loaded yet too.
+  function finTotal() { return S.fin.subagents.total + S.fin.processes.total; }
+
+  // moreNode is the control at the end of the finished list that loads the next page: the panel's own "Show N
+  // done" link (todo.js plan-fold), saying how many come. Nothing is read until it is pressed.
+  function moreNode(done) {
+    const left = (kind, loaded) => (S.fin[kind].next ? Math.max(0, S.fin[kind].total - loaded) : 0);
+    const subs = done.filter((r) => r.kind === "sub").length, cmds = done.filter((r) => r.kind === "command").length;
+    const n = Math.min(finishedPage, left("subagents", subs)) + Math.min(finishedPage, left("processes", cmds));
+    if (!n) return null;
+    if (!S.moreBtn) {
+      S.moreBtn = el("button", "plan-fold");
+      S.moreBtn.type = "button";
+      S.moreBtn.onclick = () => loadMore();
+    }
+    S.moreBtn.textContent = "Show " + n + " more done";
+    S.moreBtn.disabled = S.finBusy;
+    return S.moreBtn;
+  }
+
+  // loadMore reads the page after the loaded ones of each list that has more, when the user asks.
+  async function loadMore() {
+    const chat = S.chat;
+    if (!chat || S.finBusy) return;
+    S.finBusy = true;
+    draw();
+    // The pages after the first are older, and the list runs by start: they join above the rows on show.
+    const box = $("actbody"), was = { top: box.scrollTop, height: box.scrollHeight };
+    try {
+      for (const kind of ["subagents", "processes"]) {
+        const f = S.fin[kind];
+        if (!f.next) continue;
+        const pg = await api("GET", chat.base + "/activity/more?kind=" + kind + "&after=" + encodeURIComponent(f.next));
+        if (chat !== S.chat) return;
+        merge({ subagents: pg.subagents || [], processes: pg.processes || [] }, true);
+        f.paged = true;
+        f.next = pg.next || "";
+        f.total = pg.total || f.total;
+      }
+    } catch (e) {
+      if (chat !== S.chat) return;
+      // A cursor the owner refused (the list moved on a restart) starts over from the fresh first page's.
+      if (!e.network) for (const f of Object.values(S.fin)) f.paged = false;
+      toast("Could not load more: " + e.message);
+    } finally {
+      if (chat === S.chat) {
+        S.finBusy = false;
+        draw();
+        box.scrollTop = was.top + (box.scrollHeight - was.height);
+      }
+    }
+  }
+
+  // section draws a titled list. The count is the rows of the section, the children of a subagent too, or the
+  // chat's total when more is said to be (the finished ones come a page at a time).
+  function section(body, title, rows, tree, total) {
     if (!rows.length) return;
     let h = S.heads.get(title);
     if (!h) { h = el("div", "sec", title); S.heads.set(title, h); }
-    // The count is the rows of the section, the children of a subagent too.
-    if (h.count !== rows.length) { h.count = rows.length; h.replaceChildren(title, el("span", "c", String(rows.length))); }
+    const count = Math.max(rows.length, total || 0);
+    if (h.count !== count) { h.count = count; h.replaceChildren(title, el("span", "c", String(count))); }
     body.push(h);
     const add = (r, depth) => {
       body.push(rowNode(r, depth > 0));
@@ -1369,13 +1440,14 @@ window.HubActivity = (ctx) => {
     if (!isOpen()) return;
     const rows = [...subs, ...bgs];
     const sum = $("actsum");
-    const sumKey = JSON.stringify([rows.length - liveSub - liveBg, liveSub + liveBg, S.paused, S.error, S.netErr && window.HubNet.quiet(), totals(rows)]);
+    const finished = Math.max(rows.length - liveSub - liveBg, finTotal());
+    const sumKey = JSON.stringify([finished, liveSub + liveBg, S.paused, S.error, S.netErr && window.HubNet.quiet(), totals(rows)]);
     if (sumKey !== S.sumKey) {
       S.sumKey = sumKey;
       sum.replaceChildren();
       // The line is the tokens of the subagents and /bg prompts; commands use none, so
       // a chat with only commands has no line to show.
-      if (rows.some((r) => r.kind !== "command")) sum.append(...tokenText(totals(rows), liveSub + liveBg, rows.length - liveSub - liveBg));
+      if (rows.some((r) => r.kind !== "command")) sum.append(...tokenText(totals(rows), liveSub + liveBg, finished));
       if (S.paused) sum.append(el("div", "warn", "New subagents are paused on this backend."));
       if (S.error) sum.append(el("div", "bad", "Could not load activity: " + S.error));
       else if (S.netErr && window.HubNet.quiet()) sum.append(el("div", "quiet", "Reconnecting\u2026"));
@@ -1402,7 +1474,10 @@ window.HubActivity = (ctx) => {
     const liveRoots = new Set(now.map((r) => rootOf(r).id));
     const nowRows = rows.filter((r) => liveRoots.has(rootOf(r).id));
     section(out, "Running", nowRows, tree);
-    section(out, "Finished", rows.filter((r) => !liveRoots.has(rootOf(r).id)), tree);
+    const done = rows.filter((r) => !liveRoots.has(rootOf(r).id));
+    section(out, "Finished", done, tree, finTotal());
+    const more = moreNode(done);
+    if (more) out.push(more);
     if (!rows.length && !plan) {
       const text = "No subagents or background commands in this chat yet.";
       let e = S.heads.get(text);

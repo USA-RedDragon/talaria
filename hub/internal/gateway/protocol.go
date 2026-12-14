@@ -66,8 +66,10 @@ const (
 	ReasonSessionBusy      = "session_busy"
 	ReasonUnknownExecution = "unknown_execution"
 	ReasonInvalidParams    = "invalid_params"
-	ReasonNotFound         = "not_found"
-	ReasonModelResolution  = "model_resolution_failed"
+	// ReasonInvalidCursor refuses a finished_after that is not one of this chat's.
+	ReasonInvalidCursor   = "invalid_cursor"
+	ReasonNotFound        = "not_found"
+	ReasonModelResolution = "model_resolution_failed"
 	// ReasonNoModel is session.create on a Hermes with no model set up.
 	ReasonNoModel = "no_model_configured"
 	// ReasonRuntimeDraining is the retryable refusal of a gateway that is

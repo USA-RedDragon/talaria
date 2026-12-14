@@ -1,6 +1,9 @@
 package gatewaytest
 
 import (
+	"cmp"
+	"encoding/base64"
+	"encoding/json"
 	"slices"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
@@ -53,8 +56,89 @@ func (g *Gateway) sessionLocked(p map[string]any, allowed ...string) (*Session, 
 	return s, ""
 }
 
+const (
+	kFinishedLimit = "finished_limit"
+	kFinishedAfter = "finished_after"
+	kFinished      = "finished"
+	kProcess       = "process"
+	kSubagent      = "subagent"
+	// defaultPage and maxPage are Hermes's page sizes of the finished ones
+	// (gateway/session_finished_subagents.py).
+	defaultPage = 50
+	maxPage     = 200
+)
+
+// cursor is the opaque finished_after of a page: the list it pages, the chat,
+// and the (time, id) of the last row of the page before, as Hermes encodes it.
+func cursor(list, session string, at float64, id string) string {
+	raw, err := json.Marshal([4]cursorPart{{S: list}, {S: session}, {N: at}, {S: id}})
+	if err != nil {
+		panic(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+// cursorPart is one element of a cursor: a name or a time.
+type cursorPart struct {
+	S string
+	N float64
+}
+
+func (c cursorPart) MarshalJSON() ([]byte, error) {
+	if c.S == "" {
+		return json.Marshal(c.N)
+	}
+	return json.Marshal(c.S)
+}
+
+// readCursor decodes a finished_after, or reports it is none of this chat's list.
+func readCursor(v any, list, session string) (at float64, id string, ok bool) {
+	text, _ := v.(string)
+	raw, err := base64.RawURLEncoding.DecodeString(text)
+	if err != nil {
+		return 0, "", false
+	}
+	var parts []any
+	if json.Unmarshal(raw, &parts) != nil || len(parts) != 4 || parts[0] != list || parts[1] != session {
+		return 0, "", false
+	}
+	at, ok1 := parts[2].(float64)
+	id, ok2 := parts[3].(string)
+	return at, id, ok1 && ok2 && id != ""
+}
+
+// page cuts rows, newest first by (time, id), to the page after the cursor in p
+// and returns it with the next cursor, as Hermes does (a keyset, never an offset).
+func page[T any](p map[string]any, list, session string, rows []T, key func(T) (float64, string)) (out []T, next string, rerr string) {
+	limit := defaultPage
+	if v, ok := p[kFinishedLimit].(float64); ok {
+		limit = int(v)
+	}
+	limit = min(max(limit, 1), maxPage)
+	slices.SortFunc(rows, func(a, b T) int {
+		ta, ia := key(a)
+		tb, ib := key(b)
+		return cmp.Or(cmp.Compare(tb, ta), cmp.Compare(ib, ia))
+	})
+	if _, given := p[kFinishedAfter]; given {
+		at, id, ok := readCursor(p[kFinishedAfter], list, session)
+		if !ok {
+			return nil, "", "invalid_cursor"
+		}
+		rows = slices.DeleteFunc(slices.Clone(rows), func(r T) bool {
+			t, i := key(r)
+			return t > at || (t == at && i >= id)
+		})
+	}
+	if len(rows) > limit {
+		t, i := key(rows[limit-1])
+		return rows[:limit], cursor(list, session, t, i), ""
+	}
+	return rows, "", ""
+}
+
 func (g *Gateway) hSubagentList(_ *conn, p map[string]any) (any, string, func()) {
-	s, rerr := g.sessionLocked(p)
+	s, rerr := g.sessionLocked(p, kFinishedLimit, kFinishedAfter)
 	if rerr != "" {
 		return nil, rerr, nil
 	}
@@ -62,11 +146,32 @@ func (g *Gateway) hSubagentList(_ *conn, p map[string]any) (any, string, func())
 	if rows == nil {
 		rows = []gateway.SubagentRow{}
 	}
-	finished := s.Finished
-	if finished == nil {
-		finished = []gateway.FinishedSubagent{}
+	all := slices.Clone(s.Finished)
+	shown, next, rerr := page(p, kSubagent, s.ID, slices.Clone(all), func(f gateway.FinishedSubagent) (float64, string) {
+		return deref(f.EndedAt), f.SubagentID
+	})
+	if rerr != "" {
+		return nil, rerr, nil
 	}
-	return map[string]any{"subagents": rows, "delegations": []any{}, "finished": finished}, "", nil
+	if shown == nil {
+		shown = []gateway.FinishedSubagent{}
+	}
+	return map[string]any{"subagents": rows, "delegations": []any{}, kFinished: shown, "finished_total": len(all),
+		"finished_next": nilIfEmpty(next)}, "", nil
+}
+
+func nilIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func deref[T any](p *T) (v T) {
+	if p != nil {
+		v = *p
+	}
+	return v
 }
 
 func (s *Session) subagent(id string) int {
@@ -124,15 +229,31 @@ func (g *Gateway) hSubagentInterrupt(_ *conn, p map[string]any) (any, string, fu
 }
 
 func (g *Gateway) hProcessList(_ *conn, p map[string]any) (any, string, func()) {
-	s, rerr := g.sessionLocked(p)
+	s, rerr := g.sessionLocked(p, kFinishedLimit, kFinishedAfter)
 	if rerr != "" {
 		return nil, rerr, nil
 	}
-	rows := s.Processes
-	if rows == nil {
+	// The running ones come with the first page; the finished ones are paged.
+	rows := []gateway.ProcessRow{}
+	var done []gateway.ProcessRow
+	for _, r := range s.Processes {
+		if r.Status == statusRun {
+			rows = append(rows, r)
+		} else {
+			done = append(done, r)
+		}
+	}
+	if _, later := p[kFinishedAfter]; later {
 		rows = []gateway.ProcessRow{}
 	}
-	return map[string]any{"processes": rows}, "", nil
+	shown, next, rerr := page(p, kProcess, s.ID, slices.Clone(done), func(r gateway.ProcessRow) (float64, string) {
+		return deref(r.ExitedAt), r.SessionID
+	})
+	if rerr != "" {
+		return nil, rerr, nil
+	}
+	return map[string]any{"processes": append(rows, shown...), "finished_total": len(done),
+		"finished_next": nilIfEmpty(next)}, "", nil
 }
 
 func (g *Gateway) hProcessKill(_ *conn, p map[string]any) (any, string, func()) {
