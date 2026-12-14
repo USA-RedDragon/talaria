@@ -1,0 +1,155 @@
+package web_test
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/USA-RedDragon/talaria/hub/internal/claude"
+	"github.com/USA-RedDragon/talaria/hub/internal/claude/claudetest"
+	"github.com/USA-RedDragon/talaria/hub/internal/config"
+	"github.com/USA-RedDragon/talaria/hub/internal/device"
+	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
+	"github.com/USA-RedDragon/talaria/hub/internal/models"
+	"github.com/USA-RedDragon/talaria/hub/internal/models/modelstest"
+	"github.com/USA-RedDragon/talaria/hub/internal/store"
+	"github.com/USA-RedDragon/talaria/hub/internal/web"
+)
+
+// profilesEnv is a hub with two backends, each with its own routes and
+// profiles: alice uses pc and is no models admin; bob uses home and is its
+// models admin.
+func profilesEnv(t *testing.T) (*hubEnv, *settingsHermes) {
+	t.Helper()
+	hermes := newSettingsHermes(map[string]string{"pc": userAlice, backendHome: userBob})
+	var e *hubEnv
+	var lk sync.RWMutex
+	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+		cfg.Models.Admins = []string{"bob=home"}
+		rs := map[string]device.Requester{}
+		for _, b := range cfg.Backends {
+			rs[b.ID] = gateway.NewDialer(gateway.Credentials{BaseURL: b.URL, Provider: providerBasic, Username: clientID, Password: "pw"})
+		}
+		opts.Models = models.New(models.Options{Access: lateAccess{&e, &lk}, Backends: cfg.Backends,
+			Requesters: map[string]device.Requester{"pc": modelstest.New(), backendHome: modelstest.New()}})
+		opts.Claude = claude.New(claude.Options{Access: lateAccess{&e, &lk}, Requesters: rs})
+		opts.ModelSettings = hermes
+	})
+	yes := true
+	cg := claudetest.NewChatGPT(e.gw)
+	cg.Lock()
+	cg.Model, cg.Provider = modSonnet, provClaude
+	cg.Rows = []claude.ProviderRow{
+		{Slug: provClaude, Name: "Claude pool", Authenticated: &yes, Models: []string{modHaiku, modSonnet, modOpus, modFable}},
+		{Slug: provDeep, Name: "DeepInfra", Authenticated: &yes, Models: []string{modKimi, modFlash}},
+		{Slug: provCustom, Name: "Custom endpoint", Authenticated: &yes, Models: []string{modQwen}},
+	}
+	cg.Unlock()
+	return e, hermes
+}
+
+func runProfiles(t *testing.T, e *hubEnv, role string) {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	bin := chromePath(t)
+	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "profiles", "run.js"), bin, e.url, t.TempDir(), role)
+	if shots := os.Getenv("PROFILES_SHOTS"); shots != "" {
+		cmd.Env = append(os.Environ(), "PROFILES_SHOTS="+shots)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", role, err, out)
+	}
+}
+
+func settingsOf(t *testing.T, h *settingsHermes, backend string) (routes, profiles []map[string]any) {
+	t.Helper()
+	p := h.of(backend)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var doc struct{ Routes, Profiles []map[string]any }
+	if err := json.Unmarshal(p.doc(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc.Routes, doc.Profiles
+}
+
+func names(list []map[string]any, key string) string {
+	var out []string
+	for _, m := range list {
+		out = append(out, m[key].(string))
+	}
+	return strings.Join(out, ",")
+}
+
+// A models admin of a backend sees Settings > Subagent routes and
+// Profiles: she edits a route's description and saves it, adds a route and
+// deletes it, and makes, ticks, duplicates and deletes a profile.
+func TestProfilesAdminChrome(t *testing.T) {
+	t.Parallel()
+	e, h := profilesEnv(t)
+	e.is.as("sub-bob", userBob, "family")
+	runProfiles(t, e, "admin")
+	routes, profiles := settingsOf(t, h, backendHome)
+	if got := names(routes, "name"); got != "haiku,flash,kimi,sonnet,opus,fable" {
+		t.Fatalf("routes after the run = %s", got)
+	}
+	if !strings.Contains(routes[0]["description"].(string), "Edited in the browser.") || num(routes[0]["description_at"]) <= 3 {
+		t.Fatalf("haiku = %v", routes[0])
+	}
+	var mine map[string]any
+	for _, p := range profiles {
+		if p["name"] == "Night shift" {
+			mine = p
+		}
+	}
+	if mine == nil || names(profiles, "name") != "Default,Security work,Open models,Night shift" {
+		t.Fatalf("profiles = %s", names(profiles, "name"))
+	}
+	m := mine["match"].(map[string]any)
+	if got := strings.Join(toStrings(m["providers"]), ","); got != provClaude {
+		t.Fatalf("providers = %v (a ticked provider is saved as the provider id)", m)
+	}
+	if got := strings.Join(toStrings(m["models"]), ","); got != provDeep+"/"+modKimi {
+		t.Fatalf("models = %v (a single model is saved as provider/model)", m)
+	}
+	// Nothing reached the other backend.
+	if _, p := settingsOf(t, h, "pc"); names(p, "name") != "Default,Security work,Open models" {
+		t.Fatalf("pc profiles = %s", names(p, "name"))
+	}
+}
+
+func toStrings(v any) []string {
+	var out []string
+	for _, x := range v.([]any) {
+		out = append(out, x.(string))
+	}
+	return out
+}
+
+// Anyone with a backend has Profiles, and none of the Subagent routes tab;
+// the hub refuses a route change from them.
+func TestProfilesUserChrome(t *testing.T) {
+	t.Parallel()
+	e, h := profilesEnv(t)
+	e.is.as("sub-alice", userAlice)
+	runProfiles(t, e, "user")
+	routes, profiles := settingsOf(t, h, "pc")
+	if len(routes) != 6 || routes[0]["description"] != descHaiku {
+		t.Fatalf("a non-admin changed the routes: %v", routes[0])
+	}
+	if names(profiles, "name") != "Default,Security work,Open models,Mine" {
+		t.Fatalf("profiles = %s", names(profiles, "name"))
+	}
+	for _, c := range h.of("pc").calls {
+		if strings.Contains(c, " routes") || strings.Contains(c, " /routes") {
+			t.Fatalf("a route change reached Hermes: %s", c)
+		}
+	}
+}

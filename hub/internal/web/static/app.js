@@ -3351,7 +3351,7 @@
   const agentUI = window.HubAgent.create({ api, el, me: () => me, refreshMe: async () => { await refreshMe(); },
     openSettings: (k) => prefs.open(k, true) });
   const companionPane = window.HubCompanionSettings.create({ api, el, backend: () => window.HubCompanion.backend(), changed: () => window.HubCompanion.refresh() });
-  const prefs = window.HubSettings({ api, el, pushing, companion: { supported: () => window.HubCompanion.settingsReady(), pane: (b) => companionPane.pane(b) }, me: () => me, computers: () => computers, notices, logout, refreshMe, models: modelsUI, agent: agentUI,
+  const prefs = window.HubSettings({ api, el, pushing, companion: { supported: () => window.HubCompanion.settingsReady(), pane: (b) => companionPane.pane(b) }, me: () => me, computers: () => computers, notices, logout, refreshMe, models: modelsUI, agent: agentUI, profiles: window.HubProfiles.create({ api, el, me: () => me }),
     closeSide: () => openSide(false), promptsChanged: () => composer.promptsChanged() });
 
   // quickPanel opens or closes the chat's panel of tools, skills,

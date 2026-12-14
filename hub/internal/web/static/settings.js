@@ -23,6 +23,8 @@ window.HubSettings = (ctx) => {
     ["agent", "Agent", (me) => !!me.agent_admin && !!agent],
     ["tools", "Skills and tools", (me) => !!me.agent_admin && !!agent],
     ["shared", "Skills", (me) => !me.agent_admin && !!agent && !!me.skill_shares && (me.skill_share_backends || []).length > 0],
+    ["profiles", "Profiles", (me) => !!me.model_settings && !!ctx.profiles],
+    ["routes", "Subagent routes", (me) => !!me.model_settings && !!ctx.profiles && (me.models_admin_backends || []).length > 0],
     ["notifications", "Notifications", (me) => me.notify],
     ["companion", "Companion", () => !!ctx.companion && ctx.companion.supported()],
     ["telegram", "Telegram", (me) => !!me.telegram_steps || !!me.telegram_admin],
@@ -134,6 +136,8 @@ window.HubSettings = (ctx) => {
     if (k === "prompts") { drawPrompts(); loadPrompts(); }
     if (k === "users") people.load();
     if (k === "models") modelsPane().load();
+    if (k === "profiles") ctx.profiles.profilesPane(document.getElementById("set-profiles"));
+    if (k === "routes") ctx.profiles.routesPane(document.getElementById("set-routes"));
     if (k === "companion") ctx.companion.pane(document.getElementById("set-companion"));
     if (k === "agent") agent.agentPane(document.getElementById("set-agent"));
     if (k === "tools") agent.toolsPane(document.getElementById("set-tools"));

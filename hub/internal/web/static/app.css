@@ -2112,3 +2112,39 @@ pre.diff.tool-box { tab-size: 4; }
 #set-companion .qsec input[type="text"].add { flex: 1; min-width: 0; }
 #set-companion .cchip button { min-height: 2rem; }
 #set-companion .fields.off { opacity: .5; }
+
+/* Settings > Profiles and Subagent routes (profiles.js), from mockup v9 screens 1-4. */
+.pf .row { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+.pf .grow { flex: 1; min-width: 0; }
+.pf h4 { margin: 0 0 .15rem; font-size: 1rem; }
+.pf .muted { color: var(--muted); font-size: .9rem; }
+.pf .sec { margin: 1.2rem 0 .3rem; font-weight: 600; }
+.pf .card, .pf .rcard { border: 1px solid var(--line); border-radius: 10px; padding: .75rem; margin-bottom: .6rem; background: var(--card); }
+.pf .rcard .desc { margin: .5rem 0; white-space: pre-wrap; }
+.pf .flags { display: flex; gap: .4rem; flex-wrap: wrap; margin: .4rem 0; }
+.pf .flag { font-size: .78rem; padding: .1rem .5rem; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.pf .flag.yes { border-color: var(--accent); color: var(--accent); }
+.pf .tag { display: inline-block; font-size: .75rem; font-weight: 600; padding: .1rem .5rem; border-radius: 999px; background: var(--hover); color: var(--accent); vertical-align: middle; }
+.pf .chips { display: flex; gap: .4rem; flex-wrap: wrap; margin: .4rem 0; }
+.pf .chip { display: inline-flex; align-items: center; min-height: 2rem; padding: .1rem .75rem; border-radius: 999px; border: 1px solid var(--line); font-size: .88rem; }
+.pf .opt { display: flex; gap: .6rem; align-items: flex-start; padding: .5rem 0; border-top: 1px solid var(--line); }
+.pf .opt input { width: 1.4rem; height: 1.4rem; margin-top: .1rem; flex: none; }
+.pf .prov { border-top: 1px solid var(--line); }
+.pf .prov > .opt { border-top: 0; }
+.pf .prov details { margin: 0 0 .25rem 2rem; }
+.pf .rt { border-top: 1px solid var(--line); padding: .4rem 0; }
+.pf .rt > .opt { border-top: 0; }
+.pf .rt details { margin: 0 0 .25rem 2rem; }
+.pf details > summary { min-height: 2.25rem; display: flex; align-items: center; cursor: pointer; color: var(--accent); }
+.pf .kv { display: grid; grid-template-columns: minmax(7.5rem, 12.5rem) minmax(0, 1fr); gap: .4rem .8rem; align-items: center; padding: .5rem 0; border-top: 1px solid var(--line); }
+@media (max-width: 560px) { .pf .kv { grid-template-columns: minmax(0, 1fr); } }
+.pf .kv select, .pf .kv input[type="text"], .pf .kv input[type="number"] { width: 100%; }
+.pf select.f { font: inherit; padding: .4rem .55rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); min-height: 2.5rem; min-width: 0; max-width: 100%; }
+.pf textarea { font: inherit; width: 100%; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); padding: .5rem; resize: vertical; line-height: 1.4; }
+.pf .ov { margin: .5rem 0; }
+.pf .ov .lab { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; font-weight: 500; margin-bottom: .25rem; }
+.pf .read { background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: .65rem; margin: .4rem 0; font: .82rem/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pf .actions { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .9rem; }
+.pf button.danger-btn { color: var(--warn); border-color: var(--warn); }
+.pf button.link { border: 0; background: none; color: var(--accent); padding: .4rem .25rem; min-height: 2.25rem; }
+.pf .hint { margin-bottom: .6rem; }
