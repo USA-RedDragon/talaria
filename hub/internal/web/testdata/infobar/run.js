@@ -41,7 +41,7 @@ const { connect } = open;
     if (firefox) { await c.goto(u); await until(ready, "the page"); } else await c.load(u, ready, "the page");
   };
   const tap = async (sel) => {
-    await until(`document.querySelector(${JSON.stringify(sel)})`, "to see " + sel);
+    await until(`(() => { const n = document.querySelector(${JSON.stringify(sel)}); return n && n.getBoundingClientRect().width > 0; })()`, "to see " + sel + " with a box");
     await sleep(120);
     const p = await ev(`(() => { const n = document.querySelector(${JSON.stringify(sel)}); n.scrollIntoView({ block: "center" }); const r = n.getBoundingClientRect(); return { x: r.x + Math.min(r.width / 2, 60), y: r.y + r.height / 2, w: r.width }; })()`);
     assert.ok(p && p.w, "no box for " + sel);
