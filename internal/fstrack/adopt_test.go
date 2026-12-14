@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ const (
 type adoptRig struct {
 	*harness
 	root   string
+	mu     sync.Mutex
 	procs  map[string][]fstrack.Proc
 	linked map[[2]int]bool
 	docker map[string]fstrack.DockerInfo
@@ -42,8 +44,12 @@ func newAdoptRig(t *testing.T) *adoptRig {
 	src := newFake()
 	srv := fstrack.NewServer(src, fstrack.ServerOptions{CgroupRoot: root, Version: "v-test", SkipFSCheck: true,
 		DrainTimeout: 2 * time.Second,
-		Procs:        func(cg string) []fstrack.Proc { return r.procs[cg] },
-		Linked:       func(a, b int) bool { return !r.notReady.Load() && r.linked[[2]int{a, b}] },
+		Procs: func(cg string) []fstrack.Proc {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			return r.procs[cg]
+		},
+		Linked: func(a, b int) bool { return !r.notReady.Load() && r.linked[[2]int{a, b}] },
 		Docker: func(id string) (fstrack.DockerInfo, error) {
 			if i, ok := r.docker[id]; ok {
 				return i, nil
@@ -68,12 +74,18 @@ func (r *adoptRig) command(c *fstrack.Client, name string, procs ...fstrack.Proc
 	if err := os.MkdirAll(filepath.Join(r.root, cg), 0o755); err != nil {
 		r.t.Fatal(err)
 	}
-	r.procs[cg] = procs
+	r.setProcs(cg, procs)
 	w, err := c.Watch(ctx(r.t), cg)
 	if err != nil {
 		r.t.Fatal(err)
 	}
 	return cg, w
+}
+
+func (r *adoptRig) setProcs(cg string, procs []fstrack.Proc) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.procs[cg] = procs
 }
 
 // made reports a new cgroup the way the programs do: they put it in the
@@ -284,5 +296,114 @@ func TestRunUnitWhoseFirstProcessHasNoStdioYetIsAttributed(t *testing.T) {
 	r.creates(611, 999, "/h/spare/slow")
 	if got := created(t, c, w); !slices.Equal(got, []string{"/h/spare/slow"}) {
 		t.Errorf("created = %v", got)
+	}
+}
+
+func adopted(t *testing.T, c *fstrack.Client, w string) []fstrack.Unit {
+	t.Helper()
+	got, err := c.Adopted(ctx(t), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// A unit that systemd-run --user hands to the user manager outlives the
+// systemd-run: the watch lists it, and the files it writes after the
+// systemd-run is gone still belong to the command while the watch runs.
+func TestNamedUnitIsListedAndKeepsItsFilesAfterTheSystemdRunEnded(t *testing.T) {
+	t.Parallel()
+	r := newAdoptRig(t)
+	c := r.client(1000)
+	cg, w := r.command(c, "a", sysRun(10, "--unit", "sdk-osxcross", "docker", "buildx", "build", "-o", "type=local,dest=/h/spare/out", "."))
+	unit := appSlice + "sdk-osxcross.service"
+	r.made(500, unit)
+	if got := adopted(t, c, w); !slices.Equal(got, []fstrack.Unit{{Cgroup: unit, ID: 500}}) {
+		t.Fatalf("adopted = %+v, want the named unit", got)
+	}
+	r.setProcs(cg, nil) // systemd-run returned; the unit runs on
+	r.creates(500, 501, "/h/spare/out")
+	rep, err := c.Unwatch(ctx(t), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Created) != 1 || rep.Created[0].Path != "/h/spare/out" {
+		t.Errorf("created = %+v, want the unit's output", rep.Created)
+	}
+	if !slices.Equal(rep.Units, []fstrack.Unit{{Cgroup: unit, ID: 500}}) {
+		t.Errorf("report units = %+v, want the named unit", rep.Units)
+	}
+}
+
+func TestNamedScopeUnitIsAttributed(t *testing.T) {
+	t.Parallel()
+	r := newAdoptRig(t)
+	c := r.client(1000)
+	_, w := r.command(c, "a", sysRun(10, "--scope", "--unit=job1", "make"))
+	r.made(510, appSlice+"job1.scope")
+	r.creates(510, 10, "/h/spare/build")
+	if got := adopted(t, c, w); !slices.Equal(got, []fstrack.Unit{{Cgroup: appSlice + "job1.scope", ID: 510}}) {
+		t.Errorf("adopted = %+v", got)
+	}
+	if got := created(t, c, w); !slices.Equal(got, []string{"/h/spare/build"}) {
+		t.Errorf("created = %v", got)
+	}
+}
+
+// systemd-run --scope moves its own process into the new scope and execs
+// the command there: the scope is proven by that same process.
+func TestUnnamedRunScopeIsProvenByTheSystemdRunProcessMovingIntoIt(t *testing.T) {
+	t.Parallel()
+	r := newAdoptRig(t)
+	c := r.client(1000)
+	_, wa := r.command(c, "a", sysRun(10, "--scope", "make"))
+	_, wb := r.command(c, "b", sysRun(11, "--scope", "make"))
+	unit := appSlice + "run-u77.scope"
+	r.setProcs(unit, []fstrack.Proc{{PID: 10, Comm: "make"}})
+	r.made(520, unit)
+	time.Sleep(50 * time.Millisecond)
+	r.creates(520, 10, "/h/spare/scoped")
+	if got := adopted(t, c, wa); !slices.Equal(got, []fstrack.Unit{{Cgroup: unit, ID: 520}}) {
+		t.Errorf("A adopted = %+v, want the scope", got)
+	}
+	if got := adopted(t, c, wb); len(got) != 0 {
+		t.Errorf("B adopted = %+v, want none", got)
+	}
+	if got := created(t, c, wa); !slices.Equal(got, []string{"/h/spare/scoped"}) {
+		t.Errorf("A created = %v", got)
+	}
+	if got := created(t, c, wb); len(got) != 0 {
+		t.Errorf("B created = %v", got)
+	}
+}
+
+// A scope whose process is no watched systemd-run is no command's: a
+// desktop app or a unit started outside any talaria command.
+func TestScopeOfAnUnwatchedProcessIsNotAdopted(t *testing.T) {
+	t.Parallel()
+	r := newAdoptRig(t)
+	c := r.client(1000)
+	_, w := r.command(c, "a", sysRun(10, "--scope", "make"))
+	unit := appSlice + "run-u78.scope"
+	r.setProcs(unit, []fstrack.Proc{{PID: 99, Comm: "make"}})
+	r.made(530, unit)
+	time.Sleep(50 * time.Millisecond)
+	r.creates(530, 99, "/h/spare/foreign")
+	if got := adopted(t, c, w); len(got) != 0 {
+		t.Errorf("adopted = %+v, want none", got)
+	}
+	if got := created(t, c, w); len(got) != 0 {
+		t.Errorf("created = %v, want none", got)
+	}
+}
+
+func TestAdoptedOfAnotherUsersWatchIsRefused(t *testing.T) {
+	t.Parallel()
+	r := newAdoptRig(t)
+	c := r.client(1000)
+	_, w := r.command(c, "a", sysRun(10, "--unit=u", "true"))
+	other := r.client(1001)
+	if _, err := other.Adopted(ctx(t), w); !errors.Is(err, fstrack.ErrNoWatch) {
+		t.Errorf("err = %v, want ErrNoWatch", err)
 	}
 }

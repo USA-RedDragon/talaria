@@ -123,6 +123,9 @@ type Spool struct {
 	Busy func(cg string, holder int) bool
 	// ProcRoot, for tests, replaces /proc in Owners.
 	ProcRoot string
+	// CgroupRoot, for tests, replaces /sys/fs/cgroup in the unit owner
+	// records.
+	CgroupRoot string
 
 	ownersSwept atomic.Int64
 }
@@ -145,9 +148,14 @@ type spooled struct {
 	// trace is the id of the command's file tracking watch, and cg the
 	// cgroup it watches.
 	trace, cg string
-	// late: the report may wait for the scope's survivors.
+	// late: the report may wait for the scope's survivors and for the
+	// units the command started (systemd-run --user).
 	late bool
 	busy func(cg string, holder int) bool
+	// sp keeps the owner records; owner is who started the command.
+	sp       *Spool
+	owner    Owner
+	recorded map[uint64]bool
 
 	mu        sync.Mutex
 	state     holdState
@@ -273,7 +281,7 @@ func (sp *Spool) start(id, shell string, req Request, out func([]byte), grace ti
 		return fail(err)
 	}
 	s := &spooled{dir: dir, scope: sp.Scope, unit: unit, tracer: sp.Tracer, trace: trace, cg: cg, late: req.LateTrace, busy: sp.Busy, state: st,
-		released: make(chan struct{})}
+		sp: sp, owner: req.Owner, released: make(chan struct{})}
 	return s.run(pid, 0, out), nil
 }
 
@@ -366,6 +374,7 @@ type Adoptable struct {
 	pid        int
 	state      holdState
 	unit       string
+	owner      Owner
 }
 
 // Adoptable lists the commands in the spool that a holder still runs or
@@ -418,14 +427,15 @@ func loadAdoptable(dir string) (Adoptable, bool) {
 	if err != nil || pid <= 0 {
 		return Adoptable{}, false
 	}
-	return Adoptable{ID: spec.ID, File: st.File, Wire: st.Wire, dir: dir, pid: pid, state: st, unit: spec.Unit}, true
+	return Adoptable{ID: spec.ID, File: st.File, Wire: st.Wire, dir: dir, pid: pid, state: st, unit: spec.Unit, owner: spec.Owner}, true
 }
 
 // Adopt takes over a command from Adoptable: its output from the
 // confirmed point on goes to out, from one goroutine in order, and its
 // deadline applies again.
 func (sp *Spool) Adopt(a Adoptable, out func([]byte)) *Process {
-	s := &spooled{dir: a.dir, scope: sp.Scope, unit: a.unit, tracer: sp.Tracer, state: a.state, released: make(chan struct{})}
+	s := &spooled{dir: a.dir, scope: sp.Scope, unit: a.unit, tracer: sp.Tracer, state: a.state, sp: sp, owner: a.owner,
+		released: make(chan struct{})}
 	if id, err := os.ReadFile(filepath.Join(a.dir, traceFile)); err == nil && sp.Tracer != nil {
 		s.trace = strings.TrimSpace(string(id))
 	}
@@ -699,12 +709,69 @@ func cgroupBusy(cg string, holder int) bool {
 	return busy
 }
 
-// finishLate ends the watch once the scope has no process left (or after
-// lateMax) and delivers the report on late.
+// adoptedLister is a Tracer that lists the cgroups a watched command
+// started outside its scope (fstrack.Tracer.Adopted).
+type adoptedLister interface {
+	Adopted(ctx context.Context, id string) ([]fstrack.Unit, error)
+}
+
+// units asks the tracer for the units the command started outside its own
+// scope (a systemd-run --user unit, a container), which the tracer proved
+// from the kernel's events, and records each one's owner the first time.
+// A tracer that cannot tell gives none.
+func (s *spooled) units() []fstrack.Unit {
+	l, ok := s.tracer.(adoptedLister)
+	if !ok || s.trace == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	us, err := l.Adopted(ctx, s.trace)
+	if err != nil {
+		slog.Debug("No units of the command from the file tracking service", "error", err)
+		return nil
+	}
+	if s.sp != nil && s.owner != (Owner{}) {
+		for _, u := range us {
+			if s.recorded[u.ID] {
+				continue
+			}
+			if err := s.sp.RecordUnitOwner(u, s.owner); err != nil {
+				slog.Warn("Could not record the owner of a unit a command started", "cgroup", u.Cgroup, "error", err)
+				continue
+			}
+			if s.recorded == nil {
+				s.recorded = map[uint64]bool{}
+			}
+			s.recorded[u.ID] = true
+		}
+	}
+	return us
+}
+
+// unitsBusy reports whether one of the units holds a process.
+func (s *spooled) unitsBusy(us []fstrack.Unit) bool {
+	for _, u := range us {
+		if s.busy != nil && s.busy(u.Cgroup, 0) || s.busy == nil && cgroupBusy(u.Cgroup, 0) {
+			return true
+		}
+	}
+	return false
+}
+
+// running reports whether the command left work behind: a process in its
+// scope, or a unit it started that still runs.
+func (s *spooled) running() bool {
+	return s.survivors() || s.unitsBusy(s.units())
+}
+
+// finishLate ends the watch once the scope and the units the command
+// started have no process left (or after lateMax) and delivers the report
+// on late.
 func (s *spooled) finishLate(late chan<- *fstrack.Report, dir string) {
 	defer close(late)
 	deadline := time.Now().Add(lateMax)
-	for s.survivors() && time.Now().Before(deadline) {
+	for s.running() && time.Now().Before(deadline) {
 		time.Sleep(lateEvery)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -718,11 +785,14 @@ func (s *spooled) finishLate(late chan<- *fstrack.Report, dir string) {
 }
 
 func (s *spooled) end(p *Process, res Result) {
-	if s.trace != "" && s.tracer != nil && s.late && s.cg != "" && s.survivors() {
+	if s.trace != "" && s.tracer != nil && s.late && s.cg != "" && s.running() {
 		late := make(chan *fstrack.Report, 1)
 		res.Late = late
 		go s.finishLate(late, filepath.Dir(s.dir))
 	} else if s.trace != "" && s.tracer != nil {
+		if !s.late || s.cg == "" {
+			s.units() // record the owners of the units it started
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		rep, err := s.tracer.Finish(ctx, s.trace)
 		cancel()

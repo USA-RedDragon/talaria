@@ -104,6 +104,18 @@ func (t *Tracer) Watch(ctx context.Context, cgroup string) (string, error) {
 	return id, err
 }
 
+// Adopted lists the cgroups the watch id's command started outside its
+// own (Client.Adopted).
+func (t *Tracer) Adopted(ctx context.Context, id string) ([]Unit, error) {
+	var u []Unit
+	err := t.do(ctx, func(c *Client) error {
+		var err error
+		u, err = c.Adopted(ctx, id)
+		return err
+	})
+	return u, err
+}
+
 // Finish ends the watch id and returns its report, with the service's
 // mode in it.
 func (t *Tracer) Finish(ctx context.Context, id string) (*Report, error) {

@@ -179,7 +179,8 @@ func (s *Server) cgroupMade(e Event) {
 	}
 	keep := a.w != nil
 	base := path.Base(p)
-	if m := userUnitPrefix.FindStringSubmatch(p); !keep && m != nil && strings.HasSuffix(base, ".service") {
+	service, scope := strings.HasSuffix(base, ".service"), strings.HasSuffix(base, ".scope")
+	if m := userUnitPrefix.FindStringSubmatch(p); !keep && m != nil && (service || scope) {
 		uid, _ := strconv.Atoi(m[1])
 		a.uid = int64(uid)
 		var named []*watch
@@ -188,9 +189,19 @@ func (s *Server) cgroupMade(e Event) {
 				continue
 			}
 			for _, pr := range s.procs(w.cgroup) {
-				if isSystemdRun(pr) && sameUnit(systemdRunUnit(pr.Argv), base) {
+				if !isSystemdRun(pr) {
+					continue
+				}
+				unit, asScope := systemdRunUnit(pr.Argv), systemdRunScope(pr.Argv)
+				if sameUnit(unit, base, asScope) {
 					named = append(named, w)
 					break
+				}
+				if scope && asScope && unit == "" {
+					if a.cands == nil {
+						a.cands = map[int]*watch{}
+					}
+					a.cands[pr.PID] = w
 				}
 			}
 		}
@@ -198,8 +209,11 @@ func (s *Server) cgroupMade(e Event) {
 		case len(named) == 1:
 			a.w = named[0]
 			keep = true
-		case len(named) == 0 && strings.HasPrefix(base, "run-"):
+		case len(named) == 0 && service && strings.HasPrefix(base, "run-"):
 			keep = true // proven by the stdio of its first process
+			go s.proveRunUnit(a.id, p)
+		case len(named) == 0 && len(a.cands) > 0:
+			keep = true // proven by the systemd-run process found in it
 			go s.proveRunUnit(a.id, p)
 		}
 	}
@@ -301,9 +315,15 @@ func (s *Server) route(c Change) {
 }
 
 // link tries to prove, from a process of the new cgroup, which watched
-// systemd-run started it: exactly one may hold the process's pipe or pty.
+// systemd-run started it: the systemd-run --scope process itself, or for a
+// run-*.service exactly one systemd-run that holds the process's pipe or pty.
 func (s *Server) link(a *adoption, pid int) {
-	if a.uid < 0 || !strings.HasPrefix(path.Base(a.path), "run-") {
+	if w := a.cands[pid]; w != nil && s.watches[w.id] == w {
+		a.w = w
+		return
+	}
+	base := path.Base(a.path)
+	if a.uid < 0 || !strings.HasPrefix(base, "run-") || !strings.HasSuffix(base, ".service") {
 		return
 	}
 	var owners []*watch

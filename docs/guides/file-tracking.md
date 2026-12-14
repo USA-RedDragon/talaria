@@ -26,6 +26,17 @@ The file tools are always on. Without the file tracking service, commands are co
 
 With the service, Talaria asks the kernel instead. Each agent command runs in a systemd scope of its own, and the service records which paths the processes in that scope create, as they create them. Talaria keeps the top of each new tree: a new folder stands for everything inside it. A file a command only changes (a file that existed before, rewritten or replaced) is not counted as created. A file that was created and then removed again by the same command is not counted either.
 
+### Work a command hands to systemd
+
+`systemd-run --user` asks your user manager to start the work as a unit of its own, in a cgroup outside the command's scope, and then returns. The kernel tells the service about every cgroup made while a command is watched. The service keeps a new unit only when a watched `systemd-run` proves it started it: the `--unit` name it was run with, a pipe or terminal it shares with the unit's process (`--pipe`, `--pty`), or, for `systemd-run --scope`, the `systemd-run` process itself moving into the new scope. Then:
+
+- the files the unit's processes create count as the command's, also after `systemd-run` has returned, until the unit ends (at most 24 hours);
+- the daemon records the unit as started by the chat that ran the command, in `owners/units/` of its state folder, with the id of the unit's cgroup. A unit of the same name started again later has another cgroup and is not covered. The record goes when the unit is gone.
+
+So an agent can stop a unit it started and delete what the unit wrote without asking, and a unit you or another chat started stays someone else's.
+
+Docker: a container started with `docker run` counts when the command named it (`--name`) or bind-mounts a folder it names. Work the docker daemon or a buildx builder does in its own long-running cgroup is not counted. A `docker buildx build -o type=local,dest=...` export is written by the `docker` client, so it counts when the client runs in the command or in a unit the command started.
+
 So that tool caches do not fill the list, a traced path is kept when it is directly in your home folder, `~/.cache`, `~/Projects` or the chat's folder, or when the command names it. A new folder deep inside, say, `~/.cache/go-build` is left out.
 
 ## What is never tracked or attributed

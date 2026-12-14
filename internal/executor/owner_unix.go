@@ -4,12 +4,18 @@ package executor
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/USA-RedDragon/talaria/internal/fstrack"
 )
 
 // Who started a command is kept in <state>/owners/<scope unit>.json, next to
@@ -79,6 +85,9 @@ func (sp *Spool) Owners(pids []int) map[int]PidOwner {
 		}
 		unit := scopeOf(string(data))
 		if unit == "" {
+			if o, ok := sp.unitOwner(cgroupPath(string(data))); ok {
+				out[pid] = o
+			}
 			continue
 		}
 		var owner Owner
@@ -86,6 +95,108 @@ func (sp *Spool) Owners(pids []int) map[int]PidOwner {
 		out[pid] = PidOwner{Unit: unit, Owner: owner}
 	}
 	return out
+}
+
+// A command can start work outside its scope: systemd-run --user has the
+// user manager start a unit in a cgroup of its own. The file tracking
+// service proves which watched command made such a cgroup (fstrack.Unit);
+// its owner is kept in <state>/owners/units/<hash of the cgroup>.json with
+// the cgroup's id (its directory's inode). A unit of the same name started
+// later is a new cgroup with another id, so the record does not carry over.
+const unitsDir = "units"
+
+type unitRecord struct {
+	Cgroup string `json:"cgroup"`
+	ID     uint64 `json:"id"`
+	Owner
+}
+
+func (sp *Spool) unitsPath() string { return filepath.Join(sp.ownersPath(), unitsDir) }
+
+func (sp *Spool) cgroupRoot() string {
+	if sp.CgroupRoot != "" {
+		return sp.CgroupRoot
+	}
+	return "/sys/fs/cgroup"
+}
+
+func unitFile(cg string) string {
+	h := sha256.Sum256([]byte(cg))
+	return hex.EncodeToString(h[:16]) + ".json"
+}
+
+// cgroupID is the id of the cgroup directory dir, 0 when it is gone.
+func cgroupID(dir string) uint64 {
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return 0
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || !fi.IsDir() {
+		return 0
+	}
+	return st.Ino
+}
+
+// RecordUnitOwner keeps owner as the owner of the unit cgroup u, which the
+// file tracking service proved one of owner's commands started.
+func (sp *Spool) RecordUnitOwner(u fstrack.Unit, owner Owner) error {
+	if u.ID == 0 || !strings.HasPrefix(u.Cgroup, "/") || path.Clean(u.Cgroup) != u.Cgroup || u.Cgroup == "/" || owner == (Owner{}) {
+		return os.ErrInvalid
+	}
+	if err := os.MkdirAll(sp.unitsPath(), 0o700); err != nil {
+		return err
+	}
+	return writeJSONFile(filepath.Join(sp.unitsPath(), unitFile(u.Cgroup)), unitRecord{Cgroup: u.Cgroup, ID: u.ID, Owner: owner})
+}
+
+// cgroupPath is the cgroup v2 path in a cgroup file's contents, or "".
+func cgroupPath(cgroup string) string {
+	for line := range strings.SplitSeq(cgroup, "\n") {
+		if p, ok := strings.CutPrefix(line, "0::"); ok && strings.HasPrefix(p, "/") {
+			return path.Clean(p)
+		}
+	}
+	return ""
+}
+
+// unitOwner is the recorded owner of the unit cgroup cg is, or is in, when
+// that cgroup is still the one the record was made for.
+func (sp *Spool) unitOwner(cg string) (PidOwner, bool) {
+	for p := cg; p != "" && p != "/" && p != "."; p = path.Dir(p) {
+		var rec unitRecord
+		if readJSONFile(filepath.Join(sp.unitsPath(), unitFile(p)), &rec) != nil || rec.Cgroup != p {
+			continue
+		}
+		if rec.ID == 0 || cgroupID(filepath.Join(sp.cgroupRoot(), p)) != rec.ID {
+			continue
+		}
+		return PidOwner{Unit: path.Base(p), Owner: rec.Owner}, true
+	}
+	return PidOwner{}, false
+}
+
+// ForgetUnitOwners removes the unit records older than minAge whose cgroup
+// is gone or is another cgroup now.
+func (sp *Spool) ForgetUnitOwners(minAge time.Duration) {
+	entries, err := os.ReadDir(sp.unitsPath())
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || time.Since(info.ModTime()) < minAge {
+			continue
+		}
+		file := filepath.Join(sp.unitsPath(), e.Name())
+		var rec unitRecord
+		if readJSONFile(file, &rec) != nil || rec.ID == 0 || cgroupID(filepath.Join(sp.cgroupRoot(), rec.Cgroup)) != rec.ID {
+			_ = os.Remove(file)
+		}
+	}
 }
 
 // ForgetOwners removes the records of the scopes for which live says false.
@@ -118,6 +229,7 @@ func (sp *Spool) sweepOwners() {
 	if sp.Scope == nil || now-last < int64(ownersSweepGap) || !sp.ownersSwept.CompareAndSwap(last, now) {
 		return
 	}
+	go sp.ForgetUnitOwners(ownersMinAge)
 	go sp.ForgetOwners(func(unit string) bool {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

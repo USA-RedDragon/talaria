@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/USA-RedDragon/talaria/internal/executor"
+	"github.com/USA-RedDragon/talaria/internal/fstrack"
 	"github.com/USA-RedDragon/talaria/protocol"
 	"github.com/coder/websocket"
 )
@@ -88,5 +90,55 @@ func TestProcOwnerIsRefusedOnALegWithoutTheCapability(t *testing.T) {
 	res := askProcOwners(t, nil, nil, []int{1})
 	if res.OK || res.Code != protocol.FileRefused {
 		t.Fatalf("got %+v", res)
+	}
+}
+
+// A process of a unit a traced command started with systemd-run --user
+// runs outside every talaria scope; its owner is the unit's record, while
+// the unit's cgroup is the one the record was made for.
+func TestProcOwnerAnswersForAUnitACommandStarted(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	exe, _ := os.Executable()
+	sp, err := executor.NewSpool(filepath.Join(base, "commands"), exe, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proc, cgRoot := t.TempDir(), t.TempDir()
+	sp.ProcRoot, sp.CgroupRoot = proc, cgRoot
+	unitCg := "/user.slice/user-1000.slice/user@1000.service/app.slice/sdk-osxcross.service"
+	foreignCg := "/user.slice/user-1000.slice/user@1000.service/app.slice/by-hand.service"
+	for pid, cg := range map[string]string{"401": unitCg, "402": foreignCg} {
+		if err := os.MkdirAll(filepath.Join(proc, pid), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(proc, pid, "cgroup"), []byte("0::"+cg+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(cgRoot, cg), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fi, err := os.Stat(filepath.Join(cgRoot, unitCg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("no inode")
+	}
+	id := st.Ino
+	if err := sp.RecordUnitOwner(fstrack.Unit{Cgroup: unitCg, ID: id}, executor.Owner{Chat: "chat-w", By: "sa-1-w", Session: "s-w"}); err != nil {
+		t.Fatal(err)
+	}
+	res := askProcOwners(t, []string{protocol.CapabilityProcOwner}, sp, []int{401, 402})
+	if !res.OK || len(res.Procs) != 2 {
+		t.Fatalf("got %+v", res)
+	}
+	if got := res.Procs[0]; got.PID != 401 || got.Unit != "sdk-osxcross.service" || got.Chat != "chat-w" || got.By != "sa-1-w" {
+		t.Errorf("pid 401: %+v", got)
+	}
+	if got := res.Procs[1]; got.PID != 402 || got.Unit != "" || got.Chat != "" {
+		t.Errorf("pid 402 (a unit started outside any talaria command): %+v", got)
 	}
 }

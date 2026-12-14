@@ -371,12 +371,47 @@ func (s *Server) endWatch(ctx context.Context, uid uint32, id string) (*Report, 
 		return nil, fmt.Errorf("%w: no watch %q of yours", ErrNoWatch, id)
 	}
 	drained := s.drain(ctx)
+	s.mu.Lock()
+	units := s.unitsOf(w)
+	s.mu.Unlock()
 	lost := s.remove(w)
 	s.mu.Lock()
 	r := w.tree.Result()
 	notes := slices.Clone(w.notes)
 	s.mu.Unlock()
-	return &Report{Result: r, Lost: lost, Incomplete: lost > 0 || r.Overflow || !drained, Notes: notes}, nil
+	return &Report{Result: r, Lost: lost, Incomplete: lost > 0 || r.Overflow || !drained, Notes: notes, Units: units}, nil
+}
+
+// adoptedOf answers the adopted op: the watch's proven cgroups once the
+// events already submitted are read. The asking connection takes the watch
+// over, as a daemon that restarted while a unit runs keeps asking.
+func (s *Server) adoptedOf(ctx context.Context, conn uint64, uid uint32, id string) ([]Unit, error) {
+	s.mu.Lock()
+	w := s.watches[id]
+	s.mu.Unlock()
+	if w == nil || w.uid != uid {
+		return nil, fmt.Errorf("%w: no watch %q of yours", ErrNoWatch, id)
+	}
+	s.drain(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.watches[id] != w {
+		return nil, fmt.Errorf("%w: no watch %q of yours", ErrNoWatch, id)
+	}
+	w.owner, w.orphaned = conn, time.Time{}
+	return s.unitsOf(w), nil
+}
+
+// unitsOf lists the cgroups proven to belong to w, by path. s.mu is held.
+func (s *Server) unitsOf(w *watch) []Unit {
+	var out []Unit
+	for _, a := range s.adopt {
+		if a.w == w {
+			out = append(out, Unit{Cgroup: a.path, ID: a.id})
+		}
+	}
+	slices.SortFunc(out, func(x, y Unit) int { return strings.Compare(x.Cgroup, y.Cgroup) })
+	return out
 }
 
 // ActiveWatches is how many watches the service keeps for commands.
@@ -498,6 +533,12 @@ func (s *Server) answer(ctx context.Context, conn uint64, uid uint32, req Reques
 			return fail(err)
 		}
 		return Response{OK: true, Report: r}
+	case "adopted":
+		u, err := s.adoptedOf(ctx, conn, uid, req.ID)
+		if err != nil {
+			return fail(err)
+		}
+		return Response{OK: true, Units: u}
 	case "stats":
 		s.mu.Lock()
 		n := 0

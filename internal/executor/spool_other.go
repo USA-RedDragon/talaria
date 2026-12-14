@@ -5,6 +5,8 @@ package executor
 import (
 	"errors"
 	"time"
+
+	"github.com/USA-RedDragon/talaria/internal/fstrack"
 )
 
 // ErrNoSpool is returned where commands cannot outlive the daemon.
@@ -15,8 +17,8 @@ type Spool struct {
 	Dir    string
 	Tracer Tracer
 	Busy   func(string, int) bool
-	// ProcRoot is unused here.
-	ProcRoot string
+	// ProcRoot and CgroupRoot are unused here.
+	ProcRoot, CgroupRoot string
 }
 
 // spooled is unused outside Unix.
@@ -63,3 +65,9 @@ func (*Spool) RecordOwner(string, Owner) error { return nil }
 
 // ForgetOwners is unused outside Unix.
 func (*Spool) ForgetOwners(func(string) bool) {}
+
+// RecordUnitOwner is unused outside Unix.
+func (*Spool) RecordUnitOwner(fstrack.Unit, Owner) error { return nil }
+
+// ForgetUnitOwners is unused outside Unix.
+func (*Spool) ForgetUnitOwners(time.Duration) {}

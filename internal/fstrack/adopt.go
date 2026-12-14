@@ -15,9 +15,12 @@ import (
 // service keeps such a cgroup only when it can prove that a watched
 // command made it start, and otherwise drops it:
 //
-//   - a user unit named by the --unit (-u) the watched systemd-run passed;
+//   - a user unit (service or scope) named by the --unit (-u) the watched
+//     systemd-run passed;
 //   - a run-*.service of the user manager whose process shares a pipe or a
 //     pty with the watched systemd-run (--pipe, --pty);
+//   - a user scope whose process is the watched systemd-run --scope itself,
+//     which systemd-run moves into the scope before it execs the command;
 //   - a docker-<id>.scope whose container (asked from the docker daemon)
 //     carries the --name or a bind mount source the watched docker command
 //     named.
@@ -47,8 +50,12 @@ type adoption struct {
 	// waits for proof.
 	w *watch
 	// uid is the user of the user manager the cgroup is under, -1 else.
-	uid     int64
-	docker  string // the container id of a docker scope
+	uid    int64
+	docker string // the container id of a docker scope
+	// cands are the watched systemd-run --scope processes without a unit
+	// name when the scope appeared: systemd-run moves its own process into
+	// the scope it asks for, so the one of them found in it proves it.
+	cands   map[int]*watch
 	changes []Change
 	over    bool
 }
@@ -103,6 +110,27 @@ func systemdRunUnit(argv []string) string {
 	return ""
 }
 
+// systemdRunScope reports whether the systemd-run command line asks for a
+// scope (--scope) rather than a service.
+func systemdRunScope(argv []string) bool {
+	for i := 1; i < len(argv); i++ {
+		a := argv[i]
+		switch {
+		case a == "--":
+			return false
+		case a == "--scope":
+			return true
+		case strings.HasPrefix(a, "-"):
+			if !strings.Contains(a, "=") && systemdRunValueOpts[a] {
+				i++
+			}
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 func isSystemdRun(p Proc) bool { return p.Comm == "systemd-run" }
 
 func isDockerCLI(p Proc) bool {
@@ -110,13 +138,17 @@ func isDockerCLI(p Proc) bool {
 }
 
 // sameUnit reports whether the unit name given to systemd-run names the
-// cgroup base (unit.service).
-func sameUnit(given, base string) bool {
+// cgroup base: unit.service, or unit.scope for systemd-run --scope.
+func sameUnit(given, base string, scope bool) bool {
 	if given == "" {
 		return false
 	}
-	if !strings.Contains(given, ".") {
-		given += ".service"
+	if !strings.HasSuffix(given, ".service") && !strings.HasSuffix(given, ".scope") {
+		if scope {
+			given += ".scope"
+		} else {
+			given += ".service"
+		}
 	}
 	return given == base
 }

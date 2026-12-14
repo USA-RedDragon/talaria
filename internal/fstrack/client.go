@@ -68,6 +68,7 @@ type Response struct {
 	ID      string  `json:"id,omitempty"`
 	Report  *Report `json:"report,omitempty"`
 	Watches int     `json:"watches,omitempty"`
+	Units   []Unit  `json:"units,omitempty"`
 }
 
 // The response codes of errors.
@@ -91,6 +92,18 @@ type Report struct {
 	// example a container that started during the command but whose link
 	// to it was not proven, so its files are not attributed.
 	Notes []string `json:"notes,omitempty"`
+	// Units are the cgroups outside the command's own that the service
+	// proved the command started (a systemd-run unit, a container) and
+	// whose files it gave to the watch.
+	Units []Unit `json:"units,omitempty"`
+}
+
+// Unit is a cgroup a watched command started outside its own cgroup: its
+// path (as in /proc/<pid>/cgroup) and its id, the inode of its directory,
+// which a later cgroup of the same name does not share.
+type Unit struct {
+	Cgroup string `json:"cgroup"`
+	ID     uint64 `json:"id"`
 }
 
 // Client talks to the service over one connection. It is safe for
@@ -167,6 +180,18 @@ func (c *Client) Unwatch(ctx context.Context, id string) (*Report, error) {
 		return nil, errors.New("the file tracking service sent no report")
 	}
 	return r.Report, nil
+}
+
+// Adopted lists the cgroups the service proved the watch id's command
+// started outside its own cgroup, once every event the kernel already has
+// is read. The watch goes on. A service older than this op answers with an
+// error.
+func (c *Client) Adopted(ctx context.Context, id string) ([]Unit, error) {
+	r, err := c.call(ctx, Request{Op: "adopted", ID: id})
+	if err != nil {
+		return nil, err
+	}
+	return r.Units, nil
 }
 
 func (c *Client) call(ctx context.Context, req Request) (Response, error) {
