@@ -339,7 +339,7 @@ window.HubComposer = (ctx) => {
     const words = rest.split(/\s+/).filter(Boolean);
     const partial = /\s$/.test(rest) || !words.length ? "" : words.pop();
     const free = c.skill && !c.args;
-    const opts = c.args ? window.HubSlash.options(window.HubSlash.parse(c.args), words, partial) : { choices: [], hints: [], end: true, lost: false };
+    const opts = c.args || c.subs ? window.HubSlash.options(window.HubSlash.parse(c.args), words, partial, c.subs) : { choices: [], hints: [], end: true, lost: false };
     let items = opts.choices.map((o) => ({ kind: "arg", text: o.text, desc: o.desc }));
     let hints = opts.hints.map((h) => ({ kind: "hint", text: h.text, desc: h.desc, file: /^(path|file|filename)$/.test(h.name) && ctx.canFiles(chat) }));
     if (window.HubSlash.bare(c.name) === "model") {

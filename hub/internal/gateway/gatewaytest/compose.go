@@ -421,7 +421,8 @@ func Catalog() map[string]any {
 		},
 		kPairs:   [][]string{{"/title", "Set the title"}, {"/my-skill", "A skill"}},
 		"skills": map[string]any{"/my-skill": map[string]any{"uses": 0, "origin": "local"}},
-		"canon":  map[string]string{"/compact": pathCompress, pathCompress: pathCompress}, "commands": map[string]any{}, "sub": map[string]any{}, "skill_count": 1, "warning": "",
+		"canon":  map[string]string{"/compact": pathCompress, pathCompress: pathCompress}, "commands": map[string]any{},
+		"subs": map[string]any{pathCompress: []map[string]any{{kName: "here", "args": "[N]", "help": "Keep the newest turns", "aliases": []string{}}}}, "sub": map[string]any{}, "skill_count": 1, "warning": "",
 	}
 }
 

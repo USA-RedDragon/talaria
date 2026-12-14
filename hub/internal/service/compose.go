@@ -595,6 +595,9 @@ func catalogCommands(res gateway.CatalogResult) []hub.Command {
 		if m := usageHint.FindStringSubmatch(desc); m != nil && "/"+m[2] == key {
 			cmd.Description, cmd.Args = m[1], m[3]
 		}
+		for _, sub := range res.Subs[key] {
+			cmd.Subs = append(cmd.Subs, hub.Subcommand(sub))
+		}
 		out = append(out, cmd)
 	}
 	for _, cat := range res.Categories {

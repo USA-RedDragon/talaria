@@ -66,6 +66,15 @@ for (const u of usages) {
   // Choices never include a placeholder: no capital N, <angle> or ...
   for (const w of o.choices) assert.ok(!/[<>\[\]]|^\.\.\.|^[A-Z]$/.test(w.text), `${u}: ${w.text} is a word`);
 }
+// The catalog's subcommands give each first word Hermes's own help, and offer one the usage lacks.
+const goalSubs = [{ name: "status", args: "", help: "Show the goal's state", aliases: [] },
+  { name: "step", args: "[list | add <text>]", help: "The goal's step plan", aliases: [] },
+  { name: "style", args: "[evidence | classic]", help: "How continuations are written", aliases: [] }];
+const goalOpts = H.options(H.parse("[text | status]"), [], "st", goalSubs);
+assert.deepStrictEqual(JSON.parse(JSON.stringify(goalOpts.choices)), [
+  { text: "status", desc: "Show the goal's state" }, { text: "step", desc: "The goal's step plan" },
+  { text: "style", desc: "How continuations are written" }]);
+assert.deepStrictEqual(JSON.parse(JSON.stringify(H.options(H.parse("[text | status]"), ["status"], "", goalSubs).choices)), [], "subs only fill the first word");
 const c = [{ name: "/compress", aliases: ["/compact"] }, { name: "/title" }];
 assert.strictEqual(H.find(c, "compact").name, "/compress");
 assert.strictEqual(H.find(c, "/TITLE").name, "/title");

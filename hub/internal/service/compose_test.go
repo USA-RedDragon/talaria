@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -267,6 +268,8 @@ func TestCompressAndCompactRunAsMutations(t *testing.T) {
 	}
 }
 
+const cmdCompress = "/compress"
+
 func TestCommandsCatalog(t *testing.T) {
 	t.Parallel()
 	e := setup(t, service.Options{})
@@ -278,7 +281,7 @@ func TestCommandsCatalog(t *testing.T) {
 	want := []hub.Command{
 		{Name: "/title", Description: "Set the title", Args: "[name]"},
 		{Name: cmdUsage, Description: "Show token usage"},
-		{Name: "/compress", Description: "Compress conversation context", Args: "[here [N] | focus topic | --preview|--dry-run]", Aliases: []string{"/compact"}},
+		{Name: cmdCompress, Description: "Compress conversation context", Args: "[here [N] | focus topic | --preview|--dry-run]", Aliases: []string{"/compact"}},
 		{Name: "/plan", Description: "Plan first", Args: "<task>"},
 		{Name: "/deploy", Description: "exec: make deploy"},
 		{Name: "/my-skill", Description: "A skill", Skill: true},
@@ -290,6 +293,15 @@ func TestCommandsCatalog(t *testing.T) {
 			slices.Equal(a.Aliases, b.Aliases)
 	}) {
 		t.Fatalf("commands = %+v", cmds)
+	}
+	for _, c := range cmds {
+		var got []hub.Subcommand
+		if c.Name == cmdCompress {
+			got = []hub.Subcommand{{Name: "here", Args: "[N]", Help: "Keep the newest turns", Aliases: []string{}}}
+		}
+		if !reflect.DeepEqual(c.Subs, got) {
+			t.Fatalf("%s subs = %+v, want the catalog's %+v", c.Name, c.Subs, got)
+		}
 	}
 	if _, err := e.svc.Commands(ctx, userAlice, backendPC, sLive); err != nil {
 		t.Fatal(err)

@@ -9,7 +9,8 @@
 // means. HubSlash.parse(usage) reads a command's usage hint, such as
 // "[here [N] | focus topic | --preview|--dry-run]", into a tree, and
 // HubSlash.options(tree, words, partial) says what may come next after
-// the words already typed: {choices, hints, end}. A choice is a word to
+// the words already typed: {choices, hints, end}; with the command's subs
+// (the catalog's {name, args, help, aliases} rows) each word carries Hermes's own help. A choice is a word to
 // insert ({text, desc}); a hint is a placeholder to fill in ({text, name,
 // desc}); end says the usage allows the line to stop there.
 window.HubSlash = (() => {
@@ -159,7 +160,7 @@ window.HubSlash = (() => {
     return out;
   };
 
-  function options(tree, words, partial) {
+  function options(tree, words, partial, subs) {
     let states = [tree || []];
     for (const w of words) states = eat(states, w);
     const q = String(partial || "").toLowerCase();
@@ -174,6 +175,18 @@ window.HubSlash = (() => {
           if (h.v.toLowerCase().includes(q) && !choices.some((c) => c.text === h.v)) choices.push({ text: h.v, desc: LIT[h.v.toLowerCase()] || "" });
         } else if (!hints.some((x) => x.text === h.v)) {
           hints.push({ text: h.v, name: h.v.toLowerCase(), desc: PHD[h.v.toLowerCase()] || "Type your own" });
+        }
+      }
+    }
+    // The command's own subcommands, as Hermes declares them: their help replaces the hub's plain
+    // words, and one the usage hint lacks is still offered as the first word.
+    if (subs && subs.length) {
+      const helpOf = new Map();
+      for (const x of subs) for (const w of [x.name].concat(x.aliases || [])) helpOf.set(w.toLowerCase(), x.help);
+      for (const c of choices) if (helpOf.get(c.text.toLowerCase())) c.desc = helpOf.get(c.text.toLowerCase());
+      if (!words.length) {
+        for (const x of subs) {
+          if (x.name.toLowerCase().includes(q) && !choices.some((c) => c.text === x.name)) choices.push({ text: x.name, desc: x.help || "" });
         }
       }
     }

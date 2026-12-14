@@ -188,6 +188,17 @@ type CatalogResult struct {
 	// Canon maps each "/name" and alias, in lower case, to the command's
 	// own "/name".
 	Canon map[string]string `json:"canon"`
+	// Subs are the subcommands each command declares, by "/name", with the
+	// argument hint and one-line help Hermes keeps next to the handlers.
+	Subs map[string][]CatalogSub `json:"subs"`
+}
+
+// CatalogSub is one subcommand of a command in commands.catalog.
+type CatalogSub struct {
+	Name    string   `json:"name"`
+	Args    string   `json:"args"`
+	Help    string   `json:"help"`
+	Aliases []string `json:"aliases"`
 }
 
 // SlashExecParams is slash.exec's params: Command is the command line

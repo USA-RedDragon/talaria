@@ -110,6 +110,18 @@ type Command struct {
 	Args        string   `json:"args"`
 	Aliases     []string `json:"aliases"`
 	Skill       bool     `json:"skill"`
+	// Subs are the command's subcommands as Hermes declares them, for the
+	// message box's second word.
+	Subs []Subcommand `json:"subs,omitempty"`
+}
+
+// Subcommand is one subcommand of a Command: its word, a hint of what
+// follows it, a line of help, and the other words that mean it.
+type Subcommand struct {
+	Name    string   `json:"name"`
+	Args    string   `json:"args"`
+	Help    string   `json:"help"`
+	Aliases []string `json:"aliases,omitempty"`
 }
 
 // SessionFinder is the optional part of a Service that finds chats the
