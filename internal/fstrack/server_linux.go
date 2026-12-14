@@ -68,6 +68,11 @@ type ServerOptions struct {
 	// Linked says whether processes a and b share a pipe or a pty;
 	// /proc/<pid>/fd by default.
 	Linked func(a, b int) bool
+	// FSMagic gives the file system type (statfs f_type) under path as the
+	// process pid sees it; ok is false when it cannot be told. A change on
+	// a kernel file system (proc, sys, cgroup, ...) is dropped. The
+	// process's own view by default.
+	FSMagic func(pid uint32, path string) (magic int64, ok bool)
 	// Docker asks the docker daemon about a container; its socket by
 	// default.
 	Docker func(id string) (DockerInfo, error)

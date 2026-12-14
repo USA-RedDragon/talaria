@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -123,9 +124,18 @@ type harness struct {
 
 func newHarness(t *testing.T, root string) *harness {
 	t.Helper()
+	return newHarnessWith(t, root, nil)
+}
+
+// newHarnessWith is newHarness with the options changed by tune.
+func newHarnessWith(t *testing.T, root string, tune func(*fstrack.ServerOptions)) *harness {
+	t.Helper()
 	src := newFake()
-	srv := fstrack.NewServer(src, fstrack.ServerOptions{CgroupRoot: root, Version: "v-test", SkipFSCheck: true,
-		DrainTimeout: 2 * time.Second})
+	o := fstrack.ServerOptions{CgroupRoot: root, Version: "v-test", SkipFSCheck: true, DrainTimeout: 2 * time.Second}
+	if tune != nil {
+		tune(&o)
+	}
+	srv := fstrack.NewServer(src, o)
 	ctx, cancel := context.WithCancel(context.Background())
 	go srv.Run(ctx)
 	t.Cleanup(func() {
@@ -359,6 +369,56 @@ func TestPerUserWatchLimit(t *testing.T) {
 		}
 		if i == 2 && !errors.Is(err, fstrack.ErrRefused) {
 			t.Errorf("third watch = %v, want refused", err)
+		}
+	}
+}
+
+// A path on a kernel filesystem (procfs here) is never a path a command
+// created: a process in a chroot or a sandbox that mounts /proc makes the
+// mount point, and its path is relative to the process's own root.
+func TestPseudoFilesystemPathsAreNeverCreatedPaths(t *testing.T) {
+	t.Parallel()
+	root, cg, id := cgroupTree(t)
+	const procMagic = 0x9fa0
+	h := newHarnessWith(t, root, func(o *fstrack.ServerOptions) {
+		o.FSMagic = func(_ uint32, path string) (int64, bool) {
+			if path == "/proc" || strings.HasPrefix(path, "/proc/") {
+				return procMagic, true
+			}
+			return 0x0ef53, true // ext4
+		}
+	})
+	c := h.client(1000)
+	w, err := c.Watch(ctx(t), cg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.src.emit(
+		fstrack.Event{Kind: fstrack.KindAttempt, Op: fstrack.OpMkdir, TID: 1, PID: 1, UID: 1000, Cgroup: id, Path: "/proc"},
+		fstrack.Event{Kind: fstrack.KindResult, Op: fstrack.OpMkdir, TID: 1, Cgroup: id},
+		fstrack.Event{Kind: fstrack.KindAttempt, Op: fstrack.OpOpenCreate, TID: 1, PID: 1, UID: 1000, Cgroup: id, Path: "/proc/self/x"},
+		fstrack.Event{Kind: fstrack.KindAttempt, Op: fstrack.OpMkdir, TID: 1, PID: 1, UID: 1000, Cgroup: id, Path: "/w/real"},
+		fstrack.Event{Kind: fstrack.KindResult, Op: fstrack.OpMkdir, TID: 1, Cgroup: id},
+	)
+	r, err := c.Unwatch(ctx(t), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Created) != 1 || r.Created[0].Path != "/w/real" {
+		t.Errorf("created = %+v, want only /w/real", r.Created)
+	}
+}
+
+func TestIsPseudoMagicTellsTheKernelsFileSystemsFromADisk(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]bool{"/proc": true, t.TempDir(): false} {
+		var st syscall.Statfs_t
+		if err := syscall.Statfs(path, &st); err != nil {
+			t.Skipf("statfs %s: %v", path, err)
+		}
+		// A tmpfs or disk temp dir is never pseudo; /proc always is.
+		if got := fstrack.IsPseudoMagic(int64(st.Type)); got != want { //nolint:unconvert // 32 bits elsewhere
+			t.Errorf("%s: pseudo = %v, want %v", path, got, want)
 		}
 	}
 }

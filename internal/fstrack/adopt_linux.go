@@ -288,6 +288,9 @@ func slicesContains(l []string, s string) bool {
 
 // route gives a confirmed change to the watch it belongs to. s.mu is held.
 func (s *Server) route(c Change) {
+	if s.pseudo(c) {
+		return
+	}
 	if w := s.byCg[c.Cgroup]; w != nil {
 		w.tree.Apply(c)
 		return
@@ -404,4 +407,23 @@ func (s *Server) proveRunUnit(id uint64, cg string) {
 		s.mu.Unlock()
 		time.Sleep(500 * time.Microsecond)
 	}
+}
+
+// pseudo is true for a change on a kernel file system: the programs report
+// paths from the changing process's own root, so a sandbox that mounts its
+// own /proc names a path that no command of the user made on a disk.
+func (s *Server) pseudo(c Change) bool {
+	magic := s.o.FSMagic
+	if magic == nil {
+		magic = fsMagic
+	}
+	for _, p := range []string{c.Path, c.Path2} {
+		if p == "" {
+			continue
+		}
+		if m, ok := magic(c.PID, p); ok && IsPseudoMagic(m) {
+			return true
+		}
+	}
+	return false
 }
