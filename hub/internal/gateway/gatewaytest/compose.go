@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
 )
@@ -453,7 +454,7 @@ func (g *Gateway) hSlashExec(_ *conn, p map[string]any) (any, string, func()) {
 				if out != "" {
 					meta := Authored("hermes", "slash_command")
 					meta["output"] = out
-					s.Messages = append(s.Messages, map[string]any{kRole: roleUser, kContentKey: "/" + str(p, kCommand), "display_kind": "slash_command", kDisplayMeta: meta})
+					s.Messages = append(s.Messages, map[string]any{kRole: roleUser, kContentKey: "/" + str(p, kCommand), "display_kind": "slash_command", kDisplayMeta: meta, "timestamp": float64(time.Now().UnixMilli()) / 1000})
 					if m[kType] == gateway.SlashSend {
 						m["recorded"] = true
 					}
@@ -469,6 +470,10 @@ func (g *Gateway) hSlashExec(_ *conn, p map[string]any) (any, string, func()) {
 func (g *Gateway) slashResult(s *Session, name, arg string) (any, string, func()) {
 	switch name {
 	case "goal":
+		// The goal's own words (step, pause, resume, clear) run in Hermes and answer with output.
+		if w := strings.Fields(arg); len(w) > 0 && slices.Contains([]string{"step", "pause", "resume", "clear"}, w[0]) {
+			return map[string]any{kType: gateway.SlashOutput, kOutput: "Goal " + arg}, "", nil
+		}
 		return map[string]any{kType: gateway.SlashSend, kMessage: arg, kDisplay: "/goal " + arg,
 			"notice": "Goal set (no turn limit): " + arg}, "", nil
 	case "usage":

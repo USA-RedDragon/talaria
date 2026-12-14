@@ -786,6 +786,9 @@ window.HubChatSession = (() => {
         const dup = (n) => n.classList.contains("command") && stored.some((b) => b.innerText.trim() === n.innerText.trim()
           && Math.abs(Number(b.dataset.stored) - Number(n.dataset.sentAt)) < 120000);
         let dropped = null;
+        // The nodes this pass put back: a command sent after them goes below them, not between the
+        // anchor line and them, which would reverse commands sent in a quick row.
+        const placed = new Set();
         for (const n of this.cmdKeep || []) {
           if (n.isConnected) continue;
           if (dup(n)) { dropped = n.dataset.sentAt; n.remove(); continue; }
@@ -798,6 +801,7 @@ window.HubChatSession = (() => {
           }
           if (prev && prev.dataset.sentAt === n.dataset.sentAt && prev.parentNode === this.log) {
             this.putNode(n, prev.nextSibling);
+            placed.add(n);
             prev = n;
             continue;
           }
@@ -805,8 +809,11 @@ window.HubChatSession = (() => {
           const next = lines.find((x) => Number(x.dataset.at) > at);
           if (next) {
             const before = lines.filter((x) => Number(x.dataset.at) <= at).pop();
-            this.putNode(n, before ? before.nextSibling : this.log.firstChild);
+            let ref = before ? before.nextSibling : this.log.firstChild;
+            while (ref && placed.has(ref)) ref = ref.nextSibling;
+            this.putNode(n, ref);
           } else this.add(n);
+          placed.add(n);
           prev = n;
         }
       }
@@ -1626,7 +1633,9 @@ window.HubChatSession = (() => {
           if (result) {
             line.className = "msg result";
             line.textContent = result;
-            if (!line.isConnected) chat.add(line);
+            // A snapshot may have cleared the log meanwhile: the line goes back where it was sent
+            // (or is dropped for the stored row), not to the end below every later command.
+            if (!line.isConnected) chat.placeKept();
           } else {
             // A removed line stays out: the snapshot draws the command's
             // lines again from cmdKeep, and this one is over.
