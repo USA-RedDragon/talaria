@@ -616,8 +616,9 @@ def _holders(data: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _rename_references(data: dict[str, Any], old: str, new: str) -> None:
     for holder in _holders(data):
-        if isinstance(holder.get("subagent_routes"), list):
-            holder["subagent_routes"] = [new if n == old else n for n in holder["subagent_routes"]]
+        for key in ROUTE_LISTS:
+            if isinstance(holder.get(key), list):
+                holder[key] = [new if n == old else n for n in holder[key]]
         for key in ("route_auto", "route_descriptions"):
             if isinstance(holder.get(key), dict) and old in holder[key]:
                 holder[key] = {new if n == old else n: v for n, v in holder[key].items()}
@@ -642,8 +643,9 @@ def delete_route(data: dict[str, Any], cfg: Mapping[str, Any], name: str) -> Non
 
 
 def _forget_route(holder: dict[str, Any], name: str) -> None:
-    if isinstance(holder.get("subagent_routes"), list):
-        holder["subagent_routes"] = [n for n in holder["subagent_routes"] if n != name]
+    for key in ROUTE_LISTS:
+        if isinstance(holder.get(key), list):
+            holder[key] = [n for n in holder[key] if n != name]
     for key in ("route_auto", "route_descriptions"):
         if isinstance(holder.get(key), dict):
             holder[key].pop(name, None)
@@ -658,6 +660,9 @@ def _connection(value: Any, what: str) -> dict[str, str]:
             isinstance(v, str) for v in value.values()):
         raise _bad(f"{what} is {{provider, model}} as text.")
     return {k: v.strip() for k, v in value.items()}
+
+
+ROUTE_LISTS = ("subagent_routes", "rule_extractor_routes")
 
 
 def validate_settings(value: Any, opts: Mapping[str, dict]) -> dict[str, Any]:
@@ -681,9 +686,9 @@ def validate_settings(value: Any, opts: Mapping[str, dict]) -> dict[str, Any]:
             if not isinstance(item, str) or not valid_choice(item, opts):
                 raise _bad("`subagents` is auto, a route, help-<route> or none.")
             out[key] = item
-        elif key == "subagent_routes":
+        elif key in ROUTE_LISTS:
             if not isinstance(item, list) or not all(isinstance(n, str) and n in opts for n in item):
-                raise _bad("`subagent_routes` lists route names.")
+                raise _bad(f"`{key}` lists route names.")
             out[key] = list(dict.fromkeys(item))
         elif key == "route_auto":
             if not isinstance(item, Mapping) or not all(n in opts and isinstance(v, bool) for n, v in item.items()):

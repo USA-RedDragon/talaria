@@ -147,6 +147,9 @@ def test_shared_text_changed_after_a_profile_reworded_it(client):
     {"name": "P", "settings": {"route_auto": {"mid": "yes"}}}, {"name": "P", "settings": {"max_spawn_depth": "2"}},
     {"name": "P", "settings": {"auxiliary": {"compression": {"provider": 1}}}},
     {"name": "P", "settings": {"subagent_routes": ["nope"]}}, [1],
+    {"name": "P", "settings": {"rule_extractor_routes": ["nope"]}},
+    {"name": "P", "settings": {"rule_extractor_routes": "mid"}},
+    {"name": "P", "settings": {"rule_extractor_routes": [1]}},
 ])
 def test_bad_profiles_are_refused(client, body):
     r = client.post(f"{BASE}/profiles", json=body)
@@ -161,6 +164,17 @@ def test_deleting_a_route_drops_it_from_profiles(client):
     profile = next(p for p in client.get(f"{BASE}/settings").json()["profiles"] if p["id"] == pid)
     assert profile["settings"] == {"subagent_routes": ["strong"], "route_auto": {}, "route_descriptions": {}}
     assert client.put(f"{BASE}/profiles/{pid}", json={"settings": profile["settings"]}).status_code == 200
+
+
+def test_rule_extractor_routes_are_kept_deduped_and_followed(client):
+    pid = client.post(f"{BASE}/profiles", json={"name": "P", "settings": {
+        "rule_extractor_routes": ["mid", "strong", "mid"]}}).json()["id"]
+
+    def saved():
+        return next(p for p in client.get(f"{BASE}/settings").json()["profiles"] if p["id"] == pid)["settings"]
+    assert saved() == {"rule_extractor_routes": ["mid", "strong"]}
+    client.delete(f"{BASE}/routes/mid")
+    assert saved() == {"rule_extractor_routes": ["strong"]}
 
 
 def _new_profile(client, **settings):
