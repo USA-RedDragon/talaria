@@ -118,9 +118,25 @@ func TestTakeoverDoesNotResendWhatTheLastLeaderSent(t *testing.T) {
 	h.hub.waitAttaches(t, 1)
 	h.hub.emitAt(t, hub.KindSnapshot, 0, hub.Snapshot{SessionID: sOld, BackendID: beLaptop})
 	turn()
-	card := h.tg.wait(mSend, "Needs you")
-	h.tg.wait(mSend, tkPartOne)
-	status := h.tg.wait(mSend, "Working")
+	// The fake Telegram sees a send before the bot sees its answer, so the
+	// leader must have recorded each message before it stops: a leader that
+	// stops with a send in flight cannot say what Telegram got, and that
+	// is a crash, not the handover this test is about.
+	sent := func(text string) tgCall {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if got := h.tg.find(mSend, text); len(got) > 0 && got[0].ResultID != 0 && h.state.recorded(got[0].ResultID) {
+				return got[0]
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("the leader did not record the message with %q", text)
+		return tgCall{}
+	}
+	card := sent("Needs you")
+	sent(tkPartOne)
+	status := sent("Working")
 	stopA()
 
 	runPeer(t, h)

@@ -76,9 +76,13 @@ func (c tgCall) buttons() []map[string]any {
 // fakeTelegram is an httptest Bot API. It hands out queued updates and
 // records every call.
 type fakeTelegram struct {
-	t       *testing.T
-	srv     *httptest.Server
-	updates chan telegram.Update
+	t   *testing.T
+	srv *httptest.Server
+	// updates are the updates Telegram keeps until a getUpdates offset past
+	// them confirms them; wake has a token when one is queued.
+	updates []telegram.Update
+	handed  int64 // the highest update ID handed out
+	wake    chan struct{}
 
 	mu         sync.Mutex
 	calls      []tgCall
@@ -106,7 +110,7 @@ type fakeTelegram struct {
 
 func newFakeTelegram(t *testing.T) *fakeTelegram {
 	t.Helper()
-	f := &fakeTelegram{t: t, updates: make(chan telegram.Update, 64), fail429: map[string]int{}, nextID: 100,
+	f := &fakeTelegram{t: t, wake: make(chan struct{}, 1), fail429: map[string]int{}, nextID: 100,
 		files: map[string][]byte{}, sizes: map[string]int64{}, goneThreads: map[int64]bool{}, topicErr: map[string]string{},
 		member: map[string]any{kStatus: "administrator", "can_manage_topics": true}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
@@ -149,7 +153,7 @@ func (f *fakeTelegram) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.offsets = append(f.offsets, int64(off))
 		f.mu.Unlock()
-		f.serveUpdates(w, r)
+		f.serveUpdates(w, r, int64(off))
 		return
 	}
 	f.mu.Lock()
@@ -261,14 +265,33 @@ func (f *fakeTelegram) form(r *http.Request) map[string]any {
 	}
 }
 
-func (f *fakeTelegram) serveUpdates(w http.ResponseWriter, r *http.Request) {
-	var out []telegram.Update
-	select {
-	case u := <-f.updates:
-		out = append(out, u)
-	case <-time.After(50 * time.Millisecond):
-	case <-r.Context().Done():
-		return
+// serveUpdates answers a getUpdates like Telegram: it drops the updates
+// below offset and hands out the rest without forgetting them, so one that
+// went to a poll nobody reads (a stopped leader's) comes again.
+func (f *fakeTelegram) serveUpdates(w http.ResponseWriter, r *http.Request, offset int64) {
+	take := func() []telegram.Update {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		// Only what was handed out can be confirmed: a bot that starts at
+		// a stored offset above the fake's ids still gets its first update.
+		f.updates = slices.DeleteFunc(f.updates, func(u telegram.Update) bool { return u.UpdateID < offset && u.UpdateID <= f.handed })
+		for _, u := range f.updates {
+			f.handed = max(f.handed, u.UpdateID)
+		}
+		return slices.Clone(f.updates)
+	}
+	out := take()
+	if len(out) == 0 {
+		select {
+		case <-f.wake:
+			out = take()
+		case <-time.After(50 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+	}
+	if out == nil {
+		out = []telegram.Update{}
 	}
 	f.reply(w, map[string]any{"ok": true, kResult: out})
 }
@@ -277,8 +300,12 @@ func (f *fakeTelegram) push(u telegram.Update) {
 	f.mu.Lock()
 	f.nextUpdate++
 	u.UpdateID = f.nextUpdate
+	f.updates = append(f.updates, u)
 	f.mu.Unlock()
-	f.updates <- u
+	select {
+	case f.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (f *fakeTelegram) say(chat telegram.Chat, from int64, text string) {
@@ -711,6 +738,18 @@ func (f *fakeState) SaveTelegramSent(_ context.Context, botID, chatID, thread in
 	defer f.mu.Unlock()
 	f.sent[sentKey(botID, chatID, thread, key)] = messageID
 	return nil
+}
+
+// recorded is whether the sent log holds message id under some key.
+func (f *fakeState) recorded(id int64) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, got := range f.sent {
+		if got == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *fakeState) PruneTelegramSent(context.Context, time.Time) error { return nil }
