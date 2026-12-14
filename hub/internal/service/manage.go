@@ -86,11 +86,14 @@ func (b *backend) mutateRawWithin(ctx context.Context, ls *live, d time.Duration
 			rid = uuid.NewString()
 		}
 		ls.mu.Lock()
-		p := gateway.MutateParams{SessionID: ls.id, RequestID: rid, ExpectedRevision: ls.revision,
+		// A request named by its caller carries the fences of its first send every time: Hermes answers
+		// an exact retry of a committed one with its receipt, and takes the same ID with other fences
+		// (the session's revision moved when the first send committed) for another request.
+		revision, generation := ls.fencesFor(named)
+		p := gateway.MutateParams{SessionID: ls.id, RequestID: rid, ExpectedRevision: revision,
 			Operation: op, Payload: payload}
 		if fenced {
-			gen := ls.generation
-			p.ExpectedGeneration = &gen
+			p.ExpectedGeneration = &generation
 		}
 		ls.mu.Unlock()
 		raw = nil
@@ -102,6 +105,7 @@ func (b *backend) mutateRawWithin(ctx context.Context, ls *live, d time.Duration
 			if json.Unmarshal(r.Data, &f) == nil && f.Revision != nil {
 				ls.mu.Lock()
 				ls.setFences(f)
+				ls.forgetFences(named) // Hermes refused the old ones as stale: this send is not a committed one
 				ls.mu.Unlock()
 				continue
 			}

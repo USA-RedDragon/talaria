@@ -71,8 +71,12 @@ type live struct {
 	// revision is the session's runtime revision, which session.mutate
 	// is fenced on. Turns and settings changes move it.
 	revision int64
-	prompts  map[string]gateway.Prompt
-	inputs   map[string]gateway.PendingAdmission
+	// sentFences is the fences the first send of each named request (hub.WithRequestID) carried,
+	// newest last: a send again of it carries the same ones, or Hermes would take it for another
+	// request. ls.mu is held.
+	sentFences []sentFence
+	prompts    map[string]gateway.Prompt
+	inputs     map[string]gateway.PendingAdmission
 	// texts remembers each pending input's text until its turn starts, so
 	// message.start can carry it and a replay shows who said what.
 	texts map[string]string
@@ -1284,4 +1288,37 @@ func (ls *live) noteCompacted(ev gateway.Event) {
 	if json.Unmarshal(ev.Payload, &p) == nil && p.Kind == "compacted" {
 		ls.compactedAt = time.Now()
 	}
+}
+
+// sentFence is the fences a named request first went out with.
+type sentFence struct {
+	id         string
+	revision   int64
+	generation int64
+}
+
+// maxSentFences bounds how many named requests of a session keep their fences.
+const maxSentFences = 32
+
+// fencesFor returns the fences a send of request id carries: those of its first send when it has one, else the
+// session's current ones, which it then keeps. ls.mu is held.
+func (ls *live) fencesFor(id string) (revision, generation int64) {
+	if id == "" {
+		return ls.revision, ls.generation
+	}
+	for _, f := range ls.sentFences {
+		if f.id == id {
+			return f.revision, f.generation
+		}
+	}
+	ls.sentFences = append(ls.sentFences, sentFence{id: id, revision: ls.revision, generation: ls.generation})
+	if len(ls.sentFences) > maxSentFences {
+		ls.sentFences = ls.sentFences[len(ls.sentFences)-maxSentFences:]
+	}
+	return ls.revision, ls.generation
+}
+
+// forgetFences drops the fences kept for request id. ls.mu is held.
+func (ls *live) forgetFences(id string) {
+	ls.sentFences = slices.DeleteFunc(ls.sentFences, func(f sentFence) bool { return f.id == id })
 }

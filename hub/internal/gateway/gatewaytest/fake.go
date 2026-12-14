@@ -264,6 +264,8 @@ type Gateway struct {
 	// answers of the ones that committed (see hMutate).
 	mutateIDs []string
 	receipts  map[string]any
+	// receiptFences is the fences each receipt's first request carried.
+	receiptFences map[string]string
 
 	notReady   bool
 	loseAnswer bool

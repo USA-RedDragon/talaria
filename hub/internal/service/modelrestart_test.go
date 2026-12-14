@@ -120,3 +120,30 @@ func TestSupersededConfirmIsAConflictNotAGatewayFailure(t *testing.T) {
 		t.Fatalf("superseded confirm = %v, want ErrPickSuperseded", err)
 	}
 }
+
+// The page sends the approved pick again after the first send committed and the hub saw the session move on
+// (a reconnect after a takeover brings the new revision). Hermes keys a receipt on the fences too, so the
+// send must carry the fences of its first: then Hermes answers with its receipt and the pick applies once,
+// where fresh fences made it admission_conflict, a 502.
+func TestApprovedPickSentAgainAfterItCommittedAppliesOnce(t *testing.T) {
+	t.Parallel()
+	e := setup(t, service.Options{})
+	e.gw.RequireConfirm(modelBig)
+	ask, err := e.svc.SetModel(context.Background(), userAlice, backendPC, sLive, provLocal, modelBig, "")
+	if err != nil || ask.Status != hub.ModelConfirm {
+		t.Fatalf("pick = %+v, %v", ask, err)
+	}
+	ctx := hub.WithRequestID(context.Background(), "act-approved")
+	first, err := e.svc.SetModel(ctx, userAlice, backendPC, sLive, provLocal, modelBig, ask.Confirm)
+	if err != nil || first.Status != hub.ModelChanged {
+		t.Fatalf("approved pick = %+v, %v", first, err)
+	}
+	_, rev := liveRevision(t, e)
+	again, err := e.svc.SetModel(ctx, userAlice, backendPC, sLive, provLocal, modelBig, ask.Confirm)
+	if err != nil || again.Status != hub.ModelChanged {
+		t.Fatalf("approved pick sent again = %+v, %v", again, err)
+	}
+	if model, after := liveRevision(t, e); model != modelBig || after != rev {
+		t.Fatalf("model %q at revision %d, want %q at %d: applied once", model, after, modelBig, rev)
+	}
+}

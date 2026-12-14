@@ -48,6 +48,11 @@ func (g *Gateway) hMutate(_ *conn, p map[string]any) (any, string, func()) {
 	// An exact retry is answered with the receipt of the first, before any
 	// fence is looked at, as Hermes does (prepare_mutation).
 	if done, ok := g.receipts[rid]; ok && rid != "" {
+		// Hermes keys the receipt on the fences too: the same request id with other fences is another
+		// request (admission_conflict), not a retry (persistence/authority/runtime.py mutation_receipt_key).
+		if fences, _ := g.receiptFences[rid]; fences != fenceOf(p) {
+			return nil, "admission_conflict", nil
+		}
 		return done, "", nil
 	}
 	s, op, payload, reason := g.mutateParams(p)
@@ -58,6 +63,12 @@ func (g *Gateway) hMutate(_ *conn, p map[string]any) (any, string, func()) {
 		res, reason := g.pickModel(s, payload)
 		if reason == "" && isApplied(res) {
 			g.remember(rid, res)
+			if rid != "" {
+				if g.receiptFences == nil {
+					g.receiptFences = map[string]string{}
+				}
+				g.receiptFences[rid] = fenceOf(p)
+			}
 		}
 		return res, reason, nil
 	}
@@ -336,4 +347,11 @@ func (g *Gateway) HoldCompress() (release func()) {
 	g.compressGate = gate
 	var once sync.Once
 	return func() { once.Do(func() { close(gate) }) }
+}
+
+// fenceOf is the fences a session.mutate request carries, as one comparable value.
+func fenceOf(p map[string]any) string {
+	rev, _ := num(p, "expected_revision")
+	gen, _ := num(p, "expected_generation")
+	return strconv.FormatInt(rev, 10) + "/" + strconv.FormatInt(gen, 10)
 }
