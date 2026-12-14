@@ -1,4 +1,4 @@
-assertion/assertion.go	106	88
+assertion/assertion.go	106	89
 cmd/acp.go	29	1
 cmd/acphost.go	57	23
 cmd/autoupdate.go	75	58
@@ -19,7 +19,7 @@ cmd/nativehost_other.go	2	0
 cmd/parent_other.go	1	0
 cmd/plugin.go	14	10
 cmd/restart.go	23	18
-cmd/run.go	332	222
+cmd/run.go	333	223
 cmd/setup.go	158	126
 cmd/signal.go	1	1
 cmd/status.go	38	31
@@ -71,8 +71,9 @@ internal/claudeusage/timeline.go	96	86
 internal/config/config.go	113	100
 internal/config/load.go	18	17
 internal/daemonstate/daemonstate.go	17	13
-internal/device/device.go	835	735
-internal/device/files.go	156	118
+internal/device/device.go	839	739
+internal/device/disk.go	44	42
+internal/device/files.go	202	147
 internal/device/files_unix.go	5	4
 internal/device/mcp.go	69	60
 internal/device/procowner.go	27	18
@@ -80,11 +81,13 @@ internal/device/signal_unix.go	1	1
 internal/device/trace.go	45	35
 internal/device/trace_unix.go	3	2
 internal/device/transfer.go	42	32
-internal/diskfree/diskfree_linux.go	7	5
+internal/diskfree/diskfree_linux.go	21	16
 internal/executor/executor.go	141	127
-internal/executor/holder_unix.go	102	77
+internal/executor/holder_unix.go	106	80
 internal/executor/owner_unix.go	103	82
 internal/executor/punch_linux.go	8	7
+internal/executor/reserve_linux.go	4	3
+internal/executor/reserve_unix.go	98	52
 internal/executor/scope.go	82	75
 internal/executor/spool_unix.go	402	327
 internal/filelock/filelock_unix.go	12	12
@@ -105,7 +108,7 @@ internal/hermesbuild/launch.go	65	62
 internal/hermesbuild/relocate.go	38	31
 internal/hubapi/hubapi.go	92	83
 internal/legacy/legacy.go	8	8
-internal/mcp/mcp.go	519	451
+internal/mcp/mcp.go	519	453
 internal/mcp/mcptest/fake.go	136	113
 internal/oci/extract.go	130	106
 internal/oci/ocitest/ocitest.go	127	118
