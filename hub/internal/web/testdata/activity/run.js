@@ -472,7 +472,7 @@ assert.strictEqual(rowState("sa-w"), "Done");
   const head = (id) => rows.indexOf(id);
   assert.ok(head("proc_mid") < head("sa-late"), "running ones by start time: " + rows);
   assert.ok(head("sa-late") < head("sa-old"), "running before finished: " + rows);
-  assert.ok(head("sa-old") < head("proc_fine") && head("proc_fine") < head("proc_gone"), "finished ones by start time: " + rows);
+  assert.ok(head("proc_gone") < head("proc_fine") && head("proc_fine") < head("sa-old"), "finished ones by start time, newest first: " + rows);
   const mid = rowOf("proc_mid");
   assert.ok(mid.textContent.includes("sleep 600") && !mid.textContent.includes("proc_mid"), "the command, not its id: " + mid.textContent);
   assert.match(rowOf("proc_gone").textContent, /Exit 2/);

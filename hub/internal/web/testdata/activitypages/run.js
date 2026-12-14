@@ -96,9 +96,10 @@ const { connect } = open;
     assert.ok(all.every((g) => g !== "Subagent" && g !== "Command"), `${when}: a row has no title: ${JSON.stringify(all.filter((g) => g === "Subagent"))}`);
     const lanes = all.filter((g) => /^Lane \d+$/.test(g));
     assert.strictEqual(lanes.length, PAGE, `${when}: ${lanes.length} finished subagents drawn`);
-    // The page is the newest ones, listed as the panel always lists them, by start.
-    assert.strictEqual(lanes[0], `Lane ${SUBS - PAGE}`, `${when}: the page starts ${lanes.slice(0, 3)}`);
-    assert.strictEqual(lanes[PAGE - 1], `Lane ${SUBS - 1}`, `${when}: the page ends ${lanes[PAGE - 1]}`);
+    // The page is the newest ones, listed newest first (latest start at the top).
+    assert.strictEqual(lanes[0], `Lane ${SUBS - 1}`, `${when}: the page starts ${lanes.slice(0, 3)}`);
+    assert.strictEqual(lanes[PAGE - 1], `Lane ${SUBS - PAGE}`, `${when}: the page ends ${lanes[PAGE - 1]}`);
+    assert.ok(await ev(`(() => { const rows = document.querySelectorAll("#actbody .row"), b = document.querySelector("#actbody .plan-fold"); return !!b && !!(rows[rows.length - 1].compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING); })()`), `${when}: the control is not below the last row`);
     const sum = await header();
     assert.ok(new RegExp(`2 running, ${SUBS + CMDS} finished`).test(sum), `${when}: the header counts all of them: ${sum}`);
     const s = await secs();
@@ -135,8 +136,10 @@ const { connect } = open;
   assert.ok(before.every((i) => after.includes(i)), "a row of the first page went away");
   const lanes = (await goals()).filter((g) => /^Lane \d+$/.test(g));
   assert.strictEqual(lanes.length, 2 * PAGE);
-  assert.strictEqual(lanes[0], `Lane ${SUBS - 2 * PAGE}`, "the second page is the ones before the first");
-  assert.strictEqual(lanes[2 * PAGE - 1], `Lane ${SUBS - 1}`, "the first page stays");
+  assert.strictEqual(lanes[0], `Lane ${SUBS - 1}`, "the first page stays on top");
+  assert.strictEqual(lanes[PAGE - 1], `Lane ${SUBS - PAGE}`, "the first page ends where it did");
+  assert.strictEqual(lanes[PAGE], `Lane ${SUBS - PAGE - 1}`, "the second page is appended below the first (older ones come after)");
+  assert.strictEqual(lanes[2 * PAGE - 1], `Lane ${SUBS - 2 * PAGE}`, "the second page ends with the oldest");
   const asked = await moreCalls();
   assert.strictEqual(asked.length, 2, `the press asked for ${asked.length} pages: ${asked}`);
   const sum = await header();

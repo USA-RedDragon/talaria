@@ -1361,8 +1361,8 @@ window.HubActivity = (ctx) => {
     if (!chat || S.finBusy) return;
     S.finBusy = true;
     draw();
-    // The pages after the first are older, and the list runs by start: they join above the rows on show.
-    const box = $("actbody"), was = { top: box.scrollTop, height: box.scrollHeight };
+    // The finished list runs newest first, so the older pages join below the rows, where the button was.
+    const box = $("actbody"), was = box.scrollTop;
     try {
       for (const kind of ["subagents", "processes"]) {
         const f = S.fin[kind];
@@ -1383,14 +1383,14 @@ window.HubActivity = (ctx) => {
       if (chat === S.chat) {
         S.finBusy = false;
         draw();
-        box.scrollTop = was.top + (box.scrollHeight - was.height);
+        box.scrollTop = was;
       }
     }
   }
 
   // section draws a titled list. The count is the rows of the section, the children of a subagent too, or the
   // chat's total when more is said to be (the finished ones come a page at a time).
-  function section(body, title, rows, tree, total) {
+  function section(body, title, rows, tree, total, newestFirst) {
     if (!rows.length) return;
     let h = S.heads.get(title);
     if (!h) { h = el("div", "sec", title); S.heads.set(title, h); }
@@ -1402,7 +1402,7 @@ window.HubActivity = (ctx) => {
       for (const c of (tree && tree.get(r.id)) || []) add(c, depth + 1);
     };
     const top = tree ? rows.filter((r) => !r.parentId || !rows.some((x) => x.id === r.parentId)) : rows;
-    for (const r of top.sort((a, b) => a.startedAt - b.startedAt)) add(r, 0);
+    for (const r of top.sort((a, b) => (newestFirst ? b.startedAt - a.startedAt : a.startedAt - b.startedAt))) add(r, 0);
   }
 
   function totals(rows) {
@@ -1465,7 +1465,7 @@ window.HubActivity = (ctx) => {
     const out = [];
     const plan = planNode();
     if (plan) out.push(plan);
-    // Subagents and background commands share one list, by start time: running first, then finished.
+    // Subagents and background commands share one list, by start time: running first (oldest first), then finished (newest first).
     const now = rows.filter((r) => live.has(r.state));
     const tree = list(rows);
     // A child goes with its parent's section, so the tree stays whole.
@@ -1475,7 +1475,7 @@ window.HubActivity = (ctx) => {
     const nowRows = rows.filter((r) => liveRoots.has(rootOf(r).id));
     section(out, "Running", nowRows, tree);
     const done = rows.filter((r) => !liveRoots.has(rootOf(r).id));
-    section(out, "Finished", done, tree, finTotal());
+    section(out, "Finished", done, tree, finTotal(), true);
     const more = moreNode(done);
     if (more) out.push(more);
     if (!rows.length && !plan) {

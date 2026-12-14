@@ -101,7 +101,7 @@ const { connect } = open;
   // One list: a command and a subagent side by side.
   await until(`document.querySelectorAll("#actbody .row").length === 4`, "the four rows");
   const rows = await ev(`Array.from(document.querySelectorAll("#actbody .row")).map((r) => r.dataset.act)`);
-  assert.deepStrictEqual(rows, ["proc_mid", "sa-new", "sa-old", "proc_bad"], "a command and a subagent in one list: running first, then finished, each by start time");
+  assert.deepStrictEqual(rows, ["proc_mid", "sa-new", "proc_bad", "sa-old"], "a command and a subagent in one list: running first (oldest first), then finished (newest first)");
   const sections = await ev(`Array.from(document.querySelectorAll("#actbody > .sec")).map((n) => n.textContent)`);
   assert.deepStrictEqual(sections, ["Running2", "Finished2"], "one Running list with its count, then Finished");
   assert.strictEqual(await ev(`document.getElementById("actcount").textContent`), "2", "the header counts both kinds");
