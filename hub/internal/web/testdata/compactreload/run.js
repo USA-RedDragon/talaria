@@ -27,6 +27,8 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
   const goto = async (u) => { if (firefox) await c.goto(u); else await c.load(u, `document.getElementById("sessions") && document.getElementById("sessions").children.length > 0`, "the page"); };
   const snap = () => ev(`(() => ({
     cards: Array.from(document.querySelectorAll("#log .note, #log [data-kind=compaction]")).filter((n) => /summarized/i.test(n.innerText)).length,
+    more: document.querySelectorAll("#log .notice-more").length,
+    last: /LAST-SUMMARY-LINE/.test(document.getElementById("log").textContent),
     summary: /Finish the render pass/.test(document.getElementById("log").textContent),
     handoffBubbles: Array.from(document.querySelectorAll("#log .msg.user")).filter((n) => /CONTEXT COMPACTION|REFERENCE ONLY|END OF CONTEXT SUMMARY/.test(n.innerText)).length,
     users: Array.from(document.querySelectorAll("#log .msg.user")).map((n) => n.innerText.trim()),
@@ -42,6 +44,7 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
     const s = await snap();
     assert.strictEqual(s.cards, 1, `load ${load}: one compaction card: ${JSON.stringify(s)}`);
     assert.ok(s.summary, `load ${load}: the card carries the summary`);
+    assert.ok(s.last && s.more === 0, `load ${load}: the card shows the whole summary, not a collapsed preview: ${JSON.stringify(s)}`);
     assert.strictEqual(s.handoffBubbles, 0, `load ${load}: the handoff is never a user bubble: ${JSON.stringify(s)}`);
     assert.ok(s.users.some((t) => t.includes("Question 3 after the compaction")), `load ${load}: Jacob's own message stays: ${JSON.stringify(s)}`);
   }

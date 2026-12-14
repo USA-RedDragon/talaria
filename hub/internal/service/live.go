@@ -121,6 +121,10 @@ type live struct {
 	// while the runner works through them (ls.mu; see cmdq.go).
 	cmds   []hub.Pending
 	cmdRun bool
+	// compactedAt is when Hermes last said it compacted the chat's context
+	// (status.update compacted): a queued /compress older than that has
+	// nothing left to do (ls.mu).
+	compactedAt time.Time
 	// review is the ID of the leftovers review the chat runs, "" when none;
 	// reviewAt is when it went out, reviewErr why the chat refused one (see
 	// review.go). ls.mu guards them.
@@ -554,6 +558,7 @@ const longTurn = 2 * time.Minute
 // turnNotices tracks turns for notices: a long turn that ends, a turn that
 // fails, and a tool an unattended run could not use. ls.mu is held.
 func (ls *live) turnNotices(ev gateway.Event) {
+	ls.noteCompacted(ev)
 	switch ev.Type {
 	case hub.KindMessageStart, hub.KindMessageComplete, "session.updated", hub.KindSessionDeleted:
 		// The chat list shows whether a chat runs, its title and its time.
@@ -1265,4 +1270,18 @@ func withoutPending(data json.RawMessage) json.RawMessage {
 		return data
 	}
 	return out
+}
+
+// noteCompacted remembers when Hermes says it compacted the chat's context,
+// so a /compress queued before it resolves as already done. ls.mu is held.
+func (ls *live) noteCompacted(ev gateway.Event) {
+	if ev.Type != "status.update" {
+		return
+	}
+	var p struct {
+		Kind string `json:"kind"`
+	}
+	if json.Unmarshal(ev.Payload, &p) == nil && p.Kind == "compacted" {
+		ls.compactedAt = time.Now()
+	}
 }

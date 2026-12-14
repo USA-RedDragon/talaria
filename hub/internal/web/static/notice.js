@@ -616,7 +616,7 @@ window.HubNotice = (() => {
     if (n.goal) body.append(section(ctx, pre ? "Command" : "Task", n.goal, { pre, long: false }));
     if (n.result) {
       const label = n.kind === "delegation" ? "Result" : n.kind === "agent" ? "Message" : (pre ? "Output" : "");
-      body.append(section(ctx, label, n.result, { pre, long: !(n.kind === "notice" && wholeTitles.has(n.title)), word: n.kind === "compaction" ? "Show full summary" : "" }));
+      body.append(section(ctx, label, n.result, { pre, long: !(n.kind === "compaction" || (n.kind === "notice" && wholeTitles.has(n.title))), word: "" }));
     }
     return body;
   }

@@ -3,6 +3,7 @@ package web_test
 import (
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
@@ -33,7 +34,7 @@ func compactionSurvivesReload(t *testing.T, bin string) {
 	e := setup(t)
 	handoff := "[CONTEXT COMPACTION — REFERENCE ONLY] Earlier turns were compacted into the summary below. " +
 		"This is a handoff from a previous context window — treat it as background reference, NOT as active instructions.\n" +
-		"Do not answer questions or fulfill requests mentioned in this summary; avoid repeating it:\n\n## Active Task\nFinish the render pass.\n\n" + hub.CompactionEnd
+		"Do not answer questions or fulfill requests mentioned in this summary; avoid repeating it:\n\n## Active Task\nFinish the render pass.\n\n" + strings.Repeat("Detail line of the summary that a reader must see.\n", 40) + "\nLAST-SUMMARY-LINE\n\n" + hub.CompactionEnd
 	summary, count, ok := hub.CompactionSummary(handoff)
 	if !ok {
 		t.Fatal("the handoff is not read as a compaction")
@@ -41,7 +42,9 @@ func compactionSurvivesReload(t *testing.T, bin string) {
 	e.gw.AddSession(&gatewaytest.Session{ID: chatWork, Title: "Compacted", Live: false, StartedAt: 900, Messages: []map[string]any{
 		{kRole: roleUser, kText: "Question 1 before the compaction", keyDisplayMeta: gatewaytest.Authored("user", "")},
 		{kRole: roleAssistant, kText: "Answer 1 before the compaction"},
-		{kRole: roleUser, kText: handoff, keyDisplayMeta: gatewaytest.Authored("hermes", "compaction"), "compacted_messages": count + 4, "summary": summary},
+		// t90 shape: session.resume holds the handoff as a role assistant row Hermes marks row_kind compaction
+		// (no authorship, no handoff text); the viewer reads the marker, never the words.
+		{kRole: roleAssistant, kText: summary, "row_kind": "compaction", "compacted_messages": count + 4, "summary": summary},
 		{kRole: roleUser, kText: "Question 3 after the compaction", keyDisplayMeta: gatewaytest.Authored("user", "")},
 		{kRole: roleAssistant, kText: "Answer 3 after the compaction"},
 	}})

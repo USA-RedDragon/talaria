@@ -268,8 +268,13 @@ func (b *backend) runCommands(ctx context.Context, ls *live) {
 			}
 			continue
 		}
-		b.cmdEvent(ls.id, hub.KindCommandStarted, hub.HeldInput{ID: c.ID, Text: c.Text})
 		_, arg, _ := hub.SlashCommand(c.Text)
+		if arg == "" && ls.compactedSince(c.At) {
+			// Hermes compacted the chat itself while the command waited: it is done.
+			b.cmdEvent(ls.id, hub.KindCommandDone, hub.HeldInput{ID: c.ID, Message: "Already compacted while the turn ran."})
+			continue
+		}
+		b.cmdEvent(ls.id, hub.KindCommandStarted, hub.HeldInput{ID: c.ID, Text: c.Text})
 		var res hub.PromptResult
 		deadline := time.Now().Add(cmdBusyWait)
 		for {
@@ -343,4 +348,11 @@ func (s *Service) resumeCommands(ctx context.Context) {
 		case <-time.After(time.Duration(attempt+1) * 5 * time.Second):
 		}
 	}
+}
+
+// compactedSince says whether Hermes compacted the chat's context after at.
+func (ls *live) compactedSince(at time.Time) bool {
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	return !at.IsZero() && ls.compactedAt.After(at)
 }

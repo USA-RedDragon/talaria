@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -180,4 +181,35 @@ func TestQueuedCompressRunsAfterARestart(t *testing.T) {
 	svc2 := service.New(e.cfg.Backends, groups{userAlice: {groupAdmins}}, service.Options{Commands: q})
 	t.Cleanup(svc2.Close)
 	waitFor(t, "the compression after the restart", func() bool { return len(e.gw.Compressions()) == 1 })
+}
+
+// A compaction that Hermes runs inside the turn (automatic) already did what
+// the queued /compress asked for: when the turn ends the command resolves as
+// already compacted and Hermes is not asked to compress a second time.
+func TestQueuedCompressResolvesWhenTheTurnCompactedItself(t *testing.T) {
+	t.Parallel()
+	e := runningEnv(t, service.Options{})
+	ctx := context.Background()
+	ch, stop, err := e.svc.Attach(ctx, userAlice, backendPC, sRunning, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	next(t, ch)
+	res, err := e.svc.Prompt(ctx, userAlice, backendPC, sRunning, "/compress")
+	if err != nil || !res.Deferred {
+		t.Fatalf("compress while running = %+v %v", res, err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	e.gw.Compact(sRunning, "[CONTEXT SUMMARY]:\n## Active Task\nx", 1)
+	e.gw.FinishReply(sRunning, "done")
+	evs := until(t, ch, hub.KindCommandDone)
+	var done hub.HeldInput
+	if err := json.Unmarshal(evs[len(evs)-1].Data, &done); err != nil || done.ID != res.ID || !strings.Contains(strings.ToLower(done.Message), "already compacted") {
+		t.Fatalf("command.done = %+v %v, want an already compacted message", done, err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if got := e.gw.Compressions(); len(got) != 0 {
+		t.Fatalf("Hermes compressed again: %q", got)
+	}
 }
