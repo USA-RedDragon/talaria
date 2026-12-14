@@ -169,8 +169,8 @@ const (
 // the failure standing.
 func (b *backend) deleteTookEffect(ctx context.Context, ls *live, err error) bool {
 	var r *gateway.RPCError
-	if errors.As(err, &r) || !(gateway.Retryable(err) || errors.Is(err, gateway.ErrStalled) ||
-		errors.Is(err, context.DeadlineExceeded)) {
+	lost := gateway.Retryable(err) || errors.Is(err, gateway.ErrStalled) || errors.Is(err, context.DeadlineExceeded)
+	if errors.As(err, &r) || !lost {
 		return false
 	}
 	vctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deleteVerifyWait)
