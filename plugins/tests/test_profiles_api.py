@@ -161,3 +161,88 @@ def test_deleting_a_route_drops_it_from_profiles(client):
     profile = next(p for p in client.get(f"{BASE}/settings").json()["profiles"] if p["id"] == pid)
     assert profile["settings"] == {"subagent_routes": ["strong"], "route_auto": {}, "route_descriptions": {}}
     assert client.put(f"{BASE}/profiles/{pid}", json={"settings": profile["settings"]}).status_code == 200
+
+
+def _new_profile(client, **settings):
+    return client.post(f"{BASE}/profiles", json={"name": "Sec", "settings": settings}).json()["id"]
+
+
+def test_session_answer_with_only_default(client):
+    body = client.get(f"{BASE}/sessions/s1").json()
+    assert body["choice"] == "auto" and body["choice_profile"] == "auto"
+    assert body["profile"] == {"id": "default", "name": "Default"}
+    assert body["profiles"] == [{"id": "d_Open models", "name": "Open models"}, {"id": "default", "name": "Default"}]
+    assert body["profile_locked"] is False and body["profile_settings"] == {}
+    assert body["overrides"] == {"route_auto": {}, "route_descriptions": {}, "auxiliary": {}}
+    assert body["routes"][0] == {"name": "cheap", "title": "Cheap One", "model": "m-1", "provider": "acme",
+                                 "in_profile": True, "auto_profile": True, "auto": True,
+                                 "description_profile": "Fast.", "description": "Fast."}
+    assert [c["id"] for c in body["choices"]][-1] == "none"
+
+
+def test_pick_a_profile_then_override_switches_and_texts(client):
+    pid = _new_profile(client, subagent_routes=["strong", "mid"], route_auto={"mid": False},
+                       route_descriptions={"strong": {"text": "Strong for us."}}, subagents="help-strong")
+    url = f"{BASE}/sessions/s1"
+    body = client.put(url, json={"profile": pid}).json()
+    assert body["profile"] == {"id": pid, "name": "Sec"} and body["choice"] == "help-strong"
+    assert body["choice_profile"] == "help-strong"
+    assert [(r["name"], r["in_profile"], r["auto_profile"], r["auto"]) for r in body["routes"]] == [
+        ("mid", True, False, False), ("strong", True, True, True), ("cheap", False, True, True),
+        ("local", False, True, True), ("paid", False, False, False)]
+    assert [c.get("sep", False) for c in body["choices"]].index(True) == 5
+    body = client.put(url, json={"route_auto": {"mid": True, "cheap": False},
+                                 "route_descriptions": {"strong": "Chat words."},
+                                 "auxiliary": {"compression": {"provider": "acme", "model": "m-1"}}}).json()
+    assert body["overrides"] == {"route_auto": {"mid": True, "cheap": False},
+                                 "route_descriptions": {"strong": "Chat words."},
+                                 "auxiliary": {"compression": {"provider": "acme", "model": "m-1"}}}
+    strong = next(r for r in body["routes"] if r["name"] == "strong")
+    assert strong["description_profile"] == "Strong for us." and strong["description"] == "Chat words."
+    assert body["choices"][0]["line"] == "The model picks a route for each subagent: Mid, Strong or Local box."
+    body = client.put(url, json={"route_auto": {"mid": None}, "route_descriptions": {"strong": None},
+                                 "auxiliary": {"compression": None}}).json()
+    assert body["overrides"] == {"route_auto": {"cheap": False}, "route_descriptions": {}, "auxiliary": {}}
+
+
+def test_changing_profile_clears_overrides_and_choice(client):
+    pid = _new_profile(client)
+    url = f"{BASE}/sessions/s1"
+    client.put(url, json={"route_auto": {"cheap": False}, "choice": "mid"})
+    assert client.get(url).json()["choice"] == "mid"
+    body = client.put(url, json={"profile": pid}).json()
+    assert body["overrides"]["route_auto"] == {} and body["choice"] == "auto"
+    body = client.put(url, json={"profile": pid, "route_auto": {"cheap": False}}).json()
+    assert body["overrides"]["route_auto"] == {"cheap": False}
+    assert client.put(url, json={"profile": pid}).json()["overrides"]["route_auto"] == {"cheap": False}
+
+
+def test_a_fenced_chat_cannot_pick_another_profile(client, mains):
+    mains["s9"] = ("deepinfra", "kimi")
+    pid = _new_profile(client)
+    url = f"{BASE}/sessions/s9"
+    body = client.get(url).json()
+    assert body["profile_locked"] is True and body["profiles"] == [{"id": "d_Open models", "name": "Open models"}]
+    assert [r["name"] for r in body["routes"]] == ["local"]
+    assert [c["id"] for c in body["choices"]] == ["auto", "local", "none"]
+    r = client.put(url, json={"profile": pid})
+    assert r.status_code == 400 and r.json()["error"] == "fenced"
+    assert client.put(url, json={"choice": "cheap"}).status_code == 400
+    assert client.put(url, json={"profile": "d_Open models"}).status_code == 200
+
+
+@pytest.mark.parametrize("body", [
+    {}, {"profile": "p_nope"}, {"route_auto": {"nope": True}}, {"route_auto": {"mid": "yes"}},
+    {"route_descriptions": {"mid": 3}}, {"auxiliary": {"compression": {"provider": 3}}}, {"choice": "nope"},
+])
+def test_bad_session_edits_are_refused(client, body):
+    r = client.put(f"{BASE}/sessions/s1", json=body)
+    assert r.status_code == 400 and set(r.json()) == {"error", "message"}
+    assert client.get(f"{BASE}/sessions/s1").json()["overrides"]["route_auto"] == {}
+
+
+def test_session_delete_drops_the_chat_entry(client, routes, monkeypatch):
+    client.put(f"{BASE}/sessions/s1", json={"route_auto": {"cheap": False}})
+    plugin = load("subagent-routes", "__init__.py", "hermes_subagent_routes_plugin")
+    plugin._on_session_delete(session_id="s1")
+    assert "s1" not in routes.load_profiles()["chats"]

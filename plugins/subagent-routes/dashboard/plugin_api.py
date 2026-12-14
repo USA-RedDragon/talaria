@@ -117,10 +117,7 @@ async def remove_profile(pid: str):
 # --- one chat ---
 
 def _answer(session_id: str) -> dict:
-    core = _core()
-    delegation = _config()["delegation"]
-    opts = core.options(delegation)
-    return {"choice": core.choice_for(session_id, opts), "choices": core.choices(opts)}
+    return _core().session_answer(session_id, _config())
 
 
 @router.get("/sessions/{session_id}")
@@ -130,10 +127,22 @@ def get_choice(session_id: str) -> dict:
 
 @router.put("/sessions/{session_id}")
 async def put_choice(session_id: str, request: Request):
+    """Any of ``{choice}``, ``{profile}``, ``{route_auto}``, ``{route_descriptions}``, ``{auxiliary}``."""
     body = await _body(request)
-    choice = body.get("choice") if isinstance(body, dict) else None
     core = _core()
-    if not isinstance(choice, str) or not core.valid_choice(choice, core.options(_config()["delegation"])):
-        return JSONResponse({"error": "bad_choice", "message": "That is not a Subagents choice here."}, status_code=400)
-    await asyncio.to_thread(core.set_choice, session_id, choice)
+    if isinstance(body, dict) and set(body) == {"choice"}:
+        # the Subagents choice alone is kept in the choices file only, as before
+        state = await asyncio.to_thread(core.chat_state, session_id, _config())
+        if not isinstance(body["choice"], str) or body["choice"] not in {c["id"] for c in core.chat_choices(state)}:
+            return JSONResponse({"error": "bad_choice", "message": "That is not a Subagents choice here."},
+                                status_code=400)
+        await asyncio.to_thread(core.set_choice, session_id, body["choice"])
+        return _answer(session_id)
+    done = await _edit(lambda data, cfg: core.edit_chat(data, cfg, session_id, body))
+    if isinstance(done, JSONResponse):
+        return done
+    if done["clear_choice"]:
+        await asyncio.to_thread(core.clear_choice, session_id)
+    if isinstance(done["choice"], str):
+        await asyncio.to_thread(core.set_choice, session_id, done["choice"])
     return _answer(session_id)

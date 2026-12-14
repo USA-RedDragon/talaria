@@ -700,6 +700,95 @@ def delete_profile(data: dict[str, Any], cfg: Mapping[str, Any], pid: str) -> No
             entry["overrides"] = {}
 
 
+OVERRIDE_KEYS = ("route_auto", "route_descriptions", "auxiliary")
+
+
+def chat_choices(state: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return choices(state["opts"], state["auto"], state["profile_routes"], others=not state["profile"]["fence"])
+
+
+def session_answer(session_id: str, cfg: Mapping[str, Any], data: Optional[Mapping[str, Any]] = None) -> dict:
+    """What the hub's chat strip and sheet show for one chat."""
+    state = chat_state(session_id, cfg, data)
+    opts, settings, profile = state["opts"], state["settings"], state["profile"]
+    profile_auto = _bool_map(settings.get("route_auto"))
+    profile_text = settings.get("route_descriptions") if isinstance(settings.get("route_descriptions"), Mapping) else {}
+    rows = []
+    for name in state["order"]:
+        o = opts[name]
+        own = profile_text.get(name)
+        rows.append({"name": name, "title": o["title"], "model": o["model"], "provider": o["provider"],
+                     "in_profile": name in state["profile_routes"], "auto_profile": profile_auto.get(name, o["auto"]),
+                     "auto": name in state["auto"],
+                     "description_profile": (_text(own, "text") if isinstance(own, Mapping) else "")
+                     or o["description"], "description": state["descriptions"][name]})
+    subagents = settings.get("subagents")
+    overrides = state["overrides"]
+    return {"choice": state["choice"], "choices": chat_choices(state),
+            "choice_profile": subagents if isinstance(subagents, str) and valid_choice(subagents, opts) else AUTO,
+            "profile": {"id": profile["id"], "name": profile["name"]},
+            "profiles": [{"id": p["id"], "name": p["name"]} for p in state["offered"]],
+            "profile_locked": state["locked"], "profile_settings": settings, "routes": rows,
+            "overrides": {k: dict(overrides.get(k) or {}) for k in OVERRIDE_KEYS}}
+
+
+def edit_chat(data: dict[str, Any], cfg: Mapping[str, Any], session_id: str, body: Any) -> dict[str, Any]:
+    """Apply a hub edit of one chat to the store: ``profile`` (a change clears the chat's overrides and its stored
+    choice), ``route_auto``, ``route_descriptions``, ``auxiliary`` (null = the profile's). Everything is checked
+    before anything changes. Returns ``{clear_choice, choice}`` for the choices file, which the caller writes."""
+    if not isinstance(body, Mapping) or not set(body) & {"choice", "profile", *OVERRIDE_KEYS}:
+        raise StoreError("bad_choice", "Send choice, profile, route_auto, route_descriptions or auxiliary.")
+    state = chat_state(session_id, cfg, data)
+    opts = state["opts"]
+    found, _ = chat_entry(session_id, data)
+    entry = json.loads(json.dumps(found or {}))
+    entry.setdefault("overrides", {})
+    clear = False
+    if "profile" in body:
+        pid = body["profile"]
+        known = {p["id"] for p in state["profiles"]}
+        if not isinstance(pid, str) or pid not in known:
+            raise StoreError("bad_profile", "There is no such profile.")
+        if state["locked"] and pid != state["profile"]["id"]:
+            raise StoreError("fenced", f"This chat runs on a model the {state['profile']['name']} profile fences, "
+                                       "so it keeps that profile.")
+        if pid != state["profile"]["id"] or entry.get("profile") not in (None, pid):
+            entry["overrides"], clear = {}, True
+        entry["profile"] = pid
+    route_auto = body.get("route_auto", {})
+    if not isinstance(route_auto, Mapping) or not all(
+            n in opts and (v is None or isinstance(v, bool)) for n, v in route_auto.items()):
+        raise StoreError("bad_route_auto", "`route_auto` is {route: true, false or null}.")
+    texts = body.get("route_descriptions", {})
+    if not isinstance(texts, Mapping) or not all(
+            n in opts and (v is None or isinstance(v, str)) for n, v in texts.items()):
+        raise StoreError("bad_route_descriptions", "`route_descriptions` is {route: text or null}.")
+    aux = body.get("auxiliary", {})
+    if not isinstance(aux, Mapping):
+        raise StoreError("bad_auxiliary", "`auxiliary` is {task: {provider, model} or null}.")
+    try:
+        aux = {str(t): None if r is None else _connection(r, f"auxiliary.{t}") for t, r in aux.items()}
+    except StoreError as exc:
+        raise StoreError("bad_auxiliary", exc.message) from None
+    for key, values in (("route_auto", route_auto), ("route_descriptions", texts), ("auxiliary", aux)):
+        held = dict(entry["overrides"].get(key) or {})
+        for name, value in values.items():
+            if value is None or (isinstance(value, str) and not value.strip()):
+                held.pop(name, None)
+            else:
+                held[name] = " ".join(value.split()) if isinstance(value, str) else value
+        entry["overrides"][key] = held
+    choice = body.get("choice")
+    if "choice" in body:
+        data_after = {**data, "chats": {**(data.get("chats") or {}), tip(session_id): entry}}
+        offered = {c["id"] for c in chat_choices(chat_state(session_id, cfg, data_after))}
+        if not isinstance(choice, str) or choice not in offered:
+            raise StoreError("bad_choice", "That is not a Subagents choice here.")
+    entry["at"] = int(time.time())
+    data.setdefault("chats", {})[tip(session_id)] = entry
+    return {"clear_choice": clear, "choice": choice}
+
+
 def profile_row(cfg: Mapping[str, Any], data: Mapping[str, Any], pid: str) -> dict[str, Any]:
     return next(p for p in profile_rows(cfg, data) if p["id"] == pid)
 
@@ -841,9 +930,20 @@ def choice_for(session_id: str, opts: Mapping[str, dict]) -> str:
 
 
 def forget(session_id: str) -> None:
-    """Drop a deleted session's choice."""
+    """Drop a deleted session's choice and its model profiles entry."""
     if session_id in _read():
         _write(session_id, None)
+    if session_id in load_profiles()["chats"]:
+        update_profiles(lambda data: data["chats"].pop(session_id, None))
+
+
+def clear_choice(session_id: str) -> None:
+    """Drop the stored choice of the chat ``session_id`` belongs to (every id of its chain), so its profile's
+    ``subagents`` applies."""
+    _, ids = stored_choice(session_id)
+    for sid in ids:
+        if sid in _read():
+            _write(sid, None)
 
 
 def set_choice(session_id: str, choice: str) -> str:
