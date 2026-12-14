@@ -18,7 +18,7 @@ func TestSetModelSupersededIsAConflictNotA502(t *testing.T) {
 	e.gw.RefuseCalls(gateway.MethodMutate, gateway.ReasonPickSuperseded)
 	var out map[string]any
 	s := apiJSON(t, c, http.MethodPost, e.url+pathS1+"/model", m.CSRF,
-		map[string]any{"provider": "local", "model": modelBig, fieldConfirm: "tok-big", "request_id": "act-1"}, &out)
+		map[string]any{fieldProv: provLocal, keyModel: modelBig, fieldConfirm: "tok-big", "request_id": "act-1"}, &out)
 	if s != http.StatusConflict || !strings.Contains(errText(out), "Pick the model again") {
 		t.Fatalf("superseded pick = %d %v, want 409", s, out)
 	}

@@ -8,9 +8,10 @@ import (
 )
 
 const (
-	kTitle   = "title"
-	kText    = "text"
-	modelBig = "big"
+	kTitle    = "title"
+	kText     = "text"
+	modelBig  = "big"
+	provLocal = "local"
 )
 
 func TestChatManagementAPI(t *testing.T) {
@@ -99,12 +100,12 @@ func TestModelAndReasoningAPI(t *testing.T) {
 		t.Fatalf("models = %d %s", resp.StatusCode, body)
 	}
 	e.gw.RequireConfirm(modelBig)
-	resp, body = post(t, c, base+"model", m.CSRF, e.url, map[string]string{"provider": "local", "model": modelBig})
+	resp, body = post(t, c, base+"model", m.CSRF, e.url, map[string]string{fieldProv: provLocal, keyModel: modelBig})
 	var res struct{ Status, Confirm, Message string }
 	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &res) != nil || res.Status != "confirm" || res.Confirm == "" {
 		t.Fatalf("model = %d %s", resp.StatusCode, body)
 	}
-	resp, body = post(t, c, base+"model", m.CSRF, e.url, map[string]string{"provider": "local", "model": modelBig, "confirm": res.Confirm})
+	resp, body = post(t, c, base+"model", m.CSRF, e.url, map[string]string{fieldProv: provLocal, keyModel: modelBig, "confirm": res.Confirm})
 	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"status":"changed"`) {
 		t.Fatalf("confirmed model = %d %s", resp.StatusCode, body)
 	}

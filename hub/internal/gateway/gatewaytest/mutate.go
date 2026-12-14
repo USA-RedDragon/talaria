@@ -55,11 +55,11 @@ func (g *Gateway) hMutate(_ *conn, p map[string]any) (any, string, func()) {
 		return nil, reason, nil
 	}
 	if op == gateway.OpModel {
-		res, reason, after := g.pickModel(s, payload)
+		res, reason := g.pickModel(s, payload)
 		if reason == "" && isApplied(res) {
 			g.remember(rid, res)
 		}
-		return res, reason, after
+		return res, reason, nil
 	}
 	result := map[string]any{kSessionID: s.ID, kOperation: op}
 	if reason := g.applyMutation(s, op, payload, result); reason != "" {
@@ -188,11 +188,11 @@ func (g *Gateway) applyMutation(s *Session, op string, payload, result map[strin
 	return ""
 }
 
-func (g *Gateway) pickModel(s *Session, payload map[string]any) (any, string, func()) {
+func (g *Gateway) pickModel(s *Session, payload map[string]any) (any, string) {
 	for k, v := range payload {
 		if sv, ok := v.(string); !ok || strings.TrimSpace(sv) == "" ||
 			!slices.Contains([]string{kModel, kProvider, "confirm", kReasoning}, k) {
-			return nil, errInvalidParams, nil
+			return nil, errInvalidParams
 		}
 	}
 	model, provider := str(payload, kModel), str(payload, kProvider)
@@ -203,16 +203,16 @@ func (g *Gateway) pickModel(s *Session, payload map[string]any) (any, string, fu
 		}
 	}
 	if !found {
-		return nil, gateway.ReasonModelResolution, nil
+		return nil, gateway.ReasonModelResolution
 	}
 	if slices.Contains(g.ConfirmModels, model) && str(payload, "confirm") != "tok-"+model {
 		return map[string]any{"status": "confirmation_required", "confirm_required": true, "confirm": "tok-" + model,
 			"target_model": model, "target_provider": provider, "confirm_message": model + " costs more per message.",
-			"warnings": []any{}}, "", nil
+			"warnings": []any{}}, ""
 	}
 	if s.Running {
 		return map[string]any{kSessionID: s.ID, kOperation: gateway.OpModel, kStatus: "deferred", kModel: model,
-			kProvider: provider}, "", nil
+			kProvider: provider}, ""
 	}
 	s.Model, s.Provider = model, provider
 	s.Revision++
@@ -220,7 +220,7 @@ func (g *Gateway) pickModel(s *Session, payload map[string]any) (any, string, fu
 		kModel: model, kProvider: provider}
 	g.publishLocked(s, gateway.UpdatedEvent, result)
 	g.publishLocked(s, gateway.InfoEvent, g.infoLocked(s, false))
-	return result, "", nil
+	return result, ""
 }
 
 // setReasoning is config.set key=reasoning
