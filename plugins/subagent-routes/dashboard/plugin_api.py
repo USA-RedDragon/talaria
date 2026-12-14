@@ -37,7 +37,7 @@ def _answer(session_id: str) -> dict:
     core = _core()
     delegation = _delegation()
     opts = core.options(delegation)
-    return {"choice": core.choice_for(session_id, opts), "choices": core.choices(opts, core.guidance(delegation))}
+    return {"choice": core.choice_for(session_id, opts), "choices": core.choices(opts)}
 
 
 @router.get("/sessions/{session_id}")

@@ -3,9 +3,9 @@
 The routes are ``delegation.backends.model_map.options`` in config.yaml, the same entries the advanced-delegation
 plugin's model_map backend reads, plus display fields for hermes-hub (``title``; ``helper: true`` offers the route
 as "<name> when stuck"; ``via`` names what serves it in the picker line; ``line`` and ``emphasis`` replace that
-line and its bold part; ``auto: false`` keeps Auto from picking it). ``delegation.backends.model_map.guidance``
-(``picker``, ``note``, ``description``) says in the deployment's own words how the model should pick in Auto.
-Nothing here names a model or a provider. A chat's choice is one of ``auto``, a route name, ``help-<route>`` or ``none``. Choices
+line and its bold part; ``auto: false`` keeps Auto from picking it). ``$HERMES_HOME/model-profiles.json`` (written
+by the dashboard API) overlays those routes and holds the model profiles and each chat's profile and overrides; the
+texts on Auto (picker line, note) are built from the routes' titles and descriptions. Nothing here names a model or a provider. A chat's choice is one of ``auto``, a route name, ``help-<route>`` or ``none``. Choices
 live in ``$HERMES_HOME/subagent-routes/choices.json``, keyed by session id. A write goes to the tip of the
 session's compression chain, and a read walks from a session up its compression parents, so a choice follows the
 chat across context compression. The gateway (routing) and the dashboard (the hub's routes) are separate
@@ -103,21 +103,6 @@ def default_route(delegation: Mapping[str, Any], opts: Mapping[str, dict]) -> st
     return value if value in opts else ""
 
 
-GUIDANCE_KEYS = ("picker", "note", "description")
-
-
-def guidance(delegation: Mapping[str, Any]) -> dict[str, str]:
-    """The optional ``delegation.backends.model_map.guidance`` texts, which say how the model should pick a route in
-    Auto: ``picker`` (the line under the hub's picker, after "The model picks a route for each subagent:"), ``note``
-    (the per-chat note, after "Pick each subagent's `option`:") and ``description`` (a sentence the delegate_task
-    description gets). A missing key falls back to a generic text that points at the route descriptions."""
-    backends = delegation.get("backends") if isinstance(delegation, Mapping) else None
-    settings = backends.get(BACKEND) if isinstance(backends, Mapping) else None
-    raw = settings.get("guidance") if isinstance(settings, Mapping) else None
-    raw = raw if isinstance(raw, Mapping) else {}
-    return {key: _text(raw, key) for key in GUIDANCE_KEYS}
-
-
 def valid_choice(choice: str, opts: Mapping[str, dict]) -> bool:
     if choice in (AUTO, NONE) or choice in opts:
         return True
@@ -128,12 +113,29 @@ def _short(title: str) -> str:
     return title.split()[0] if title.split() else title
 
 
-def choices(opts: Mapping[str, dict], texts: Optional[Mapping[str, str]] = None) -> list[dict[str, str]]:
+def _auto_names(opts: Mapping[str, dict], auto: Optional[list[str]]) -> list[str]:
+    """The routes Auto may pick, in order: ``auto`` (a chat's resolved set) or every route with ``auto`` on."""
+    if auto is None:
+        return [name for name, o in opts.items() if o["auto"]]
+    return [name for name in auto if name in opts]
+
+
+def pick_list(titles: list[str]) -> str:
+    """``A``, ``A or B``, ``A, B or C``."""
+    return titles[0] if len(titles) == 1 else ", ".join(titles[:-1]) + (" or " + titles[-1] if titles else "")
+
+
+def picker_line(titles: list[str]) -> str:
+    """The line under the hub's picker on Auto, from the titles of the routes Auto may pick."""
+    return f"The model picks a route for each subagent: {pick_list(titles)}."
+
+
+def choices(opts: Mapping[str, dict], auto: Optional[list[str]] = None) -> list[dict[str, str]]:
     """What the hub's Subagents picker offers, in order, each with the line it shows under the pickers. ``em`` is
-    the part of the line the hub shows in bold. A route's own ``line`` and ``emphasis`` replace both."""
-    picker = (texts or {}).get("picker") or "from the route descriptions"
-    out = [{"id": AUTO, "label": "Auto (model chooses)", "group": "",
-            "line": f"The model picks a route for each subagent: {picker}.", "em": ""}]
+    the part of the line the hub shows in bold. A route's own ``line`` and ``emphasis`` replace both. ``auto`` is
+    the chat's routes Auto may pick, in the chat's order (default: every route with ``auto`` on)."""
+    titles = [opts[name]["title"] for name in _auto_names(opts, auto)]
+    out = [{"id": AUTO, "label": "Auto (model chooses)", "group": "", "line": picker_line(titles), "em": ""}]
     for o in opts.values():
         if o["line"]:
             line, em = o["line"], o["emphasis"]
@@ -154,8 +156,11 @@ def choices(opts: Mapping[str, dict], texts: Optional[Mapping[str, str]] = None)
     return out
 
 
-def note(choice: str, opts: Mapping[str, dict], texts: Optional[Mapping[str, str]] = None) -> str:
-    """The line the model reads in the user's message while a chat has a choice set. The newest one is the rule."""
+def note(choice: str, opts: Mapping[str, dict], auto: Optional[list[str]] = None,
+         descriptions: Optional[Mapping[str, str]] = None) -> str:
+    """The line the model reads in the user's message while a chat has a choice set. The newest one is the rule.
+    On Auto it lists the routes Auto may pick (``auto``, the chat's resolved set in its order) with the description
+    in force for this chat (``descriptions``, else the route's own)."""
     if choice == NONE:
         return ("[Subagents in this chat (this replaces any earlier subagent note): off. The user turned subagents off for this chat, so do not call "
                 "delegate_task; do the work yourself.]")
@@ -168,8 +173,10 @@ def note(choice: str, opts: Mapping[str, dict], texts: Optional[Mapping[str, str
         return (f"[Subagents in this chat (this replaces any earlier subagent note): subagents run on your own model, so leave `option` out. Only when you "
                 f"are stuck, you may start one subagent with option `{name}` ({opts[name]['title']}) to help; only one "
                 f"such helper runs at a time.]")
-    pick = (texts or {}).get("note") or "by the route descriptions"
-    return f"[Subagents in this chat (this replaces any earlier subagent note): auto. Pick each subagent's `option`: {pick}.]"
+    lines = "".join(f"\n- {name}: {(descriptions or {}).get(name) or opts[name]['description']}"
+                    for name in _auto_names(opts, auto))
+    return ("[Subagents in this chat (this replaces any earlier subagent note): auto. Pick each subagent's `option` "
+            f"from the routes Auto may pick:{lines}]")
 
 
 # --- the choices file ---

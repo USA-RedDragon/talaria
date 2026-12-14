@@ -201,7 +201,7 @@ def _on_pre_llm_call(session_id: Any = None, platform: Any = "", conversation_hi
     opts = core.options(_load_config())
     choice = choice if choice and core.valid_choice(choice, opts) else (core.AUTO if choice else None)
     if choice:
-        parts.append(core.note(choice, opts, core.guidance(_load_config())))
+        parts.append(core.note(choice, opts))
     if choice in (None, core.AUTO) and opts and not _noted(conversation_history, ROUTES_MARK):
         listed = _listed_routes(session_id)
         note = routes_note(listed, opts) if listed is not None else None
@@ -249,10 +249,9 @@ def _provider():
         def description(self, config: Mapping[str, Any]) -> str:
             if not _core().options(config):
                 return ""
-            prefer = _core().guidance(config)["description"]
-            return ("Each task may set `option` to run that subagent on one of the listed routes. "
-                    + (prefer + " " if prefer else "") + "The user can pin a chat's subagents to one route, allow only one "
-                    "helper, or turn subagents off; a note in the user's message then says so, and that rule wins.")
+            return ("Each task may set `option` to run that subagent on one of the listed routes. The user can pin a "
+                    "chat's subagents to one route, allow only one helper, or turn subagents off; a note in the user's "
+                    "message then says so, and that rule wins.")
 
         def route_task(self, task: Mapping[str, Any], config: Mapping[str, Any]) -> dict[str, Any]:
             core = _core()

@@ -4,11 +4,6 @@ CONFIG = {
     "backends": {
         "model_map": {
             "default": "mid",
-            "guidance": {
-                "picker": "cheap routes for volume, strong ones for hard work",
-                "note": "cheap for volume work, strong for hard work",
-                "description": "Prefer cheap routes for volume work.",
-            },
             "options": [
                 {"name": "cheap", "title": "Cheap One", "description": "Fast.", "provider": "acme", "model": "m-1"},
                 {"name": "mid", "title": "Mid", "description": "Normal.", "provider": "acme", "model": "m-2",
@@ -63,11 +58,14 @@ def test_valid_choice(routes):
         assert not routes.valid_choice(bad, opts)
 
 
-def test_choices_use_config_texts(routes):
+AUTO_NOTE = ("[Subagents in this chat (this replaces any earlier subagent note): auto. Pick each subagent's `option` "
+             "from the routes Auto may pick:\n- cheap: Fast.\n- mid: Normal.\n- strong: Hard.\n- local: Free.]")
+
+
+def test_choices_lines(routes):
     opts = routes.options(CONFIG)
-    rows = {r["id"]: r for r in routes.choices(opts, routes.guidance(CONFIG))}
-    assert rows["auto"]["line"] == ("The model picks a route for each subagent: "
-                                    "cheap routes for volume, strong ones for hard work.")
+    rows = {r["id"]: r for r in routes.choices(opts)}
+    assert rows["auto"]["line"] == "The model picks a route for each subagent: Cheap One, Mid, Strong or Local box."
     assert rows["cheap"]["line"] == "Every subagent runs on Cheap One, through acme."
     assert rows["mid"]["line"] == "Every subagent runs on Mid, through the Acme pool."
     assert rows["local"]["line"] == "Every subagent runs on q on the lab GPU."
@@ -78,10 +76,13 @@ def test_choices_use_config_texts(routes):
     assert ids[0] == "auto" and ids[-1] == "none"
 
 
-def test_choices_without_guidance_are_generic(routes):
-    opts = routes.options(CONFIG)
-    rows = routes.choices(opts)
-    assert rows[0]["line"] == "The model picks a route for each subagent: from the route descriptions."
+def test_picker_line_joins_the_auto_titles(routes):
+    assert routes.picker_line(["A"]) == "The model picks a route for each subagent: A."
+    assert routes.picker_line(["A", "B"]) == "The model picks a route for each subagent: A or B."
+    assert routes.picker_line(["A", "B", "C"]) == "The model picks a route for each subagent: A, B or C."
+
+
+def test_plain_route_line(routes):
     plain = routes.options({"backends": {"model_map": {"options": [
         {"name": "x", "title": "X", "description": "d", "model": "m", "base_url": "http://x"}]}}})
     assert routes.choices(plain)[1]["line"] == "Every subagent runs on X."
@@ -89,17 +90,20 @@ def test_choices_without_guidance_are_generic(routes):
 
 def test_note_texts(routes):
     opts = routes.options(CONFIG)
-    g = routes.guidance(CONFIG)
     assert routes.note("none", opts).endswith("do the work yourself.]")
     assert "route `cheap`" in routes.note("cheap", opts)
     assert "option `strong` (Strong)" in routes.note("help-strong", opts)
-    assert routes.note("auto", opts, g).endswith("`option`: cheap for volume work, strong for hard work.]")
-    assert routes.note("auto", opts).endswith("`option`: by the route descriptions.]")
+    assert routes.note("auto", opts) == AUTO_NOTE
 
 
-def test_guidance_missing_is_empty(routes):
-    assert routes.guidance({}) == {"picker": "", "note": "", "description": ""}
-    assert routes.guidance(CONFIG)["description"] == "Prefer cheap routes for volume work."
+def test_auto_note_lists_only_the_given_routes_with_their_texts(routes):
+    opts = routes.options(CONFIG)
+    text = routes.note("auto", opts, auto=["mid", "cheap"], descriptions={"cheap": "Reworded."})
+    assert text.endswith("Auto may pick:\n- mid: Normal.\n- cheap: Reworded.]")
+
+
+def test_guidance_is_gone(routes):
+    assert not hasattr(routes, "guidance") and not hasattr(routes, "GUIDANCE_KEYS")
 
 
 @pytest.fixture

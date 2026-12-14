@@ -30,11 +30,11 @@ def test_schema_lists_the_configured_routes(provider):
     assert provider.task_parameters({}) == {}
 
 
-def test_description_uses_the_configured_sentence(provider):
-    text = provider.description(CONFIG)
-    assert "Prefer cheap routes for volume work. The user can pin" in text
-    bare = {"backends": {"model_map": {"options": CONFIG["backends"]["model_map"]["options"]}}}
-    assert "Prefer" not in provider.description(bare)
+def test_description_is_the_fixed_sentences(provider):
+    assert provider.description(CONFIG) == (
+        "Each task may set `option` to run that subagent on one of the listed routes. The user can pin a chat's "
+        "subagents to one route, allow only one helper, or turn subagents off; a note in the user's message then "
+        "says so, and that rule wins.")
     assert provider.description({}) == ""
 
 

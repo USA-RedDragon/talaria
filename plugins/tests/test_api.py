@@ -23,7 +23,7 @@ def test_get_choice_defaults_to_auto(client):
     body = client.get("/api/plugins/subagent-routes/sessions/s1").json()
     assert body["choice"] == "auto"
     assert [c["id"] for c in body["choices"]] == ["auto", "cheap", "mid", "strong", "local", "paid", "help-strong", "none"]
-    assert "cheap routes for volume" in body["choices"][0]["line"]
+    assert body["choices"][0]["line"] == "The model picks a route for each subagent: Cheap One, Mid, Strong or Local box."
 
 
 def test_put_choice_is_kept(client):
