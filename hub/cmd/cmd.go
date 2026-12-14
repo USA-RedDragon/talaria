@@ -164,6 +164,7 @@ func run(cmd *cobra.Command, cfg *config.Config) error {
 	sa := newSubagents(cfg, svc, dialers)
 	if sa != nil {
 		webOpts.Subagents = sa
+		webOpts.ModelSettings = sa
 	}
 	box, err := secretbox.New(st, cfg.Session.Secret)
 	if err != nil {

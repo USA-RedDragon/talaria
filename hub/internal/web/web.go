@@ -92,6 +92,9 @@ type Options struct {
 	ClaudeCode hub.ClaudeCode
 	// Subagents serves the Subagents setting of chats. Nil: no picker.
 	Subagents hub.SubagentRoutes
+	// ModelSettings reads and changes a backend's subagent routes and model
+	// profiles. Nil: no Profiles or Subagent routes tabs.
+	ModelSettings hub.ModelSettings
 	// Chats keeps each user's drafts, pins and read state. Nil: none.
 	Chats hub.ChatStore
 	// Prompts keeps each user's saved prompts. Nil: none.
@@ -193,6 +196,7 @@ type Server struct {
 	scheduled    hub.Scheduled
 	claudeCode   hub.ClaudeCode
 	subagents    hub.SubagentRoutes
+	modelSet     hub.ModelSettings
 	chats        hub.ChatStore
 	pruneMu      sync.Mutex
 	// checked is when each marked chat the list lacked may be asked about again.
@@ -275,7 +279,7 @@ func New(cfg *config.Config, opts Options) (*Server, error) {
 		devices:   opts.Devices, deviceAPI: opts.DeviceAPI, onRevoke: opts.OnRevoke, sandboxes: opts.Sandboxes, computers: opts.Computers, loginGrants: opts.LoginGrants, memory: opts.Memory, models: opts.Models,
 		insights: opts.Insights, files: opts.Files,
 		notices: opts.Notices, notifier: opts.Notifier, claude: opts.Claude, scheduled: opts.Scheduled,
-		claudeCode: opts.ClaudeCode, subagents: opts.Subagents, chats: opts.Chats, prompts: opts.Prompts,
+		claudeCode: opts.ClaudeCode, subagents: opts.Subagents, modelSet: opts.ModelSettings, chats: opts.Chats, prompts: opts.Prompts,
 		partners: opts.Partners, agentMessages: opts.AgentMessages, partnerOwners: owners,
 		deviceBackendIDs: deviceBackends, backendNames: names, pairPage: newPairPage(),
 		svc: opts.Service, links: opts.Links, tokens: opts.Tokens, groups: opts.Groups, log: opts.Logger,
@@ -506,6 +510,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/sessions/{backend}/{session}/subagents-paused", s.api(s.handlePauseSubagents))
 	mux.Handle("GET /api/sessions/{backend}/{session}/subagents", s.api(s.handleSubagents))
 	mux.Handle("PUT /api/sessions/{backend}/{session}/subagents", s.api(s.handleSubagents))
+	s.modelSettingsRoutes(mux)
 	mux.Handle("POST /api/sessions/{backend}/{session}/background", s.api(s.handleBackground))
 	mux.Handle("GET /api/sessions/{backend}/{session}/background-tokens", s.api(s.handleBackgroundTokens))
 	mux.Handle("POST /api/places", s.api(s.handlePlaces))
