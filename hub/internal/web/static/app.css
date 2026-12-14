@@ -2149,3 +2149,12 @@ pre.diff.tool-box { tab-size: 4; }
 .pf button.link { border: 0; background: none; color: var(--accent); padding: .4rem .25rem; min-height: 2.25rem; text-decoration: none; }
 .pf .hint { max-width: none; margin: 0 0 .3rem; }
 @media (max-width: 700px) { .pf .row > .grow > h2:first-child { display: none; } }
+
+/* Model profiles in a chat: the strip's change lines and the sheet's Helpers, Subagent routes and Route descriptions. */
+.info-body .route .link { font-size: inherit; }
+.qsec .tag { font-size: .72rem; border: 1px solid var(--line); border-radius: 999px; padding: 0 .45rem; color: var(--muted); white-space: nowrap; }
+.qsec .qchg { font-size: .8rem; color: var(--muted); margin: 0; }
+.qsec details { font-size: .85rem; }
+.qsec details > summary { cursor: pointer; color: var(--accent); min-height: 1.9rem; display: flex; align-items: center; }
+.qsec textarea.f { min-height: 0; font-size: .82rem; }
+.qsec .qrow select { max-width: 100%; }

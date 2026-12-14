@@ -214,6 +214,28 @@ func (f *profSubs) ChangeChatSubagents(_ context.Context, _, _, session string, 
 	return f.answer(session), nil
 }
 
+func (f *profSubs) allPuts() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.puts)
+}
+
+// document is the backend's model settings as GET
+// /api/backends/{b}/model-settings answers them (the Settings lane's
+// route): its profiles with their settings.
+func (f *profSubs) document() map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	def := map[string]any{"id": "default", "name": "Default", "source": "default", "settings": map[string]any{}}
+	if f.one {
+		return map[string]any{"routes": []any{}, "profiles": []any{def}}
+	}
+	sec := f.answer("__profile_p_sec")
+	delete(f.chats, "__profile_p_sec")
+	return map[string]any{"routes": []any{}, "profiles": []any{
+		map[string]any{"id": "p_sec", "name": "Security work", "source": "hub", "settings": sec.ProfileSettings}, def}}
+}
+
 func (f *profSubs) lastPut() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -1859,6 +1859,204 @@ window.HubAgent = (() => {
       d.showModal();
     }
 
+    // ---- Model profile settings of a chat (in the quick panel) ----
+    // The helper models the fork routes per profile, as the sheet names them.
+    const helperTasks = [["title_generation", "Chat titles"], ["compression", "Summaries"], ["goal_judge", "Goal checks"], ["approval", "Risky-action review"]];
+
+    // profileSections draws Helpers, Subagent routes and Route descriptions
+    // before anchor from the chat's Subagents answer subs (the plugin's
+    // session API, through /api/sessions/<b>/<s>/subagents) and the chat's
+    // model list. Every change is for this chat only; null puts the
+    // profile's setting back. Anyone who may use the chat may change them.
+    function profileSections(anchor, sbase, subs, models) {
+      let nodes = [];
+      const open = new Set();
+      const providers = (models && models.providers) || [];
+      const connName = (id) => (providers.find((p) => p.id === id) || {}).name || id || "";
+      const key = (ref) => (ref && ref.model ? (ref.provider || "") + "\n" + ref.model : "");
+      const ref = (k) => { const [provider, model] = k.split("\n"); return { provider, model }; };
+      const label = (r) => {
+        if (!r) return "";
+        for (const p of providers) {
+          if (r.provider && p.id !== r.provider) continue;
+          const m = p.models.find((x) => x.id === r.model);
+          if (m) return m.label || m.id;
+        }
+        return r.model;
+      };
+      // modelOptions fills a select with the chat's models, grouped as the
+      // Model picker groups them.
+      const modelOptions = (sel, want) => {
+        const group = (p) => p.group || p.name;
+        const many = new Set(providers.map(group)).size > 1;
+        const heads = new Map();
+        let found = !want;
+        for (const p of providers) {
+          let parent = sel;
+          if (many) {
+            parent = heads.get(group(p));
+            if (!parent) { parent = el("optgroup"); parent.label = group(p); heads.set(group(p), parent); sel.append(parent); }
+          }
+          for (const m of p.models) {
+            const o = el("option", "", m.label || m.id);
+            o.value = p.id + "\n" + m.id;
+            if (o.value === want) found = true;
+            parent.append(o);
+          }
+        }
+        if (!found) { const o = el("option", "", label(ref(want))); o.value = want; sel.prepend(o); }
+      };
+      const qsec = (title, cnt) => {
+        const s = el("div", "qsec");
+        const h3 = el("h3", "");
+        h3.append(el("span", "grow", title));
+        if (cnt) h3.append(el("span", "cnt", cnt));
+        s.append(h3);
+        return s;
+      };
+      const chg = (tag, prof, undo) => {
+        const p = el(tag, tag === "p" ? "qchg" : "");
+        p.append(el("span", "tag", "Changed for this chat"), prof ? " Profile: " + prof + " " : " ");
+        const b = el("button", "link", "Use profile setting");
+        b.type = "button";
+        b.onclick = (e) => { e.preventDefault(); undo(); };
+        p.append(b);
+        return p;
+      };
+      const fit = (ta) => { ta.style.height = "auto"; if (ta.scrollHeight > 0) ta.style.height = ta.scrollHeight + 8 + "px"; };
+      const put = async (body, s) => {
+        try {
+          draw(await api("PUT", sbase + "/subagents", body));
+        } catch (e) {
+          s.querySelector(":scope > .qchg.bad")?.remove();
+          s.append(el("p", "qchg bad", "Not changed: " + e.message));
+          s.querySelectorAll("input, select, textarea").forEach((x) => { x.disabled = false; });
+        }
+      };
+      function draw(s) {
+        for (const n of nodes) n.querySelectorAll("details[data-k]").forEach((d) => { if (d.open) open.add(d.dataset.k); else open.delete(d.dataset.k); });
+        const pn = (s.profile && s.profile.name) || "Default";
+        const ps = s.profile_settings || {};
+        const ov = s.overrides || {};
+        const out = [];
+
+        // Helpers
+        const paux = ps.auxiliary || {};
+        const oaux = ov.auxiliary || {};
+        const eff = (t) => oaux[t] || paux[t] || null;
+        const uni = (f) => { const ks = helperTasks.map(([t]) => key(f(t))); return ks.every((k) => k && k === ks[0]) ? ks[0] : "mixed"; };
+        const pv = uni((t) => paux[t]);
+        const hv = uni(eff);
+        const hs = qsec("Helpers");
+        hs.classList.add("qhelpers");
+        hs.append(el("p", "qnote", "Starts from the " + pn + " profile. Changes here are for this chat only."));
+        const row = el("div", "qrow");
+        const g = el("span", "grow");
+        g.append(el("b", "", "All helpers"));
+        const all = el("select");
+        all.setAttribute("aria-label", "All helpers");
+        if (pv === "mixed" || hv === "mixed") { const o = el("option", "", "Different for each helper"); o.value = "mixed"; all.append(o); }
+        modelOptions(all, hv === "mixed" ? "" : hv);
+        all.value = hv;
+        all.onchange = () => {
+          const body = {};
+          for (const [t] of helperTasks) body[t] = all.value === pv || all.value === "mixed" ? null : ref(all.value);
+          all.disabled = true;
+          put({ auxiliary: body }, hs);
+        };
+        row.append(g, all);
+        hs.append(row);
+        if (helperTasks.some(([t]) => oaux[t])) {
+          hs.append(chg("p", pv === "mixed" ? "" : label(paux[helperTasks[0][0]]), () => {
+            const body = {};
+            for (const [t] of helperTasks) body[t] = null;
+            put({ auxiliary: body }, hs);
+          }));
+        }
+        const each = el("details");
+        each.dataset.k = "helpers";
+        each.open = open.has("helpers");
+        each.append(el("summary", "", "Choose each helper"));
+        for (const [t, name] of helperTasks) {
+          const r = el("div", "qrow");
+          const gg = el("span", "grow");
+          gg.append(el("b", "", name));
+          const sel = el("select");
+          sel.setAttribute("aria-label", name);
+          if (!eff(t)) { const o = el("option", "", "Server setting"); o.value = ""; sel.append(o); }
+          modelOptions(sel, key(eff(t)));
+          sel.value = key(eff(t));
+          sel.onchange = () => {
+            sel.disabled = true;
+            put({ auxiliary: { [t]: !sel.value || sel.value === key(paux[t]) ? null : ref(sel.value) } }, hs);
+          };
+          r.append(gg, sel);
+          each.append(r);
+        }
+        hs.append(each);
+        out.push(hs);
+
+        // Subagent routes: Auto may pick the routes that are on.
+        const routes = s.routes;
+        const rauto = ov.route_auto || {};
+        const base = (r) => (typeof r.auto_profile === "boolean" ? r.auto_profile : !!r.auto);
+        const cur = (r) => (typeof rauto[r.name] === "boolean" ? rauto[r.name] : base(r));
+        const rs = qsec("Subagent routes", routes.filter(cur).length + " of " + routes.length + " on");
+        rs.append(el("p", "qnote", "Auto may pick the routes that are on, for this chat. Those in " + pn + " come first."));
+        for (const r of routes.filter((x) => x.in_profile).concat(routes.filter((x) => !x.in_profile))) {
+          const sw = switchRow(r.name, (r.title || r.model) + " \u00b7 " + connName(r.provider) + (r.in_profile ? "" : " \u00b7 Not in " + pn), cur(r));
+          sw.t.setAttribute("aria-label", "Auto may pick " + r.name);
+          sw.t.onchange = () => {
+            sw.t.disabled = true;
+            put({ route_auto: { [r.name]: sw.t.checked === base(r) ? null : sw.t.checked } }, rs);
+          };
+          if (cur(r) !== base(r)) sw.row.querySelector(".grow").append(chg("small", base(r) ? "on" : "off", () => put({ route_auto: { [r.name]: null } }, rs)));
+          rs.append(sw.row);
+        }
+        out.push(rs);
+
+        // Route descriptions: the chat's own wording of a route of its profile.
+        const rd = ov.route_descriptions || {};
+        const ds = qsec("Route descriptions");
+        ds.append(el("p", "qnote", "What the main model reads about each route when this chat is on Auto."));
+        const tas = [];
+        for (const r of routes.filter((x) => x.in_profile)) {
+          const d = el("details", "qdesc");
+          d.dataset.k = "d:" + r.name;
+          const was = typeof rd[r.name] === "string";
+          const text = r.description_profile || r.description || "";
+          const sm = el("summary", "", r.name + (was ? " (changed for this chat)" : ""));
+          d.append(sm);
+          d.open = was || open.has(d.dataset.k);
+          const ta = el("textarea", "f");
+          ta.rows = 4;
+          ta.value = was ? rd[r.name] : text;
+          ta.setAttribute("aria-label", "Description of " + r.name);
+          const tl = chg("p", "", () => put({ route_descriptions: { [r.name]: null } }, ds));
+          const ref2 = () => {
+            const c = ta.value !== text;
+            tl.hidden = !c;
+            sm.textContent = r.name + (c ? " (changed for this chat)" : "");
+          };
+          ta.oninput = () => { ref2(); fit(ta); };
+          ta.onchange = () => put({ route_descriptions: { [r.name]: ta.value === text ? null : ta.value } }, ds);
+          d.ontoggle = () => fit(ta);
+          ref2();
+          d.append(ta, tl);
+          ds.append(d);
+          tas.push(ta);
+        }
+        out.push(ds);
+
+        if (nodes.length) nodes[0].before(...out);
+        else anchor.before(...out);
+        nodes.forEach((n) => n.remove());
+        nodes = out;
+        tas.forEach(fit);
+      }
+      draw(subs);
+    }
+
     // ---- Quick panel in a chat ----
     // quick builds the panel for the chat view v ({ backend, session }) into
     // box; admin switches change the whole server, everyone can turn asking
@@ -1874,9 +2072,12 @@ window.HubAgent = (() => {
       h.append(title, close);
       box.append(grab, h, waitLine("Loading"));
       let sum, yolo;
+      const sbase = "/api/sessions/" + enc(v.backend) + "/" + enc(v.session);
+      // The chat's profile settings come in later: the panel does not wait.
+      const later = Promise.all([api("GET", sbase + "/subagents").catch(() => null), api("GET", sbase + "/models").catch(() => null)]);
       try {
         [sum, yolo] = await Promise.all([api("GET", "/api/agent/" + enc(v.backend) + "/summary"),
-          api("GET", "/api/sessions/" + enc(v.backend) + "/" + enc(v.session) + "/yolo").catch(() => ({ enabled: false }))]);
+          api("GET", sbase + "/yolo").catch(() => ({ enabled: false }))]);
       } catch (e) {
         box.lastChild.replaceWith(say("bad", "Could not load them.", [e.message]));
         return;
@@ -1924,6 +2125,11 @@ window.HubAgent = (() => {
       };
       safe.append(ys.row);
       if (yolo.enabled) safe.append(say("warn", "This chat runs commands without approval. Other agents cannot send it messages while this is on.", []));
+      const anchor = document.createComment("profile settings");
+      box.append(anchor);
+      later.then(([subs, models]) => {
+        if (anchor.isConnected && subs && Array.isArray(subs.routes) && subs.routes.length) profileSections(anchor, sbase, subs, models);
+      });
 
       if (!sum.admin) {
         const s = sec("", "On for every chat");

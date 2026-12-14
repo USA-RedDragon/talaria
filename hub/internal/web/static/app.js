@@ -2049,7 +2049,10 @@
   // (GET /api/backends/<id>/models). idle holds them, the model and thinking
   // level the user picked for the chat that the first message creates, and
   // the state of the load.
-  const idle = { backend: "", data: null, at: 0, loading: false, failed: false, pick: null, effort: "" };
+  // profiles are the backend's model profiles (none on a backend without
+  // them), and profile the one the chat starts from: Default until the
+  // user picks another.
+  const idle = { backend: "", data: null, at: 0, loading: false, failed: false, pick: null, effort: "", profiles: null, profile: "" };
   const idleFresh = 5 * 60000;
 
   // idleBackend is the backend a new page chat runs on: that of the
@@ -2067,9 +2070,12 @@
     try {
       if (!backend) backend = ((await api("GET", "/api/backends"))[0] || {}).id || "";
       if (!backend) return;
-      const data = await api("GET", "/api/backends/" + encodeURIComponent(backend) + "/models");
-      if (idle.backend !== backend) { idle.pick = null; idle.effort = ""; }
-      Object.assign(idle, { backend, data, at: Date.now(), failed: false });
+      const [data, ms] = await Promise.all([api("GET", "/api/backends/" + encodeURIComponent(backend) + "/models"),
+        api("GET", "/api/backends/" + encodeURIComponent(backend) + "/model-settings").catch(() => null)]);
+      if (idle.backend !== backend) { idle.pick = null; idle.effort = ""; idle.profile = ""; }
+      const profiles = (ms && ms.profiles) || null;
+      if (profiles && !profiles.some((x) => x.id === idle.profile)) idle.profile = (profiles.find((x) => x.source === "default") || profiles[0] || {}).id || "";
+      Object.assign(idle, { backend, data, profiles, at: Date.now(), failed: false });
     } catch (_) {
       idle.failed = true;
       idle.at = Date.now() - idleFresh + 30000;
@@ -2243,6 +2249,7 @@
       this.subSeq++;
       $("subagents-row").hidden = true;
       $("subagents-line").hidden = true;
+      this.fillProfile();
       this.info = {};
       this.ask = null;
       $("info").open = this.wantOpen();
@@ -2267,6 +2274,7 @@
       $("subagents-row").hidden = true;
       $("subagents-line").hidden = true;
       this.sync(info);
+      this.fillProfile();
     },
     async load() {
       const chat = view;
@@ -2359,6 +2367,7 @@
           eff.append(o);
         }
       }
+      this.changed();
     },
     // loadSubagents reads the chat's Subagents choice. A backend without
     // the subagent-routes plugin answers 404, and the picker stays hidden.
@@ -2386,6 +2395,8 @@
         const heads = new Map();
         for (const c of s.choices || []) {
           let parent = sel;
+          // The routes outside the chat's profile follow a line.
+          if (c.sep) sel.append(document.createElement("hr"));
           if (c.group) {
             parent = heads.get(c.group);
             if (!parent) {
@@ -2402,6 +2413,132 @@
         }
       }
       this.subLine(sel.value || s.choice);
+      this.fillProfile();
+      this.changed();
+    },
+    // profileList is the profiles the Profile picker offers: the chat's,
+    // from its Subagents answer, or for a page chat before its first
+    // message the backend's. With fewer than two there is no picker.
+    profileList() {
+      if (!view) return idle.profiles || [];
+      const s = this.subagents;
+      if (!s || !s.profile) return [];
+      // A fenced chat keeps its profile: it is the only one offered.
+      return s.profile_locked ? [s.profile] : s.profiles || [];
+    },
+    profileID() {
+      if (!view) return idle.profile;
+      return this.subagents && this.subagents.profile ? this.subagents.profile.id : "";
+    },
+    multi() {
+      return ((view ? this.subagents && this.subagents.profiles : idle.profiles) || []).length > 1;
+    },
+    fillProfile() {
+      const sel = $("profile");
+      const list = this.multi() ? this.profileList() : [];
+      $("profile-row").hidden = !list.length;
+      if (!list.length || document.activeElement === sel) return;
+      sel.replaceChildren(...list.map((p) => { const o = el("option", "", p.name); o.value = p.id; return o; }));
+      sel.value = this.profileID();
+      sel.disabled = list.length < 2;
+    },
+    // profileSettings are the settings of the profile the chat follows.
+    profileSettings() {
+      if (!view) {
+        const p = (idle.profiles || []).find((x) => x.id === idle.profile);
+        return (p && p.settings) || {};
+      }
+      return (this.subagents && this.subagents.profile_settings) || {};
+    },
+    // modelLabel names a provider's model as the Model picker does.
+    modelLabel(provider, model) {
+      for (const p of (this.models && this.models.providers) || []) {
+        if (p.id !== provider && provider) continue;
+        const m = p.models.find((x) => x.id === model);
+        if (m) return m.label || m.id;
+      }
+      return model;
+    },
+    // changed shows "Changed for this chat" under a picker whose value
+    // differs from the profile's, with the way back. Only with two or more
+    // profiles, and only in a chat: a page chat before its first message
+    // takes the profile's settings when the profile is picked.
+    changed() {
+      const lines = { model: null, effort: null, subagents: null };
+      const s = this.subagents;
+      if (view && this.multi()) {
+        const ps = this.profileSettings();
+        const cur = this.current();
+        const model = cur.m ? cur.m.id : cur.model;
+        const provider = cur.p ? cur.p.id : cur.provider;
+        if (ps.main && ps.main.model && (ps.main.model !== model || (ps.main.provider && provider && ps.main.provider !== provider))) {
+          lines.model = [this.modelLabel(ps.main.provider, ps.main.model), () => this.pickModel("", [ps.main.provider, ps.main.model])];
+        }
+        const eff = this.info.reasoning_effort || "";
+        if (typeof ps.reasoning_effort === "string" && !$("effort-row").hidden && ps.reasoning_effort !== eff) {
+          lines.effort = [effortNames[ps.reasoning_effort] || ps.reasoning_effort, () => this.setEffort(ps.reasoning_effort)];
+        }
+        if (s && s.choice_profile && s.choice !== s.choice_profile) {
+          const c = (s.choices || []).find((x) => x.id === s.choice_profile);
+          lines.subagents = [c ? c.label : s.choice_profile, () => this.pickSubagents(s.choice_profile)];
+        }
+      }
+      for (const [k, v] of Object.entries(lines)) {
+        const p = $(k + "-chg");
+        p.hidden = !v;
+        p.replaceChildren();
+        if (!v) continue;
+        p.append(el("span", "tag", "Changed for this chat"), " Profile: " + v[0] + " ");
+        const b = el("button", "link", "Use profile setting");
+        b.type = "button";
+        b.onclick = v[1];
+        p.append(b);
+      }
+    },
+    // setEffort sets the chat's thinking level as the Thinking picker does.
+    setEffort(v) {
+      const eff = $("effort");
+      if (![...eff.options].some((o) => o.value === v)) {
+        const o = el("option", "", effortNames[v] || v);
+        o.value = v;
+        eff.append(o);
+      }
+      eff.value = v;
+      return this.pickEffort();
+    },
+    // pickProfile follows the Profile picker. In a chat it tells the plugin
+    // and then sets the chat's model and thinking to the profile's; before
+    // a page chat's first message it sets the picks the chat starts with.
+    async pickProfile() {
+      const id = $("profile").value;
+      const chat = view;
+      if (!chat) {
+        idle.profile = id;
+        const ps = this.profileSettings();
+        idle.pick = ps.main && ps.main.model ? { provider: ps.main.provider || "", model: ps.main.model } : null;
+        idle.effort = typeof ps.reasoning_effort === "string" ? ps.reasoning_effort : "";
+        this.note("The next chat starts from this profile.");
+        pageIdle();
+        return;
+      }
+      if (!this.subagents) return;
+      const seq = ++this.subSeq;
+      let s;
+      try {
+        s = await api("PUT", chat.base + "/subagents", { profile: id });
+      } catch (e) {
+        if (chat === view && seq === this.subSeq) { this.note("Could not change the profile: " + e.message, true); this.fillProfile(); }
+        return;
+      }
+      if (chat !== view || seq !== this.subSeq) return;
+      this.subagents = s;
+      this.fillSubagents();
+      const ps = s.profile_settings || {};
+      const cur = this.current();
+      if (ps.main && ps.main.model && ps.main.model !== (cur.m ? cur.m.id : cur.model)) await this.pickModel("", [ps.main.provider, ps.main.model]);
+      if (chat !== view) return;
+      if (typeof ps.reasoning_effort === "string" && ps.reasoning_effort !== (this.info.reasoning_effort || "")) await this.setEffort(ps.reasoning_effort);
+      if (chat === view) this.note("Profile set to " + ((s.profile && s.profile.name) || id) + ".");
     },
     // subLine says under the pickers what the Subagents choice means.
     subLine(id) {
@@ -2414,9 +2551,9 @@
       if (at < 0) line.append(c.line);
       else line.append(c.line.slice(0, at), el("b", "", c.em), c.line.slice(at + c.em.length));
     },
-    async pickSubagents() {
+    async pickSubagents(picked) {
       const chat = view;
-      const choice = $("subagents").value;
+      const choice = picked || $("subagents").value;
       if (!chat || !this.subagents) return;
       this.subLine(choice);
       const seq = ++this.subSeq;
@@ -2520,6 +2657,7 @@
         if (chat !== view) return;
         chat.info.reasoning_effort = effort;
         this.note("Thinking set to " + (effortNames[effort] || effort) + ". It applies from the next reply.");
+        this.changed();
       } catch (e) {
         if (chat !== view) return;
         this.note("Could not change thinking: " + e.message, true);
@@ -2920,8 +3058,18 @@
       banner("Could not set the model for this chat: " + e.message, true);
       return false;
     }
+    // The profile the user started it from, when there was a choice.
+    if ((idle.profiles || []).length > 1 && idle.profile) {
+      try {
+        settings.subagents = await api("PUT", chat.base + "/subagents", { profile: idle.profile });
+        if (chat === view) settings.fillSubagents();
+      } catch (e) {
+        banner("Could not set this chat's profile: " + e.message, true);
+      }
+    }
     idle.pick = null;
     idle.effort = "";
+    idle.profile = ((idle.profiles || []).find((x) => x.source === "default") || {}).id || "";
     return true;
   }
   async function pageSend(ev) {
@@ -3538,6 +3686,7 @@
     $("model").onchange = () => settings.pickModel();
     $("effort").onchange = () => settings.pickEffort();
     $("subagents").onchange = () => settings.pickSubagents();
+    $("profile").onchange = () => settings.pickProfile();
     window.HubShortcuts({ search: showSearch, newChat: () => newChat(), stop: stopTurn, running: () => !!(view && view.running),
       hasChat: () => !!view, exportChat: () => $("exportbtn").click(), activity: () => $("actbtn").click(),
       closeMenus: () => {
