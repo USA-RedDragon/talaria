@@ -48,6 +48,7 @@ window.HubStick = (log, o) => {
   // scroll the browser applies a frame after the wheel is the reader's even
   // when the page judges it after until has passed.
   let grace = 0;
+  let judging = false;
   let graceId = 0;
   const hearing = (t) => t < until || grace > 0;
   // way is the direction the reader's gesture heard until `until` goes in:
@@ -96,7 +97,13 @@ window.HubStick = (log, o) => {
     // The reader scrolled and the scroll event has not come yet: the log is
     // where the reader put it, and putting it back at the anchor would undo
     // the reader's scroll.
-    if (hearing(now()) && Math.abs(log.scrollTop - rec.top) >= 1) { scrolled(); if (pinned || !anchor) return; }
+    // scrolled() may call sync() (the layout moved the log, not the reader): judging says this sync came
+    // from it, so it does not judge the same scroll again, for ever.
+    if (!judging && hearing(now()) && Math.abs(log.scrollTop - rec.top) >= 1) {
+      judging = true;
+      try { scrolled(); } finally { judging = false; }
+      if (pinned || !anchor) return;
+    }
     const at = anchor ? o.place(anchor.n, log) : null;
     if (at === null) {
       take();
