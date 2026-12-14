@@ -17,6 +17,12 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/web"
 )
 
+const (
+	bobHome        = "bob=home"
+	pathRouteHaiku = "/routes/" + routeHaiku
+	pathProfile1   = "/profiles/p_1"
+)
+
 const settingsDoc = `{"routes":[{"name":"haiku"}],"profiles":[]}`
 
 // fakeSettings records every call it gets and answers settingsDoc; a body
@@ -52,7 +58,7 @@ func setupSettings(t *testing.T) (*hubEnv, *fakeSettings) {
 	var e *hubEnv
 	var lk sync.RWMutex
 	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
-		cfg.Models.Admins = []string{"bob=home"}
+		cfg.Models.Admins = []string{bobHome}
 		opts.Models = models.New(models.Options{Access: lateAccess{&e, &lk}, Backends: cfg.Backends,
 			Requesters: map[string]device.Requester{"pc": modelstest.New(), backendHome: modelstest.New()}})
 		opts.ModelSettings = fs
@@ -72,10 +78,10 @@ func TestModelSettingsAdminChangesRoutes(t *testing.T) {
 	}
 	for _, r := range []struct{ method, path, want string }{
 		{http.MethodPost, "/routes", "POST /routes"},
-		{http.MethodPut, "/routes/haiku", "PUT /routes/haiku"},
-		{http.MethodDelete, "/routes/haiku", "DELETE /routes/haiku"},
+		{http.MethodPut, pathRouteHaiku, "PUT " + pathRouteHaiku},
+		{http.MethodDelete, pathRouteHaiku, "DELETE " + pathRouteHaiku},
 	} {
-		if code, _, body := call(t, bob, r.method, base+r.path, m.CSRF, map[string]string{"name": "haiku"}); code != http.StatusOK {
+		if code, _, body := call(t, bob, r.method, base+r.path, m.CSRF, map[string]string{fieldName: routeHaiku}); code != http.StatusOK {
 			t.Fatalf("admin %s %s = %d %s", r.method, r.path, code, body)
 		}
 		got := fs.seen()
@@ -83,7 +89,7 @@ func TestModelSettingsAdminChangesRoutes(t *testing.T) {
 			t.Fatalf("forwarded %q, want %q", last, r.want)
 		}
 	}
-	if code, out, _ := call(t, bob, http.MethodPost, base+"/routes", m.CSRF, map[string]string{"name": "bad"}); code != http.StatusBadRequest || out["error"] != "Name is not allowed" || out["code"] != "bad_name" {
+	if code, out, _ := call(t, bob, http.MethodPost, base+"/routes", m.CSRF, map[string]string{fieldName: "bad"}); code != http.StatusBadRequest || out["error"] != "Name is not allowed" || out["code"] != "bad_name" {
 		t.Fatalf("plugin refusal = %d %v", code, out)
 	}
 }
@@ -99,9 +105,9 @@ func TestModelSettingsNonAdminIsRefusedRoutesNotProfiles(t *testing.T) {
 		t.Fatalf("alice reads settings: %d %s", code, body)
 	}
 	for _, r := range []struct{ method, path string }{
-		{http.MethodPost, "/routes"}, {http.MethodPut, "/routes/haiku"}, {http.MethodDelete, "/routes/haiku"},
+		{http.MethodPost, "/routes"}, {http.MethodPut, pathRouteHaiku}, {http.MethodDelete, pathRouteHaiku},
 	} {
-		if code, out, _ := call(t, alice, r.method, base+r.path, m.CSRF, map[string]string{"name": "x"}); code != http.StatusForbidden || out["error"] != "Only an admin may change subagent routes" {
+		if code, out, _ := call(t, alice, r.method, base+r.path, m.CSRF, map[string]string{fieldName: "x"}); code != http.StatusForbidden || out["error"] != "Only an admin may change subagent routes" {
 			t.Fatalf("alice %s %s = %d %v", r.method, r.path, code, out)
 		}
 	}
@@ -112,10 +118,10 @@ func TestModelSettingsNonAdminIsRefusedRoutesNotProfiles(t *testing.T) {
 	}
 	for _, r := range []struct{ method, path, want string }{
 		{http.MethodPost, "/profiles", "POST /profiles"},
-		{http.MethodPut, "/profiles/p_1", "PUT /profiles/p_1"},
-		{http.MethodDelete, "/profiles/p_1", "DELETE /profiles/p_1"},
+		{http.MethodPut, pathProfile1, "PUT " + pathProfile1},
+		{http.MethodDelete, pathProfile1, "DELETE " + pathProfile1},
 	} {
-		if code, _, body := call(t, alice, r.method, base+r.path, m.CSRF, map[string]string{"name": "Mine"}); code != http.StatusOK {
+		if code, _, body := call(t, alice, r.method, base+r.path, m.CSRF, map[string]string{fieldName: "Mine"}); code != http.StatusOK {
 			t.Fatalf("alice %s %s = %d %s", r.method, r.path, code, body)
 		}
 		got := fs.seen()
@@ -133,13 +139,13 @@ func TestModelSettingsBackendNotAllowed(t *testing.T) {
 	m := login(t, e, alice)
 	base := e.url + "/api/backends/home"
 	for _, r := range []struct{ method, path string }{
-		{http.MethodGet, "/model-settings"}, {http.MethodPost, "/profiles"}, {http.MethodPut, "/profiles/p_1"}, {http.MethodDelete, "/profiles/p_1"},
+		{http.MethodGet, "/model-settings"}, {http.MethodPost, "/profiles"}, {http.MethodPut, pathProfile1}, {http.MethodDelete, pathProfile1},
 	} {
-		if code, _, _ := call(t, alice, r.method, base+r.path, m.CSRF, map[string]string{"name": "x"}); code != http.StatusForbidden {
+		if code, _, _ := call(t, alice, r.method, base+r.path, m.CSRF, map[string]string{fieldName: "x"}); code != http.StatusForbidden {
 			t.Fatalf("alice %s %s on home = %d, want refused", r.method, r.path, code)
 		}
 	}
-	if code, _, _ := call(t, alice, http.MethodPost, base+"/routes", m.CSRF, map[string]string{"name": "x"}); code != http.StatusForbidden {
+	if code, _, _ := call(t, alice, http.MethodPost, base+"/routes", m.CSRF, map[string]string{fieldName: "x"}); code != http.StatusForbidden {
 		t.Fatalf("alice POST routes on home = %d", code)
 	}
 	for _, c := range fs.seen() {

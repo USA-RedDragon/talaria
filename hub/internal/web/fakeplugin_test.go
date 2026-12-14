@@ -76,7 +76,41 @@ const (
 	secHaiku = "Claude Haiku 5.5. Fast route for volume work and many parallel tasks: searches, reading and summarizing files, data gathering. Use it for the bulk reading; keep reasoning on Kimi K3."
 )
 
-func ref(p, m string) map[string]any { return map[string]any{"provider": p, "model": m} }
+// Keys of the plugin's answers.
+const (
+	kSettings   = "settings"
+	kSessions   = "sessions"
+	kRuleRoutes = "rule_extractor_routes"
+	kRoutes     = "routes"
+	kRouteDesc  = "route_descriptions"
+	kRouteAuto  = "route_auto"
+	kProfiles   = "profiles"
+	kNotFound   = "not_found"
+	kMatch      = "match"
+	kGroup      = "group"
+	kFence      = "fence"
+	kAux        = "auxiliary"
+	kAuto       = "auto"
+	ctJSON      = "application/json"
+	kHelper     = "helper"
+	kMain       = "main"
+	kModels     = "models"
+	kSmart      = "smart"
+	kSubRoutes  = "subagent_routes"
+	kNone       = "none"
+	kLabel      = "label"
+	kProviders  = "providers"
+	kSubagents  = "subagents"
+	kID         = "id"
+	kReadOnly   = "read_only"
+	kSource     = "source"
+	kChoice     = "choice"
+	kLine       = "line"
+	kDescAt     = "description_at"
+	kBaseAt     = "base_at"
+)
+
+func ref(p, m string) map[string]any { return map[string]any{fieldProv: p, keyModel: m} }
 
 // fakeOpts picks the fixture: deployment adds the read-only, fenced "Open
 // models" profile; onlyDefault leaves out Security work.
@@ -89,8 +123,8 @@ type fakeOpts struct {
 func newFakePlugin(o fakeOpts) *fakePlugin {
 	p := &fakePlugin{old: o.old, clock: 3, next: 1, chats: map[string]*fakeChat{}, choices: map[string]string{}, main: o.main}
 	route := func(name, title, prov, model, desc string, auto, helper bool) map[string]any {
-		return map[string]any{"name": name, "title": title, "model": model, "provider": prov, "base_url": "", "description": desc,
-			"auto": auto, "helper": helper, "source": "hub", "description_at": 1}
+		return map[string]any{fieldName: name, kTitle: title, keyModel: model, fieldProv: prov, fieldBaseURL: "", keyDesc: desc,
+			kAuto: auto, kHelper: helper, kSource: modeHub, kDescAt: 1}
 	}
 	p.routes = []map[string]any{
 		route(routeHaiku, "Haiku 5.5", provClaude, modHaiku, descHaiku, true, false),
@@ -101,8 +135,8 @@ func newFakePlugin(o fakeOpts) *fakePlugin {
 		route("fable", "Fable 5.2", provClaude, modFable, descFable, true, true),
 	}
 	// haiku's shared text was edited after Security work reworded it.
-	p.routes[0]["description_at"] = 3
-	p.defaults = map[string]any{"main": ref(provClaude, modSonnet), "auxiliary": map[string]any{
+	p.routes[0][kDescAt] = 3
+	p.defaults = map[string]any{kMain: ref(provClaude, modSonnet), kAux: map[string]any{
 		"title_generation": ref(provClaude, modHaiku), "compression": ref(provClaude, modHaiku),
 		"goal_judge": ref(provCustom, modQwen), "approval": ref(provCustom, modQwen)}}
 	if o.old {
@@ -110,19 +144,19 @@ func newFakePlugin(o fakeOpts) *fakePlugin {
 		p.defaults = map[string]any{}
 	}
 	if !o.onlyDefault && !o.old {
-		p.profiles = []map[string]any{{"id": secID, "name": nameSec,
-			"match": map[string]any{"providers": []any{provCustom}, "models": []any{provDeep + "/" + modKimi, provDeep + "/" + modFlash}},
-			"settings": map[string]any{"main": ref(provDeep, modKimi), "reasoning_effort": effHigh, "approvals": "smart",
-				"auxiliary": map[string]any{"title_generation": ref(provCustom, modQwen), "compression": ref(provCustom, modQwen),
+		p.profiles = []map[string]any{{kID: secID, fieldName: nameSec,
+			kMatch: map[string]any{kProviders: []any{provCustom}, kModels: []any{provDeep + "/" + modKimi, provDeep + "/" + modFlash}},
+			kSettings: map[string]any{kMain: ref(provDeep, modKimi), "reasoning_effort": effHigh, "approvals": kSmart,
+				kAux: map[string]any{"title_generation": ref(provCustom, modQwen), "compression": ref(provCustom, modQwen),
 					"goal_judge": ref(provCustom, modQwen), "approval": ref(provCustom, modQwen)},
-				"subagents": routeKimi, "rule_extractor_routes": []any{routeKimi}, "subagent_routes": []any{routeHaiku, "flash", routeKimi},
-				"route_descriptions": map[string]any{routeHaiku: map[string]any{"text": secHaiku, "base_at": 1}},
-				"max_spawn_depth":    2, "max_concurrent_children": 10}}}
+				kSubagents: routeKimi, kRuleRoutes: []any{routeKimi}, kSubRoutes: []any{routeHaiku, "flash", routeKimi},
+				kRouteDesc:        map[string]any{routeHaiku: map[string]any{keyText: secHaiku, kBaseAt: 1}},
+				"max_spawn_depth": 2, "max_concurrent_children": 10}}}
 	}
 	if o.deployment {
-		p.deployment = []map[string]any{{"id": "d_Open models", "name": "Open models", "source": "deployment",
-			"match":    map[string]any{"providers": []any{"openrouter"}, "models": []any{}},
-			"settings": map[string]any{"subagents": "none", "fence": true}, "fence": true, "read_only": true}}
+		p.deployment = []map[string]any{{kID: "d_Open models", fieldName: "Open models", kSource: "deployment",
+			kMatch:    map[string]any{kProviders: []any{"openrouter"}, kModels: []any{}},
+			kSettings: map[string]any{kSubagents: kNone, kFence: true}, kFence: true, kReadOnly: true}}
 	}
 	return p
 }
@@ -150,7 +184,7 @@ func (p *fakePlugin) Request(_ context.Context, method, path string, body []byte
 	if err != nil {
 		return nil, err
 	}
-	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}},
+	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {ctJSON}},
 		Body: io.NopCloser(bytes.NewReader(b))}, nil
 }
 
@@ -170,7 +204,7 @@ func (p *fakePlugin) serve(method, full string, body []byte) (int, any) {
 	_ = json.Unmarshal(body, &in)
 	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
 	notFound := map[string]any{"detail": "Not Found"}
-	if p.old && parts[0] != "sessions" {
+	if p.old && parts[0] != kSessions {
 		return http.StatusNotFound, notFound
 	}
 	var err *storeError
@@ -178,7 +212,7 @@ func (p *fakePlugin) serve(method, full string, body []byte) (int, any) {
 	switch {
 	case path == "/settings" && method == http.MethodGet:
 		out = p.settings()
-	case parts[0] == "routes":
+	case parts[0] == kRoutes:
 		name := ""
 		if len(parts) > 1 {
 			name = parts[1]
@@ -189,7 +223,7 @@ func (p *fakePlugin) serve(method, full string, body []byte) (int, any) {
 			err = p.saveRoute(method, name, in)
 		}
 		out = p.settings()
-	case parts[0] == "profiles":
+	case parts[0] == kProfiles:
 		id := ""
 		if len(parts) > 1 {
 			id = parts[1]
@@ -201,7 +235,7 @@ func (p *fakePlugin) serve(method, full string, body []byte) (int, any) {
 			id, err = p.saveProfile(method, id, in)
 			out = p.profileRow(id)
 		}
-	case parts[0] == "sessions" && len(parts) == 2:
+	case parts[0] == kSessions && len(parts) == 2:
 		sid := parts[1]
 		if method == http.MethodPut {
 			p.puts = append(p.puts, sid+" "+string(body))
@@ -212,7 +246,7 @@ func (p *fakePlugin) serve(method, full string, body []byte) (int, any) {
 		return http.StatusNotFound, notFound
 	}
 	if err != nil {
-		return err.status, map[string]any{"error": err.code, "message": err.model}
+		return err.status, map[string]any{keyError: err.code, "message": err.model}
 	}
 	return http.StatusOK, out
 }
@@ -220,7 +254,7 @@ func (p *fakePlugin) serve(method, full string, body []byte) (int, any) {
 // ---- routes
 
 func (p *fakePlugin) findRoute(name string) int {
-	return slices.IndexFunc(p.routes, func(r map[string]any) bool { return r["name"] == name })
+	return slices.IndexFunc(p.routes, func(r map[string]any) bool { return r[fieldName] == name })
 }
 
 func (p *fakePlugin) route(name string) map[string]any {
@@ -236,7 +270,7 @@ func (p *fakePlugin) saveRoute(method, name string, in any) *storeError {
 		return bad("bad_route", "Send the route as a JSON object.")
 	}
 	fields := map[string]any{}
-	for _, k := range []string{"title", "description", "provider", "model", "base_url"} {
+	for _, k := range []string{kTitle, keyDesc, fieldProv, keyModel, fieldBaseURL} {
 		if v, ok := body[k]; ok {
 			s, ok := v.(string)
 			if !ok {
@@ -245,7 +279,7 @@ func (p *fakePlugin) saveRoute(method, name string, in any) *storeError {
 			fields[k] = strings.Join(strings.Fields(s), " ")
 		}
 	}
-	for _, k := range []string{"auto", "helper"} {
+	for _, k := range []string{kAuto, kHelper} {
 		if v, ok := body[k]; ok {
 			if _, ok := v.(bool); !ok {
 				return bad("bad_route", "`"+k+"` must be true or false.")
@@ -254,10 +288,10 @@ func (p *fakePlugin) saveRoute(method, name string, in any) *storeError {
 		}
 	}
 	complete := func(r map[string]any) bool {
-		return r["description"] != "" && r["model"] != "" && (r["provider"] != "" || r["base_url"] != "")
+		return r[keyDesc] != "" && r[keyModel] != "" && (r[fieldProv] != "" || r[fieldBaseURL] != "")
 	}
 	if method == http.MethodPost {
-		n, _ := body["name"].(string)
+		n, _ := body[fieldName].(string)
 		if n == "" {
 			return bad("bad_route", "A route name is 1-64 letters, digits, dots, dashes or underscores.")
 		}
@@ -265,13 +299,13 @@ func (p *fakePlugin) saveRoute(method, name string, in any) *storeError {
 			return &storeError{http.StatusConflict, "exists", "A route named `" + n + "` already exists."}
 		}
 		p.clock++
-		r := map[string]any{"name": n, "title": "", "model": "", "provider": "", "base_url": "", "description": "",
-			"auto": true, "helper": false, "source": "hub", "description_at": p.clock}
+		r := map[string]any{fieldName: n, kTitle: "", keyModel: "", fieldProv: "", fieldBaseURL: "", keyDesc: "",
+			kAuto: true, kHelper: false, kSource: modeHub, kDescAt: p.clock}
 		for k, v := range fields {
 			r[k] = v
 		}
-		if r["title"] == "" {
-			r["title"] = r["model"]
+		if r[kTitle] == "" {
+			r[kTitle] = r[keyModel]
 		}
 		if !complete(r) {
 			return bad("bad_route", "A route needs a description, a model and a connection or base URL.")
@@ -281,23 +315,23 @@ func (p *fakePlugin) saveRoute(method, name string, in any) *storeError {
 	}
 	r := p.route(name)
 	if r == nil {
-		return &storeError{http.StatusNotFound, "not_found", "There is no route `" + name + "`."}
+		return &storeError{http.StatusNotFound, kNotFound, "There is no route `" + name + "`."}
 	}
-	if d, ok := fields["description"]; ok && d != r["description"] {
+	if d, ok := fields[keyDesc]; ok && d != r[keyDesc] {
 		p.clock++
-		r["description_at"] = p.clock
+		r[kDescAt] = p.clock
 	}
 	for k, v := range fields {
 		r[k] = v
 	}
-	if t, _ := r["title"].(string); t == "" {
-		r["title"] = r["model"]
+	if t, _ := r[kTitle].(string); t == "" {
+		r[kTitle] = r[keyModel]
 	}
-	if n, ok := body["name"].(string); ok && n != name {
+	if n, ok := body[fieldName].(string); ok && n != name {
 		if p.findRoute(n) >= 0 {
 			return &storeError{http.StatusConflict, "exists", "A route named `" + n + "` already exists."}
 		}
-		r["name"] = n
+		r[fieldName] = n
 	}
 	return nil
 }
@@ -305,22 +339,22 @@ func (p *fakePlugin) saveRoute(method, name string, in any) *storeError {
 func (p *fakePlugin) deleteRoute(name string) *storeError {
 	i := p.findRoute(name)
 	if i < 0 {
-		return &storeError{http.StatusNotFound, "not_found", "There is no route `" + name + "`."}
+		return &storeError{http.StatusNotFound, kNotFound, "There is no route `" + name + "`."}
 	}
 	p.routes = slices.Delete(p.routes, i, i+1)
 	for _, set := range p.holders() {
-		for _, k := range []string{"subagent_routes", "rule_extractor_routes"} {
+		for _, k := range []string{kSubRoutes, kRuleRoutes} {
 			if l, ok := set[k].([]any); ok {
 				set[k] = slices.DeleteFunc(slices.Clone(l), func(x any) bool { return x == name })
 			}
 		}
-		for _, k := range []string{"route_auto", "route_descriptions"} {
+		for _, k := range []string{kRouteAuto, kRouteDesc} {
 			if m, ok := set[k].(map[string]any); ok {
 				delete(m, name)
 			}
 		}
-		if set["subagents"] == name || set["subagents"] == "help-"+name {
-			delete(set, "subagents")
+		if set[kSubagents] == name || set[kSubagents] == "help-"+name {
+			delete(set, kSubagents)
 		}
 	}
 	return nil
@@ -329,7 +363,7 @@ func (p *fakePlugin) deleteRoute(name string) *storeError {
 func (p *fakePlugin) holders() []map[string]any {
 	out := []map[string]any{p.defaults}
 	for _, pr := range p.profiles {
-		if s, ok := pr["settings"].(map[string]any); ok {
+		if s, ok := pr[kSettings].(map[string]any); ok {
 			out = append(out, s)
 		}
 	}
@@ -344,21 +378,21 @@ func (p *fakePlugin) profileList() []map[string]any {
 	out := make([]map[string]any, 0, len(p.deployment)+len(p.profiles)+1)
 	out = append(out, p.deployment...)
 	for _, pr := range p.profiles {
-		out = append(out, map[string]any{"id": pr["id"], "name": pr["name"], "source": "hub", "match": pr["match"],
-			"settings": pr["settings"], "fence": false, "read_only": false})
+		out = append(out, map[string]any{kID: pr[kID], fieldName: pr[fieldName], kSource: modeHub, kMatch: pr[kMatch],
+			kSettings: pr[kSettings], kFence: false, kReadOnly: false})
 	}
-	return append(out, map[string]any{"id": profDefault, "name": nameDefault, "source": "default",
-		"match": map[string]any{"providers": []any{"*"}, "models": []any{}}, "settings": p.defaults, "fence": false, "read_only": false})
+	return append(out, map[string]any{kID: profDefault, fieldName: nameDefault, kSource: "default",
+		kMatch: map[string]any{kProviders: []any{"*"}, kModels: []any{}}, kSettings: p.defaults, kFence: false, kReadOnly: false})
 }
 
 func (p *fakePlugin) sharedChanged(pr map[string]any) []string {
 	out := []string{}
-	set, _ := pr["settings"].(map[string]any)
-	rd, _ := set["route_descriptions"].(map[string]any)
+	set, _ := pr[kSettings].(map[string]any)
+	rd, _ := set[kRouteDesc].(map[string]any)
 	for _, r := range p.routes {
-		v, ok := rd[r["name"].(string)].(map[string]any)
-		if ok && num(r["description_at"]) > num(v["base_at"]) {
-			out = append(out, r["name"].(string))
+		v, ok := rd[str(r[fieldName])].(map[string]any)
+		if ok && num(r[kDescAt]) > num(v[kBaseAt]) {
+			out = append(out, str(r[fieldName]))
 		}
 	}
 	return out
@@ -374,7 +408,7 @@ func (p *fakePlugin) profileRows() []map[string]any {
 
 func (p *fakePlugin) profileRow(id string) any {
 	for _, r := range p.profileRows() {
-		if r["id"] == id {
+		if r[kID] == id {
 			return r
 		}
 	}
@@ -390,7 +424,7 @@ func (p *fakePlugin) settings() map[string]any {
 		}
 		routes = append(routes, c)
 	}
-	return map[string]any{"routes": routes, "profiles": p.profileRows()}
+	return map[string]any{kRoutes: routes, kProfiles: p.profileRows()}
 }
 
 func num(v any) int {
@@ -404,11 +438,11 @@ func num(v any) int {
 }
 
 func (p *fakePlugin) validChoice(c string) bool {
-	if c == "auto" || c == "none" || p.findRoute(c) >= 0 {
+	if c == kAuto || c == kNone || p.findRoute(c) >= 0 {
 		return true
 	}
 	r := p.route(strings.TrimPrefix(c, "help-"))
-	return strings.HasPrefix(c, "help-") && r != nil && r["helper"] == true
+	return strings.HasPrefix(c, "help-") && r != nil && r[kHelper] == true
 }
 
 func connection(v any) bool {
@@ -417,7 +451,7 @@ func connection(v any) bool {
 		return false
 	}
 	for k, x := range m {
-		if _, ok := x.(string); !ok || (k != "provider" && k != "model") {
+		if _, ok := x.(string); !ok || (k != fieldProv && k != keyModel) {
 			return false
 		}
 	}
@@ -432,44 +466,44 @@ func (p *fakePlugin) validate(v any) (map[string]any, *storeError) {
 	}
 	routeName := func(x any) bool { s, _ := x.(string); return p.findRoute(s) >= 0 }
 	for k, item := range set {
-		ok := true
+		var ok bool
 		switch k {
-		case "main":
+		case kMain:
 			ok = connection(item)
 		case "reasoning_effort", "approvals":
 			_, ok = item.(string)
-		case "auxiliary":
+		case kAux:
 			m, isMap := item.(map[string]any)
 			ok = isMap
 			for _, c := range m {
 				ok = ok && connection(c)
 			}
-		case "subagents":
+		case kSubagents:
 			s, _ := item.(string)
 			ok = p.validChoice(s)
-		case "subagent_routes", "rule_extractor_routes":
+		case kSubRoutes, kRuleRoutes:
 			l, isList := item.([]any)
 			ok = isList
 			for _, x := range l {
 				ok = ok && routeName(x)
 			}
-		case "route_auto":
+		case kRouteAuto:
 			m, isMap := item.(map[string]any)
 			ok = isMap
 			for n, x := range m {
 				_, isBool := x.(bool)
 				ok = ok && isBool && routeName(n)
 			}
-		case "route_descriptions":
+		case kRouteDesc:
 			m, isMap := item.(map[string]any)
 			ok = isMap
 			for n, x := range m {
 				d, isMap := x.(map[string]any)
-				_, isText := d["text"].(string)
+				_, isText := d[keyText].(string)
 				ok = ok && isMap && isText && routeName(n)
 				if ok {
-					if _, has := d["base_at"]; !has {
-						d["base_at"] = p.route(n)["description_at"]
+					if _, has := d[kBaseAt]; !has {
+						d[kBaseAt] = p.route(n)[kDescAt]
 					}
 				}
 			}
@@ -494,24 +528,24 @@ func (p *fakePlugin) saveProfile(method, id string, in any) (string, *storeError
 	if method == http.MethodPut {
 		var found map[string]any
 		for _, pr := range p.profileList() {
-			if pr["id"] == id {
+			if pr[kID] == id {
 				found = pr
 			}
 		}
 		if found == nil {
-			return "", &storeError{http.StatusNotFound, "not_found", "There is no such profile."}
+			return "", &storeError{http.StatusNotFound, kNotFound, "There is no such profile."}
 		}
-		if found["read_only"] == true {
-			return "", bad("read_only", "This profile is set in the deployment config.")
+		if found[kReadOnly] == true {
+			return "", bad(kReadOnly, "This profile is set in the deployment config.")
 		}
 	}
-	if _, has := body["name"]; has || method == http.MethodPost {
-		if n, _ := body["name"].(string); strings.TrimSpace(n) == "" {
+	if _, has := body[fieldName]; has || method == http.MethodPost {
+		if n, _ := body[fieldName].(string); strings.TrimSpace(n) == "" {
 			return "", bad("bad_settings", "A profile needs a name.")
 		}
 	}
 	var set map[string]any
-	if s, has := body["settings"]; has || method == http.MethodPost {
+	if s, has := body[kSettings]; has || method == http.MethodPost {
 		if !has {
 			s = map[string]any{}
 		}
@@ -529,18 +563,18 @@ func (p *fakePlugin) saveProfile(method, id string, in any) (string, *storeError
 	if method == http.MethodPost {
 		p.next++
 		id = fmt.Sprintf("p_%012x", p.next)
-		p.profiles = append(p.profiles, map[string]any{"id": id, "name": "", "match": map[string]any{"providers": []any{}, "models": []any{}},
-			"settings": map[string]any{}})
+		p.profiles = append(p.profiles, map[string]any{kID: id, fieldName: "", kMatch: map[string]any{kProviders: []any{}, kModels: []any{}},
+			kSettings: map[string]any{}})
 	}
-	i := slices.IndexFunc(p.profiles, func(pr map[string]any) bool { return pr["id"] == id })
-	if n, ok := body["name"].(string); ok {
-		p.profiles[i]["name"] = strings.Join(strings.Fields(n), " ")
+	i := slices.IndexFunc(p.profiles, func(pr map[string]any) bool { return pr[kID] == id })
+	if n, ok := body[fieldName].(string); ok {
+		p.profiles[i][fieldName] = strings.Join(strings.Fields(n), " ")
 	}
-	if m, ok := body["match"].(map[string]any); ok {
-		p.profiles[i]["match"] = map[string]any{"providers": orEmpty(m["providers"]), "models": orEmpty(m["models"])}
+	if m, ok := body[kMatch].(map[string]any); ok {
+		p.profiles[i][kMatch] = map[string]any{kProviders: orEmpty(m[kProviders]), kModels: orEmpty(m[kModels])}
 	}
 	if set != nil {
-		p.profiles[i]["settings"] = set
+		p.profiles[i][kSettings] = set
 	}
 	return id, nil
 }
@@ -553,12 +587,12 @@ func orEmpty(v any) []any {
 }
 
 func (p *fakePlugin) deleteProfile(id string) *storeError {
-	i := slices.IndexFunc(p.profiles, func(pr map[string]any) bool { return pr["id"] == id })
+	i := slices.IndexFunc(p.profiles, func(pr map[string]any) bool { return pr[kID] == id })
 	if i < 0 {
-		if id == profDefault || slices.ContainsFunc(p.deployment, func(d map[string]any) bool { return d["id"] == id }) {
-			return bad("read_only", "Default and deployment profiles cannot be deleted.")
+		if id == profDefault || slices.ContainsFunc(p.deployment, func(d map[string]any) bool { return d[kID] == id }) {
+			return bad(kReadOnly, "Default and deployment profiles cannot be deleted.")
 		}
-		return &storeError{http.StatusNotFound, "not_found", "There is no such profile."}
+		return &storeError{http.StatusNotFound, kNotFound, "There is no such profile."}
 	}
 	p.profiles = slices.Delete(p.profiles, i, i+1)
 	for _, c := range p.chats {
@@ -572,7 +606,7 @@ func (p *fakePlugin) deleteProfile(id string) *storeError {
 // ---- one chat
 
 func matches(pr map[string]any, provider, model string) bool {
-	m, _ := pr["match"].(map[string]any)
+	m, _ := pr[kMatch].(map[string]any)
 	has := func(l any, s string) bool {
 		for _, x := range orEmpty(l) {
 			if xs, _ := x.(string); strings.EqualFold(xs, s) && s != "" {
@@ -581,7 +615,7 @@ func matches(pr map[string]any, provider, model string) bool {
 		}
 		return false
 	}
-	return has(m["providers"], "*") || has(m["providers"], provider) || has(m["models"], model) || has(m["models"], provider+"/"+model)
+	return has(m[kProviders], "*") || has(m[kProviders], provider) || has(m[kModels], model) || has(m[kModels], provider+"/"+model)
 }
 
 type chatState struct {
@@ -597,6 +631,27 @@ type chatState struct {
 	profileAuto, profileTx map[string]any
 }
 
+// pickProfile is a chat's profile: a matching fenced one, else the picked
+// one, else the first match.
+func pickProfile(profiles []map[string]any, picked, prov, model string) (map[string]any, bool) {
+	for _, pr := range profiles {
+		if pr[kFence] == true && matches(pr, prov, model) {
+			return pr, true
+		}
+	}
+	for _, pr := range profiles {
+		if pr[kID] == picked {
+			return pr, false
+		}
+	}
+	for _, pr := range profiles {
+		if matches(pr, prov, model) {
+			return pr, false
+		}
+	}
+	return profiles[len(profiles)-1], false
+}
+
 func (p *fakePlugin) state(sid string) chatState {
 	profiles := p.profileList()
 	c := p.chats[sid]
@@ -608,41 +663,21 @@ func (p *fakePlugin) state(sid string) chatState {
 		prov, model = p.main(sid)
 	}
 	var st chatState
-	for _, pr := range profiles {
-		if pr["fence"] == true && matches(pr, prov, model) {
-			st.profile, st.locked = pr, true
-			break
-		}
-	}
-	if st.profile == nil {
-		for _, pr := range profiles {
-			if pr["id"] == c.profile {
-				st.profile = pr
-			}
-		}
-	}
-	if st.profile == nil {
-		for _, pr := range profiles {
-			if matches(pr, prov, model) {
-				st.profile = pr
-				break
-			}
-		}
-	}
+	st.profile, st.locked = pickProfile(profiles, c.profile, prov, model)
 	st.offered = profiles
 	if st.locked {
 		st.offered = []map[string]any{st.profile}
 	}
-	st.settings, _ = st.profile["settings"].(map[string]any)
+	st.settings, _ = st.profile[kSettings].(map[string]any)
 	st.overrides = c.overrides
 	if st.overrides == nil {
 		st.overrides = map[string]map[string]any{}
 	}
 	names := make([]string, 0, len(p.routes))
 	for _, r := range p.routes {
-		names = append(names, r["name"].(string))
+		names = append(names, str(r[fieldName]))
 	}
-	if l, ok := st.settings["subagent_routes"].([]any); ok {
+	if l, ok := st.settings[kSubRoutes].([]any); ok {
 		for _, n := range names {
 			if slices.Contains(l, any(n)) {
 				st.profileRoutes = append(st.profileRoutes, n)
@@ -652,21 +687,21 @@ func (p *fakePlugin) state(sid string) chatState {
 		st.profileRoutes = names
 	}
 	st.order = slices.Clone(st.profileRoutes)
-	if st.profile["fence"] != true {
+	if st.profile[kFence] != true {
 		for _, n := range names {
 			if !slices.Contains(st.profileRoutes, n) {
 				st.order = append(st.order, n)
 			}
 		}
 	}
-	st.profileAuto, _ = st.settings["route_auto"].(map[string]any)
-	st.profileTx, _ = st.settings["route_descriptions"].(map[string]any)
+	st.profileAuto, _ = st.settings[kRouteAuto].(map[string]any)
+	st.profileTx, _ = st.settings[kRouteDesc].(map[string]any)
 	for _, n := range st.order {
-		on, _ := p.route(n)["auto"].(bool)
+		on, _ := p.route(n)[kAuto].(bool)
 		if v, ok := st.profileAuto[n].(bool); ok {
 			on = v
 		}
-		if v, ok := st.overrides["route_auto"][n].(bool); ok {
+		if v, ok := st.overrides[kRouteAuto][n].(bool); ok {
 			on = v
 		}
 		if on {
@@ -675,18 +710,18 @@ func (p *fakePlugin) state(sid string) chatState {
 	}
 	st.descriptions = map[string]string{}
 	for _, n := range names {
-		d, _ := p.route(n)["description"].(string)
+		d, _ := p.route(n)[keyDesc].(string)
 		if v, ok := st.profileTx[n].(map[string]any); ok {
-			if t, _ := v["text"].(string); t != "" {
+			if t, _ := v[keyText].(string); t != "" {
 				d = t
 			}
 		}
-		if t, ok := st.overrides["route_descriptions"][n].(string); ok && strings.TrimSpace(t) != "" {
+		if t, ok := st.overrides[kRouteDesc][n].(string); ok && strings.TrimSpace(t) != "" {
 			d = t
 		}
 		st.descriptions[n] = d
 	}
-	fallback, _ := st.settings["subagents"].(string)
+	fallback, _ := st.settings[kSubagents].(string)
 	stored := p.choices[sid]
 	switch {
 	case stored != "" && p.validChoice(stored):
@@ -694,7 +729,7 @@ func (p *fakePlugin) state(sid string) chatState {
 	case stored == "" && fallback != "" && p.validChoice(fallback):
 		st.choice = fallback
 	default:
-		st.choice = "auto"
+		st.choice = kAuto
 	}
 	return st
 }
@@ -709,32 +744,32 @@ func pickList(titles []string) string {
 // choiceList is choices(): Auto, the profile's routes, their helpers, No
 // subagents, then the other routes after a line.
 func (p *fakePlugin) choiceList(st chatState) []map[string]any {
-	titles := []string{}
+	titles := make([]string, 0, len(st.auto))
 	for _, n := range st.auto {
-		titles = append(titles, p.route(n)["title"].(string))
+		titles = append(titles, str(p.route(n)[kTitle]))
 	}
 	routeChoice := func(r map[string]any, group string) map[string]any {
-		t := r["title"].(string)
+		t := str(r[kTitle])
 		line := "Every subagent runs on " + t + "."
-		if pv, _ := r["provider"].(string); pv != "" {
+		if pv, _ := r[fieldProv].(string); pv != "" {
 			line = "Every subagent runs on " + t + ", through " + pv + "."
 		}
-		return map[string]any{"id": r["name"], "label": t, "group": group, "line": line, "em": t}
+		return map[string]any{kID: r[fieldName], kLabel: t, kGroup: group, kLine: line, "em": t}
 	}
-	out := []map[string]any{{"id": "auto", "label": "Auto (model chooses)", "group": "",
-		"line": "The model picks a route for each subagent: " + pickList(titles) + ".", "em": ""}}
+	out := []map[string]any{{kID: kAuto, kLabel: "Auto (model chooses)", kGroup: "",
+		kLine: "The model picks a route for each subagent: " + pickList(titles) + ".", "em": ""}}
 	for _, n := range st.profileRoutes {
 		out = append(out, routeChoice(p.route(n), "Every subagent on"))
 	}
 	for _, n := range st.profileRoutes {
-		if r := p.route(n); r["helper"] == true {
-			t := r["title"].(string)
-			out = append(out, map[string]any{"id": "help-" + n, "label": strings.Fields(t)[0] + " when stuck", "group": "Ask for help",
-				"line": "Subagents run on the chat's own model; when stuck, it may ask " + t + " for help, at most one at a time.", "em": t})
+		if r := p.route(n); r[kHelper] == true {
+			t := str(r[kTitle])
+			out = append(out, map[string]any{kID: "help-" + n, kLabel: strings.Fields(t)[0] + " when stuck", kGroup: "Ask for help",
+				kLine: "Subagents run on the chat's own model; when stuck, it may ask " + t + " for help, at most one at a time.", "em": t})
 		}
 	}
-	out = append(out, map[string]any{"id": "none", "label": "No subagents", "group": "", "line": "This chat does not start subagents.", "em": ""})
-	if st.profile["fence"] == true {
+	out = append(out, map[string]any{kID: kNone, kLabel: "No subagents", kGroup: "", kLine: "This chat does not start subagents.", "em": ""})
+	if st.profile[kFence] == true {
 		return out
 	}
 	first := true
@@ -755,44 +790,44 @@ func (p *fakePlugin) choiceList(st chatState) []map[string]any {
 func (p *fakePlugin) answer(sid string) map[string]any {
 	st := p.state(sid)
 	if p.old {
-		return map[string]any{"choice": st.choice, "choices": p.choiceList(st)}
+		return map[string]any{kChoice: st.choice, "choices": p.choiceList(st)}
 	}
 	rows := []map[string]any{}
 	for _, n := range st.order {
 		r := p.route(n)
-		autoP, _ := r["auto"].(bool)
+		autoP, _ := r[kAuto].(bool)
 		if v, ok := st.profileAuto[n].(bool); ok {
 			autoP = v
 		}
-		dp, _ := r["description"].(string)
+		dp, _ := r[keyDesc].(string)
 		if v, ok := st.profileTx[n].(map[string]any); ok {
-			if t, _ := v["text"].(string); t != "" {
+			if t, _ := v[keyText].(string); t != "" {
 				dp = t
 			}
 		}
-		rows = append(rows, map[string]any{"name": n, "title": r["title"], "model": r["model"], "provider": r["provider"],
-			"in_profile": slices.Contains(st.profileRoutes, n), "auto_profile": autoP, "auto": slices.Contains(st.auto, n),
-			"description_profile": dp, "description": st.descriptions[n]})
+		rows = append(rows, map[string]any{fieldName: n, kTitle: r[kTitle], keyModel: r[keyModel], fieldProv: r[fieldProv],
+			"in_profile": slices.Contains(st.profileRoutes, n), "auto_profile": autoP, kAuto: slices.Contains(st.auto, n),
+			"description_profile": dp, keyDesc: st.descriptions[n]})
 	}
-	cp, _ := st.settings["subagents"].(string)
+	cp, _ := st.settings[kSubagents].(string)
 	if !p.validChoice(cp) {
-		cp = "auto"
+		cp = kAuto
 	}
 	offered := []map[string]any{}
 	for _, pr := range st.offered {
-		offered = append(offered, map[string]any{"id": pr["id"], "name": pr["name"]})
+		offered = append(offered, map[string]any{kID: pr[kID], fieldName: pr[fieldName]})
 	}
 	ov := map[string]any{}
-	for _, k := range []string{"route_auto", "route_descriptions", "auxiliary"} {
+	for _, k := range []string{kRouteAuto, kRouteDesc, kAux} {
 		m := map[string]any{}
 		for n, v := range st.overrides[k] {
 			m[n] = v
 		}
 		ov[k] = m
 	}
-	return map[string]any{"choice": st.choice, "choices": p.choiceList(st), "choice_profile": cp,
-		"profile": map[string]any{"id": st.profile["id"], "name": st.profile["name"]}, "profiles": offered,
-		"profile_locked": st.locked, "profile_settings": st.settings, "routes": rows, "overrides": ov}
+	return map[string]any{kChoice: st.choice, "choices": p.choiceList(st), "choice_profile": cp,
+		"profile": map[string]any{kID: st.profile[kID], fieldName: st.profile[fieldName]}, kProfiles: offered,
+		"profile_locked": st.locked, "profile_settings": st.settings, kRoutes: rows, "overrides": ov}
 }
 
 // editChat is put_choice and edit_chat.
@@ -803,14 +838,14 @@ func (p *fakePlugin) editChat(sid string, in any) *storeError {
 	}
 	st := p.state(sid)
 	offered := func(st chatState) bool {
-		c, _ := body["choice"].(string)
-		return slices.ContainsFunc(p.choiceList(st), func(x map[string]any) bool { return x["id"] == c })
+		c, _ := body[kChoice].(string)
+		return slices.ContainsFunc(p.choiceList(st), func(x map[string]any) bool { return x[kID] == c })
 	}
-	if _, only := body["choice"]; only && len(body) == 1 {
+	if _, only := body[kChoice]; only && len(body) == 1 {
 		if !offered(st) {
 			return bad("bad_choice", "That is not a Subagents choice here.")
 		}
-		p.choices[sid] = body["choice"].(string)
+		p.choices[sid] = str(body[kChoice])
 		return nil
 	}
 	c := p.chats[sid]
@@ -824,21 +859,21 @@ func (p *fakePlugin) editChat(sid string, in any) *storeError {
 			next.overrides[k][n] = v
 		}
 	}
-	clear := false
+	reset := false
 	if v, has := body["profile"]; has {
 		pid, _ := v.(string)
-		if !slices.ContainsFunc(p.profileList(), func(pr map[string]any) bool { return pr["id"] == pid }) {
+		if !slices.ContainsFunc(p.profileList(), func(pr map[string]any) bool { return pr[kID] == pid }) {
 			return bad("bad_profile", "There is no such profile.")
 		}
-		if st.locked && pid != st.profile["id"] {
-			return bad("fenced", "This chat runs on a model the "+st.profile["name"].(string)+" profile fences, so it keeps that profile.")
+		if st.locked && pid != st.profile[kID] {
+			return bad("fenced", "This chat runs on a model the "+str(st.profile[fieldName])+" profile fences, so it keeps that profile.")
 		}
-		if pid != st.profile["id"] || (c.profile != "" && c.profile != pid) {
-			next.overrides, clear = map[string]map[string]any{}, true
+		if pid != st.profile[kID] || (c.profile != "" && c.profile != pid) {
+			next.overrides, reset = map[string]map[string]any{}, true
 		}
 		next.profile = pid
 	}
-	for _, k := range []string{"route_auto", "route_descriptions", "auxiliary"} {
+	for _, k := range []string{kRouteAuto, kRouteDesc, kAux} {
 		v, has := body[k]
 		if !has {
 			continue
@@ -852,7 +887,7 @@ func (p *fakePlugin) editChat(sid string, in any) *storeError {
 			held = map[string]any{}
 		}
 		for n, x := range m {
-			if k != "auxiliary" && p.findRoute(n) < 0 {
+			if k != kAux && p.findRoute(n) < 0 {
 				return bad("bad_"+k, "`"+k+"` names routes.")
 			}
 			if s, isText := x.(string); x == nil || (isText && strings.TrimSpace(s) == "") {
@@ -866,10 +901,10 @@ func (p *fakePlugin) editChat(sid string, in any) *storeError {
 		next.overrides[k] = held
 	}
 	p.chats[sid] = next
-	if clear {
+	if reset {
 		delete(p.choices, sid)
 	}
-	if ch, has := body["choice"].(string); has {
+	if ch, has := body[kChoice].(string); has {
 		if !offered(p.state(sid)) {
 			return bad("bad_choice", "That is not a Subagents choice here.")
 		}
@@ -904,7 +939,10 @@ func (p *fakePlugin) allCalls() []string {
 // doc is GET /settings, decoded.
 func (p *fakePlugin) doc() (routes, profiles []map[string]any) {
 	_, v := p.serve(http.MethodGet, subagents.PluginBase+"/settings", nil)
-	b, _ := json.Marshal(v)
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
 	var d struct{ Routes, Profiles []map[string]any }
 	_ = json.Unmarshal(b, &d)
 	return d.Routes, d.Profiles

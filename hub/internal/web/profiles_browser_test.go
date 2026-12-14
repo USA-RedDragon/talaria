@@ -33,7 +33,7 @@ func profilesEnv(t *testing.T) (*hubEnv, map[string]*fakePlugin) {
 	var e *hubEnv
 	var lk sync.RWMutex
 	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
-		cfg.Models.Admins = []string{"bob=home"}
+		cfg.Models.Admins = []string{bobHome}
 		rs := map[string]device.Requester{}
 		for _, b := range cfg.Backends {
 			rs[b.ID] = gateway.NewDialer(gateway.Credentials{BaseURL: b.URL, Provider: providerBasic, Username: clientID, Password: "pw"})
@@ -112,7 +112,7 @@ func TestProfilesAdminChrome(t *testing.T) {
 		}
 	}
 	// Standing-rule extraction is the profile's rule_extractor_routes: a route name, or unset for the instance default.
-	if set, _ := mine["settings"].(map[string]any); strings.Join(toStrings(set["rule_extractor_routes"]), ",") != "haiku" {
+	if set, _ := mine["settings"].(map[string]any); strings.Join(toStrings(set["rule_extractor_routes"]), ",") != routeHaiku {
 		t.Fatalf("Night shift settings = %v", mine["settings"])
 	}
 	if set, _ := security["settings"].(map[string]any); set["rule_extractor_routes"] != nil {

@@ -84,7 +84,7 @@ func profilesRun(t *testing.T, mode string) {
 		// Claude plugin lists, for the page chat before its first message.
 		if r.URL.Path == "/api/backends/pc/models" {
 			w.Header().Set("Content-Type", "application/json")
-			ps := []hub.ModelProvider{}
+			ps := make([]hub.ModelProvider, 0, 3)
 			for _, p := range mockProviders() {
 				mp := hub.ModelProvider{ID: p.Slug, Name: p.Name}
 				for _, m := range p.Models {
