@@ -45,7 +45,7 @@ func profilesEnv(t *testing.T) (*hubEnv, *settingsHermes) {
 	cg.Model, cg.Provider = modSonnet, provClaude
 	cg.Rows = []claude.ProviderRow{
 		{Slug: provClaude, Name: "Claude pool", Authenticated: &yes, Models: []string{modHaiku, modSonnet, modOpus, modFable}},
-		{Slug: provDeep, Name: "DeepInfra", Authenticated: &yes, Models: []string{modKimi, modFlash}},
+		{Slug: provDeep, Name: "DeepInfra", Authenticated: &yes, Models: []string{"Kimi K3.1 Pro", modKimi, modFlash}},
 		{Slug: provCustom, Name: "Custom endpoint", Authenticated: &yes, Models: []string{modQwen}},
 	}
 	cg.Unlock()
@@ -80,10 +80,11 @@ func settingsOf(t *testing.T, h *settingsHermes, backend string) (routes, profil
 	return doc.Routes, doc.Profiles
 }
 
-func names(list []map[string]any, key string) string {
-	var out []string
+func names(list []map[string]any) string {
+	out := make([]string, 0, len(list))
 	for _, m := range list {
-		out = append(out, m[key].(string))
+		s, _ := m["name"].(string)
+		out = append(out, s)
 	}
 	return strings.Join(out, ",")
 }
@@ -97,10 +98,10 @@ func TestProfilesAdminChrome(t *testing.T) {
 	e.is.as("sub-bob", userBob, "family")
 	runProfiles(t, e, "admin")
 	routes, profiles := settingsOf(t, h, backendHome)
-	if got := names(routes, "name"); got != "haiku,flash,kimi,sonnet,opus,fable" {
+	if got := names(routes); got != "haiku,flash,kimi,sonnet,opus,fable" {
 		t.Fatalf("routes after the run = %s", got)
 	}
-	if !strings.Contains(routes[0]["description"].(string), "Edited in the browser.") || num(routes[0]["description_at"]) <= 3 {
+	if d, _ := routes[0]["description"].(string); !strings.Contains(d, "Edited in the browser.") || num(routes[0]["description_at"]) <= 3 {
 		t.Fatalf("haiku = %v", routes[0])
 	}
 	var mine map[string]any
@@ -109,10 +110,10 @@ func TestProfilesAdminChrome(t *testing.T) {
 			mine = p
 		}
 	}
-	if mine == nil || names(profiles, "name") != "Default,Security work,Open models,Night shift" {
-		t.Fatalf("profiles = %s", names(profiles, "name"))
+	if mine == nil || names(profiles) != "Default,Security work,Open models,Night shift" {
+		t.Fatalf("profiles = %s", names(profiles))
 	}
-	m := mine["match"].(map[string]any)
+	m, _ := mine["match"].(map[string]any)
 	if got := strings.Join(toStrings(m["providers"]), ","); got != provClaude {
 		t.Fatalf("providers = %v (a ticked provider is saved as the provider id)", m)
 	}
@@ -120,15 +121,17 @@ func TestProfilesAdminChrome(t *testing.T) {
 		t.Fatalf("models = %v (a single model is saved as provider/model)", m)
 	}
 	// Nothing reached the other backend.
-	if _, p := settingsOf(t, h, "pc"); names(p, "name") != "Default,Security work,Open models" {
-		t.Fatalf("pc profiles = %s", names(p, "name"))
+	if _, p := settingsOf(t, h, "pc"); names(p) != "Default,Security work,Open models" {
+		t.Fatalf("pc profiles = %s", names(p))
 	}
 }
 
 func toStrings(v any) []string {
-	var out []string
-	for _, x := range v.([]any) {
-		out = append(out, x.(string))
+	list, _ := v.([]any)
+	out := make([]string, 0, len(list))
+	for _, x := range list {
+		s, _ := x.(string)
+		out = append(out, s)
 	}
 	return out
 }
@@ -144,8 +147,8 @@ func TestProfilesUserChrome(t *testing.T) {
 	if len(routes) != 6 || routes[0]["description"] != descHaiku {
 		t.Fatalf("a non-admin changed the routes: %v", routes[0])
 	}
-	if names(profiles, "name") != "Default,Security work,Open models,Mine" {
-		t.Fatalf("profiles = %s", names(profiles, "name"))
+	if names(profiles) != "Default,Security work,Open models,Mine" {
+		t.Fatalf("profiles = %s", names(profiles))
 	}
 	for _, c := range h.of("pc").calls {
 		if strings.Contains(c, " routes") || strings.Contains(c, " /routes") {

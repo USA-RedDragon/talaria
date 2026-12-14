@@ -2124,9 +2124,9 @@ pre.diff.tool-box { tab-size: 4; }
 .pf .flags { display: flex; gap: .4rem; flex-wrap: wrap; margin: .4rem 0; }
 .pf .flag { font-size: .78rem; padding: .1rem .5rem; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
 .pf .flag.yes { border-color: var(--accent); color: var(--accent); }
-.pf .tag { display: inline-block; font-size: .75rem; font-weight: 600; padding: .1rem .5rem; border-radius: 999px; background: var(--hover); color: var(--accent); vertical-align: middle; }
+.pf .tag { display: inline-block; font-size: .75rem; font-weight: 600; padding: .1rem .5rem; border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); vertical-align: middle; }
 .pf .chips { display: flex; gap: .4rem; flex-wrap: wrap; margin: .4rem 0; }
-.pf .chip { display: inline-flex; align-items: center; min-height: 2rem; padding: .1rem .75rem; border-radius: 999px; border: 1px solid var(--line); font-size: .88rem; }
+.pf .chip { background: var(--card); max-width: 100%; display: inline-flex; align-items: center; min-height: 2rem; padding: .1rem .75rem; border-radius: 999px; border: 1px solid var(--line); font-size: .88rem; }
 .pf .opt { display: flex; gap: .6rem; align-items: flex-start; padding: .5rem 0; border-top: 1px solid var(--line); }
 .pf .opt input { width: 1.4rem; height: 1.4rem; margin-top: .1rem; flex: none; }
 .pf .prov { border-top: 1px solid var(--line); }
@@ -2146,5 +2146,6 @@ pre.diff.tool-box { tab-size: 4; }
 .pf .read { background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: .65rem; margin: .4rem 0; font: .82rem/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pf .actions { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .9rem; }
 .pf button.danger-btn { color: var(--warn); border-color: var(--warn); }
-.pf button.link { border: 0; background: none; color: var(--accent); padding: .4rem .25rem; min-height: 2.25rem; }
-.pf .hint { margin-bottom: .6rem; }
+.pf button.link { border: 0; background: none; color: var(--accent); padding: .4rem .25rem; min-height: 2.25rem; text-decoration: none; }
+.pf .hint { max-width: none; margin: 0 0 .3rem; }
+@media (max-width: 700px) { .pf .row > .grow > h2:first-child { display: none; } }

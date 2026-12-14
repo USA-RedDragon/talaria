@@ -17,6 +17,8 @@ window.HubProfiles = (() => {
   const HELPERS = [["title_generation", "Chat titles"], ["compression", "Summaries"], ["rule_extraction", "Standing-rule extraction"],
     ["goal_judge", "Goal checks"], ["approval", "Risky-action review"]];
   const SHARED = "Shared text changed";
+  // HELPER_WORDS name a helper task in a profile's summary line.
+  const HELPER_WORDS = { title_generation: "titles", compression: "summaries", rule_extraction: "standing rules", goal_judge: "checks", approval: "risky-action review" };
 
   // ---------- the text the main model reads (pure) ----------
   const titleOf = (r) => r.title || r.model;
@@ -66,16 +68,17 @@ window.HubProfiles = (() => {
     if (vals.length === HELPERS.length && vals.every((v) => sameModel(v, vals[0]))) parts.push("All helpers on " + names(vals[0]) + ".");
     else if (vals.length) {
       const groups = [];
-      for (const [k, label] of HELPERS) {
+      for (const [k] of HELPERS) {
         const v = aux[k];
         if (!v || !v.model) continue;
         const g = groups.find((x) => sameModel(x.v, v));
-        if (g) g.labels.push(label); else groups.push({ v, labels: [label] });
+        if (g) g.tasks.push(HELPER_WORDS[k]); else groups.push({ v, tasks: [HELPER_WORDS[k]] });
       }
-      parts.push("Helpers: " + groups.map((g) => names(g.v) + " for " + g.labels.join(", ").toLowerCase()).join(", ") + ".");
+      const and = (l) => (l.length < 2 ? l.join("") : l.slice(0, -1).join(", ") + " and " + l[l.length - 1]);
+      parts.push("Helpers: " + groups.map((g) => names(g.v) + " for " + and(g.tasks)).join(", ") + ".");
     }
     const chosen = s.subagent_routes || [];
-    parts.push("Subagents: " + subLabel(s.subagents) + "; " + (chosen.length ? "routes " + chosen.join(", ") : "all routes") + ".");
+    parts.push("Subagents: " + subLabel(s.subagents) + (chosen.length ? "; routes " + chosen.join(", ") : ", all routes") + ".");
     return parts.join(" ");
   }
 
@@ -144,7 +147,9 @@ window.HubProfiles = (() => {
       draw(kind);
       try {
         st.backend = p.backend;
-        st.data = await api(method, base() + path, body);
+        const out = await api(method, base() + path, body);
+        // A profile's POST and PUT answer the profile alone; the lists are read again.
+        st.data = Array.isArray(out && out.routes) && Array.isArray(out.profiles) ? out : await api("GET", base() + "/model-settings");
         st.busy = false;
         done && done(st.data);
       } catch (e) {
@@ -242,7 +247,8 @@ window.HubProfiles = (() => {
       nm.value = r.name;
       nm.setAttribute("aria-label", "Name");
       nm.oninput = () => { r.name = nm.value; pv(); };
-      kv(h, "Name", nm, "What you and the main model call this route.");
+      if (readonlyConn) nm.disabled = true;
+      kv(h, "Name", nm, readonlyConn ? "Set in the deployment config" : "What you and the main model call this route.");
       const provs = st.catalog.providers.slice();
       if (r.provider && !provs.some((x) => x.id === r.provider)) provs.push({ id: r.provider, name: r.provider, models: [] });
       const cs = el("select", "f");
@@ -302,7 +308,9 @@ window.HubProfiles = (() => {
       pv();
       const a = div("actions");
       const sv = btn("primary", "Save route", () => {
-        const body = { name: r.name, provider: r.provider, model: r.model, description: r.description, auto: !!r.auto, helper: !!r.helper };
+        const body = { description: r.description, auto: !!r.auto, helper: !!r.helper };
+        // A route of the deployment config keeps its name and connection.
+        if (!readonlyConn) Object.assign(body, { name: r.name, provider: r.provider, model: r.model });
         if (p.editing) save("routes", "PUT", "/routes/" + E(p.editing), body, () => { p.view = ""; });
         else save("routes", "POST", "/routes", body, () => { p.view = ""; });
       });
@@ -326,16 +334,16 @@ window.HubProfiles = (() => {
       const m = match || {};
       const chips = div("chips");
       const provs = m.providers || [], singles = m.models || [];
-      for (const id of provs) chips.append(el("span", "chip", provName(id)));
-      const by = new Map();
-      for (const s of singles) {
-        const pv = (st.catalog.providers || []).find((x) => s.startsWith(x.id + "/"));
-        const prov = pv ? pv.id : "";
-        if (provs.includes(prov)) continue;
-        if (!by.has(prov)) by.set(prov, []);
-        by.get(prov).push(modelLabel(prov, prov ? s.slice(prov.length + 1) : s));
+      // In the catalog's order: a ticked connection by its name, else its single models.
+      const seenIds = new Set();
+      for (const pv of st.catalog.providers || []) {
+        seenIds.add(pv.id);
+        if (provs.includes(pv.id)) { chips.append(el("span", "chip", pv.name || pv.id)); continue; }
+        const mine = singles.filter((q) => q.startsWith(pv.id + "/")).map((q) => modelLabel(pv.id, q.slice(pv.id.length + 1)));
+        if (mine.length) chips.append(el("span", "chip", (pv.name || pv.id) + ": " + mine.join(", ")));
       }
-      for (const [prov, ms] of by) chips.append(el("span", "chip", (prov ? provName(prov) + ": " : "") + ms.join(", ")));
+      // A connection the catalog no longer lists keeps its id.
+      for (const id of provs) if (!seenIds.has(id)) chips.append(el("span", "chip", id));
       return chips;
     }
     function drawProfiles(p) {

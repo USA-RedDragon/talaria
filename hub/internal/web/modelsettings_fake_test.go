@@ -85,7 +85,8 @@ func (p *pluginSettings) doc() json.RawMessage {
 		set, _ := pr["settings"].(map[string]any)
 		rd, _ := set["route_descriptions"].(map[string]any)
 		for name, v := range rd {
-			base := num(v.(map[string]any)["base_at"])
+			vm, _ := v.(map[string]any)
+			base := num(vm["base_at"])
 			for _, r := range p.routes {
 				if r["name"] == name && num(r["description_at"]) > base {
 					changed = append(changed, name)
@@ -97,7 +98,15 @@ func (p *pluginSettings) doc() json.RawMessage {
 		}
 		pr["shared_changed"] = changed
 	}
-	b, _ := json.Marshal(map[string]any{"routes": p.routes, "profiles": p.profiles})
+	return settingsJSON(map[string]any{"routes": p.routes, "profiles": p.profiles})
+}
+
+// settingsJSON is v as JSON; the fake's values always encode.
+func settingsJSON(v any) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
 	return b
 }
 
@@ -131,6 +140,18 @@ func (p *pluginSettings) call(method, path string, body []byte) (json.RawMessage
 	case parts[0] == "profiles":
 		if err := p.changeProfile(method, parts, in); err != nil {
 			return nil, err
+		}
+		// Like the plugin, a profile's POST and PUT answer the profile alone.
+		if method == http.MethodPost || method == http.MethodPut {
+			id := parts[len(parts)-1]
+			if method == http.MethodPost {
+				id, _ = p.profiles[len(p.profiles)-1]["id"].(string)
+			}
+			for _, pr := range p.profiles {
+				if pr["id"] == id {
+					return settingsJSON(pr), nil
+				}
+			}
 		}
 	}
 	return p.doc(), nil

@@ -143,6 +143,16 @@ hermes config set model.default talaria-demo
 
 It does not understand language. Pick a real model when you are done looking around.
 
+## Profiles and subagent routes
+
+When the agent runs the subagent-routes plugin, Settings has two more tabs. **Profiles** (every user of the agent) holds
+saved sets of model settings for chats: which connections and models a profile is used for, the main model, thinking,
+approvals, helper models, the subagent choice, the routes a profile offers, and limits. Anyone who may use the agent can
+make, edit, duplicate and delete profiles; a profile set in the deployment config is shown read-only. **Subagent routes**
+(only for the agent's model admins, see `models.admins`) holds the named models that subagents can run on, with the
+description the main model reads to choose one. The hub keeps nothing of this: both lists live in the agent
+(`model-profiles.json` in its data folder) and the hub forwards the changes.
+
 ## Subscriptions
 
 Talaria can show how much of a ChatGPT subscription you used, when the agent is signed in to ChatGPT with its own

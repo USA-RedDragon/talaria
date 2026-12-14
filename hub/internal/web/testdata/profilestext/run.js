@@ -46,4 +46,4 @@ assert.strictEqual(P.cardText({ settings: { main: { provider: "d", model: "Kimi 
   "Main model Kimi K3. All helpers on Qwen. Subagents: every subagent on kimi; routes haiku, kimi.");
 const h = { provider: "c", model: "Haiku" };
 assert.strictEqual(P.cardText({ settings: { auxiliary: { title_generation: h, compression: h, goal_judge: q, approval: q } } }, R, names),
-  "Helpers: Haiku for chat titles, summaries, Qwen for goal checks, risky-action review. Subagents: Auto; all routes.");
+  "Helpers: Haiku for titles and summaries, Qwen for checks and risky-action review. Subagents: Auto, all routes.");

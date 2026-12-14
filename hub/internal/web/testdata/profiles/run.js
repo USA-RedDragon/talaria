@@ -151,7 +151,7 @@ const J = JSON.stringify;
     await press(`${box('input[data-provider="deepinfra"]')}.closest(".prov").querySelector("summary")`, "open DeepInfra");
     await press(box(`input[data-model="deepinfra/Kimi K3"]`), "the Kimi K3 box");
     assert.ok(await ev(`${box('input[data-provider="deepinfra"]')}.indeterminate && !${box('input[data-provider="deepinfra"]')}.checked`), "tri-state: " + await ev(`${box('input[data-provider="deepinfra"]')}.closest(".prov").outerHTML`));
-    assert.ok((await ev(`${pane("profiles")}.innerText`)).includes("1 of 2 models"), "1 of 2 models");
+    assert.ok((await ev(`${pane("profiles")}.innerText`)).includes("1 of 3 models"), "1 of 3 models");
     // Untick one model of the ticked provider: it becomes indeterminate, then tick it back.
     await press(`${box('input[data-provider="claude-pool"]')}.closest(".prov").querySelector("summary")`, "open Claude pool");
     await press(box(`input[data-model="claude-pool/claude-haiku-5-5"]`), "the Haiku box");
