@@ -50,6 +50,7 @@ const restore = () => { stat.cut = false; };
 // request that got through before the sockets went.
 const asked = (from) => stat.attempts - from.attempts;
 
+let dbgTrace = null;
 (async () => {
   await new Promise((r) => proxy.listen(0, up.hostname, r));
   const purl = "http://" + up.hostname + ":" + proxy.address().port;
@@ -130,6 +131,18 @@ const asked = (from) => stat.attempts - from.attempts;
       k.now = to;
     };
     window.__pending = 0;
+    // Every event stream the page opens, with when (fake ms) it opened or failed.
+    window.__es = [];
+    const RealES = window.EventSource;
+    window.EventSource = class extends RealES {
+      constructor(...a) {
+        super(...a);
+        const r = { url: String(a[0]), at: k.now, open: 0, err: 0, es: this };
+        window.__es.push(r);
+        this.addEventListener("open", () => { r.open = k.now; });
+        this.addEventListener("error", () => { r.err = k.now; });
+      }
+    };
     const f = window.fetch.bind(window);
     window.fetch = (...a) => { window.__fetches++; window.__pending++; const p = f(...a); p.then(() => { window.__pending--; }, () => { window.__pending--; }); return p; };
   })()`);
@@ -148,6 +161,23 @@ const asked = (from) => stat.attempts - from.attempts;
   // whose stream is opened again, with the list in its first push.
   const sessionsSeen = () => stat.byPath["/api/stream"] || 0;
   const fakeNow = () => ev(`window.__k.now`);
+  dbgTrace = () => ev(`JSON.stringify({ now: window.__k.now, es: window.__es.map(({ es, ...r }) => ({ ...r, state: es.readyState })) })`);
+  // healthyStream waits for a stream the page has really seen open, then lets
+  // its 2 s healthy timer run on the fake clock: a stream that the proxy has
+  // only received is not yet one the page counts as healthy.
+  // cutSettled waits for every stream the page tried while the network was cut
+  // to have failed in the page: the error event is real network time, and one
+  // that arrives after restore() would reach a hub that answers, which the page
+  // rightly reports as "could not open this chat" (red), not as a drop.
+  const cutSettled = async () => {
+    for (let i = 0; i < 400 && (await ev(`window.__es.some((r) => r.es.readyState === 0)`)); i++) await sleep(25);
+    assert.ok(!(await ev(`window.__es.some((r) => r.es.readyState === 0)`)), "streams tried during the cut have failed");
+    await step(0);
+  };
+  const healthyStream = async () => {
+    for (let i = 0; i < 60 && !(await ev(`window.__es.some((r) => r.open && r.url.includes("/events") && r.open > r.err)`)); i++) await step(1000);
+    await step(3000);
+  };
 
   // 1. A 5 s drop: nothing shows at any moment, and the page asks for a
   // handful of things, not one per retry.
@@ -164,6 +194,7 @@ const asked = (from) => stat.attempts - from.attempts;
     const sent = (await fetches()) - f0;
     assert.ok(sent <= 12, "a 5 s drop costs a handful of page requests, got " + sent);
     console.log(`short drop: ${sent} page requests in 5 s`);
+    await cutSettled();
     restore();
     // The shared backoff finds the network again within its longest wait.
     const s0 = sessionsSeen();
@@ -184,9 +215,8 @@ const asked = (from) => stat.attempts - from.attempts;
   // stream is healthy first (open past its 2 s), so its own grace is
   // counted from this drop.
   {
-    for (let i = 0; i < 60 && !(stat.streams.size && (await view()).banner === ""); i++) await step(1000);
-    assert.ok(stat.streams.size, "the event stream is open again");
-    await step(3000);
+    await healthyStream();
+    assert.ok(stat.streams.size && (await view()).banner === "", "the event stream is open and healthy again");
     const f0 = await fetches();
     const t0 = await fakeNow();
     cutNetwork();
@@ -207,6 +237,7 @@ const asked = (from) => stat.attempts - from.attempts;
       fs.writeFileSync(`${shots}/netdrop-${firefox ? "firefox-1280" : "chrome-412"}-quiet.png`, Buffer.from(r.data, "base64"));
     }
     console.log(`long drop: ${sent} page requests in 30 s; note at +${noteAt} s`);
+    await cutSettled();
     restore();
     const s0 = sessionsSeen();
     let waited = 0;
@@ -240,4 +271,4 @@ const asked = (from) => stat.attempts - from.attempts;
   c.close();
   proxy.close();
   process.exit(0);
-})().catch((e) => { console.error(e && e.stack || e); process.exit(1); });
+})().catch(async (e) => { console.error(e && e.stack || e); try { console.error(await dbgTrace()); } catch (_) {} process.exit(1); });
