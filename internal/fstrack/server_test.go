@@ -376,13 +376,15 @@ func TestPerUserWatchLimit(t *testing.T) {
 // A path on a kernel filesystem (procfs here) is never a path a command
 // created: a process in a chroot or a sandbox that mounts /proc makes the
 // mount point, and its path is relative to the process's own root.
+const procPath = "/proc"
+
 func TestPseudoFilesystemPathsAreNeverCreatedPaths(t *testing.T) {
 	t.Parallel()
 	root, cg, id := cgroupTree(t)
 	const procMagic = 0x9fa0
 	h := newHarnessWith(t, root, func(o *fstrack.ServerOptions) {
 		o.FSMagic = func(_ uint32, path string) (int64, bool) {
-			if path == "/proc" || strings.HasPrefix(path, "/proc/") {
+			if path == procPath || strings.HasPrefix(path, procPath+"/") {
 				return procMagic, true
 			}
 			return 0x0ef53, true // ext4
@@ -394,7 +396,7 @@ func TestPseudoFilesystemPathsAreNeverCreatedPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.src.emit(
-		fstrack.Event{Kind: fstrack.KindAttempt, Op: fstrack.OpMkdir, TID: 1, PID: 1, UID: 1000, Cgroup: id, Path: "/proc"},
+		fstrack.Event{Kind: fstrack.KindAttempt, Op: fstrack.OpMkdir, TID: 1, PID: 1, UID: 1000, Cgroup: id, Path: procPath},
 		fstrack.Event{Kind: fstrack.KindResult, Op: fstrack.OpMkdir, TID: 1, Cgroup: id},
 		fstrack.Event{Kind: fstrack.KindAttempt, Op: fstrack.OpOpenCreate, TID: 1, PID: 1, UID: 1000, Cgroup: id, Path: "/proc/self/x"},
 		fstrack.Event{Kind: fstrack.KindAttempt, Op: fstrack.OpMkdir, TID: 1, PID: 1, UID: 1000, Cgroup: id, Path: "/w/real"},
@@ -411,7 +413,7 @@ func TestPseudoFilesystemPathsAreNeverCreatedPaths(t *testing.T) {
 
 func TestIsPseudoMagicTellsTheKernelsFileSystemsFromADisk(t *testing.T) {
 	t.Parallel()
-	for path, want := range map[string]bool{"/proc": true, t.TempDir(): false} {
+	for path, want := range map[string]bool{procPath: true, t.TempDir(): false} {
 		var st syscall.Statfs_t
 		if err := syscall.Statfs(path, &st); err != nil {
 			t.Skipf("statfs %s: %v", path, err)
