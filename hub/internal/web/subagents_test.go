@@ -45,6 +45,10 @@ func (f *fakeSubagents) SetChatSubagents(_ context.Context, _, _, session, choic
 	return f.answer(session), nil
 }
 
+func (f *fakeSubagents) ChangeChatSubagents(ctx context.Context, user, backendID, session string, c hub.SubagentsChange) (hub.Subagents, error) {
+	return f.SetChatSubagents(ctx, user, backendID, session, c.Choice)
+}
+
 func putSubagents(t *testing.T, c *http.Client, u, csrf, origin, body string) (*http.Response, string) {
 	t.Helper()
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPut, u, bytes.NewBufferString(body))
@@ -86,6 +90,40 @@ func TestSubagentsAPI(t *testing.T) {
 	}
 	if resp, _ := get(t, alice, e.url+"/api/sessions/home/s1/subagents"); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("backend without the plugin = %d", resp.StatusCode)
+	}
+}
+
+// PUT takes one change of any kind: the profile, a route's Auto switch,
+// a route's wording or a helper, null for the profile's setting.
+func TestSubagentsAPIChanges(t *testing.T) {
+	t.Parallel()
+	subs := newProfSubs()
+	e := setupWith(t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+		cfg.Backends[0].Users = []string{userAlice}
+		opts.Subagents = subs
+	})
+	alice := client(t)
+	m := login(t, e, alice)
+	u := e.url + "/api/sessions/pc/s1/subagents"
+	if resp, body := get(t, alice, u); resp.StatusCode != http.StatusOK || !strings.Contains(body, `"profile":{"id":"p_sec"`) ||
+		!strings.Contains(body, `"sep":true`) || !strings.Contains(body, `"routes":[`) {
+		t.Fatalf("get = %d %s", resp.StatusCode, body)
+	}
+	for _, c := range []struct{ body, put, has string }{
+		{`{"route_auto":{"haiku":false}}`, `s1 {"route_auto":{"haiku":false}}`, `"route_auto":{"haiku":false}`},
+		{`{"route_descriptions":{"haiku":"Bulk only."}}`, `s1 {"route_descriptions":{"haiku":"Bulk only."}}`, `"haiku":"Bulk only."`},
+		{`{"route_descriptions":{"haiku":null}}`, `s1 {"route_descriptions":{"haiku":null}}`, `"route_descriptions":{}`},
+		{`{"auxiliary":{"approval":{"provider":"local","model":"big"}}}`, `s1 {"auxiliary":{"approval":{"provider":"local","model":"big"}}}`, `"approval":{"provider":"local","model":"big"}`},
+		{`{"profile":"default"}`, `s1 {"profile":"default"}`, `"profile":{"id":"default"`},
+		{`{"choice":"haiku"}`, `s1 {"choice":"haiku"}`, `"choice":"haiku"`},
+	} {
+		resp, body := putSubagents(t, alice, u, m.CSRF, e.url, c.body)
+		if resp.StatusCode != http.StatusOK || !strings.Contains(body, c.has) || subs.lastPut() != c.put {
+			t.Fatalf("put %s = %d %s (plugin got %s)", c.body, resp.StatusCode, body, subs.lastPut())
+		}
+	}
+	if resp, body := putSubagents(t, alice, u, m.CSRF, e.url, `{"choice":"auto","profile":"default"}`); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("two changes = %d %s", resp.StatusCode, body)
 	}
 }
 

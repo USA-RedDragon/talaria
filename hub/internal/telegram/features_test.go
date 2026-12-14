@@ -718,6 +718,10 @@ func (f *fakeSubagents) SetChatSubagents(_ context.Context, _, _, session, choic
 	return f.answer(), nil
 }
 
+func (f *fakeSubagents) ChangeChatSubagents(ctx context.Context, user, backendID, session string, c hub.SubagentsChange) (hub.Subagents, error) {
+	return f.SetChatSubagents(ctx, user, backendID, session, c.Choice)
+}
+
 func TestModelCommandSubagents(t *testing.T) {
 	t.Parallel()
 	subs := &fakeSubagents{choice: "auto"}

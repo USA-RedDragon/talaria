@@ -7,9 +7,12 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
 )
 
-// handleSubagents reads (GET) or sets (PUT {"choice"}) a chat's
-// Subagents setting. A backend without the subagent-routes plugin answers
-// 404, and the page then shows no Subagents picker.
+// handleSubagents reads (GET) or changes (PUT) a chat's Subagents setting
+// and, on a plugin with model profiles, its profile and what it changed
+// for itself: PUT takes one of {"choice"}, {"profile"}, {"route_auto"},
+// {"route_descriptions"} or {"auxiliary"}. A backend without the
+// subagent-routes plugin answers 404, and the page then shows no
+// Subagents picker.
 func (s *Server) handleSubagents(w http.ResponseWriter, r *http.Request) {
 	if s.subagents == nil {
 		errorJSON(w, http.StatusNotFound, hub.ErrNoSubagentRoutes.Error())
@@ -19,13 +22,15 @@ func (s *Server) handleSubagents(w http.ResponseWriter, r *http.Request) {
 	var out hub.Subagents
 	var err error
 	if r.Method == http.MethodPut {
-		var body struct {
-			Choice string `json:"choice"`
-		}
+		var body hub.SubagentsChange
 		if !decode(w, r, &body) {
 			return
 		}
-		out, err = s.subagents.SetChatSubagents(r.Context(), userFrom(r), backend, session, body.Choice)
+		if body.Kinds() != 1 {
+			errorJSON(w, http.StatusBadRequest, "make one change at a time")
+			return
+		}
+		out, err = s.subagents.ChangeChatSubagents(r.Context(), userFrom(r), backend, session, body)
 	} else {
 		out, err = s.subagents.ChatSubagents(r.Context(), userFrom(r), backend, session)
 	}

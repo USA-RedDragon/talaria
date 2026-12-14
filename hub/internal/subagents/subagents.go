@@ -57,6 +57,7 @@ func New(o Options) *Service {
 type pluginError struct {
 	status int
 	code   string
+	msg    string
 }
 
 func (e *pluginError) Error() string {
@@ -93,10 +94,12 @@ func (s *Service) call(ctx context.Context, user, backendID, method, sessionID s
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		e := &pluginError{status: resp.StatusCode}
 		var raw struct {
-			Error any `json:"error"`
+			Error   any `json:"error"`
+			Message any `json:"message"`
 		}
 		if json.Unmarshal(data, &raw) == nil {
 			e.code, _ = raw.Error.(string)
+			e.msg, _ = raw.Message.(string)
 		}
 		return out, mapError(e)
 	}
@@ -112,6 +115,8 @@ func mapError(e *pluginError) error {
 		return fmt.Errorf("%w: that is not a Subagents choice of this chat", hub.ErrBadValue)
 	case e.status == http.StatusNotFound || e.status == http.StatusMethodNotAllowed:
 		return hub.ErrNoSubagentRoutes
+	case e.status == http.StatusBadRequest && e.msg != "":
+		return fmt.Errorf("%w: %s", hub.ErrBadValue, e.msg)
 	}
 	return e
 }
@@ -125,4 +130,13 @@ func (s *Service) ChatSubagents(ctx context.Context, user, backendID, sessionID 
 // takes it.
 func (s *Service) SetChatSubagents(ctx context.Context, user, backendID, sessionID, choice string) (hub.Subagents, error) {
 	return s.call(ctx, user, backendID, http.MethodPut, sessionID, map[string]string{"choice": choice})
+}
+
+// ChangeChatSubagents makes one change to a chat's Subagents and profile
+// settings.
+func (s *Service) ChangeChatSubagents(ctx context.Context, user, backendID, sessionID string, c hub.SubagentsChange) (hub.Subagents, error) {
+	if c.Kinds() != 1 {
+		return hub.Subagents{}, fmt.Errorf("%w: make one change at a time", hub.ErrBadValue)
+	}
+	return s.call(ctx, user, backendID, http.MethodPut, sessionID, c)
 }
