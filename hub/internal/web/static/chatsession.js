@@ -1710,7 +1710,14 @@ window.HubChatSession = (() => {
               chat.commandDeferred(r.id || cid, text, cmd, bubble, line);
               line = null;
             } else if (r && r.status === "command") endLine(window.HubCmd.result(cmd, r.output));
-            else {
+            else if (r && r.notice) {
+              // Hermes ran the command and stored the typed line with its notice as one row: it is a
+              // command that also started a prompt (/goal resume), received and answered as any other,
+              // not a message waiting in a queue. The prompt it started is hidden.
+              endLine(window.HubCmd.result(cmd, r.notice));
+              chat.pending = chat.pending.filter((x) => x !== mine);
+              if (r.id) (chat.sentCmds = chat.sentCmds || new Set()).add(r.id);
+            } else {
               // Hermes made a prompt of it: it goes on as a message.
               endLine();
               chat.cmdKeep = chat.cmdKeep.filter((n) => n !== bubble);
@@ -1755,7 +1762,7 @@ window.HubChatSession = (() => {
             }
           }
           H.sent(chat);
-          if (r && r.notice && chat.shown()) chat.add(el("div", "note", r.notice));
+          if (r && r.notice && !cmd && chat.shown()) chat.add(el("div", "note", r.notice));
           for (const a of files) if (a.url) URL.revokeObjectURL(a.url);
         } catch (e) {
           endLine();

@@ -97,6 +97,12 @@ func (s *Service) command(ctx context.Context, b *backend, user, sessionID, id, 
 	defer release()
 	if res.Recorded {
 		ctx = context.WithValue(ctx, hiddenKey{}, true)
+		// Hermes stored the typed line and its notice as a row before it answered, after this hub took
+		// its snapshot, and publishes no event for a stored row: take the snapshot again, as for a
+		// command that only answers, so a reload or a second viewer draws it while the turn runs.
+		ls.mu.Lock()
+		ls.resnapshotLocked()
+		ls.mu.Unlock()
 	}
 	out, _, err := s.promptLocked(ctx, b, user, sessionID, id, res.Message, nil)
 	if err == nil && res.Notice != "" {

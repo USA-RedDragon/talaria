@@ -48,9 +48,9 @@ func TestQuickSlashCommandsKeepSendOrder(t *testing.T) {
 }
 
 // /goal commands sent while a turn runs, with their replies, show once, in
-// send order and as received (not dimmed as unsent), live and after the
-// reader leaves the chat and comes back, whether Hermes stored their rows or
-// not. testdata/goalrows/run.js drives the real page in headless Chrome.
+// send order and as received (not dimmed as unsent), live, after the reader
+// leaves the chat and comes back, and after a reload, from the rows Hermes
+// stored. testdata/goalrows/run.js drives the real page in headless Chrome.
 func TestGoalCommandsShowAckedAfterComingBack(t *testing.T) {
 	t.Parallel()
 	node, err := exec.LookPath("node")
@@ -60,7 +60,11 @@ func TestGoalCommandsShowAckedAfterComingBack(t *testing.T) {
 	bin := chromePath(t)
 	e := setup(t)
 	e.gw.RecordsCommands = true
+	e.gw.QueueWhileRunning = true
 	addBusyAndOther(e, 1764540001.0)
+	e.gw.AddSession(&gatewaytest.Session{ID: "goalbusy", Title: "Goal chat", Live: true, Running: true, StartedAt: 950, Goal: "ship it", Messages: []map[string]any{
+		{kRole: roleUser, kText: orderEarly, kTimestamp: 1764540000.0},
+		{kRole: roleAssistant, kText: orderAnswer, kTimestamp: 1764540001.0}}})
 	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "goalrows", "run.js"), bin, e.url, t.TempDir())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)

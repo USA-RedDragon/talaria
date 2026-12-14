@@ -131,10 +131,14 @@ type Session struct {
 	// Revision is the runtime revision session.mutate is fenced on. Turns
 	// and settings changes move it, as in Hermes.
 	Revision int64
-	Archived bool
-	Model    string
-	Provider string
-	CWD      string
+	// Goal, goalState and goalSteps are /goal's state (compose.go goalResult).
+	Goal      string
+	goalState string
+	goalSteps int
+	Archived  bool
+	Model     string
+	Provider  string
+	CWD       string
 	// RowCWD is the row_cwd session.create named.
 	RowCWD string
 	// Synthetic is the synthetic flag session.create named.

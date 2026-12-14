@@ -1,6 +1,7 @@
 package gatewaytest
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 )
 
 const (
+	kNotice      = "notice"
 	kAdmissionID = "admission_id"
 	kRowID       = "row_id"
 	kCursor      = "cursor"
@@ -448,7 +450,7 @@ func (g *Gateway) hSlashExec(_ *conn, p map[string]any) (any, string, func()) {
 		if errMsg == "" {
 			if m, ok := res.(map[string]any); ok {
 				out, _ := m[kOutput].(string)
-				if n, _ := m["notice"].(string); n != "" {
+				if n, _ := m[kNotice].(string); n != "" {
 					out = n
 				}
 				if out != "" {
@@ -470,17 +472,12 @@ func (g *Gateway) hSlashExec(_ *conn, p map[string]any) (any, string, func()) {
 func (g *Gateway) slashResult(s *Session, name, arg string) (any, string, func()) {
 	switch name {
 	case "goal":
-		// The goal's own words (step, pause, resume, clear) run in Hermes and answer with output.
-		if w := strings.Fields(arg); len(w) > 0 && slices.Contains([]string{"step", "pause", "resume", "clear"}, w[0]) {
-			return map[string]any{kType: gateway.SlashOutput, kOutput: "Goal " + arg}, "", nil
-		}
-		return map[string]any{kType: gateway.SlashSend, kMessage: arg, kDisplay: "/goal " + arg,
-			"notice": "Goal set (no turn limit): " + arg}, "", nil
+		return g.goalResult(s, arg)
 	case "usage":
 		return map[string]any{kType: gateway.SlashOutput, kOutput: "Tokens: 42"}, "", nil
 	case "plan":
 		return map[string]any{kType: gateway.SlashSend, kMessage: "Make a plan for: " + arg, kDisplay: "/plan " + arg,
-			"notice": "Planning first"}, "", nil
+			kNotice: "Planning first"}, "", nil
 	case kTitle:
 		s.Title = arg
 		return map[string]any{kType: gateway.SlashOutput, kOutput: "Title set"}, "", nil
@@ -549,3 +546,57 @@ func (g *Gateway) QueueSilently(sessionID, submission, text string) string {
 		Status: gateway.AdmissionQueued, Text: text, InputID: submission})
 	return admission
 }
+
+// goalResult is slash.exec's answer for /goal, in the shapes a real Hermes
+// gave on an instance (captured frames, not guesses): setting a goal while a
+// turn runs is refused with an exec answer; a goal set while idle is a
+// "send" with a notice, stored as one row; a step, pause or clear answers
+// exec with its line; resume is a "send" of the continuation prompt with a
+// notice, and Hermes has stored the typed line and the notice as one row by
+// the time it answers, even while a turn runs.
+func (g *Gateway) goalResult(s *Session, arg string) (any, string, func()) {
+	w := strings.Fields(arg)
+	exec := func(out string) (any, string, func()) {
+		return map[string]any{kType: gateway.SlashOutput, kOutput: out}, "", nil
+	}
+	if len(w) == 0 {
+		return exec("Usage: /goal <text> | status | pause | resume | clear | step add <text>")
+	}
+	switch w[0] {
+	case kStatus:
+		if s.Goal == "" {
+			return exec("No active goal. Set one with /goal <text>.")
+		}
+		return exec("⊙ Goal (" + s.goalState + "): " + s.Goal)
+	case "step":
+		if s.Goal == "" {
+			return exec("/goal step add: no active goal")
+		}
+		s.goalSteps++
+		return exec(fmt.Sprintf("✓ Step %d added: %s", s.goalSteps, strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(arg, "step")), "add"))))
+	case "pause":
+		if s.Goal == "" {
+			return exec("No goal set.")
+		}
+		s.goalState = "paused"
+		return exec("⏸ Goal paused: " + s.Goal)
+	case "clear":
+		s.Goal, s.goalState = "", ""
+		return exec("Goal cleared.")
+	case "resume":
+		if s.Goal == "" {
+			return exec("No goal to resume.")
+		}
+		s.goalState = goalActive
+		return map[string]any{kType: gateway.SlashSend, kMessage: "[Continuing toward your standing goal]\nGoal: " + s.Goal,
+			kDisplay: "/goal resume", kNotice: "▶ Goal resumed: " + s.Goal + "\nContinuing now — I'll take the next step right away."}, "", nil
+	}
+	if s.Running {
+		return exec("Agent is running — use /goal status / pause / clear / wait mid-run, or /stop before setting a new goal.")
+	}
+	s.Goal, s.goalState = arg, goalActive
+	return map[string]any{kType: gateway.SlashSend, kMessage: arg, kDisplay: "/goal " + arg,
+		kNotice: "⊙ Goal set (no turn limit): " + arg + "\nI'll keep working until the goal is done, you pause/clear it, or it stops making progress."}, "", nil
+}
+
+const goalActive = "active"
