@@ -254,3 +254,35 @@ func (s *syncBuf) String() string {
 	defer s.mu.Unlock()
 	return s.b.String()
 }
+
+// The gateway deletes the chat and the connection ends before its answer
+// goes out (a takeover): the delete worked, so the caller is told it did,
+// not that the gateway stopped answering.
+func TestDeleteSessionSucceedsWhenTheAnswerIsLost(t *testing.T) {
+	t.Parallel()
+	e := setup(t, service.Options{})
+	ctx := context.Background()
+	if _, err := e.svc.Sessions(ctx, userAlice); err != nil {
+		t.Fatal(err)
+	}
+	e.gw.LoseNextAnswer(gateway.MethodMutate)
+	if err := e.svc.DeleteSession(ctx, userAlice, backendPC, sLive); err != nil {
+		t.Fatalf("delete whose answer was lost = %v, want nil", err)
+	}
+	if _, ok := e.gw.Session(sLive); ok {
+		t.Fatal("the chat is still on the gateway")
+	}
+}
+
+// A delete that never reached the gateway is still an error: the chat is there.
+func TestDeleteSessionFailsWhenTheChatIsStillThere(t *testing.T) {
+	t.Parallel()
+	e := setup(t, service.Options{})
+	e.gw.RefuseCalls(gateway.MethodMutate, "session_busy")
+	if err := e.svc.DeleteSession(context.Background(), userAlice, backendPC, sLive); err == nil {
+		t.Fatal("a delete the gateway refused succeeded")
+	}
+	if _, ok := e.gw.Session(sLive); !ok {
+		t.Fatal("the chat is gone")
+	}
+}

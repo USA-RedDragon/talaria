@@ -259,6 +259,7 @@ type Gateway struct {
 
 	notReady   bool
 	loseAnswer bool
+	loseMethod string // the method whose next answer is lost; prompt.submit when empty
 	crash      bool
 	refuse     map[string]string
 	// drainingCalls answers that many more calls of a method with
@@ -478,7 +479,16 @@ func (g *Gateway) BeginRestart() {
 func (g *Gateway) LoseNextSubmitAnswer() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.loseAnswer = true
+	g.loseAnswer, g.loseMethod = true, ""
+}
+
+// LoseNextAnswer is LoseNextSubmitAnswer for method: the gateway does the
+// work and drops the connection before it answers, as a gateway that is
+// taken over mid-request does.
+func (g *Gateway) LoseNextAnswer(method string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.loseAnswer, g.loseMethod = true, method
 }
 
 // CrashOnNextSubmit makes the next prompt.submit admit its input, then the
@@ -486,7 +496,7 @@ func (g *Gateway) LoseNextSubmitAnswer() {
 func (g *Gateway) CrashOnNextSubmit() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.loseAnswer, g.crash = true, true
+	g.loseAnswer, g.crash, g.loseMethod = true, true, ""
 }
 
 // RefuseSubmits makes prompt.submit on a session fail with reason, as
@@ -1080,7 +1090,7 @@ func (g *Gateway) ws(w http.ResponseWriter, r *http.Request) {
 		if rerr != "" {
 			errFrame = g.refusalLocked(req.Method, req.Params, rerr)
 		}
-		lose := g.loseAnswer && req.Method == gateway.MethodPromptSubmit && rerr == ""
+		lose := g.loseAnswer && req.Method == cmp.Or(g.loseMethod, gateway.MethodPromptSubmit) && rerr == ""
 		crash := lose && g.crash
 		if lose {
 			g.loseAnswer, g.crash = false, false

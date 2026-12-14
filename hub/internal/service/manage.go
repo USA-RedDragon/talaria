@@ -141,13 +141,40 @@ func (s *Service) DeleteSession(ctx context.Context, user, backendID, sessionID 
 			return fmt.Errorf("%w: messages are waiting for the backend", hub.ErrBusy)
 		}
 		if _, err := b.mutate(ctx, ls, gateway.OpDelete, map[string]any{}, true); err != nil {
-			return refusal(err)
+			if !b.deleteTookEffect(ctx, sessionID, err) {
+				return refusal(err)
+			}
 		}
 		b.gone(ls)
 		// The record of who deleted a chat: a deletion is for good.
 		s.log.Info("chat deleted", "user", user, "backend", backendID, "session", sessionID, "via", hub.DeleteVia(ctx))
 		return nil
 	})
+}
+
+// deleteVerifyWait bounds the look at the gateway after a delete whose answer
+// did not come.
+const deleteVerifyWait = 10 * time.Second
+
+// deleteTookEffect says whether a delete that failed with err happened anyway.
+// When the connection ended or the gateway stopped answering (a takeover),
+// the gateway may have deleted the chat before the answer was lost: the chat
+// is then gone, and telling the user the delete failed is false. A refusal
+// the gateway gave means it did not delete; so does a chat that is still there.
+func (b *backend) deleteTookEffect(ctx context.Context, sessionID string, err error) bool {
+	var r *gateway.RPCError
+	if errors.As(err, &r) || !(gateway.Retryable(err) || errors.Is(err, gateway.ErrStalled) ||
+		errors.Is(err, context.DeadlineExceeded)) {
+		return false
+	}
+	vctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deleteVerifyWait)
+	defer cancel()
+	ls, serr := b.session(vctx, sessionID)
+	if serr == nil {
+		ls.unpin()
+		return false
+	}
+	return errors.Is(refusal(serr), hub.ErrUnknownSession)
 }
 
 // Models lists the models Hermes offers the session: those of providers
