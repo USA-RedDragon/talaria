@@ -258,7 +258,7 @@ window.HubProfiles = (() => {
     function drawEditRoute(p) {
       const h = p.box, r = p.draft;
       const readonlyConn = p.editing && (route(p.editing) || {}).source === "deployment";
-      h.append(el("h2", "", "Edit route"), el("p", "hint", "Shared by every profile. Changing it changes it everywhere unless a profile or chat has its own wording."));
+      h.append(el("h2", "keep", "Edit route"), el("p", "hint", "Shared by every profile. Changing it changes it everywhere unless a profile or chat has its own wording."));
       const nm = el("input", "");
       nm.type = "text";
       nm.value = r.name;
@@ -465,7 +465,7 @@ window.HubProfiles = (() => {
       const s = d.settings;
       const isDefault = d.source === "default";
       const redraw = () => draw("profiles");
-      h.append(el("h2", "", "Edit profile"), el("p", "hint", "Chats on the connections ticked below start with these settings. Any setting can still be changed for a single chat."));
+      h.append(el("h2", "keep", "Edit profile"), el("p", "hint", "Chats on the connections ticked below start with these settings. Any setting can still be changed for a single chat."));
       h.append(div("sec", "Name"));
       const ni = el("input", "");
       ni.type = "text";

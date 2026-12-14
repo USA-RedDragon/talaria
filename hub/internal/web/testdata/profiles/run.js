@@ -108,6 +108,11 @@ const base = shots ? 2 : 3;
     await press(`${seen("routes", ".rcard button")}.find((b) => b.getAttribute("aria-label") === "Edit haiku")`, "Edit haiku");
     await until(`${seen("routes", "h2")}.some((h) => h.textContent === "Edit route")`, "Edit route");
     assert.ok(await ev(`${pane("routes")}.querySelector("select[aria-label=Connection]").value === "claude-pool"`), "connection");
+    // On a phone the dialog's header names the tab; the edit screen keeps its own heading, as the mockup.
+    await view(390, 900, false);
+    await sleep(150);
+    assert.ok(await ev(`${seen("routes", "h2")}.some((h) => h.textContent === "Edit route")`), "Edit route heading at 390");
+    await view(1280, 900, false);
     await shot("s2");
     const desc = descHaikuText();
     await fill(`${pane("routes")}.querySelector("textarea[aria-label='Description the main model reads']")`, desc + " Edited in the browser.");
@@ -150,6 +155,7 @@ const base = shots ? 2 : 3;
     for (const w of [1280, 390]) {
       await view(w, 900, false);
       await sleep(150);
+      assert.ok(await ev(`${seen("profiles", "h2")}.some((h) => h.textContent === "Edit profile")`), "Edit profile heading at " + w);
       const gap = await ev(`(() => { const b = ${btn("profiles", "Use shared text")}, t = b.parentNode.querySelector(".tag"); const r = b.getBoundingClientRect(), s = t.getBoundingClientRect(); return Math.abs((r.top + r.bottom) / 2 - (s.top + s.bottom) / 2); })()`);
       assert.ok(gap < 6, `at ${w}px "Use shared text" is ${gap}px off the tag's line`);
       // Textareas fit their text, as the mockup draws them.

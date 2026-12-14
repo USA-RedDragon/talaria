@@ -2152,7 +2152,8 @@ pre.diff.tool-box { tab-size: 4; }
 .pf button.danger-btn { color: var(--warn); border-color: var(--warn); }
 .pf button.link { border: 0; background: none; color: var(--accent); padding: .4rem .25rem; min-height: 2.25rem; text-decoration: none; }
 .pf .hint { max-width: none; margin: 0 0 .3rem; }
-@media (max-width: 700px) { .pf .row > .grow > h2:first-child { display: none; } }
+/* On a phone the dialog header names the tab: list screens drop their heading, edit screens keep theirs. */
+@media (max-width: 700px) { .pf .row > .grow > h2:first-child { display: none; } .set-pane.pf > h2.keep { display: block; } }
 
 /* Model profiles in a chat: the strip's change lines and the sheet's Helpers, Subagent routes and Route descriptions. */
 .info-body .route .link { font-size: inherit; }
