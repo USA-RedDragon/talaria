@@ -410,6 +410,7 @@ window.HubChatSession = (() => {
           submission_id: note ? JSON.stringify([note]) : id });
         // A card the stored row already shows (its submission ID) is not drawn again by the turn's start.
         if (id && this.subs && this.subs.has(id) && v.show === "card") return;
+        if (v.show === "card" && this.startRepeatsCard(v, text)) return;
         if (this.originCard(v, text)) return;
         let i = id || admission ? this.pending.findIndex((x) => (x.id && (x.id === id || x.id === admission)) || (x.adm && x.adm === admission)) : 0;
         if (i < 0 && text) {
@@ -433,6 +434,20 @@ window.HubChatSession = (() => {
           }
         }
         this.afterCards(v);
+      }
+
+      // startRepeatsCard tells a turn's start that shows nothing new: Hermes sends a goal continuation's
+      // start with no text (an older gateway) or with the text of the row that stored it, and the card
+      // of that row, when it is the last thing drawn (no reply came after it), is the same input.
+      startRepeatsCard(v, text) {
+        const body = String(text || (v.notice && v.notice.result) || "").trim();
+        if (!body) return true;
+        const kids = this.log.children;
+        for (let i = kids.length - 1; i >= 0; i--) {
+          if (kids[i].classList.contains("when")) continue;
+          return kids[i].dataset.ukey === "n:" + this.ui.hash(text);
+        }
+        return false;
       }
 
       // computerName is the name of the computer this chat runs its commands

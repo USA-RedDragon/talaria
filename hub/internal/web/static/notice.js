@@ -605,6 +605,10 @@ window.HubNotice = (() => {
     return box;
   }
 
+  // A card whose text is the message itself, not a result to skim: a goal continuation is a few lines
+  // the user should read, and its long goal line must not cut the preview down to the bracketed header.
+  const wholeTitles = new Set(["Goal continues"]);
+
   function details(ctx, n) {
     const { el } = ctx;
     const body = el("div", "notice-body");
@@ -612,7 +616,7 @@ window.HubNotice = (() => {
     if (n.goal) body.append(section(ctx, pre ? "Command" : "Task", n.goal, { pre, long: false }));
     if (n.result) {
       const label = n.kind === "delegation" ? "Result" : n.kind === "agent" ? "Message" : (pre ? "Output" : "");
-      body.append(section(ctx, label, n.result, { pre, long: true, word: n.kind === "compaction" ? "Show full summary" : "" }));
+      body.append(section(ctx, label, n.result, { pre, long: !(n.kind === "notice" && wholeTitles.has(n.title)), word: n.kind === "compaction" ? "Show full summary" : "" }));
     }
     return body;
   }
