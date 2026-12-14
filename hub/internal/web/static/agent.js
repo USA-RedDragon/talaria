@@ -1926,7 +1926,10 @@ window.HubAgent = (() => {
       const fit = (ta) => { ta.style.height = "auto"; if (ta.scrollHeight > 0) ta.style.height = ta.scrollHeight + 8 + "px"; };
       const put = async (body, s) => {
         try {
-          draw(await api("PUT", sbase + "/subagents", body));
+          const s2 = await api("PUT", sbase + "/subagents", body);
+          draw(s2);
+          // The strip's Subagents picker and its Auto line follow the change.
+          ctx.subagentsChanged?.(sbase, s2);
         } catch (e) {
           s.querySelector(":scope > .qchg.bad")?.remove();
           s.append(el("p", "qchg bad", "Not changed: " + e.message));

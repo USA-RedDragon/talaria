@@ -130,6 +130,8 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
     await click('#qpanel input[aria-label="Auto may pick haiku"]');
     await until(`/3 of 6 on/.test(document.querySelector("#qpanel").textContent)`, "the count after the switch");
     await until(`document.querySelector('#qpanel input[aria-label="Auto may pick haiku"]').closest("label").textContent.includes("Changed for this chat Profile: on")`, "the switch's change line");
+    // The strip's Auto line follows the sheet's switches.
+    await until(`document.getElementById("subagents-line").textContent === "The model picks a route for each subagent: Sonnet 5.5, Opus 5.5 or Fable 5.2."`, "the strip's Auto line without Haiku", 5000);
     await pick('#qpanel select[aria-label="All helpers"]', "deepinfra\nKimi K3");
     await until(`[...document.querySelectorAll("#qpanel .qchg")].some((p) => p.textContent === "Changed for this chat Profile: Qwen3.6 35B A3B Use profile setting")`, "the helpers change line");
   }

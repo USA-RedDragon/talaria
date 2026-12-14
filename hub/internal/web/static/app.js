@@ -3497,7 +3497,9 @@
     backend: () => (view && view.backend) || me.default_backend || (lastList && lastList.backends && lastList.backends[0] ? lastList.backends[0].id : ""),
     connected: () => modelsChanged(), startChat: () => newChat() });
   const agentUI = window.HubAgent.create({ api, el, me: () => me, refreshMe: async () => { await refreshMe(); },
-    openSettings: (k) => prefs.open(k, true) });
+    openSettings: (k) => prefs.open(k, true),
+    // A change made in the sheet: the open chat's strip shows the new answer.
+    subagentsChanged: (sbase, s) => { if (view && view.base === sbase) { settings.subagents = s; settings.fillSubagents(); } } });
   const companionPane = window.HubCompanionSettings.create({ api, el, backend: () => window.HubCompanion.backend(), changed: () => window.HubCompanion.refresh() });
   const prefs = window.HubSettings({ api, el, pushing, companion: { supported: () => window.HubCompanion.settingsReady(), pane: (b) => companionPane.pane(b) }, me: () => me, computers: () => computers, notices, logout, refreshMe, models: modelsUI, agent: agentUI, profiles: window.HubProfiles.create({ api, el, me: () => me }),
     closeSide: () => openSide(false), promptsChanged: () => composer.promptsChanged() });
