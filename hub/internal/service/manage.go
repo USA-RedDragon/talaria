@@ -35,6 +35,8 @@ func refusal(err error) error {
 		return fmt.Errorf("%w: %s", hub.ErrBadValue, r.Message)
 	case gateway.ReasonNotFound:
 		return fmt.Errorf("%w: %s", hub.ErrUnknownSession, r.Message)
+	case gateway.ReasonPickSuperseded:
+		return fmt.Errorf("%w: %s", hub.ErrPickSuperseded, r.Message)
 	}
 	return err
 }
@@ -74,9 +76,17 @@ func (b *backend) mutateRaw(ctx context.Context, ls *live, op string, payload an
 // CallTimeout for 0.
 func (b *backend) mutateRawWithin(ctx context.Context, ls *live, d time.Duration, op string, payload any, fenced bool) (json.RawMessage, error) {
 	var raw json.RawMessage
+	// A caller that names the user's action (hub.WithRequestID) makes every
+	// send of it one request to Hermes, which answers a repeat with the
+	// receipt of the first.
+	named := hub.RequestID(ctx)
 	for attempt := 0; ; attempt++ {
+		rid := named
+		if rid == "" {
+			rid = uuid.NewString()
+		}
 		ls.mu.Lock()
-		p := gateway.MutateParams{SessionID: ls.id, RequestID: uuid.NewString(), ExpectedRevision: ls.revision,
+		p := gateway.MutateParams{SessionID: ls.id, RequestID: rid, ExpectedRevision: ls.revision,
 			Operation: op, Payload: payload}
 		if fenced {
 			gen := ls.generation
@@ -254,8 +264,25 @@ func (s *Service) SetModel(ctx context.Context, user, backendID, sessionID, prov
 	if model == "" {
 		return hub.ModelChange{}, fmt.Errorf("%w: no model", hub.ErrBadValue)
 	}
+	if hub.RequestID(ctx) == "" {
+		ctx = hub.WithRequestID(ctx, uuid.NewString())
+	}
 	var out hub.ModelChange
-	err := s.withSession(ctx, user, backendID, sessionID, func(b *backend, ls *live) error {
+	// Opening the session is part of the try: a restart can refuse that too.
+	err := retryRead(ctx, func() error {
+		return s.setModel(ctx, user, backendID, sessionID, provider, model, confirm, &out)
+	})
+	if gateway.Retryable(err) {
+		return hub.ModelChange{}, fmt.Errorf("%w: Hermes is restarting. The model change was not applied; try again in a moment", hub.ErrBackendAway)
+	}
+	return out, err
+}
+
+func (s *Service) setModel(ctx context.Context, user, backendID, sessionID, provider, model, confirm string, out *hub.ModelChange) error {
+	return s.withSession(ctx, user, backendID, sessionID, func(b *backend, ls *live) error {
+		// Sent again on the next connection while Hermes restarts, under the
+		// same request id: if the first send committed and only its answer was
+		// lost, Hermes answers with that commit and the pick applies once.
 		res, err := b.mutate(ctx, ls, gateway.OpModel, gateway.ModelPayload{Model: model, Provider: provider, Confirm: confirm}, true)
 		if err != nil {
 			return refusal(err)
@@ -265,13 +292,13 @@ func (s *Service) SetModel(ctx context.Context, user, backendID, sessionID, prov
 			ls.mu.Lock()
 			ls.noteModelAsk(provider, model, res)
 			ls.mu.Unlock()
-			out = hub.ModelChange{Status: hub.ModelConfirm, Confirm: res.Confirm, Message: res.ConfirmMessage}
+			*out = hub.ModelChange{Status: hub.ModelConfirm, Confirm: res.Confirm, Message: res.ConfirmMessage}
 		case "deferred":
-			out = hub.ModelChange{Status: hub.ModelDeferred}
+			*out = hub.ModelChange{Status: hub.ModelDeferred}
 		case "noop":
-			out = hub.ModelChange{Status: hub.ModelUnchanged}
+			*out = hub.ModelChange{Status: hub.ModelUnchanged}
 		default:
-			out = hub.ModelChange{Status: hub.ModelChanged}
+			*out = hub.ModelChange{Status: hub.ModelChanged}
 		}
 		if res.Status != gateway.StatusConfirmationRequired {
 			// The pick was answered, or replaced by this one.
@@ -281,7 +308,6 @@ func (s *Service) SetModel(ctx context.Context, user, backendID, sessionID, prov
 		}
 		return nil
 	})
-	return out, err
 }
 
 // SetReasoning sets the session's reasoning effort, or with "" returns it

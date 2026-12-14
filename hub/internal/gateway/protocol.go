@@ -75,6 +75,9 @@ const (
 	// ReasonRuntimeDraining is the retryable refusal of a gateway that is
 	// starting or retiring (gateway/session_authorities.py).
 	ReasonRuntimeDraining = "runtime_draining"
+	// ReasonPickSuperseded refuses the confirmation of a model pick that a
+	// newer pick replaced (gateway/session_pick_supersede.py).
+	ReasonPickSuperseded = "pick_superseded"
 )
 
 // Session events the hub reads besides the turn events.

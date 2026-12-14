@@ -743,6 +743,8 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		errorJSON(w, http.StatusTooManyRequests, "Too many messages are waiting for the agent to come back. Send this one again later")
 	case errors.Is(err, hub.ErrBackendAway):
 		errorJSON(w, http.StatusServiceUnavailable, strings.TrimPrefix(err.Error(), hub.ErrBackendAway.Error()+": "))
+	case errors.Is(err, hub.ErrPickSuperseded):
+		errorJSON(w, http.StatusConflict, "A newer model pick replaced this one. Pick the model again")
 	case errors.Is(err, hub.ErrNoModel):
 		errorJSON(w, http.StatusConflict, MsgNoModel)
 	case errors.Is(err, hub.ErrShuttingDown):

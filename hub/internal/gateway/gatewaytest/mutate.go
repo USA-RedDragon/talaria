@@ -43,12 +43,23 @@ func (g *Gateway) hMutate(_ *conn, p map[string]any) (any, string, func()) {
 		<-gate
 		g.mu.Lock()
 	}
+	rid := str(p, "request_id")
+	g.mutateIDs = append(g.mutateIDs, rid)
+	// An exact retry is answered with the receipt of the first, before any
+	// fence is looked at, as Hermes does (prepare_mutation).
+	if done, ok := g.receipts[rid]; ok && rid != "" {
+		return done, "", nil
+	}
 	s, op, payload, reason := g.mutateParams(p)
 	if reason != "" {
 		return nil, reason, nil
 	}
 	if op == gateway.OpModel {
-		return g.pickModel(s, payload)
+		res, reason, after := g.pickModel(s, payload)
+		if reason == "" && isApplied(res) {
+			g.remember(rid, res)
+		}
+		return res, reason, after
 	}
 	result := map[string]any{kSessionID: s.ID, kOperation: op}
 	if reason := g.applyMutation(s, op, payload, result); reason != "" {
@@ -61,6 +72,32 @@ func (g *Gateway) hMutate(_ *conn, p map[string]any) (any, string, func()) {
 		delete(g.sessions, s.ID)
 	}
 	return result, "", nil
+}
+
+// MutateRequestIDs are the request ids of every session.mutate the gateway
+// received, in order.
+func (g *Gateway) MutateRequestIDs() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.mutateIDs)
+}
+
+// remember keeps the receipt of a mutation that committed. g.mu is held.
+func (g *Gateway) remember(rid string, res any) {
+	if rid == "" {
+		return
+	}
+	if g.receipts == nil {
+		g.receipts = map[string]any{}
+	}
+	g.receipts[rid] = res
+}
+
+// isApplied reports whether a model pick's answer is a commit, not a
+// question or a deferral.
+func isApplied(res any) bool {
+	m, ok := res.(map[string]any)
+	return ok && m[kStatus] == nil
 }
 
 // mutateParams validates the envelope of a mutation and its fences.

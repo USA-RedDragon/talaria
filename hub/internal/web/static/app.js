@@ -2618,7 +2618,10 @@
       $("model").disabled = true;
       this.note("Switching model...");
       try {
-        const r = await api("POST", chat.base + "/model", { provider, model, confirm: confirm || "" });
+        // One request id per pick: the hub sends the pick again under it while Hermes
+        // restarts, and Hermes answers the repeat with the first one's result.
+        const request_id = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
+        const r = await api("POST", chat.base + "/model", { provider, model, confirm: confirm || "", request_id });
         if (chat !== view) return;
         if (r.status === "confirm") {
           this.askConfirm(r.message, r.confirm, provider, model);

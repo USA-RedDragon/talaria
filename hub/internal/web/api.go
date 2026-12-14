@@ -521,11 +521,18 @@ func (s *Server) handleSetModel(w http.ResponseWriter, r *http.Request) {
 		Provider string `json:"provider"`
 		Model    string `json:"model"`
 		Confirm  string `json:"confirm"`
+		// RequestID names the user's action: the page sends it again with
+		// the same ID when it retries, so Hermes applies the pick once.
+		RequestID string `json:"request_id"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	res, err := s.svc.SetModel(r.Context(), userFrom(r), r.PathValue("backend"), r.PathValue("session"),
+	ctx := r.Context()
+	if id := strings.TrimSpace(body.RequestID); id != "" && len(id) <= 64 {
+		ctx = hub.WithRequestID(ctx, id)
+	}
+	res, err := s.svc.SetModel(ctx, userFrom(r), r.PathValue("backend"), r.PathValue("session"),
 		body.Provider, body.Model, body.Confirm)
 	if err != nil {
 		s.fail(w, err)

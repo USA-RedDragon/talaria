@@ -260,6 +260,11 @@ type Gateway struct {
 	// commits them.
 	ConfirmModels []string
 
+	// mutateIDs and receipts are the request ids session.mutate got and the
+	// answers of the ones that committed (see hMutate).
+	mutateIDs []string
+	receipts  map[string]any
+
 	notReady   bool
 	loseAnswer bool
 	loseMethod string // the method whose next answer is lost; prompt.submit when empty

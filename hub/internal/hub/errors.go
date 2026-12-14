@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"slices"
@@ -17,6 +18,9 @@ var (
 	// ErrBusy is a change refused while the session runs or has inputs
 	// waiting.
 	ErrBusy = errors.New("session busy")
+	// ErrPickSuperseded is the confirmation of a model pick that a newer
+	// pick replaced: the user must pick again.
+	ErrPickSuperseded = errors.New("model pick replaced")
 	// ErrBadValue is a change the backend refused as invalid.
 	ErrBadValue = errors.New("invalid value")
 	// ErrTitleInUse is a rename to a title another session holds.
@@ -68,4 +72,19 @@ func Unreachable(err error) *UnreachableError {
 		return ue
 	}
 	return nil
+}
+
+type requestIDKey struct{}
+
+// WithRequestID names the user action a request belongs to. A request sent
+// again under the same ID is the same action, so Hermes answers it with what
+// the first did instead of doing it twice.
+func WithRequestID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, requestIDKey{}, id)
+}
+
+// RequestID is the ID WithRequestID gave ctx, or "".
+func RequestID(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
 }
