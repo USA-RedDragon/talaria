@@ -567,6 +567,141 @@ def delete_route(data: dict[str, Any], cfg: Mapping[str, Any], name: str) -> Non
     else:
         routes.pop(name, None)
     data["route_order"] = [n for n in data.get("route_order") or [] if n != name]
+    settings = [data.get("default", {}).get("settings") or {}, *(p.get("settings") or {} for p in data["profiles"])]
+    for st in settings:
+        _forget_route(st, name)
+        if st.get("subagents") in (name, HELP + name):
+            st.pop("subagents")
+    for entry in (data.get("chats") or {}).values():
+        _forget_route(entry.get("overrides") or {}, name)
+
+
+def _forget_route(holder: dict[str, Any], name: str) -> None:
+    if isinstance(holder.get("subagent_routes"), list):
+        holder["subagent_routes"] = [n for n in holder["subagent_routes"] if n != name]
+    for key in ("route_auto", "route_descriptions"):
+        if isinstance(holder.get(key), dict):
+            holder[key].pop(name, None)
+
+
+def _bad(message: str) -> StoreError:
+    return StoreError("bad_settings", message)
+
+
+def _connection(value: Any, what: str) -> dict[str, str]:
+    if not isinstance(value, Mapping) or set(value) - {"provider", "model"} or not all(
+            isinstance(v, str) for v in value.values()):
+        raise _bad(f"{what} is {{provider, model}} as text.")
+    return {k: v.strip() for k, v in value.items()}
+
+
+def validate_settings(value: Any, opts: Mapping[str, dict]) -> dict[str, Any]:
+    """A profile's settings, checked key by key; a reworded description without ``base_at`` gets the route's
+    ``description_at`` now (so it does not show "Shared text changed")."""
+    if not isinstance(value, Mapping):
+        raise _bad("Settings are a JSON object.")
+    out: dict[str, Any] = {}
+    for key, item in value.items():
+        if key == "main":
+            out[key] = _connection(item, "main")
+        elif key in ("reasoning_effort", "approvals"):
+            if not isinstance(item, str):
+                raise _bad(f"`{key}` must be text.")
+            out[key] = item.strip()
+        elif key == "auxiliary":
+            if not isinstance(item, Mapping):
+                raise _bad("`auxiliary` is {task: {provider, model}}.")
+            out[key] = {str(t): _connection(r, f"auxiliary.{t}") for t, r in item.items()}
+        elif key == "subagents":
+            if not isinstance(item, str) or not valid_choice(item, opts):
+                raise _bad("`subagents` is auto, a route, help-<route> or none.")
+            out[key] = item
+        elif key == "subagent_routes":
+            if not isinstance(item, list) or not all(isinstance(n, str) and n in opts for n in item):
+                raise _bad("`subagent_routes` lists route names.")
+            out[key] = list(dict.fromkeys(item))
+        elif key == "route_auto":
+            if not isinstance(item, Mapping) or not all(n in opts and isinstance(v, bool) for n, v in item.items()):
+                raise _bad("`route_auto` is {route: true or false}.")
+            out[key] = dict(item)
+        elif key == "route_descriptions":
+            if not isinstance(item, Mapping):
+                raise _bad("`route_descriptions` is {route: {text}}.")
+            texts = {}
+            for n, v in item.items():
+                if n not in opts or not isinstance(v, Mapping) or not isinstance(v.get("text"), str) or (
+                        "base_at" in v and (not isinstance(v["base_at"], int) or isinstance(v["base_at"], bool))):
+                    raise _bad("`route_descriptions` is {route: {text, base_at}}.")
+                texts[n] = {"text": " ".join(v["text"].split()),
+                            "base_at": v.get("base_at", opts[n]["description_at"])}
+            out[key] = texts
+        elif key in ("max_spawn_depth", "max_concurrent_children"):
+            if not isinstance(item, int) or isinstance(item, bool) or item < 0:
+                raise _bad(f"`{key}` is a whole number.")
+            out[key] = item
+        else:
+            raise _bad(f"`{key}` is not a profile setting.")
+    return out
+
+
+def _profile_match(value: Any) -> dict[str, list[str]]:
+    if value is None:
+        return {"providers": [], "models": []}
+    if not isinstance(value, Mapping) or set(value) - {"providers", "models"} or not all(
+            isinstance(v, list) and all(isinstance(x, str) for x in v) for v in value.values()):
+        raise _bad("`match` is {providers: [...], models: [...]}.")
+    return _match(value)
+
+
+def save_profile(data: dict[str, Any], cfg: Mapping[str, Any], pid: Optional[str], body: Any) -> str:
+    """Add a profile (``pid`` None) or edit one; Default keeps its name and match, deployment ones are read-only."""
+    if not isinstance(body, Mapping):
+        raise _bad("Send the profile as a JSON object.")
+    opts = options(cfg.get("delegation") or {}, data)
+    if pid is not None:
+        known = {p["id"]: p for p in profile_list(cfg, data)}
+        if pid not in known:
+            raise StoreError("not_found", "There is no such profile.", 404)
+        if known[pid]["read_only"]:
+            raise StoreError("read_only", "This profile is set in the deployment config.")
+    if "name" in body or pid is None:
+        if not isinstance(body.get("name"), str) or not body["name"].strip():
+            raise _bad("A profile needs a name.")
+    settings = validate_settings(body.get("settings", {}), opts) if "settings" in body or pid is None else None
+    match = _profile_match(body.get("match")) if "match" in body or pid is None else None
+    if pid == DEFAULT_ID:
+        if settings is not None:
+            data["default"] = {"settings": settings}
+        return pid
+    if pid is None:
+        import secrets
+        pid = "p_" + secrets.token_hex(6)
+        data.setdefault("profiles", []).append({"id": pid, "name": "", "match": match, "settings": {}})
+    entry = next(p for p in data["profiles"] if p.get("id") == pid)
+    if "name" in body:
+        entry["name"] = " ".join(body["name"].split())
+    if match is not None:
+        entry["match"] = match
+    if settings is not None:
+        entry["settings"] = settings
+    return pid
+
+
+def delete_profile(data: dict[str, Any], cfg: Mapping[str, Any], pid: str) -> None:
+    known = {p["id"]: p for p in profile_list(cfg, data)}
+    if pid not in known:
+        raise StoreError("not_found", "There is no such profile.", 404)
+    if known[pid]["source"] != "hub":
+        raise StoreError("read_only", "Default and deployment profiles cannot be deleted.")
+    data["profiles"] = [p for p in data["profiles"] if p.get("id") != pid]
+    for entry in (data.get("chats") or {}).values():
+        if entry.get("profile") == pid:
+            entry.pop("profile", None)
+            entry["overrides"] = {}
+
+
+def profile_row(cfg: Mapping[str, Any], data: Mapping[str, Any], pid: str) -> dict[str, Any]:
+    return next(p for p in profile_rows(cfg, data) if p["id"] == pid)
 
 
 def shared_changed(profile: Mapping[str, Any], opts: Mapping[str, dict]) -> list[str]:

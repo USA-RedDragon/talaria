@@ -92,3 +92,72 @@ def test_deleting_a_deployment_route_hides_it(client):
 def test_bad_routes_are_refused(client, body):
     r = client.post(f"{BASE}/routes", json=body)
     assert r.status_code == 400 and set(r.json()) == {"error", "message"}
+
+
+SETTINGS = {"main": {"provider": "acme", "model": "m-3"}, "reasoning_effort": "high", "approvals": "ask",
+            "auxiliary": {"compression": {"provider": "acme", "model": "m-1"}}, "subagents": "help-strong",
+            "subagent_routes": ["strong", "mid"], "route_auto": {"mid": False},
+            "route_descriptions": {"mid": {"text": "Mid for us."}}, "max_spawn_depth": 2,
+            "max_concurrent_children": 3}
+
+
+def test_create_edit_delete_a_profile(client):
+    r = client.post(f"{BASE}/profiles", json={"name": "Security", "match": {"providers": ["acme"]},
+                                               "settings": SETTINGS})
+    assert r.status_code == 200
+    made = r.json()
+    pid = made["id"]
+    assert pid.startswith("p_") and made["settings"]["subagents"] == "help-strong"
+    assert made["settings"]["route_descriptions"]["mid"] == {"text": "Mid for us.", "base_at": 0}
+    rows = client.get(f"{BASE}/settings").json()["profiles"]
+    assert [p["id"] for p in rows] == ["d_Open models", pid, "default"]
+    assert rows[1]["match"] == {"providers": ["acme"], "models": []} and rows[1]["source"] == "hub"
+    r = client.put(f"{BASE}/profiles/{pid}", json={"name": "Sec", "settings": {"reasoning_effort": "low"}})
+    assert r.json()["name"] == "Sec" and r.json()["settings"] == {"reasoning_effort": "low"}
+    assert client.delete(f"{BASE}/profiles/{pid}").status_code == 200
+    assert [p["id"] for p in client.get(f"{BASE}/settings").json()["profiles"]] == ["d_Open models", "default"]
+    assert client.delete(f"{BASE}/profiles/{pid}").status_code == 404
+
+
+def test_default_settings_are_editable_but_not_deletable(client):
+    r = client.put(f"{BASE}/profiles/default", json={"settings": {"subagents": "none"}})
+    assert r.status_code == 200 and r.json()["settings"] == {"subagents": "none"}
+    r = client.delete(f"{BASE}/profiles/default")
+    assert r.status_code == 400 and r.json()["error"] == "read_only"
+
+
+def test_deployment_profiles_are_read_only(client):
+    for r in (client.put(f"{BASE}/profiles/d_Open models", json={"settings": {}}),
+              client.delete(f"{BASE}/profiles/d_Open models")):
+        assert r.status_code == 400 and r.json()["error"] == "read_only"
+
+
+def test_shared_text_changed_after_a_profile_reworded_it(client):
+    pid = client.post(f"{BASE}/profiles", json={"name": "P", "settings": {
+        "route_descriptions": {"mid": {"text": "Ours."}}}}).json()["id"]
+    profile = lambda: next(p for p in client.get(f"{BASE}/settings").json()["profiles"] if p["id"] == pid)  # noqa: E731
+    assert profile()["shared_changed"] == []
+    client.put(f"{BASE}/routes/mid", json={"description": "Shared, newer."})
+    assert profile()["shared_changed"] == ["mid"]
+
+
+@pytest.mark.parametrize("body", [
+    {"name": ""}, {"name": 3}, {"name": "P", "match": {"providers": "acme"}},
+    {"name": "P", "settings": {"fence": True}}, {"name": "P", "settings": {"subagents": "nope"}},
+    {"name": "P", "settings": {"route_auto": {"mid": "yes"}}}, {"name": "P", "settings": {"max_spawn_depth": "2"}},
+    {"name": "P", "settings": {"auxiliary": {"compression": {"provider": 1}}}},
+    {"name": "P", "settings": {"subagent_routes": ["nope"]}}, [1],
+])
+def test_bad_profiles_are_refused(client, body):
+    r = client.post(f"{BASE}/profiles", json=body)
+    assert r.status_code == 400 and set(r.json()) == {"error", "message"}
+
+
+def test_deleting_a_route_drops_it_from_profiles(client):
+    pid = client.post(f"{BASE}/profiles", json={"name": "P", "settings": {
+        "subagent_routes": ["mid", "strong"], "route_auto": {"mid": False},
+        "route_descriptions": {"mid": {"text": "x"}}, "subagents": "mid"}}).json()["id"]
+    client.delete(f"{BASE}/routes/mid")
+    profile = next(p for p in client.get(f"{BASE}/settings").json()["profiles"] if p["id"] == pid)
+    assert profile["settings"] == {"subagent_routes": ["strong"], "route_auto": {}, "route_descriptions": {}}
+    assert client.put(f"{BASE}/profiles/{pid}", json={"settings": profile["settings"]}).status_code == 200

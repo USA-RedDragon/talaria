@@ -89,6 +89,31 @@ async def remove_route(name: str):
     return done if isinstance(done, JSONResponse) else _settings()
 
 
+def _profile(pid: str) -> dict:
+    core = _core()
+    return core.profile_row(_config(), core.load_profiles(), pid)
+
+
+@router.post("/profiles")
+async def add_profile(request: Request):
+    body = await _body(request)
+    done = await _edit(lambda data, cfg: _core().save_profile(data, cfg, None, body))
+    return done if isinstance(done, JSONResponse) else _profile(done)
+
+
+@router.put("/profiles/{pid}")
+async def edit_profile(pid: str, request: Request):
+    body = await _body(request)
+    done = await _edit(lambda data, cfg: _core().save_profile(data, cfg, pid, body))
+    return done if isinstance(done, JSONResponse) else _profile(done)
+
+
+@router.delete("/profiles/{pid}")
+async def remove_profile(pid: str):
+    done = await _edit(lambda data, cfg: _core().delete_profile(data, cfg, pid))
+    return done if isinstance(done, JSONResponse) else _settings()
+
+
 # --- one chat ---
 
 def _answer(session_id: str) -> dict:
