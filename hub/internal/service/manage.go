@@ -163,8 +163,8 @@ const deleteVerifyWait = 10 * time.Second
 // the gateway gave means it did not delete; so does a chat that is still there.
 func (b *backend) deleteTookEffect(ctx context.Context, sessionID string, err error) bool {
 	var r *gateway.RPCError
-	if errors.As(err, &r) || !(gateway.Retryable(err) || errors.Is(err, gateway.ErrStalled) ||
-		errors.Is(err, context.DeadlineExceeded)) {
+	if errors.As(err, &r) || (!gateway.Retryable(err) && !errors.Is(err, gateway.ErrStalled) &&
+		!errors.Is(err, context.DeadlineExceeded)) {
 		return false
 	}
 	vctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deleteVerifyWait)
