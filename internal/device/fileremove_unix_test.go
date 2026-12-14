@@ -14,7 +14,11 @@ import (
 	"github.com/USA-RedDragon/talaria/protocol"
 )
 
-const fullFSEnv = "TALARIA_FULLFS_DIR"
+const (
+	fullFSEnv = "TALARIA_FULLFS_DIR"
+	// aliceHome is the home folder the test options give the device.
+	aliceHome = "/home/alice"
+)
 
 // onFullFS runs the calling test again inside a user and mount namespace
 // with a 1 MiB tmpfs (no root, nothing installed) and returns "" in the
@@ -35,7 +39,7 @@ func onFullFS(t *testing.T) string {
 	if err := os.Mkdir(mnt, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("unshare", "-Urm", "sh", "-c", `mount -t tmpfs -o size=1m,nr_inodes=4096 tmpfs "$M" && exec "$@"`,
+	cmd := exec.CommandContext(t.Context(), "unshare", "-Urm", "sh", "-c", `mount -t tmpfs -o size=1m,nr_inodes=4096 tmpfs "$M" && exec "$@"`,
 		"sh", exe, "-test.run=^"+t.Name()+"$", "-test.v")
 	cmd.Env = append(os.Environ(), fullFSEnv+"="+mnt, "M="+mnt)
 	out, err := cmd.CombinedOutput()
@@ -79,6 +83,7 @@ func (fc *fileConn) remove(path string) protocol.FileResult {
 // With the disk full no new folder can be made, yet a file_remove takes
 // away what the chat made, and so frees the space.
 func TestFileRemoveOnFullDisk(t *testing.T) {
+	t.Parallel()
 	mnt := onFullFS(t)
 	if mnt == "" {
 		return
@@ -137,7 +142,7 @@ func TestFileRemoveRefusals(t *testing.T) {
 			"the filesystem":  "/",
 			"through a link":  filepath.Join(link, "x"),
 			"not clean":       root + "/a/../b",
-			"the home folder": "/home/alice",
+			"the home folder": aliceHome,
 		} {
 			res := fc.remove(p)
 			if res.OK || res.Code != protocol.FileRefused {

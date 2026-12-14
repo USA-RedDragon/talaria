@@ -130,29 +130,7 @@ func RunHolder(dir string) int {
 	copied := make(chan struct{})
 	go func() {
 		defer close(copied)
-		buf := make([]byte, 32*1024)
-		failed := false
-		for {
-			n, err := pr.Read(buf)
-			if n > 0 && !failed {
-				w, werr := out.Write(buf[:n])
-				if werr != nil && isNoSpace(werr) && releaseReserve(dir) {
-					_, werr = out.Write(buf[w:n])
-				}
-				if werr != nil {
-					// Keep reading, so the command does not block on a
-					// full pipe.
-					logf("write the output: %v", werr)
-					failed = true
-				}
-			}
-			if err != nil {
-				if !errors.Is(err, io.EOF) && !errors.Is(err, os.ErrClosed) {
-					logf("read the output: %v", err)
-				}
-				return
-			}
-		}
+		copyOutput(pr, out, dir, logf)
 	}()
 	werr := cmd.Wait()
 	select {
@@ -209,3 +187,31 @@ func gateWait() {
 
 // gateTimeout is how long a holder waits for the daemon's go.
 const gateTimeout = 20 * time.Second
+
+// copyOutput appends what the command writes to its output file, until the
+// pipe ends. A write that finds the disk full spends the slot's reserve and
+// tries again; one that still fails stops the copy but not the reading, so
+// the command does not block on a full pipe.
+func copyOutput(pr io.Reader, out *os.File, dir string, logf func(string, ...any)) {
+	buf := make([]byte, 32*1024)
+	failed := false
+	for {
+		n, err := pr.Read(buf)
+		if n > 0 && !failed {
+			w, werr := out.Write(buf[:n])
+			if werr != nil && isNoSpace(werr) && releaseReserve(dir) {
+				_, werr = out.Write(buf[w:n])
+			}
+			if werr != nil {
+				logf("write the output: %v", werr)
+				failed = true
+			}
+		}
+		if err != nil {
+			if !errors.Is(err, io.EOF) && !errors.Is(err, os.ErrClosed) {
+				logf("read the output: %v", err)
+			}
+			return
+		}
+	}
+}

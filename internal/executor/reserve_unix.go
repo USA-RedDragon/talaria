@@ -174,7 +174,7 @@ func (sp *Spool) makeCommandDir() (string, error) {
 func (sp *Spool) takeSlot(dir string) error {
 	sp.pool.mu.Lock()
 	defer sp.pool.mu.Unlock()
-	var last error = os.ErrNotExist
+	last := os.ErrNotExist
 	for _, name := range sp.slotNames() {
 		last = os.Rename(filepath.Join(sp.reservePath(), name), dir)
 		if last == nil {

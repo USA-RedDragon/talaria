@@ -113,6 +113,17 @@ class _Machine:
                                              output_in_error=False)
         return code, out
 
+    def remove(self, path: str) -> bool:
+        """Remove ``path`` with the device's own file_remove, which needs no command and so works on a full
+        disk. False when the device cannot (older, or this is the server): the caller runs a script."""
+        core = _core()
+        if self.conn is None or core.CAPABILITY_FILE_REMOVE not in getattr(self.conn, "capabilities", ()):
+            return False
+        try:
+            return bool(_core()._load_sibling("hermes_device_files", "files.py").device_remove(self.conn, path))
+        except core.BindError as exc:
+            raise Refused(exc.status, exc.code, exc.message)
+
     def refusal(self, path: str) -> Optional[str]:
         if self.conn is not None:
             return _core().device_write_denial(self.conn, path)
@@ -303,9 +314,10 @@ def delete(chat: str, path: str) -> dict:
         why = machine.refusal(clean)
         if why or clean != path or machine.dir and (clean == machine.dir or machine.dir.startswith(clean + "/")):
             raise Refused(422, "delete_refused", why or f"{path} holds the chat's own folder")
-        code, _ = machine.run(_DELETE_SCRIPT, [clean], DELETE_TIMEOUT_S)
-        if code != 0:
-            raise Refused(422, "delete_refused", f"{machine.name} could not delete {path} (exit {code})")
+        if not machine.remove(clean):
+            code, _ = machine.run(_DELETE_SCRIPT, [clean], DELETE_TIMEOUT_S)
+            if code != 0:
+                raise Refused(422, "delete_refused", f"{machine.name} could not delete {path} (exit {code})")
     store.user_mark(chat, [path], deleted=True)
     return {"deleted": True}
 

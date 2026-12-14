@@ -40,7 +40,7 @@ func onFullFS(t *testing.T) string {
 		t.Fatal(err)
 	}
 	script := `mount -t tmpfs -o size=1m,nr_inodes=4096 tmpfs "$M" && exec "$@"`
-	cmd := exec.Command("unshare", "-Urm", "sh", "-c", script, "sh", exe, "-test.run=^"+t.Name()+"$", "-test.v")
+	cmd := exec.CommandContext(t.Context(), "unshare", "-Urm", "sh", "-c", script, "sh", exe, "-test.run=^"+t.Name()+"$", "-test.v")
 	cmd.Env = append(os.Environ(), fullFSEnv+"="+mnt, "M="+mnt)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -86,6 +86,7 @@ func runOne(t *testing.T, sp *executor.Spool, cmd string) (executor.Result, stri
 // A full disk is what stopped every command: the spool could not make the
 // command's folder or write its spec.
 func TestSpoolRunsOnFullDisk(t *testing.T) {
+	t.Parallel()
 	mnt := onFullFS(t)
 	if mnt == "" {
 		return
@@ -105,6 +106,7 @@ func TestSpoolRunsOnFullDisk(t *testing.T) {
 // Without slots the same disk refuses the command, so the test above
 // proves the slots and not a roomy file system.
 func TestSpoolFullDiskWithoutSlotsFails(t *testing.T) {
+	t.Parallel()
 	mnt := onFullFS(t)
 	if mnt == "" {
 		return
@@ -118,6 +120,7 @@ func TestSpoolFullDiskWithoutSlotsFails(t *testing.T) {
 
 // Slots are spent one per command and made again once the disk has room.
 func TestSpoolSlotsRefill(t *testing.T) {
+	t.Parallel()
 	mnt := onFullFS(t)
 	if mnt == "" {
 		return

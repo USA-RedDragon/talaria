@@ -65,6 +65,9 @@ CAPABILITY_CREATED = "created"
 CAPABILITY_LATE_TRACE = "late_trace"
 # Who started a command, and which command a process belongs to (section 4.13).
 CAPABILITY_PROC_OWNER = "proc_owner"
+# Remove a path without a command or a spool folder: works on a full disk (section 4.14).
+CAPABILITY_FILE_REMOVE = "file_remove"
+TYPE_FILE_REMOVE = "file_remove"
 TYPE_PROC_OWNER = "proc_owner"
 TYPE_PROC_OWNER_RESULT = "proc_owner_result"
 MAX_PROC_OWNER_PIDS = 64
@@ -83,7 +86,7 @@ FILE_CHANGED = "changed"
 FILE_FAILED = "failed"
 FILE_CANCELLED = "cancelled"
 CAPABILITIES = frozenset({CAPABILITY_BROWSER, CAPABILITY_MCP, CAPABILITY_DETACH, CAPABILITY_FILE_READ,
-                          CAPABILITY_CREATED, CAPABILITY_LATE_TRACE, CAPABILITY_PROC_OWNER})
+                          CAPABILITY_CREATED, CAPABILITY_LATE_TRACE, CAPABILITY_PROC_OWNER, CAPABILITY_FILE_REMOVE})
 
 BROWSER_NOT_CONNECTED = "not_connected"
 BROWSER_REFUSED = "refused"
@@ -1212,7 +1215,7 @@ class Hub:
                 self._on_mcp(conn, msg)
             return
         if kind == TYPE_FILE_RESULT:
-            if CAPABILITY_FILE_READ in conn.capabilities:
+            if CAPABILITY_FILE_READ in conn.capabilities or CAPABILITY_FILE_REMOVE in conn.capabilities:
                 _load_sibling("hermes_device_files", "files.py").on_result(conn, msg)
             return
         if kind == TYPE_PROC_OWNER_RESULT:
@@ -2398,6 +2401,22 @@ def _credential_denial(conn: DeviceConn, path: str, read: bool) -> Optional[str]
         if why:
             return why
     return None
+
+
+def remove_for_session(session_id: str, path: str) -> Optional[bool]:
+    """Remove ``path`` on the device that serves the session, with a ``file_remove`` request that needs no
+    command and so no spool folder (it works when the disk is full). True: removed, or already gone. None: no
+    device or no ``file_remove`` there (an older device, a session on the server): the caller runs a command
+    instead. The caller has already checked the chat owns the path. Raises :class:`BindError` when the device
+    refuses or fails; call from a worker thread."""
+    try:
+        res = upload_resolution(session_id)
+    except BindError:
+        return None
+    conn = hub().device(res.binding.device_id)
+    if conn is None or CAPABILITY_FILE_REMOVE not in getattr(conn, "capabilities", ()):
+        return None
+    return _load_sibling("hermes_device_files", "files.py").device_remove(conn, path)
 
 
 def device_write_denial(conn: DeviceConn, path: str) -> Optional[str]:

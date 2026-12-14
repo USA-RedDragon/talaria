@@ -247,6 +247,39 @@ def device_stat(conn: Any, path: str, timeout: float = STAT_TIMEOUT_S) -> Facts:
     raise core.BindError(429, "busy", f"device {conn.name} is busy with other file reads; try again in a moment")
 
 
+REMOVE_TIMEOUT_S = 300.0
+
+
+def device_remove(conn: Any, path: str, timeout: float = REMOVE_TIMEOUT_S) -> bool:
+    """file_remove on the device: True once ``path`` is gone (it may have been gone already). It needs no
+    command and no spool folder, so it works when the device's disk is full. Raises BindError when the device
+    refuses the path or fails. Call from a worker thread."""
+    core = _core()
+    if core.CAPABILITY_FILE_REMOVE not in conn.capabilities:
+        raise core.BindError(409, "unsupported", f"device {conn.name} cannot remove files by itself")
+    op = _register(conn)
+    try:
+        conn.send({"type": core.TYPE_FILE_REMOVE, "id": op.id, "path": path})
+    except Exception as exc:
+        _forget(op)
+        raise core.BindError(409, "device_offline", f"could not reach device {conn.name}: {exc}") from exc
+    try:
+        _kind, msg = op.q.get(timeout=timeout)
+    except queue.Empty:
+        if _forget(op):
+            _kill_soon(conn, op.id)
+        raise core.BindError(422, "delete_failed", f"device {conn.name} did not answer in {timeout:g}s") from None
+    if msg.get("ok") is True:
+        return True
+    code = msg.get("code") if isinstance(msg.get("code"), str) else core.FILE_FAILED
+    if code == "lost":
+        raise core.BindError(409, "device_offline", f"device {conn.name} disconnected")
+    if code == core.FILE_REFUSED:
+        raise core.BindError(422, "delete_refused", f"device {conn.name} refused to remove {path}: "
+                                                   f"{str(msg.get('error') or '')[:200]}")
+    raise core.BindError(422, "delete_failed", f"device {conn.name} could not remove {path}")
+
+
 def device_proc_owners(conn: Any, pids: list, timeout: Optional[float] = None) -> Optional[dict]:
     """proc_owner on the device: PID -> (scope, chat, agent, session). None when the device lacks the
     capability, does not answer or answers something unreadable. Call from a worker thread."""

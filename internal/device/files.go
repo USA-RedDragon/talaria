@@ -337,20 +337,20 @@ func (c *Client) fileRemove(ctx context.Context, wire string) (json.RawMessage, 
 	case derr != nil:
 		return nil, failedFile("%v", derr)
 	}
-	real := filepath.Join(dir, filepath.Base(local))
-	if why := c.keepsFolder(real); why != "" {
+	target := filepath.Join(dir, filepath.Base(local))
+	if why := c.keepsFolder(target); why != "" {
 		return nil, refusedFile("%s", why)
 	}
 	if ctx.Err() != nil {
 		return nil, errCancelled()
 	}
-	if _, err := os.Lstat(real); errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(target); errors.Is(err, fs.ErrNotExist) {
 		return json.Marshal(fileRemoveResult{Existed: false})
 	}
-	if err := os.RemoveAll(real); err != nil {
+	if err := os.RemoveAll(target); err != nil {
 		return nil, failedFile("remove: %v", err)
 	}
-	if _, err := os.Lstat(real); err == nil {
+	if _, err := os.Lstat(target); err == nil {
 		return nil, failedFile("%s is still there", wire)
 	}
 	return json.Marshal(fileRemoveResult{Existed: true})
@@ -363,7 +363,7 @@ type fileRemoveResult struct {
 
 // keepsFolder says why real may not be removed: it is, or holds, a root,
 // the home folder, or the state folder with the command spool.
-func (c *Client) keepsFolder(real string) string {
+func (c *Client) keepsFolder(target string) string {
 	holds := func(keep string) bool {
 		if keep == "" {
 			return false
@@ -371,7 +371,7 @@ func (c *Client) keepsFolder(real string) string {
 		if r, err := filepath.EvalSymlinks(keep); err == nil {
 			keep = r
 		}
-		return keep == real || strings.HasPrefix(keep, strings.TrimSuffix(real, string(filepath.Separator))+string(filepath.Separator))
+		return keep == target || strings.HasPrefix(keep, strings.TrimSuffix(target, string(filepath.Separator))+string(filepath.Separator))
 	}
 	for _, root := range c.opts.Allow.Roots() {
 		if holds(root) {
