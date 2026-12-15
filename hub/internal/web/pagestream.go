@@ -224,6 +224,10 @@ func (s *Server) handlePageStream(w http.ResponseWriter, r *http.Request) {
 	present := s.markPresent(r.Context(), user, view)
 	//nolint:contextcheck // presence is cleared after the request's context has ended
 	defer present.stop()
+	// Read events have no initial snapshot. A client can act on hello
+	// immediately, so subscribe before flushing it, not afterwards.
+	sub := newPushSub()
+	defer s.readSubs.join(user, sub)()
 	w.WriteHeader(http.StatusOK)
 	_, _ = fmt.Fprint(out, "retry: 2000\n\n")
 	if hello, err := json.Marshal(map[string]string{"version": s.version, "instance": s.instance}); err == nil {
@@ -231,7 +235,6 @@ func (s *Server) handlePageStream(w http.ResponseWriter, r *http.Request) {
 	}
 	out.Flush()
 
-	sub := newPushSub()
 	//nolint:contextcheck // the producers are shared by the user's streams and outlive this one
 	for _, leave := range s.joinPageTopics(user, q.Get("feeds"), view, sub) {
 		defer leave()
@@ -269,7 +272,7 @@ func (s *Server) handlePageStream(w http.ResponseWriter, r *http.Request) {
 // joinPageTopics puts a page's stream on the topics it asked for and returns
 // the funcs that leave them.
 func (s *Server) joinPageTopics(user, names string, view pageView, sub *pushSub) []func() {
-	leaves := []func(){s.push.join(listTopic(user), sub, s.listProducer(user)), s.readSubs.join(user, sub)}
+	leaves := []func(){s.push.join(listTopic(user), sub, s.listProducer(user))}
 	for _, name := range strings.Split(names, ",") {
 		f, ok := feedNamed(strings.TrimSpace(name))
 		if !ok {

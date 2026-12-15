@@ -19,16 +19,22 @@ import (
 // fakeRelay is a Relay of one process: Publish records, Inject plays a
 // message of another replica.
 type fakeRelay struct {
-	mu   sync.Mutex
-	sent [][]byte
-	fn   chan func([]byte)
+	mu    sync.Mutex
+	sent  [][]byte
+	fn    chan func([]byte)
+	first chan struct{}
 }
 
-func newFakeRelay() *fakeRelay { return &fakeRelay{fn: make(chan func([]byte), 1)} }
+func newFakeRelay() *fakeRelay {
+	return &fakeRelay{fn: make(chan func([]byte), 1), first: make(chan struct{})}
+}
 
 func (f *fakeRelay) Publish(_ context.Context, msg []byte) error {
 	f.mu.Lock()
 	f.sent = append(f.sent, msg)
+	if len(f.sent) == 1 {
+		close(f.first)
+	}
 	f.mu.Unlock()
 	return nil
 }
@@ -139,6 +145,12 @@ func TestReadChangedCrossesReplicas(t *testing.T) {
 	// A local change is published for the other replicas, once.
 	if s := putRead(t, c, e.url+"/api/sessions/pc/s2/read", m.CSRF, map[string]string{fieldKey: rowKey(roleAssistant, "a1", 2)}, nil); s != http.StatusOK {
 		t.Fatalf("put = %d", s)
+	}
+	// Publishing runs asynchronously, independently of the HTTP response.
+	select {
+	case <-relay.first:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no read change published")
 	}
 	if n := len(relay.published()); n != 1 {
 		t.Fatalf("published %d messages, want 1", n)
