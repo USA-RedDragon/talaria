@@ -2160,3 +2160,7 @@ pre.diff.tool-box { tab-size: 4; }
 .qsec details > summary { cursor: pointer; color: var(--accent); min-height: 1.9rem; display: flex; align-items: center; }
 .qsec textarea.f { min-height: 0; font-size: .82rem; }
 .qsec .qrow select { max-width: 100%; }
+
+/* The New line: where the first unread reply starts, above it. */
+.log > .new, .log .part > .new { display: flex; align-items: center; gap: .65rem; color: color-mix(in srgb, var(--accent) 80%, var(--fg)); font-size: .82rem; font-weight: 650; align-self: stretch; flex: none; }
+.new::before, .new::after { content: ""; height: 1px; background: var(--accent); opacity: .65; flex: 1; }

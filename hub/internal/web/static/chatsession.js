@@ -20,6 +20,13 @@ window.HubChatSession = (() => {
   const firstRows = 30;
   const firstChars = 30000;
   const olderRows = 60;
+  // windowBefore and windowAfter are the rows asked for each side of a row a chat opens at; pageRows
+  // a later page. newGap is the space above New once placed.
+  const windowBefore = 30;
+  const windowAfter = 30;
+  const pageRows = 50;
+  const newGap = 65;
+  const windowSkips = new Set(["message.delta", "message.interim", "message.complete", "reasoning.delta", "reasoning.available", "thinking.delta", "tool.generating", "tool.start", "tool.progress", "tool.complete"]);
   const olderChars = 60000;
   // olderIdle is how many screens above the reader older rows render in
   // idle time (all of them: a reader who scrolls up finds them ready, as
@@ -123,12 +130,175 @@ window.HubChatSession = (() => {
         // loaded turns true with the first snapshot; until then the log
         // shows a loading state, not an empty chat.
         this.loaded = false;
+        this.win = null;
+        this.divKey = null;
         this.reset();
+      }
+
+      // markerStart and markerStop run the read marker of this chat (HubReadMarker, chatlist.js) for
+      // the main chat and for a subagent's panel alike: opening or closing the panel calls them, as
+      // listen() is not used by a panel. The marker is made once; without it they do nothing.
+      markerStart() {
+        if (!this.marker && window.HubReadMarker) {
+          this.marker = window.HubReadMarker({ api, base: this.base, backend: this.ref.backend, session: this.ref.session, subagent: this.ref.subagent,
+            log: this.log, shown: () => this.shown(), rows: () => this.rowKeys(), divider: (mark) => this.setDivider(mark && mark.next_key),
+            open: (mark) => this.openAt(mark) });
+        }
+        if (this.marker) this.marker.start();
+      }
+
+      markerStop() { if (this.marker) this.marker.stop(); }
+
+      // attachScroll points the panel's scroller at this chat: Jump to latest shows while rows below
+      // the window are not loaded, and loads them.
+      attachScroll() {
+        this.scroll.below = () => this.hasAfter();
+        this.scroll.onJump = () => this.latest();
+      }
+
+      // rowKeys is the ordered, contiguous {key,node} of the replies drawn, whose first and last are the
+      // ends a read timer watches.
+      rowKeys() {
+        return Array.from(this.log.querySelectorAll(".msg.assistant")).filter((n) => n.dataset.key).map((n) => ({ key: n.dataset.key, node: n }));
+      }
+
+      hasAfter() { return !!(this.win && this.win.after); }
+
+      dividerKey() { return this.divKey; }
+
+      // setDivider puts the New line above the row with key (null takes it away), without scrolling.
+      setDivider(key) {
+        for (const n of Array.from(this.log.querySelectorAll(".new"))) n.remove();
+        this.divKey = key || null;
+        if (!key) return;
+        const node = Array.from(this.log.querySelectorAll(".msg")).find((n) => n.dataset.key === key);
+        if (!node || !node.parentNode) return;
+        const line = el("div", "new", "New");
+        line.setAttribute("role", "separator");
+        line.setAttribute("aria-label", "New messages");
+        node.parentNode.insertBefore(line, node);
+      }
+
+      // historyUrl is a keyset page of the chat's rows (query: around, before or after, plus counts).
+      historyUrl(query) {
+        return this.base + "/history?" + query + (this.ref.subagent ? "&subagent=" + encodeURIComponent(this.ref.subagent) : "");
+      }
+
+      // loadWindow draws a page of rows in place of the log: the chat as it is around a row, with what
+      // lies before and after it still to come.
+      loadWindow(data, divider) {
+        this.reset();
+        this.loaded = true;
+        this.calls = new Map();
+        const rows = data.rows || [];
+        this.filling = true;
+        try {
+          for (const m of rows) this.row(m);
+        } finally {
+          this.filling = false;
+          this.at = 0;
+        }
+        this.turn = null;
+        this.groupTools(null);
+        this.win = { before: !!data.has_before, after: !!data.has_after, first: rows.length ? rows[0].key : "", last: rows.length ? rows[rows.length - 1].key : "" };
+        if (data.has_before) this.earlier = { win: true, cursor: "", busy: false, done: false };
+        this.attachScroll();
+        this.setDivider(divider === undefined ? this.divKey : divider);
+        if (this.shown()) this.scroll.refresh();
+      }
+
+      // openAt opens the chat at New: a window around the first unread reply (mark.next_key), the line
+      // above it. With no unread reply the chat opens as it always did, at its end.
+      async openAt(mark) {
+        const key = mark && mark.next_key;
+        this.win = null;
+        this.divKey = null;
+        if (!key) return;
+        let data = null;
+        try {
+          data = await api("GET", this.historyUrl("around=" + encodeURIComponent(key) + "&before=" + windowBefore + "&after=" + windowAfter));
+        } catch (err) {
+          this.host.vreport.note("window:err");
+        }
+        if (!data || !Array.isArray(data.rows) || !data.rows.length) return;
+        this.loadWindow(data, key);
+        const line = this.log.querySelector(".new");
+        if (line && this.scroll.release) {
+          this.scroll.release();
+          this.log.scrollTop += line.getBoundingClientRect().top - this.log.getBoundingClientRect().top - newGap;
+          this.host.vreport.excuse(3000, "restore");
+          this.scroll.look();
+        }
+      }
+
+      // fetchLater reads the next page of rows after the last one the window holds.
+      async fetchLater() {
+        const w = this.win;
+        if (!w || !w.after || w.busy) return;
+        w.busy = true;
+        const gen = this.olderGen;
+        try {
+          const r = await api("GET", this.historyUrl("after=" + encodeURIComponent(w.last) + "&limit=" + pageRows));
+          if (gen !== this.olderGen || !r || !Array.isArray(r.rows)) return;
+          this.filling = true;
+          try {
+            for (const m of r.rows) this.row(m);
+          } finally {
+            this.filling = false;
+            this.at = 0;
+          }
+          this.turn = null;
+          if (r.rows.length) w.last = r.rows[r.rows.length - 1].key;
+          w.after = !!r.has_after && r.rows.length > 0;
+          if (this.divKey && !this.log.querySelector(".new")) this.setDivider(this.divKey);
+          if (this.shown()) this.scroll.refresh();
+        } catch (err) {
+          this.host.vreport.note("later:err");
+        } finally {
+          w.busy = false;
+        }
+      }
+
+      // latest goes to the newest message: out of a window, the stream's snapshot draws the whole end.
+      latest() {
+        if (!this.hasAfter()) return false;
+        this.win = null;
+        this.earlier = null;
+        this.host.restream(this);
+        if (this.host.onJump) this.host.onJump(this);
+        return true;
+      }
+
+      // jumpToAsync opens a window around the message a search named, when it is outside the log.
+      async jumpToAsync(j) {
+        j = j || this.host.takeJump(this);
+        if (!j) return;
+        const at = j.key || j.row;
+        let data = null;
+        try {
+          data = await api("GET", this.historyUrl("around=" + encodeURIComponent(at) + "&before=" + windowBefore + "&after=" + windowAfter));
+        } catch (err) { data = null; }
+        if (data && Array.isArray(data.rows) && data.rows.length) this.loadWindow(data);
+        const n = Array.from(this.log.querySelectorAll(".msg")).find((x) => String(x.dataset.row) === String(j.row)) || null;
+        if (!n) {
+          this.add(el("div", "note", "The message you searched for is further back than this chat shows."));
+          return;
+        }
+        this.landOn(n);
+      }
+
+      landOn(n) {
+        n.scrollIntoView({ block: "center" });
+        this.host.vreport.excuse(3000, "search");
+        this.scroll.look();
+        n.classList.add("flash");
+        setTimeout(() => n.classList.remove("flash"), 2500);
       }
 
       // park takes the chat's log out of the page as it is, for unpark to
       // put back.
       park(nodes) {
+        this.markerStop();
         this.releasePlace();
         const log = this.log;
         this.parkedView = this.host.keepTitle();
@@ -151,6 +321,7 @@ window.HubChatSession = (() => {
       // unpark shows a parked chat again, at its newest message.
       unpark() {
         this.host.vreport.note("unpark");
+        this.markerStart();
         const p = this.parkedView;
         this.log.replaceChildren(this.parked);
         this.parked = null;
@@ -170,6 +341,7 @@ window.HubChatSession = (() => {
 
       // drop is for a parked chat that is not kept.
       drop() {
+        this.markerStop();
         this.parked = null;
         this.parkedView = null;
         this.older = [];
@@ -663,6 +835,16 @@ window.HubChatSession = (() => {
       }
 
       snapshot(s) {
+        // A window that ends before the newest rows stays as it is: the stream's snapshot would put the
+        // reader's place under rows they have not reached.
+        if (this.hasAfter()) {
+          this.canBackground = !!s.tool_background;
+          this.host.setTitle(s.title);
+          this.setRunning(s.running);
+          this.host.activity.running(s.running);
+          this.showInfo(s.info || {});
+          return;
+        }
         const fresh = this.loaded && this.log.children.length ? this.newHandoffs(s) : [];
         if (fresh.length || (this.loaded && this.log.children.length && this.compactionNew && Date.now() - this.compactionNew < compactionWait)) {
           this.continueAfterCompaction(s, fresh);
@@ -767,6 +949,7 @@ window.HubChatSession = (() => {
           // A command's bubble and its progress or result line are the page's
           // own: the snapshot Hermes sends after the command does not hold them.
           this.placeKept();
+          if (this.divKey) this.setDivider(this.divKey);
         } catch (err) {
           this.filling = false;
           this.host.vreport.note("snap:err");
@@ -933,6 +1116,7 @@ window.HubChatSession = (() => {
           log.insertBefore(this.olderBox, log.firstChild);
         }
         this.olderBox.insertBefore(frag, this.olderBox.firstChild);
+        if (this.divKey && !log.querySelector(".new")) this.setDivider(this.divKey);
         this.scroll.sync();
         if (this.shown()) this.host.decorate();
       }
@@ -961,11 +1145,21 @@ window.HubChatSession = (() => {
         e.busy = true;
         const gen = this.olderGen;
         try {
-          const r = await api("GET", this.base + "/earlier?before=" + e.before + (e.cursor ? "&cursor=" + encodeURIComponent(e.cursor) : ""));
-          if (gen !== this.olderGen) return;
-          e.cursor = r.cursor || "";
-          e.done = !r.more;
-          if (r.rows && r.rows.length) this.older = r.rows;
+          if (e.win) {
+            const r = await api("GET", this.historyUrl("before=" + encodeURIComponent(this.win.first) + "&limit=" + pageRows));
+            if (gen !== this.olderGen) return;
+            e.done = !r || !r.has_before || !(r.rows && r.rows.length);
+            if (r && r.rows && r.rows.length) {
+              this.older = r.rows;
+              this.win.first = r.rows[0].key;
+            }
+          } else {
+            const r = await api("GET", this.base + "/earlier?before=" + e.before + (e.cursor ? "&cursor=" + encodeURIComponent(e.cursor) : ""));
+            if (gen !== this.olderGen) return;
+            e.cursor = r.cursor || "";
+            e.done = !r.more;
+            if (r.rows && r.rows.length) this.older = r.rows;
+          }
         } catch (err) {
           // A page that did not come is tried again at the next scroll.
           if (gen === this.olderGen) this.host.vreport.note("earlier:err");
@@ -1043,16 +1237,8 @@ window.HubChatSession = (() => {
         const sel = Number.isInteger(j.row) ? '[data-row="' + j.row + '"]' : "";
         if (sel && !this.log.querySelector(sel)) this.showOlder((frag) => !frag.querySelector(sel));
         const n = sel ? this.log.querySelector(sel) : null;
-        if (!n) {
-          this.add(el("div", "note", "The message you searched for is further back than this chat shows."));
-          return;
-        }
-        n.scrollIntoView({ block: "center" });
-        // The search put the reader there: not a view that went astray.
-        this.host.vreport.excuse(3000, "search");
-        this.scroll.look();
-        n.classList.add("flash");
-        setTimeout(() => n.classList.remove("flash"), 2500);
+        if (!n) { this.jumpToAsync(j); return; }
+        this.landOn(n);
       }
 
       event(kind, p, at) {
@@ -1064,6 +1250,11 @@ window.HubChatSession = (() => {
       }
 
       dispatch(kind, p) {
+        // The rows below a window are not drawn: they come with the page that reaches them.
+        if (this.hasAfter() && windowSkips.has(kind)) {
+          if (kind === "message.complete") { this.setRunning(false); this.host.replied(this); }
+          return;
+        }
         switch (kind) {
           case "snapshot": this.snapshot(p); break;
           case "snapshot.older": this.olderRows(p); break;
@@ -1084,6 +1275,7 @@ window.HubChatSession = (() => {
             this.clearCmdLines();
             if (p.usage) this.showInfo({ usage: p.usage });
             this.host.replied(this);
+            if (this.marker) this.marker.refresh();
             this.setRunning(false);
             this.host.turnDone(this);
             break;

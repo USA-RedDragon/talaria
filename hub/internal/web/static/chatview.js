@@ -45,9 +45,10 @@ window.HubChatView = (() => {
       probe: o.probe || probe,
       place,
       changed: () => {
-        if (s.pinned()) unseen = 0;
+        const below = !!(s.below && s.below());
+        if (s.pinned() && !below) unseen = 0;
         if (o.changed) o.changed();
-        const hide = s.pinned() || log.hidden || !!(o.hide && o.hide());
+        const hide = (s.pinned() && !below) || log.hidden || !!(o.hide && o.hide());
         if (jump.hidden !== hide) jump.hidden = hide;
         const label = unseen ? (unseen === 1 ? o.t("newone") : o.t("newmany").replace("%d", unseen)) : o.t("tobottom");
         // Written only when it changes: a write each streamed frame would
@@ -136,7 +137,7 @@ window.HubChatView = (() => {
     log.addEventListener("toggle", soon, true);
     window.addEventListener("resize", soon, away);
     if (window.visualViewport) window.visualViewport.addEventListener("resize", soon, away);
-    jump.addEventListener("click", () => { if (o.pill) o.pill(); s.pin(); });
+    jump.addEventListener("click", () => { if (o.pill) o.pill(); if (s.onJump) s.onJump(); s.pin(); });
     s.saw = () => { unseen++; };
     s.clearUnseen = () => { unseen = 0; };
     s.dispose = () => {
@@ -725,6 +726,7 @@ window.HubChatView = (() => {
         }
         const b = this.userText(v.text, false, undefined, seenImages(seenOf(m.display_metadata)));
         if (b && Number.isInteger(rid)) b.dataset.row = rid;
+        if (b && m.key) b.dataset.key = m.key;
         // Where each user bubble came from, and its submission ID: a bubble drawn twice shows in the DOM.
         const sub = window.HubOrigin.row(m).submission_id;
         if (b) this.tagUser(b, "row", sub);
@@ -761,6 +763,7 @@ window.HubChatView = (() => {
           this.assistantText(text);
           const bubble = this.turn.text;
           if (Number.isInteger(rid) && !this.turn.text.dataset.row) this.turn.text.dataset.row = rid;
+          if (m.key && !this.turn.text.dataset.key) this.turn.text.dataset.key = m.key;
           // A reply stored in pieces cut inside a fenced block goes on in
           // the same bubble, so its page block stays whole.
           if (!window.HubPageBlocks.open(this.turn.raw)) this.turn.text = null;
