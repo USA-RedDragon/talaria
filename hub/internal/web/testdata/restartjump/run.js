@@ -203,9 +203,10 @@ const { proc, connect } = driver();
     await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" });
     await until(`document.visibilityState === "hidden"`, "the tab to be hidden");
     await ev(`(() => { window.__gone = true; return 1; })()`);
-    await until(`!window.__gone`, "the reload for the new release", 60000);
+    // A new window can appear before the parser reaches the log. Wait for
+    // the recorder's actual target, not just the function we inject.
+    await until(`!window.__gone && !!document.getElementById("log")`, "the new release's log", 60000);
     await install();
-    await until(`!!window.__rec`, "the recorder");
     await record();
     await sleep(500);
     await fetch(`http://127.0.0.1:${port}/json/activate/${mine.id}`);
