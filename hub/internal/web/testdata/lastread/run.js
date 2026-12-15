@@ -82,6 +82,20 @@ const firstUnread = (s) => s && (s.next === 101 || s.next === 102);
 const finish = () => { if (fails.length) { console.error("RED:\n  " + fails.join("\n  ")); process.exit(1); } console.log("ok"); process.exit(0); };
 
 const cases = {
+  // Screenshots of the opened-at-New screen: 1280 and 390, light and dark (Chrome).
+  async shots() {
+    const out = process.env.LR_SHOTS;
+    for (const [w, h, mobile] of [[1280, 800, false], [390, 800, true]]) {
+      for (const dark of [false, true]) {
+        const a = await make("s" + w + dark, w, h); await a.b.size(w, h, mobile); await a.b.dark(dark);
+        await a.seed(SEED); await a.reopen(); await sleep(800);
+        require("fs").writeFileSync(`${out}/new-${w}-${dark ? "dark" : "light"}.png`, Buffer.from(await a.b.shot(), "base64"));
+        const s = await a.sep(); console.log(w, dark, JSON.stringify(s));
+        a.b.close();
+      }
+    }
+    process.exit(0);
+  },
   // Open on a chat read through reply 49: the line sits before the first unread
   // row with context above and replies below, and stays put for the visit.
   async openAtNew() {

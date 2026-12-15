@@ -91,6 +91,14 @@ func TestLastReadFirstOpenFirefox(t *testing.T) {
 	lastRead(t, firefoxPath(t), "firstOpen")
 }
 
+// LASTREAD_SHOTS=<dir> saves screenshots of the opened-at-New screen (Chrome).
+func TestLastReadShots(t *testing.T) {
+	if os.Getenv("LASTREAD_SHOTS") == "" {
+		t.Skip("LASTREAD_SHOTS is not set")
+	}
+	lastRead(t, chromePath(t), "shots")
+}
+
 func lastRead(t *testing.T, bin, name string) {
 	t.Helper()
 	node, err := exec.LookPath("node")
@@ -158,6 +166,9 @@ func lastRead(t *testing.T, bin, name string) {
 	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "lastread", "run.js"), name, bin, e.url, t.TempDir(), poke.URL)
 	if _, err := exec.LookPath("Xvfb"); err == nil && strings.Contains(bin, "firefox") {
 		cmd.Env = append(os.Environ(), "LR_XVFB=1") // real, focused Firefox on its own X display
+	}
+	if name == "shots" {
+		cmd.Env = append(os.Environ(), "LR_SHOTS="+os.Getenv("LASTREAD_SHOTS"))
 	}
 	done := time.AfterFunc(2*time.Minute, func() { _ = killGroup(cmd) })
 	defer done.Stop()
