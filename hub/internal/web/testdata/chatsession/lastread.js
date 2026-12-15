@@ -98,6 +98,18 @@ const page = (rows, more) => ({ rows, has_before: !!(more && more.before), has_a
     assert.strictEqual(c.dividerKey(), "k6");
   }
 
+  // A late /history result must not overwrite the next chat's shared log.
+  {
+    let finish;
+    const { c, log } = make(() => new Promise(resolve => { finish = resolve; }));
+    const opening = c.openAt({ next_key: "k6" });
+    c.markerStop();
+    log.replaceChildren(el("div", "other", "next chat"));
+    finish(page(rowsOf(3, 5), { after: true }));
+    await opening;
+    assert.ok(log.querySelector(".other"), "retired window overwrote the active chat");
+  }
+
   // No first unread: today's open at the bottom, no New line and no window.
   {
     const { c, log, asked } = make(async () => { throw new Error("no history call"); });

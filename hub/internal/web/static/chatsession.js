@@ -146,7 +146,10 @@ window.HubChatSession = (() => {
         if (this.marker) this.marker.start();
       }
 
-      markerStop() { if (this.marker) this.marker.stop(); }
+      markerStop() {
+        this.opening = null;
+        if (this.marker) this.marker.stop();
+      }
 
       // attachScroll points the panel's scroller at this chat: Jump to latest shows while rows below
       // the window are not loaded, and loads them.
@@ -214,6 +217,7 @@ window.HubChatSession = (() => {
       // openAt opens the chat at New: a window around the first unread reply (mark.next_key), the line
       // above it. With no unread reply the chat opens as it always did, at its end.
       async openAt(mark) {
+        const opening = this.opening = {};
         const key = mark && mark.next_key;
         this.win = null;
         this.divKey = null;
@@ -224,7 +228,7 @@ window.HubChatSession = (() => {
         } catch (err) {
           this.host.vreport.note("window:err");
         }
-        if (!data || !Array.isArray(data.rows) || !data.rows.length) return;
+        if (this.opening !== opening || !this.shown() || !data || !Array.isArray(data.rows) || !data.rows.length) return;
         this.loadWindow(data, key);
         const line = this.log.querySelector(".new");
         if (line && this.scroll.release) {
@@ -243,7 +247,7 @@ window.HubChatSession = (() => {
         const gen = this.olderGen;
         try {
           const r = await api("GET", this.historyUrl("after=" + encodeURIComponent(w.last) + "&limit=" + pageRows));
-          if (gen !== this.olderGen || !r || !Array.isArray(r.rows)) return;
+          if (gen !== this.olderGen || w !== this.win || !this.shown() || !r || !Array.isArray(r.rows)) return;
           this.filling = true;
           try {
             for (const m of r.rows) this.row(m);
