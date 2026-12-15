@@ -298,22 +298,53 @@ func TestRenderStopKeepsText(t *testing.T) {
 	}
 }
 
+// heldRead pauses the first Read when it derives its processing deadline,
+// after it has acquired the slot. No scheduling assumption or slow tool.
+type heldRead struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (*heldRead) Done() <-chan struct{} { return nil }
+func (*heldRead) Err() error            { return nil }
+func (*heldRead) Value(any) any         { return nil }
+
+func (c *heldRead) Deadline() (time.Time, bool) {
+	select {
+	case <-c.entered:
+	default:
+		close(c.entered)
+	}
+	<-c.release
+	return time.Time{}, false
+}
+
 func TestReadBusy(t *testing.T) {
 	t.Parallel()
-	bin := fakeTools(t, `sleep 2; echo "Pages: 1"`, `printf 'x\f'`)
+	bin := fakeTools(t, `echo "Pages: 1"`, `printf 'x\f'`)
 	r := pdf.NewWithTools(t.TempDir(), 0, tools(bin))
-	done := make(chan struct{})
+	first := &heldRead{entered: make(chan struct{}), release: make(chan struct{})}
+	done := make(chan error, 1)
 	go func() {
-		defer close(done)
-		_, _ = r.Read(context.Background(), pdf.Request{Data: []byte("%PDF-1.4"), MaxText: 10})
+		_, err := r.Read(first, pdf.Request{Data: []byte("%PDF-1.4"), MaxText: 10})
+		done <- err
 	}()
-	time.Sleep(300 * time.Millisecond)
+	defer func() {
+		close(first.release)
+		if err := <-done; err != nil {
+			t.Errorf("first read: %v", err)
+		}
+	}()
+	select {
+	case <-first.entered:
+	case <-time.After(time.Second):
+		t.Fatal("first reader did not acquire its slot")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	if _, err := r.Read(ctx, pdf.Request{Data: []byte("%PDF-1.4"), MaxText: 10}); !errors.Is(err, pdf.ErrBusy) {
 		t.Fatalf("err = %v", err)
 	}
-	<-done
 }
 
 func TestRemovesStaleWork(t *testing.T) {
