@@ -51,7 +51,7 @@ func readEnv(t *testing.T, relay *fakeRelay) *hubEnv {
 			o.Relay = relay
 		}
 	})
-	e.gw.AddSession(&gatewaytest.Session{ID: "s2", Title: "Two", Live: true, StartedAt: 50, Messages: []map[string]any{
+	e.gw.AddSession(&gatewaytest.Session{ID: "s2", Title: titleSecond, Live: true, StartedAt: 50, Messages: []map[string]any{
 		{kRole: roleUser, keyText: "q1"}, {kRole: roleAssistant, keyText: "a1"}}})
 	return e
 }
@@ -65,7 +65,7 @@ func TestReadChangedReachesTheUsersOtherStream(t *testing.T) {
 	defer stop()
 	nextPageEvent(t, r, "hello")
 	k := rowKey(roleAssistant, "a1", 2)
-	if s := putRead(t, c, http.MethodPut, e.url+"/api/sessions/pc/s2/read", m.CSRF, map[string]string{"key": k, "client_id": "tab-9"}, nil); s != http.StatusOK {
+	if s := putRead(t, c, e.url+"/api/sessions/pc/s2/read", m.CSRF, map[string]string{fieldKey: k, "client_id": "tab-9"}, nil); s != http.StatusOK {
 		t.Fatalf("put = %d", s)
 	}
 	ev := nextPageEvent(t, r, "read.changed")
@@ -85,8 +85,8 @@ func TestReadChangedIsNotSentToAnotherUser(t *testing.T) {
 	r, stop := stream(t, bob, e.url+"/api/stream", "")
 	defer stop()
 	nextPageEvent(t, r, "hello")
-	_ = putRead(t, alice, http.MethodPut, e.url+"/api/sessions/pc/s2/read", am.CSRF, map[string]string{"key": rowKey(roleAssistant, "a1", 2)}, nil)
-	_ = putRead(t, alice, http.MethodPut, e.url+"/api/sessions/pc/s2/read", am.CSRF, map[string]any{"unread": true}, nil)
+	_ = putRead(t, alice, e.url+"/api/sessions/pc/s2/read", am.CSRF, map[string]string{fieldKey: rowKey(roleAssistant, "a1", 2)}, nil)
+	_ = putRead(t, alice, e.url+"/api/sessions/pc/s2/read", am.CSRF, map[string]any{fieldUnread: true}, nil)
 	if ev, ok := anyEventWithin(r, "read.changed", 700*time.Millisecond); ok {
 		t.Fatalf("bob got alice's %s", ev.Data)
 	}
@@ -137,7 +137,7 @@ func TestReadChangedCrossesReplicas(t *testing.T) {
 	// An event of another user's is dropped.
 	inject([]byte(`{"o":"other-replica","rd":{"user":"someone-else","state":{"backend_id":"pc","session_id":"s2","key":"9.zzz"}}}`))
 	// A local change is published for the other replicas, once.
-	if s := putRead(t, c, http.MethodPut, e.url+"/api/sessions/pc/s2/read", m.CSRF, map[string]string{"key": rowKey(roleAssistant, "a1", 2)}, nil); s != http.StatusOK {
+	if s := putRead(t, c, e.url+"/api/sessions/pc/s2/read", m.CSRF, map[string]string{fieldKey: rowKey(roleAssistant, "a1", 2)}, nil); s != http.StatusOK {
 		t.Fatalf("put = %d", s)
 	}
 	if n := len(relay.published()); n != 1 {

@@ -9,6 +9,11 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/store"
 )
 
+const (
+	hashTen = "h10"
+	hashOld = "old"
+)
+
 func TestAdvanceReadIsForwardOnly(t *testing.T) {
 	t.Parallel()
 	backends(t, func(t *testing.T, s *store.Store) {
@@ -25,7 +30,7 @@ func TestAdvanceReadIsForwardOnly(t *testing.T) {
 		if m := get(userCarol); !m.ReadKey.IsZero() {
 			t.Fatalf("key before any read = %+v", m.ReadKey)
 		}
-		ok, err := s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 10, Hash: "h10"})
+		ok, err := s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 10, Hash: hashTen})
 		if err != nil || !ok {
 			t.Fatalf("first advance = %v %v", ok, err)
 		}
@@ -33,10 +38,10 @@ func TestAdvanceReadIsForwardOnly(t *testing.T) {
 		if err != nil || ok {
 			t.Fatalf("backward advance = %v %v, want rejected", ok, err)
 		}
-		if m := get(userCarol); m.ReadKey != (hub.ReadKey{RowID: 10, Hash: "h10"}) {
+		if m := get(userCarol); m.ReadKey != (hub.ReadKey{RowID: 10, Hash: hashTen}) {
 			t.Fatalf("key after backward write = %+v", m.ReadKey)
 		}
-		ok, _ = s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 10, Hash: "h10"})
+		ok, _ = s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 10, Hash: hashTen})
 		if ok {
 			t.Fatal("same key reported as moved")
 		}
@@ -104,8 +109,8 @@ func TestReplaceReadKeyMovesBackForRewrittenHistory(t *testing.T) {
 	t.Parallel()
 	backends(t, func(t *testing.T, s *store.Store) {
 		ctx := context.Background()
-		_, _ = s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 50, Hash: "old"})
-		if err := s.ReplaceReadKey(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 40, Hash: "shared"}, hub.ReadKey{RowID: 50, Hash: "old"}); err != nil {
+		_, _ = s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 50, Hash: hashOld})
+		if err := s.ReplaceReadKey(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 40, Hash: "shared"}, hub.ReadKey{RowID: 50, Hash: hashOld}); err != nil {
 			t.Fatal(err)
 		}
 		marks, _, _ := s.ChatMarks(ctx, userCarol)
@@ -113,7 +118,7 @@ func TestReplaceReadKeyMovesBackForRewrittenHistory(t *testing.T) {
 			t.Fatalf("key = %+v", m.ReadKey)
 		}
 		// A late write that expected the old key must lose.
-		err := s.ReplaceReadKey(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 3, Hash: "x"}, hub.ReadKey{RowID: 50, Hash: "old"})
+		err := s.ReplaceReadKey(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 3, Hash: "x"}, hub.ReadKey{RowID: 50, Hash: hashOld})
 		if err == nil {
 			t.Fatal("replace with a stale expected key succeeded")
 		}

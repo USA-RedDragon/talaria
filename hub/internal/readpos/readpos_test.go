@@ -52,6 +52,7 @@ func key(id int64) hub.ReadKey {
 }
 
 func TestResolveNextIsFirstReplyAfterVerifiedKey(t *testing.T) {
+	t.Parallel()
 	st, err := readpos.Resolve(context.Background(), rows(1, 2, 3, 4), hub.ChatMark{ReadKey: key(2)}, time.Time{})
 	if err != nil || st.State != readpos.Saved || st.Key != key(2) || st.Next.ID != 3 {
 		t.Fatalf("%+v %v", st, err)
@@ -59,6 +60,7 @@ func TestResolveNextIsFirstReplyAfterVerifiedKey(t *testing.T) {
 }
 
 func TestResolveCaughtUpHasNoNext(t *testing.T) {
+	t.Parallel()
 	st, _ := readpos.Resolve(context.Background(), rows(1, 2), hub.ChatMark{ReadKey: key(2)}, time.Time{})
 	if st.State != readpos.Saved || st.Next.ID != 0 {
 		t.Fatalf("%+v", st)
@@ -66,6 +68,7 @@ func TestResolveCaughtUpHasNoNext(t *testing.T) {
 }
 
 func TestResolveVanishedKeyFallsBackToLastSharedTrailKey(t *testing.T) {
+	t.Parallel()
 	m := hub.ChatMark{ReadKey: key(9), ReadTrail: []hub.ReadKey{key(1), key(2), key(5)}}
 	// rows 5.. were rewritten: 5 now has another hash, 9 is gone, 2 survives.
 	f := rows(1, 2, 3)
@@ -77,6 +80,7 @@ func TestResolveVanishedKeyFallsBackToLastSharedTrailKey(t *testing.T) {
 }
 
 func TestResolveNoSharedRowResumesFromEarliestSurvivingReply(t *testing.T) {
+	t.Parallel()
 	m := hub.ChatMark{ReadKey: key(9), ReadTrail: []hub.ReadKey{key(8)}}
 	st, _ := readpos.Resolve(context.Background(), rows(20, 21), m, time.Time{})
 	if st.State != readpos.History || !st.Key.IsZero() || st.Next.ID != 20 {
@@ -85,6 +89,7 @@ func TestResolveNoSharedRowResumesFromEarliestSurvivingReply(t *testing.T) {
 }
 
 func TestResolveWithoutKeyUsesSeenTimeOnce(t *testing.T) {
+	t.Parallel()
 	m := hub.ChatMark{SeenAt: time.Unix(250, 0)}
 	st, _ := readpos.Resolve(context.Background(), rows(1, 2, 3, 4), m, time.Time{})
 	if st.State != readpos.Baseline || st.Next.ID != 3 {
@@ -93,6 +98,7 @@ func TestResolveWithoutKeyUsesSeenTimeOnce(t *testing.T) {
 }
 
 func TestResolveWithoutAnyHistoryOpensAtBottom(t *testing.T) {
+	t.Parallel()
 	st, _ := readpos.Resolve(context.Background(), rows(1, 2), hub.ChatMark{}, time.Time{})
 	if st.State != readpos.None || st.Next.ID != 0 {
 		t.Fatalf("%+v", st)
@@ -100,6 +106,7 @@ func TestResolveWithoutAnyHistoryOpensAtBottom(t *testing.T) {
 }
 
 func TestResolveUsesAccountBaselineWhenNoSeenTime(t *testing.T) {
+	t.Parallel()
 	st, _ := readpos.Resolve(context.Background(), rows(1, 2, 3), hub.ChatMark{}, time.Unix(150, 0))
 	if st.State != readpos.Baseline || st.Next.ID != 2 {
 		t.Fatalf("%+v", st)
@@ -107,6 +114,7 @@ func TestResolveUsesAccountBaselineWhenNoSeenTime(t *testing.T) {
 }
 
 func TestVerifyRejectsWrongHash(t *testing.T) {
+	t.Parallel()
 	ok, err := readpos.Verify(context.Background(), rows(1, 2), hub.ReadKey{RowID: 2, Hash: "bad"})
 	if err != nil || ok {
 		t.Fatalf("%v %v", ok, err)

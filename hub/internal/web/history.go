@@ -19,6 +19,16 @@ const historyPages = 20
 // maxHistoryRows is the most rows one /history page returns.
 const maxHistoryRows = 500
 
+// historyDefault is how many rows a side has when the request names none.
+const historyDefault = 30
+
+// History anchors.
+const (
+	anchorAround = "around"
+	anchorBefore = "before"
+	anchorAfter  = "after"
+)
+
 func (s *Server) historyRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/sessions/{backend}/{session}/history", s.api(s.handleHistory))
 }
@@ -74,7 +84,10 @@ func withKey(h historyRow) json.RawMessage {
 	if json.Unmarshal(h.raw, &m) != nil {
 		return h.raw
 	}
-	k, _ := json.Marshal(formatKey(hub.ReadKey{RowID: h.id, Hash: h.row.Hash}))
+	k, err := json.Marshal(formatKey(hub.ReadKey{RowID: h.id, Hash: h.row.Hash}))
+	if err != nil {
+		return h.raw
+	}
 	m["key"] = k
 	b, err := json.Marshal(m)
 	if err != nil {
@@ -83,10 +96,10 @@ func withKey(h historyRow) json.RawMessage {
 	return b
 }
 
-func intParam(r *http.Request, name string, def int) int {
+func intParam(r *http.Request, name string) int {
 	n, err := strconv.Atoi(r.URL.Query().Get(name))
 	if err != nil || n < 0 {
-		return def
+		return historyDefault
 	}
 	return min(n, maxHistoryRows)
 }
@@ -102,7 +115,7 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	mode, raw := "", ""
-	for _, m := range []string{"around", "before", "after"} {
+	for _, m := range []string{anchorAround, anchorBefore, anchorAfter} {
 		if v := q.Get(m); v != "" {
 			mode, raw = m, v
 			break
@@ -116,12 +129,12 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	t := s.readTargetOf(r)
 	var wantBefore, wantAfter int
 	switch mode {
-	case "around":
-		wantBefore, wantAfter = intParam(r, "before", 30), intParam(r, "after", 30)
-	case "before":
-		wantBefore = max(intParam(r, "limit", 30), 1)
-	case "after":
-		wantAfter = max(intParam(r, "limit", 30), 1)
+	case anchorAround:
+		wantBefore, wantAfter = intParam(r, "before"), intParam(r, "after")
+	case anchorBefore:
+		wantBefore = max(intParam(r, "limit"), 1)
+	case anchorAfter:
+		wantAfter = max(intParam(r, "limit"), 1)
 	}
 	// Walk back until the page reaches wantBefore rows older than the key.
 	all, more, err := s.walkBack(r.Context(), pager, t, func(all []historyRow) bool { return olderThan(all, key.RowID) >= wantBefore+1 })
@@ -153,14 +166,14 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	out.Key = formatKey(hub.ReadKey{RowID: all[at].id, Hash: all[at].row.Hash})
 	lo, hi := at, at+1 // [lo, hi)
 	switch mode {
-	case "around":
+	case anchorAround:
 		lo, hi = max(at-wantBefore, 0), min(at+1+wantAfter, len(all))
-	case "before":
+	case anchorBefore:
 		lo, hi = max(at-wantBefore, 0), at
 		if !found {
 			hi = at + 1
 		}
-	case "after":
+	case anchorAfter:
 		lo, hi = at+1, min(at+1+wantAfter, len(all))
 	}
 	for _, h := range all[lo:hi] {

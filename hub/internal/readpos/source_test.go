@@ -25,7 +25,7 @@ func (p *pager) row(id int) json.RawMessage {
 	if p.role != nil {
 		role = p.role(id)
 	}
-	b, _ := json.Marshal(map[string]any{"row_kind": "message", "row_id": id, "role": role, "text": "t", "timestamp": float64(id * 100)})
+	b, _ := json.Marshal(map[string]any{"row_kind": "message", "row_id": id, "role": role, "text": "t", "timestamp": float64(id * 100)}) //nolint:errchkjson // a test row
 	return b
 }
 
@@ -62,6 +62,7 @@ func (p *pager) Page(_ context.Context, cursor string, latest bool) ([]json.RawM
 }
 
 func TestSourceGetFindsRowAcrossPages(t *testing.T) {
+	t.Parallel()
 	src := readpos.NewSource(&pager{n: 25, size: 10}, 10)
 	r, ok, err := src.Get(context.Background(), 23)
 	if err != nil || !ok || r.ID != 23 || r.Hash != readpos.Hash("assistant", "t", 23) {
@@ -73,6 +74,7 @@ func TestSourceGetFindsRowAcrossPages(t *testing.T) {
 }
 
 func TestSourceFirstReplySkipsUserRows(t *testing.T) {
+	t.Parallel()
 	p := &pager{n: 10, size: 4, role: func(id int) string {
 		if id < 7 {
 			return "user"
@@ -86,6 +88,7 @@ func TestSourceFirstReplySkipsUserRows(t *testing.T) {
 }
 
 func TestSourceFirstReplyAfterTime(t *testing.T) {
+	t.Parallel()
 	r, ok, _ := readpos.NewSource(&pager{n: 10, size: 3}, 10).FirstReplyAfterTime(context.Background(), time.Unix(450, 0))
 	if !ok || r.ID != 5 {
 		t.Fatalf("%+v %v", r, ok)
@@ -93,6 +96,7 @@ func TestSourceFirstReplyAfterTime(t *testing.T) {
 }
 
 func TestSourceReadsAtMostMaxPages(t *testing.T) {
+	t.Parallel()
 	p := &pager{n: 1000, size: 10}
 	_, ok, err := readpos.NewSource(p, 3).Get(context.Background(), 500)
 	if ok || err == nil || p.calls != 3 {
@@ -101,6 +105,7 @@ func TestSourceReadsAtMostMaxPages(t *testing.T) {
 }
 
 func TestSourceNearTailKeyCostsOnePageInAHugeChat(t *testing.T) {
+	t.Parallel()
 	p := &pager{n: 100000, size: 500}
 	src := readpos.NewSource(p, readpos.DefaultMaxPages)
 	r, ok, err := src.Get(context.Background(), 99900)
@@ -114,6 +119,7 @@ func TestSourceNearTailKeyCostsOnePageInAHugeChat(t *testing.T) {
 }
 
 func TestSourceMissingRowIsNotFoundWithoutError(t *testing.T) {
+	t.Parallel()
 	_, ok, err := readpos.NewSource(&pager{n: 10, size: 4}, 8).Get(context.Background(), 99)
 	if ok || err != nil {
 		t.Fatalf("ok=%v err=%v", ok, err)
@@ -121,6 +127,7 @@ func TestSourceMissingRowIsNotFoundWithoutError(t *testing.T) {
 }
 
 func TestSourceReachesRowsBeyondTwoThousand(t *testing.T) {
+	t.Parallel()
 	p := &pager{n: 6000, size: 500}
 	r, ok, err := readpos.NewSource(p, readpos.DefaultMaxPages).Get(context.Background(), 200)
 	if err != nil || !ok || r.ID != 200 {

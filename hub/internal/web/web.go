@@ -301,9 +301,11 @@ func New(cfg *config.Config, opts Options) (*Server, error) {
 		linkPage:    template.Must(template.New("link").Parse(linkHTML)),
 		refusedPage: template.Must(template.New("refused").Parse(refusedHTML)),
 		proxyPage:   template.Must(template.New("proxy").Parse(proxyErrorHTML)),
-		draining:    make(chan struct{}), readSubs: newReadSubs(), relay: opts.Relay,
-		instance: uuid.NewString()[:8],
-		version:  opts.Version, telegramSteps: telegramSteps(cfg), install: cfg.UI.Install,
+		draining:    make(chan struct{}),
+		instance:    uuid.NewString()[:8],
+		readSubs:    newReadSubs(),
+		relay:       opts.Relay,
+		version:     opts.Version, telegramSteps: telegramSteps(cfg), install: cfg.UI.Install,
 		diskWarnPercent: cfg.Device.DiskWarnPercent, diskWarnFreeGB: cfg.Device.DiskWarnFreeGB,
 	}
 	srv.startReadRelay()

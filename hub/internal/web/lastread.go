@@ -224,7 +224,7 @@ func (s *Server) handleReadPut(w http.ResponseWriter, r *http.Request) {
 	}
 	st.ClientID, st.Accepted, st.Reason = body.ClientID, &accepted, reason
 	if accepted {
-		s.publishRead(t, st)
+		s.publishRead(ctx, t, st)
 	}
 	writeJSON(w, http.StatusOK, st)
 }

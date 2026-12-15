@@ -83,7 +83,8 @@ func readMsg(st readState) (pushMsg, bool) {
 
 // publishRead tells the user's streams of this replica and, through the relay,
 // of the others.
-func (s *Server) publishRead(t readTarget, st readState) {
+func (s *Server) publishRead(ctx context.Context, t readTarget, st readState) {
+	pubCtx := context.WithoutCancel(ctx)
 	if m, ok := readMsg(st); ok {
 		s.readSubs.send(t.user, m)
 	}
@@ -102,7 +103,7 @@ func (s *Server) publishRead(t readTarget, st readState) {
 		return
 	}
 	go func() {
-		if err := s.relay.Publish(context.Background(), msg); err != nil {
+		if err := s.relay.Publish(pubCtx, msg); err != nil {
 			s.log.Warn("relay a read position", "error", err.Error())
 		}
 	}()
