@@ -175,8 +175,7 @@ class LateRecorderContextTests(unittest.TestCase):
         finally:
             var.reset(token)
         with mock.patch.object(created_paths, "traced_items", traced), \
-                mock.patch.object(created_paths, "CommandProbe", lambda *a, **k: object()), \
-                mock.patch.object(created_paths, "env_run", lambda *a, **k: None):
+                mock.patch.object(created_paths, "env_run", lambda *a, **k: lambda cmd: (0, "/home/alice")):
             threading.Thread(target=record, args=({"created": []},)).start()
             self.assertTrue(done.wait(5))
         self.assertEqual(seen, ["the-chat"])
@@ -209,8 +208,7 @@ class LateRecorderContextTests(unittest.TestCase):
             except Exception as exc:
                 errors.append(exc)
         with mock.patch.object(created_paths, "traced_items", traced), \
-                mock.patch.object(created_paths, "CommandProbe", lambda *a, **k: object()), \
-                mock.patch.object(created_paths, "env_run", lambda *a, **k: None):
+                mock.patch.object(created_paths, "env_run", lambda *a, **k: lambda cmd: (0, "/home/alice")):
             threads = [threading.Thread(target=run) for _ in range(2)]
             for t in threads:
                 t.start()
