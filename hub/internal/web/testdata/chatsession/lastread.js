@@ -202,5 +202,14 @@ const page = (rows, more) => ({ rows, has_before: !!(more && more.before), has_a
     assert.deepStrictEqual(ev, ["make:sub9", "start", "start", "refresh", "stop"]);
     delete W.HubReadMarker;
   }
+  for (const subagent of ["", "child"]) {
+    const events = [];
+    W.HubReadMarker = () => ({ start() { events.push("start"); }, stop() { events.push("stop"); }, check() {} });
+    const { c } = make(async () => null, {backend: "pc", session: "s1", subagent});
+    const stream = c.listen();
+    stream.close();
+    assert.deepStrictEqual(events, ["start", "stop"], "listen owns the read tracker, including the child stream");
+    delete W.HubReadMarker;
+  }
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });

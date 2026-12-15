@@ -136,8 +136,7 @@ window.HubChatSession = (() => {
       }
 
       // markerStart and markerStop run the read marker of this chat (HubReadMarker, chatlist.js) for
-      // the main chat and for a subagent's panel alike: opening or closing the panel calls them, as
-      // listen() is not used by a panel. The marker is made once; without it they do nothing.
+      // the main chat and a subagent panel alike, for the lifetime of their stream.
       markerStart() {
         if (!this.marker && window.HubReadMarker) {
           this.marker = window.HubReadMarker({ api, base: this.base, backend: this.ref.backend, session: this.ref.session, subagent: this.ref.subagent,
@@ -252,6 +251,7 @@ window.HubChatSession = (() => {
           w.after = !!r.has_after && r.rows.length > 0;
           if (this.divKey && !this.log.querySelector(".new")) this.setDivider(this.divKey);
           if (this.shown()) this.scroll.refresh();
+          this.marker?.check();
         } catch (err) {
           this.host.vreport.note("later:err");
         } finally {
@@ -264,6 +264,7 @@ window.HubChatSession = (() => {
         if (!this.hasAfter()) return false;
         this.win = null;
         this.earlier = null;
+        this.returningToTail = true;
         this.host.restream(this);
         if (this.host.onJump) this.host.onJump(this);
         return true;
@@ -321,7 +322,6 @@ window.HubChatSession = (() => {
       // unpark shows a parked chat again, at its newest message.
       unpark() {
         this.host.vreport.note("unpark");
-        this.markerStart();
         const p = this.parkedView;
         this.log.replaceChildren(this.parked);
         this.parked = null;
@@ -1116,6 +1116,7 @@ window.HubChatSession = (() => {
           log.insertBefore(this.olderBox, log.firstChild);
         }
         this.olderBox.insertBefore(frag, this.olderBox.firstChild);
+        this.marker?.check();
         if (this.divKey && !log.querySelector(".new")) this.setDivider(this.divKey);
         this.scroll.sync();
         if (this.shown()) this.host.decorate();
@@ -1544,8 +1545,24 @@ window.HubChatSession = (() => {
           failed: () => H.streamFailed(),
         // The quiet note waits 10 s, the grace of netgate.js, so a short drop shows nothing.
         }, { showAfter: 10000, query: () => (fp && !this.pending.length ? "fp=" + encodeURIComponent(fp) : "") });
+        this.attachScroll();
+        const seeking = this.host.jumpFor(this) || this.host.restoring();
+        if (!seeking && !this.returningToTail) this.markerStart();
+        this.returningToTail = false;
+        const onScroll = () => {
+          if (!this.win || !this.shown() || !this.scroll.hearing()) return;
+          const l = this.log;
+          if (l.scrollHeight - l.scrollTop <= l.clientHeight * 3) this.fetchLater();
+          if (this.ref.subagent && this.hasEarlier()) this.topUp();
+        };
+        this.log.addEventListener("scroll", onScroll, { passive: true });
         const tick = setInterval(() => { if (this.shown()) this.checkPending(); }, pendingCheck);
-        return { moving: () => s.moving(), close: () => { clearInterval(tick); s.close(); } };
+        return { moving: () => s.moving(), close: () => {
+          this.log.removeEventListener("scroll", onScroll);
+          this.markerStop();
+          clearInterval(tick);
+          s.close();
+        } };
       }
 
       // checkPending asks the hub which inputs it still queues. A message
