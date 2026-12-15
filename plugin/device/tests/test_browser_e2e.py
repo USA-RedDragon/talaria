@@ -131,6 +131,14 @@ class PluginEndToEnd(unittest.TestCase):
         tab = self.tool("browser_navigate", url=FORM + "/page")["tab_id"]
         snap = self.tool("browser_snapshot", tab_id=tab, mode="interactive")["snapshot"]
         link = self.ref(snap, "link")
+        floor = os.environ.get("TALARIA_E2E_PLUGIN_FLOOR")
+        if floor:
+            self.assertEqual(core.PLUGIN_VERSION, floor)
+            for ref in (link, self.ref(next(line for line in snap.splitlines() if "get blob" in line), "button")):
+                result = self.tool("browser_click", tab_id=tab, ref=ref)
+                self.assertNotIn("error", result)
+                self.assertNotIn("downloaded", result)
+            return  # the Go observer must see both Firefox dialogs, not just missing paths
         saved(self.tool("browser_click", tab_id=tab, ref=link))
         # The same page and refs must be usable immediately, without a reload.
         for label in ("get button", "get blob", "get http"):

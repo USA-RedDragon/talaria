@@ -124,3 +124,17 @@ jobs:
           echo "Extension $floor" >> "$GITHUB_STEP_SUMMARY"
           TALARIA_E2E_FLOOR_EXTENSION="$dir/extension/firefox" TALARIA_E2E_FLOOR_VERSION="$floor" \
             go test -count=1 -v -timeout 15m -run 'TestFirefoxEndToEnd|TestFirefoxBatchFlow|TestFirefoxSkillScriptPageLoads' ./internal/browser/firefoxtest/
+
+      - name: Current extension with the oldest supported plugin
+        env:
+          HERMES_BROWSER_E2E: "1"
+        run: |
+          floor=$(sed -n 's/^MIN_EXTENSION_VERSION = "\(.*\)"$/\1/p' plugin/device/browser.py)
+          test -n "$floor"
+          # Keep the current test driver but run the actual old plugin code.
+          dir=$(mktemp -d)
+          git archive HEAD | tar -x -C "$dir"
+          git archive "v$floor" -- plugin/device | tar -x -C "$dir"
+          cp plugin/device/tests/test_browser_e2e.py "$dir/plugin/device/tests/"
+          cd "$dir"
+          TALARIA_E2E_PLUGIN_FLOOR="$floor" go test -count=1 -v -timeout 3m -run '^TestFirefoxDownloadPrompt$' ./internal/browser/firefoxtest/

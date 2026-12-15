@@ -159,6 +159,7 @@ async function connect() {
       hostIndex = (hostIndex + 1) % HOSTS.length;
     }
     connecting = false;
+    redeemDownloads = false;
     port = null;
     showStatus();
     if (!replaced) {
@@ -214,6 +215,9 @@ async function onMessage(msg) {
     deviceID = typeof msg.device_id === "string" ? msg.device_id : "";
     // A daemon or plugin newer than this extension means a fix may wait in
     // an update that Firefox has not fetched yet.
+    // Older plugins discard tickets. Leave downloads entirely to Firefox
+    // until the connected plugin advertises a version that can redeem one.
+    redeemDownloads = compareVersions(msg.plugin_version, "0.32.63") >= 0;
     updater.noteVersions(msg.daemon_version, msg.plugin_version);
     return;
   }
@@ -1167,6 +1171,7 @@ async function downloadBlocked(details) {
 // A download can reach the picker before Firefox adds it to the download
 // list. Stop it at response headers; the existing daemon pulls the file on
 // the plugin's next call. Never match global downloads by URL or filename.
+let redeemDownloads = false;
 const downloadTickets = new Map();
 function issueDownload(tabId, documentId, file, now = Date.now()) {
   const token = crypto.randomUUID();
@@ -1249,6 +1254,7 @@ function watchAnchors(max) {
 }
 
 async function captureAnchors(tabId, frameId, act) {
+  if (!redeemDownloads) return act();
   await inFrame(tabId, frameId, watchAnchors, [MAX_DOWNLOAD_BYTES]);
   try {
     return await act();
@@ -1289,11 +1295,11 @@ function downloadResponse(details) {
   return { url: details.url, method: details.method };
 }
 browser.webRequest.onHeadersReceived.addListener(async (d) => {
-  if (!agentTabs.has(d.tabId)) return {};
+  if (!redeemDownloads || !agentTabs.has(d.tabId)) return {};
   const file = downloadResponse(d);
   if (!file) return {};
   const tab = await browser.tabs.get(d.tabId).catch(() => null);
-  if (!tab || !inGroup(tab)) return {};
+  if (!redeemDownloads || !tab || !inGroup(tab)) return {};
   intercept(d.tabId, file);
   return { cancel: true };
 }, { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "sub_frame"] }, ["blocking", "responseHeaders"]);

@@ -117,8 +117,24 @@ func TestFirefoxDownloadPrompt(t *testing.T) { //nolint:paralleltest // one Fire
 	}))
 	t.Logf("probe: %s", chromeEval(ctx, t, bc, probeJS))
 
+	// The relay does not send a plugin version in Welcome. Supply the same
+	// config message that a real device sends after connecting to the plugin.
+	floor := os.Getenv("TALARIA_E2E_PLUGIN_FLOOR")
+	if floor != "" {
+		b.SetPluginVersion(floor)
+	} else {
+		b.SetPluginVersion("0.32.63") // first plugin that redeems tickets
+	}
 	t.Setenv("HERMES_BROWSER_E2E_DOWNLOAD", "1")
 	pluginLayer(ctx, t, b, srv.URL, srv.URL, nil, "test_download_prompt")
+	if floor != "" {
+		st := dlProbe(ctx, t, bc, false)
+		t.Logf("plugin %s: %+v", floor, st)
+		if len(st.Windows) != 2 || !pickerShown(st) {
+			t.Fatalf("want both attachment and blob prompts with plugin %s: %+v", floor, st)
+		}
+		return
+	}
 	if st := dlProbe(ctx, t, bc, false); pickerShown(st) || len(st.Downloads) != 0 {
 		t.Fatalf("Firefox took over agent download: %+v", st)
 	}
