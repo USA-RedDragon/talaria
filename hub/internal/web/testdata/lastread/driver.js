@@ -8,7 +8,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 exports.sleep = sleep;
 
 const { spawn, spawnSync } = require("child_process");
-const hasXvfb = () => !spawnSync("sh", ["-c", "command -v Xvfb >/dev/null && command -v xdotool >/dev/null"]).status;
+const hasXvfb = () => spawnSync("sh", ["-c", "command -v Xvfb >/dev/null"]).status === 0;
 // startXvfb starts an X server on a free display and resolves once it says which.
 const startXvfb = () => new Promise((res, rej) => {
   const proc = spawn("Xvfb", ["-displayfd", "3", "-screen", "0", "1400x1000x24", "-nolisten", "tcp"], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
@@ -46,7 +46,19 @@ exports.launch = async (bin, dir, opts = {}) => {
       xclick: async () => {
         if (!x) return;
         if (x.proc.exitCode !== null || x.proc.signalCode) throw new Error("the owned Xvfb is gone");
-        require("child_process").execFileSync("xdotool", ["mousemove", "640", "450", "click", "1"], { env: { DISPLAY: x.display, PATH: process.env.PATH } });
+        // Firefox already requires libXtst; do not require a separate desktop automation tool in CI.
+        require("child_process").execFileSync("python3", ["-I", "-c", `
+import ctypes as c
+lib = c.CDLL('libX11.so.6')
+test = c.CDLL('libXtst.so.6')
+lib.XOpenDisplay.restype = c.c_void_p
+display = c.c_void_p(lib.XOpenDisplay(None))
+if not display: raise RuntimeError('isolated display unavailable')
+test.XTestFakeMotionEvent(display, -1, 640, 450, 0)
+for down in (1, 0): test.XTestFakeButtonEvent(display, 1, down, 0)
+lib.XSync(display, 0)
+lib.XCloseDisplay(display)
+`], { timeout: 5000, env: { DISPLAY: x.display, PATH: process.env.PATH } });
       },
       click: (px, py) => c.send("input.performActions", { context: c.context, actions: [{ type: "pointer", id: "mouse", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerMove", x: Math.round(px), y: Math.round(py) }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }] }] }),
       shot: async () => (await c.send("browsingContext.captureScreenshot", { context: c.context })).data,
