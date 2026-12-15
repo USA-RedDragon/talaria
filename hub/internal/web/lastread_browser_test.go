@@ -93,20 +93,32 @@ func lastRead(t *testing.T, bin, name string) {
 	ms := make([]map[string]any, 0, 240)
 	for i := range 120 {
 		ms = append(ms,
-			map[string]any{kRole: roleUser, kText: fmt.Sprintf("question %d", i), "row_id": int64(2*i + 1), kTimestamp: base + float64(i*60)},
-			map[string]any{kRole: roleAssistant, kText: strings.Repeat(fmt.Sprintf("Answer %d fills the log with words. ", i), 6), "row_id": int64(2*i + 2), kTimestamp: base + float64(i*60+30)})
+			map[string]any{kRole: roleUser, kText: fmt.Sprintf("question %d", i), keyRowID: int64(2*i + 1), kTimestamp: base + float64(i*60)},
+			map[string]any{kRole: roleAssistant, kText: strings.Repeat(fmt.Sprintf("Answer %d fills the log with words. ", i), 6), keyRowID: int64(2*i + 2), kTimestamp: base + float64(i*60+30)})
 	}
 	e.gw.AddSession(&gatewaytest.Session{ID: "s9", Title: "Last read", StartedAt: 900, Messages: ms, ResumeWindow: 40})
 	e.gw.AddSession(&gatewaytest.Session{ID: "s10", Title: "No history", StartedAt: 901, Messages: ms[:4]})
 
+	do := make(chan func())
+	go func() {
+		for f := range do {
+			f()
+		}
+	}()
+	t.Cleanup(func() { close(do) })
 	poke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fin := make(chan struct{})
 		switch r.URL.Path {
 		case "/reply":
-			e.gw.StoreReply("s9", r.URL.Query().Get("text"))
+			text := r.URL.Query().Get("text")
+			do <- func() { e.gw.StoreReply("s9", text); close(fin) }
 		case "/compact":
 			keep, _ := strconv.Atoi(r.URL.Query().Get("keep"))
-			e.gw.Compact("s9", "Summary of the earlier chat", keep)
+			do <- func() { e.gw.Compact("s9", "Summary of the earlier chat", keep); close(fin) }
+		default:
+			close(fin)
 		}
+		<-fin
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(poke.Close)
