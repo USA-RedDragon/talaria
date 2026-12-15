@@ -124,6 +124,8 @@ func (s *Server) readSnapshot(ctx context.Context, cs hub.ChatStore, t readTarge
 		nk := hub.ReadKey{RowID: pos.Next.ID, Hash: pos.Next.Hash}
 		out.NextKey, out.NextRowID, out.NextHash = formatKey(nk), nk.RowID, nk.Hash
 	}
+	// Unread is a reminder the user set, or a reply past the read position.
+	out.Unread = m.Unread || out.NextKey != ""
 	return out, nil
 }
 

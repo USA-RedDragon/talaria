@@ -47,7 +47,7 @@ func TestLastReadPutGet(t *testing.T) {
 	k2 := rowKey(roleAssistant, "a1", 2)
 	got = readJSON{}
 	if s := putRead(t, c, http.MethodPut, u, m.CSRF, map[string]string{"key": k2, "client_id": "tab-1"}, &got); s != http.StatusOK ||
-		got.Accepted == nil || !*got.Accepted || got.Key != k2 || got.NextKey != rowKey(roleAssistant, "a2", 4) || got.ClientID != "tab-1" || got.State != "saved" {
+		got.Accepted == nil || !*got.Accepted || got.Key != k2 || got.NextKey != rowKey(roleAssistant, "a2", 4) || got.ClientID != "tab-1" || got.State != "saved" || !got.Unread {
 		t.Fatalf("put = %d %+v", s, got)
 	}
 	got = readJSON{}
