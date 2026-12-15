@@ -220,9 +220,10 @@ type ChatStore interface {
 	// now, and clears a hand-set unread mark.
 	MarkRead(ctx context.Context, user, backendID, sessionID string, at time.Time) error
 	// AdvanceRead moves the chat's read key forward to k and reports whether
-	// it moved. A key at or before the current one changes nothing. A hand
-	// unread mark stays.
-	AdvanceRead(ctx context.Context, user, backendID, sessionID string, k ReadKey) (bool, error)
+	// it moved, atomically. A key at or before the current one changes
+	// nothing. caughtUp marks the chat read now and clears unread; else it
+	// is marked unread.
+	AdvanceRead(ctx context.Context, user, backendID, sessionID string, k ReadKey, caughtUp bool) (bool, error)
 	// ReplaceReadKey sets the read key to k (it may go back) only while the
 	// stored key is still expect; otherwise it fails with ErrStaleReadKey.
 	ReplaceReadKey(ctx context.Context, user, backendID, sessionID string, k, expect ReadKey) error

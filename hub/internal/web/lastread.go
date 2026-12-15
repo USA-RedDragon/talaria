@@ -176,7 +176,7 @@ func (s *Server) handleReadPut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if found {
-			if _, err := cs.AdvanceRead(ctx, t.user, t.backend, t.storeID(), k); err != nil {
+			if _, err := cs.AdvanceRead(ctx, t.user, t.backend, t.storeID(), k, true); err != nil {
 				s.fail(w, err)
 				return
 			}
@@ -204,7 +204,13 @@ func (s *Server) handleReadPut(w http.ResponseWriter, r *http.Request) {
 		case !good:
 			accepted, reason = false, "history"
 		default:
-			moved, err := cs.AdvanceRead(ctx, t.user, t.backend, t.storeID(), k)
+			src := readpos.NewSource(pageSource{p: pager, t: t}, maxReadPages)
+			_, more, nerr := src.FirstReplyAfter(ctx, k.RowID)
+			if nerr != nil {
+				accepted, reason = false, "unverified"
+				break
+			}
+			moved, err := cs.AdvanceRead(ctx, t.user, t.backend, t.storeID(), k, !more)
 			if err != nil {
 				s.fail(w, err)
 				return

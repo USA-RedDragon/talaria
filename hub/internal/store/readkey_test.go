@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,22 +31,22 @@ func TestAdvanceReadIsForwardOnly(t *testing.T) {
 		if m := get(userCarol); !m.ReadKey.IsZero() {
 			t.Fatalf("key before any read = %+v", m.ReadKey)
 		}
-		ok, err := s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 10, Hash: hashTen})
+		ok, err := s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 10, Hash: hashTen}, false)
 		if err != nil || !ok {
 			t.Fatalf("first advance = %v %v", ok, err)
 		}
-		ok, err = s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 4, Hash: "h4"})
+		ok, err = s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 4, Hash: "h4"}, false)
 		if err != nil || ok {
 			t.Fatalf("backward advance = %v %v, want rejected", ok, err)
 		}
 		if m := get(userCarol); m.ReadKey != (hub.ReadKey{RowID: 10, Hash: hashTen}) {
 			t.Fatalf("key after backward write = %+v", m.ReadKey)
 		}
-		ok, _ = s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 10, Hash: hashTen})
+		ok, _ = s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 10, Hash: hashTen}, false)
 		if ok {
 			t.Fatal("same key reported as moved")
 		}
-		if ok, _ = s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 25, Hash: "h25"}); !ok {
+		if ok, _ = s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 25, Hash: "h25"}, false); !ok {
 			t.Fatal("forward advance rejected")
 		}
 		m := get(userCarol)
@@ -63,7 +64,7 @@ func TestReadTrailKeepsRecentKeysOnly(t *testing.T) {
 	backends(t, func(t *testing.T, s *store.Store) {
 		ctx := context.Background()
 		for i := int64(1); i <= 30; i++ {
-			if _, err := s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: i, Hash: "h"}); err != nil {
+			if _, err := s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: i, Hash: "h"}, false); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -80,7 +81,7 @@ func TestManualUnreadKeepsKeyAndReadClearsIt(t *testing.T) {
 	backends(t, func(t *testing.T, s *store.Store) {
 		ctx := context.Background()
 		ref := hub.SessionRef{BackendID: backendB, SessionID: chatOne}
-		_, _ = s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 7, Hash: "h7"})
+		_, _ = s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 7, Hash: "h7"}, false)
 		if err := s.MarkUnread(ctx, userCarol, backendB, chatOne); err != nil {
 			t.Fatal(err)
 		}
@@ -88,7 +89,7 @@ func TestManualUnreadKeepsKeyAndReadClearsIt(t *testing.T) {
 		if m := marks[ref]; !m.Unread || m.ReadKey.RowID != 7 {
 			t.Fatalf("after mark unread = %+v", m)
 		}
-		if _, err := s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 9, Hash: "h9"}); err != nil {
+		if _, err := s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 9, Hash: "h9"}, false); err != nil {
 			t.Fatal(err)
 		}
 		marks, _, _ = s.ChatMarks(ctx, userCarol)
@@ -105,11 +106,55 @@ func TestManualUnreadKeepsKeyAndReadClearsIt(t *testing.T) {
 	})
 }
 
+func TestAdvanceReadCaughtUpClearsUnreadAndPartialSetsIt(t *testing.T) {
+	t.Parallel()
+	backends(t, func(t *testing.T, s *store.Store) {
+		ctx := context.Background()
+		now := time.UnixMilli(1_700_000_000_000)
+		s.SetClock(func() time.Time { return now })
+		ref := hub.SessionRef{BackendID: backendB, SessionID: chatOne}
+		if _, err := s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 3, Hash: "h"}, false); err != nil {
+			t.Fatal(err)
+		}
+		marks, _, _ := s.ChatMarks(ctx, userCarol)
+		if m := marks[ref]; !m.Unread {
+			t.Fatalf("partial read must leave the chat unread: %+v", m)
+		}
+		if _, err := s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 9, Hash: "h"}, true); err != nil {
+			t.Fatal(err)
+		}
+		marks, _, _ = s.ChatMarks(ctx, userCarol)
+		if m := marks[ref]; m.Unread || !m.SeenAt.Equal(now) || m.ReadKey.RowID != 9 {
+			t.Fatalf("caught up = %+v", m)
+		}
+	})
+}
+
+func TestAdvanceReadConcurrentWritersNeverRegress(t *testing.T) {
+	t.Parallel()
+	backends(t, func(t *testing.T, s *store.Store) {
+		ctx := context.Background()
+		var wg sync.WaitGroup
+		for i := int64(1); i <= 40; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, _ = s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: i, Hash: "h"}, false)
+			}()
+		}
+		wg.Wait()
+		marks, _, _ := s.ChatMarks(ctx, userCarol)
+		if got := marks[hub.SessionRef{BackendID: backendB, SessionID: chatOne}].ReadKey.RowID; got != 40 {
+			t.Fatalf("key = %d, want 40", got)
+		}
+	})
+}
+
 func TestReplaceReadKeyMovesBackForRewrittenHistory(t *testing.T) {
 	t.Parallel()
 	backends(t, func(t *testing.T, s *store.Store) {
 		ctx := context.Background()
-		_, _ = s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 50, Hash: hashOld})
+		_, _ = s.AdvanceRead(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 50, Hash: hashOld}, false)
 		if err := s.ReplaceReadKey(ctx, userCarol, backendB, chatOne, hub.ReadKey{RowID: 40, Hash: "shared"}, hub.ReadKey{RowID: 50, Hash: hashOld}); err != nil {
 			t.Fatal(err)
 		}

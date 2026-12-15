@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 	"github.com/USA-RedDragon/talaria/hub/internal/readpos"
@@ -117,5 +118,32 @@ func TestLastReadRejectsStaleAndKeepsReminder(t *testing.T) {
 	}
 	if s := putRead(t, c, u, csrf, map[string]string{fieldKey: "bogus"}, nil); s != http.StatusBadRequest {
 		t.Fatalf("bad key = %d", s)
+	}
+}
+
+func TestLastReadUpdatesTheChatListUnreadDot(t *testing.T) {
+	t.Parallel()
+	e := setup(t)
+	e.gw.AddSession(&gatewaytest.Session{ID: "s2", Title: titleSecond, Live: true, StartedAt: float64(time.Now().Add(2*time.Second).Unix()), Messages: []map[string]any{
+		{kRole: roleUser, keyText: "q1"}, {kRole: roleAssistant, keyText: "a1"},
+		{kRole: roleUser, keyText: "q2"}, {kRole: roleAssistant, keyText: "a2"}}})
+	c := client(t)
+	m := login(t, e, c)
+	u := e.url + "/api/sessions/pc/s2/read"
+	if !listed(t, e, c)["s2"].Unread {
+		t.Fatal("a chat never read is not unread")
+	}
+	if s := putRead(t, c, u, m.CSRF, map[string]string{fieldKey: rowKey(roleAssistant, "a1", 2)}, nil); s != http.StatusOK {
+		t.Fatalf("put = %d", s)
+	}
+	if !listed(t, e, c)["s2"].Unread {
+		t.Fatal("a partial read must leave the dot")
+	}
+	time.Sleep(3 * time.Second) // seen time passes the chat's change time
+	if s := putRead(t, c, u, m.CSRF, map[string]string{fieldKey: rowKey(roleAssistant, "a2", 4)}, nil); s != http.StatusOK {
+		t.Fatalf("put = %d", s)
+	}
+	if listed(t, e, c)["s2"].Unread {
+		t.Fatal("a caught-up read must clear the dot")
 	}
 }

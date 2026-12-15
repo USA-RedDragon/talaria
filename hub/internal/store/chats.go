@@ -254,8 +254,11 @@ func (s *Store) writeReadKey(ctx context.Context, tx *sql.Tx, user, backendID, s
 	return err
 }
 
-// AdvanceRead moves user's read key of a chat forward only.
-func (s *Store) AdvanceRead(ctx context.Context, user, backendID, sessionID string, k hub.ReadKey) (bool, error) {
+// AdvanceRead moves user's read key of a chat forward only, in one
+// transaction that holds the row (FOR UPDATE on PostgreSQL), so two writers
+// never regress it. A caught-up read (the key is the last reply) marks the
+// chat read now and clears the unread mark; a partial one marks it unread.
+func (s *Store) AdvanceRead(ctx context.Context, user, backendID, sessionID string, k hub.ReadKey, caughtUp bool) (bool, error) {
 	if k.RowID <= 0 {
 		return false, nil
 	}
@@ -264,17 +267,50 @@ func (s *Store) AdvanceRead(ctx context.Context, user, backendID, sessionID stri
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	cur, trail, err := s.readKeyState(ctx, tx, user, backendID, sessionID)
-	if err != nil {
+	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO chat_marks ("user", backend_id, session_id) VALUES (?, ?, ?)
+		ON CONFLICT ("user", backend_id, session_id) DO NOTHING`), user, backendID, sessionID); err != nil {
+		return false, err
+	}
+	lock := ""
+	if s.dialect == postgresDialect {
+		lock = " FOR UPDATE"
+	}
+	var (
+		cur   hub.ReadKey
+		trail string
+	)
+	if err := tx.QueryRowContext(ctx, s.q(`SELECT read_row, read_hash, read_trail FROM chat_marks WHERE "user" = ? AND backend_id = ? AND session_id = ?`+lock),
+		user, backendID, sessionID).Scan(&cur.RowID, &cur.Hash, &trail); err != nil {
 		return false, err
 	}
 	if k.RowID <= cur.RowID {
 		return false, nil
 	}
-	if !cur.IsZero() {
-		trail = append(trail, cur)
+	var tr []hub.ReadKey
+	if trail != "" {
+		_ = json.Unmarshal([]byte(trail), &tr)
 	}
-	if err := s.writeReadKey(ctx, tx, user, backendID, sessionID, k, trail); err != nil {
+	if !cur.IsZero() {
+		tr = append(tr, cur)
+	}
+	if len(tr) > hub.ReadTrailMax {
+		tr = tr[len(tr)-hub.ReadTrailMax:]
+	}
+	tb, err := json.Marshal(tr)
+	if err != nil {
+		return false, err
+	}
+	now := s.now().UnixMilli()
+	res, err := tx.ExecContext(ctx, s.q(`UPDATE chat_marks SET read_row = ?, read_hash = ?, read_trail = ?,
+		unread = CASE WHEN ? = 1 THEN 0 ELSE 1 END,
+		seen_at = CASE WHEN ? = 1 AND seen_at < ? THEN ? ELSE seen_at END
+		WHERE "user" = ? AND backend_id = ? AND session_id = ? AND read_row < ?`),
+		k.RowID, k.Hash, string(tb), boolInt(caughtUp), boolInt(caughtUp), now, now, user, backendID, sessionID, k.RowID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
 		return false, err
 	}
 	return true, tx.Commit()
