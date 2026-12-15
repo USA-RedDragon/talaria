@@ -3765,9 +3765,9 @@ def _screenshot(args: dict, conn: Any, sid: str) -> str:
 
 # --- schemas -----------------------------------------------------------------------------------
 
-_TAB = {"type": "integer", "description": "Default: the last tab used"}
-_REF = {"type": "string", "description": "Ref from the last snapshot"}
-_FULL = {"type": "boolean", "description": "Whole page, not only the visible part"}
+_TAB = {"type": "integer", "description": "Default: last used"}
+_REF = {"type": "string", "description": "Last snapshot ref"}
+_FULL = {"type": "boolean", "description": "Capture entire page"}
 _WAIT = {
     "wait_for": {"type": "string", "description": "First wait until this text shows"},
     "wait_selector": {"type": "string", "description": "First wait until this CSS selector matches"},
