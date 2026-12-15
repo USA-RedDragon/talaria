@@ -56,6 +56,9 @@ type Options struct {
 	// KeepAlive is the interval of SSE comments that keep idle proxies
 	// from closing a stream. Default 15s.
 	KeepAlive time.Duration
+	// Relay carries read.changed events to the other hub replicas that share
+	// a store. Nil for a single replica.
+	Relay Relay
 	// Devices turns on the pairing page and the device list. Nil when
 	// device.enabled is off.
 	Devices hub.DeviceStore
@@ -213,6 +216,8 @@ type Server struct {
 	deviceBackendIDs map[string]bool
 	backendNames     map[string]string
 	instance         string
+	readSubs         *readSubs
+	relay            Relay
 	agent            *agentcfg.Service
 	agentAdmins      map[string][]string
 	skillShares      SkillShareStore
@@ -275,7 +280,7 @@ func New(cfg *config.Config, opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{
+	srv := &Server{
 		swr:   newSWRCaches(),
 		agent: opts.Agent, agentAdmins: agentAdmins, skillShares: opts.SkillShares, telegram: opts.Telegram, updates: opts.Updates,
 		snapshot: opts.Snapshot, scratch: opts.Scratch, hubKeys: hubKeys(cfg), started: opts.Started,
@@ -296,11 +301,13 @@ func New(cfg *config.Config, opts Options) (*Server, error) {
 		linkPage:    template.Must(template.New("link").Parse(linkHTML)),
 		refusedPage: template.Must(template.New("refused").Parse(refusedHTML)),
 		proxyPage:   template.Must(template.New("proxy").Parse(proxyErrorHTML)),
-		draining:    make(chan struct{}),
+		draining:    make(chan struct{}), readSubs: newReadSubs(), relay: opts.Relay,
 		instance:    uuid.NewString()[:8],
 		version:     opts.Version, telegramSteps: telegramSteps(cfg), install: cfg.UI.Install,
 		diskWarnPercent: cfg.Device.DiskWarnPercent, diskWarnFreeGB: cfg.Device.DiskWarnFreeGB,
-	}, nil
+	}
+	srv.startReadRelay()
+	return srv, nil
 }
 
 // authState is how the server logs people in.

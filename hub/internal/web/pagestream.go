@@ -269,7 +269,7 @@ func (s *Server) handlePageStream(w http.ResponseWriter, r *http.Request) {
 // joinPageTopics puts a page's stream on the topics it asked for and returns
 // the funcs that leave them.
 func (s *Server) joinPageTopics(user, names string, view pageView, sub *pushSub) []func() {
-	leaves := []func(){s.push.join(listTopic(user), sub, s.listProducer(user))}
+	leaves := []func(){s.push.join(listTopic(user), sub, s.listProducer(user)), s.readSubs.join(user, sub)}
 	for _, name := range strings.Split(names, ",") {
 		f, ok := feedNamed(strings.TrimSpace(name))
 		if !ok {

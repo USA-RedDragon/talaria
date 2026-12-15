@@ -17,6 +17,9 @@ import (
 // reads, Data its whole state.
 type pushMsg struct {
 	Kind string
+	// Key tells apart messages of one kind that are about different things
+	// (the chats of read.changed); "" for a kind with one message.
+	Key  string
 	Data json.RawMessage
 }
 
@@ -36,7 +39,7 @@ func (s *pushSub) put(m pushMsg) {
 	s.mu.Lock()
 	replaced := false
 	for i := range s.pending {
-		if s.pending[i].Kind == m.Kind {
+		if s.pending[i].Kind == m.Kind && s.pending[i].Key == m.Key {
 			s.pending[i], replaced = m, true
 			break
 		}
