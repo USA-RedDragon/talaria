@@ -207,6 +207,7 @@ window.HubChatSession = (() => {
         }
         this.turn = null;
         this.groupTools(null);
+        if (!data.has_after) this.placeKept();
         this.win = { before: !!data.has_before, after: !!data.has_after, first: rows.length ? rows[0].key : "", last: rows.length ? rows[rows.length - 1].key : "" };
         if (data.has_before) this.earlier = { win: true, cursor: "", busy: false, done: false };
         this.attachScroll();
