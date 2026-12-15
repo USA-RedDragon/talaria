@@ -265,11 +265,13 @@ jobs:
           fetch=(python3 scripts/amo-signed-xpi.py "$id" "$version" "$SIGNED_DIR")
           rc=0
           "${fetch[@]}" 0 || rc=$?
-          if [ "$rc" -eq 2 ]; then
-            npx --yes "$WEB_EXT" sign --channel unlisted --approval-timeout=0 --source-dir "$EXT_DIR" --artifacts-dir "$SIGNED_DIR/web-ext" || echo "web-ext stopped before approval; polling AMO for the version"
-            rc=0
+          if [ "$rc" -eq 0 ]; then
+            exit 0 # The first fetch already downloaded the signed file.
           fi
-          [ "$rc" -eq 0 ] || "${fetch[@]}" 10800
+          if [ "$rc" -eq 2 ]; then
+            npx --yes "$WEB_EXT" sign --channel unlisted --approval-timeout=0 --source-dir "$EXT_DIR" --artifacts-dir "$SIGNED_DIR/web-ext"
+          fi
+          "${fetch[@]}" 10800
 
       - name: Publish the signed extension and updates.json
         if: steps.plan.outputs.sign == 'true' && steps.carry.outputs.carry != 'true'
