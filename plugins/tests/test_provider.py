@@ -1,4 +1,6 @@
 """The delegation provider and the hooks, against Hermes's own base classes."""
+import contextlib
+
 import pytest
 
 from agent.delegation_provider import DelegationRouteError
@@ -9,9 +11,16 @@ from test_routes import CONFIG
 @pytest.fixture
 def plugin(routes, hermes_home, monkeypatch):
     mod = load("subagent-routes", "__init__.py", "hermes_subagent_routes_plugin")
-    monkeypatch.setattr(routes, "tip", lambda sid: sid)
-    monkeypatch.setattr(routes, "lineage", lambda sid: [sid] if sid else [])
     routes._cache.update(key=None, data={})
+
+    class Reads:
+        get_session = staticmethod(lambda sid: None)
+        compression_tip = staticmethod(lambda sid: sid)
+
+    @contextlib.contextmanager
+    def reads():
+        yield Reads()
+    monkeypatch.setattr(routes, "_db", reads)
     monkeypatch.setattr(mod, "_session_id", lambda: "chat-1")
     return mod
 
@@ -168,3 +177,86 @@ def test_schema_lists_store_routes_and_edits(provider, routes):
     assert params["option"]["enum"] == ["cheap", "mid", "strong", "local", "new"]
     assert "cheap: Fast, edited." in params["option"]["description"]
     assert provider.route_task({"option": "new"}, CONFIG)["model"] == "z-1"
+
+
+# --- the pin the note announces is the pin route_task applies ---
+
+
+def test_task_session_id_beats_the_ambient_one(plugin, provider, routes, monkeypatch):
+    routes.set_choice("chat-1", "strong")
+    monkeypatch.setattr(plugin, "_session_id", lambda: "")  # the delegate thread has no ambient chat
+    got = provider.route_task({"session_id": "chat-1"}, CONFIG)
+    assert got["label"] == "strong" and got["model"] == "m-3"
+    monkeypatch.setattr(plugin, "_session_id", lambda: "other-chat")
+    assert provider.route_task({"session_id": "chat-1"}, CONFIG)["label"] == "strong"
+
+
+def test_pinned_result_names_the_pin_and_forbids_fallbacks(provider, routes):
+    routes.set_choice("chat-1", "strong")
+    got = provider.route_task({"option": "cheap"}, CONFIG)
+    assert got["pinned_option"] == "strong" and got["fallback_providers"] == []
+    assert "pinned_option" not in provider.route_task({"option": "cheap"} | {"session_id": "nobody"}, CONFIG)
+
+
+def test_note_and_route_agree_on_the_pin(plugin, provider, routes, monkeypatch):
+    routes.set_choice("chat-1", "strong")
+    monkeypatch.setattr("tools.delegate_tool_config._load_config", lambda: CONFIG, raising=False)
+    hook = plugin._on_pre_llm_call(session_id="chat-1", platform="cli", conversation_history=[])
+    assert "route `strong`" in hook["context"]
+    assert provider.route_task({"session_id": "chat-1"}, CONFIG)["label"] == "strong"
+
+
+def test_invalid_pin_note_matches_the_refusal(plugin, routes, monkeypatch):
+    routes.set_choice("chat-1", "astra")
+    monkeypatch.setattr("tools.delegate_tool_config._load_config", lambda: CONFIG)
+    note = plugin._on_pre_llm_call(session_id="chat-1", platform="cli")["context"]
+    assert "astra" in note and "not an available route" in note and ": auto" not in note
+
+
+def test_a_pin_that_is_not_a_route_fails_closed(provider, routes):
+    routes.set_choice("chat-1", "astra")  # not among the configured routes
+    with pytest.raises(DelegationRouteError, match="astra"):
+        provider.route_task({}, CONFIG)
+    with pytest.raises(DelegationRouteError):
+        provider.route_task({"option": "cheap"}, CONFIG)
+
+
+def test_an_unreadable_choices_file_fails_closed(provider, routes):
+    path = routes.store_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{not json")
+    with pytest.raises(DelegationRouteError):
+        provider.route_task({}, CONFIG)
+
+
+def test_an_unreadable_session_store_fails_closed_when_pins_exist(plugin, provider, routes, monkeypatch):
+    routes.set_choice("chat-1", "strong")
+    @contextlib.contextmanager
+    def broken():
+        raise OSError("db down")
+        yield
+    monkeypatch.setattr(routes, "_db", broken)
+    with pytest.raises(DelegationRouteError):
+        provider.route_task({}, CONFIG)
+
+
+def test_diagnostic_bypasses_only_a_route_pin(provider, routes):
+    routes.set_choice("chat-1", "strong")
+    got = provider.route_task({"option": "cheap", "diagnostic": True}, CONFIG)
+    assert got["label"] == "cheap" and "pinned_option" not in got
+    with pytest.raises(DelegationRouteError):  # unpinned-only routes still refused
+        provider.route_task({"option": "paid", "diagnostic": True}, CONFIG)
+
+
+def test_diagnostic_never_bypasses_none(provider, routes):
+    routes.set_choice("chat-1", "none")
+    with pytest.raises(DelegationRouteError):
+        provider.route_task({"option": "cheap", "diagnostic": True}, CONFIG)
+
+
+def test_diagnostic_help_has_no_side_effects(plugin, provider, routes):
+    plugin._starting.clear()
+    routes.set_choice("chat-1", "help-strong")
+    for _ in range(3):  # never starts a helper, so never "busy"
+        assert provider.route_task({"option": "strong", "diagnostic": True}, CONFIG)["label"] == "strong (help)"
+    assert provider.route_task({"option": "strong"}, CONFIG)["label"] == "strong (help)"  # first real one still free

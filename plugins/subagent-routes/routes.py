@@ -204,7 +204,7 @@ def store_path() -> Path:
     return Path(get_hermes_home()) / "subagent-routes" / "choices.json"
 
 
-def _read() -> dict[str, dict[str, Any]]:
+def _read(*, strict: bool = False) -> dict[str, dict[str, Any]]:
     path = store_path()
     try:
         st = path.stat()
@@ -217,10 +217,16 @@ def _read() -> dict[str, dict[str, Any]]:
     try:
         data = json.loads(path.read_text())
     except (OSError, ValueError):
-        logger.warning("subagent-routes: %s is unreadable; every chat is on auto", path)
-        data = {}
+        if strict:
+            raise
+        logger.warning("subagent-routes: %s is unreadable", path)
+        return {}
     sessions = data.get("sessions") if isinstance(data, dict) else None
-    sessions = {k: v for k, v in (sessions or {}).items() if isinstance(v, dict) and isinstance(v.get("choice"), str)}
+    if not isinstance(sessions, dict):
+        if strict:
+            raise ValueError("Invalid choices file")
+        return {}
+    sessions = {k: v for k, v in sessions.items() if isinstance(v, dict) and isinstance(v.get("choice"), str)}
     with _cache_lock:
         _cache.update(key=key, data=sessions)
     return sessions
@@ -467,7 +473,8 @@ def _bool_map(value: Any) -> dict[str, bool]:
     return {k: v for k, v in value.items() if isinstance(v, bool)} if isinstance(value, Mapping) else {}
 
 
-def chat_state(session_id: str, cfg: Mapping[str, Any], store: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
+def chat_state(session_id: str, cfg: Mapping[str, Any], store: Optional[Mapping[str, Any]] = None,
+               *, strict: bool = False) -> dict[str, Any]:
     """Everything a chat's subagents follow: its effective profile (a matching fenced deployment profile, else the
     picked one, else the first match), the routes in the chat's order (the profile's first; a fenced chat sees only
     its profile's), the ones Auto may pick (chat switch > profile switch > the route's ``auto``), the description in
@@ -510,7 +517,7 @@ def chat_state(session_id: str, cfg: Mapping[str, Any], store: Optional[Mapping[
     for n, value in chat_text.items():
         if n in descriptions and isinstance(value, str) and value.strip():
             descriptions[n] = " ".join(value.split())
-    stored, ids = stored_choice(session_id)
+    stored, ids = stored_choice(session_id, strict=strict)
     fallback = settings.get("subagents") if isinstance(settings.get("subagents"), str) else AUTO
     choice = stored if stored and valid_choice(stored, opts) else (
         AUTO if stored else (fallback if valid_choice(fallback, opts) else AUTO))
@@ -518,7 +525,8 @@ def chat_state(session_id: str, cfg: Mapping[str, Any], store: Optional[Mapping[
             "locked": fence is not None, "offered": [fence] if fence is not None else profiles,
             "entry": entry, "overrides": overrides, "settings": settings, "profile_routes": profile_routes,
             "order": order, "auto": auto, "descriptions": descriptions, "choice": choice,
-            "stored_choice": stored, "ids": ids or [session_id]}
+            "stored_choice": stored, "invalid_pin": (stored or fallback) if not valid_choice(stored or fallback, opts) else None,
+            "ids": ids or [session_id]}
 
 
 # --- edits the dashboard API makes to the store ---
@@ -951,7 +959,7 @@ def _db():
             db.close()
 
 
-def lineage(session_id: str) -> list[str]:
+def lineage(session_id: str, *, strict: bool = False) -> list[str]:
     """``session_id`` and its compression parents, nearest first (a branch, reset or subagent child stops it)."""
     ids = [session_id] if session_id else []
     if not session_id:
@@ -966,28 +974,32 @@ def lineage(session_id: str) -> list[str]:
                 ids.append(parent)
                 row = db.get_session(parent)
     except Exception as exc:
+        if strict:
+            raise
         logger.warning("subagent-routes: could not read the lineage of %s: %s", session_id, exc)
     return ids
 
 
-def tip(session_id: str) -> str:
+def tip(session_id: str, *, strict: bool = False) -> str:
     try:
         with _db() as db:
             return db.compression_tip(session_id)
     except Exception as exc:
+        if strict:
+            raise
         logger.warning("subagent-routes: could not find the compression tip of %s: %s", session_id, exc)
         return session_id
 
 
-def stored_choice(session_id: str) -> tuple[Optional[str], list[str]]:
+def stored_choice(session_id: str, *, strict: bool = False) -> tuple[Optional[str], list[str]]:
     """The choice set for the chat ``session_id`` belongs to (None when none is) and the chat's ids from its
     compression tip back, the newest choice first."""
-    sessions = _read()
+    sessions = _read(strict=strict)
     if not session_id:
         return None, []
     if not sessions:
         return None, [session_id]
-    ids = lineage(tip(session_id))
+    ids = lineage(tip(session_id, strict=True), strict=True) if strict else lineage(tip(session_id))
     for sid in ids:
         if sid in sessions:
             return sessions[sid]["choice"], ids

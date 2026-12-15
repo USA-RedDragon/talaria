@@ -186,8 +186,19 @@ def _full_config() -> Mapping[str, Any]:
     return cfg if isinstance(cfg, Mapping) else {}
 
 
-def _state(session_id: str, delegation: Mapping[str, Any]) -> dict[str, Any]:
-    return _core().chat_state(session_id, {**_full_config(), "delegation": delegation})
+def _chat_state(session_id: str, delegation: Mapping[str, Any]) -> dict[str, Any]:
+    """The one resolution of a chat's subagent rule, for the note the model reads and for ``route_task``."""
+    from agent.delegation_provider import DelegationRouteError
+    try:
+        state = _core().chat_state(session_id, {**_full_config(), "delegation": delegation}, strict=True)
+    except Exception as exc:
+        logger.warning("Cannot read subagent routing state (%s)", type(exc).__name__)
+        raise DelegationRouteError("This chat's subagent choice could not be read. No other route will be used.") from exc
+    if state["invalid_pin"]:
+        raise DelegationRouteError(
+            f"This chat's subagents are pinned to `{state['invalid_pin']}`, which is not an available route. "
+            "No other route will be used.")
+    return state
 
 
 #: Profile settings and chat overrides that change what a chat on Auto may do; a chat with any of them gets the note.
@@ -223,7 +234,11 @@ def _on_pre_llm_call(session_id: Any = None, platform: Any = "", conversation_hi
     core = _core()
     parts = []
     from tools.delegate_tool_config import _load_config
-    state = _state(session_id, _load_config())
+    from agent.delegation_provider import DelegationRouteError
+    try:
+        state = _chat_state(session_id, _load_config())
+    except DelegationRouteError as exc:
+        return {"context": f"[Subagents in this chat (this replaces any earlier subagent note): {exc}]"}
     opts, choice = state["opts"], state["choice"]
     if _shaped(state):
         parts.append(core.note(choice, opts, state["auto"], state["descriptions"]))
@@ -280,15 +295,19 @@ def _provider():
 
         def route_task(self, task: Mapping[str, Any], config: Mapping[str, Any]) -> dict[str, Any]:
             core = _core()
-            sid = _session_id()
-            state = _state(sid, config)
+            diagnostic = task.get("diagnostic") is True
+            sid = task.get("session_id") if isinstance(task.get("session_id"), str) and task.get("session_id") else _session_id()
+            # the same resolution the note reads; a pin that cannot be read or applied never becomes Auto
+            state = _chat_state(sid, config)
             opts, choice, ids = state["opts"], state["choice"], state["ids"]
             chosen = task.get(PARAMETER) or ""
             if choice == core.NONE:
                 raise DelegationRouteError(
                     "The user turned subagents off for this chat, so no subagent was started. Do this work yourself.")
             if choice in opts:
-                return {**opts[choice]["route"], "label": choice}
+                if not diagnostic:
+                    return {**opts[choice]["route"], "label": choice, "pinned_option": choice, "fallback_providers": []}
+                choice = core.AUTO  # an internal option check consults Auto's eligibility only
             if choice.startswith(core.HELP):
                 helper = choice[len(core.HELP):]
                 if not chosen:
@@ -302,7 +321,8 @@ def _provider():
                     raise DelegationRouteError(
                         f"A `{helper}` helper is already running or starting in this chat, and only one runs at a "
                         f"time. Wait for its result, or leave `option` out to use your own model.")
-                _helper_started(sid)
+                if not diagnostic:
+                    _helper_started(sid)
                 return {**opts[helper]["route"], "label": label}
             if chosen in opts and chosen not in state["auto"]:
                 allowed = "".join(f"`{n}`, " for n in state["auto"])
