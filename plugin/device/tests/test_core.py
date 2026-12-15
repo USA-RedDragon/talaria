@@ -1132,12 +1132,6 @@ class GuardBudgetTests(Base):
             p.start()
             self.addCleanup(p.stop)
         self.cfg["reconnect_wait_seconds"] = 5
-        # Other test files leave the handoff module marked as handing off, which stops every wait.
-        handoff = sys.modules.get("hermes_device_handoff")
-        if handoff is not None:
-            p = mock.patch.object(handoff, "handing_off", False)
-            p.start()
-            self.addCleanup(p.stop)
 
     def guard(self, tool, **args):
         return core.pre_tool_call(tool_name=tool, args=args, task_id="t", session_id=self.session)

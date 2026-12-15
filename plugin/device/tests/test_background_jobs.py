@@ -39,7 +39,11 @@ class BackgroundJobRestartTests(Base):
         super().setUp()
         self.pr, self.restart = pr, restart
         self.checkpoint = self.base / "processes.json"
-        for p in (mock.patch.object(pr, "_checkpoint_path", lambda: self.checkpoint),
+        # A simulated gateway shutdown must not leave the test process refusing new legs.
+        for p in (mock.patch.object(handoff, "handing_off", False),
+                  mock.patch.object(handoff, "_handed", []),
+                  mock.patch.object(handoff, "_loaded", {}),
+                  mock.patch.object(pr, "_checkpoint_path", lambda: self.checkpoint),
                   mock.patch.object(pr, "ENV_POLL_INTERVAL_SECONDS", 0.05),
                   mock.patch.object(restart, "configured_handoff_backends", lambda: ["device"])):
             p.start()
