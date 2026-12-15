@@ -233,10 +233,13 @@ window.HubChatSession = (() => {
         this.loadWindow(data, key);
         const line = this.log.querySelector(".new");
         if (line && this.scroll.release) {
+          this.host.vreport.excuse(3000, "restore");
           this.scroll.release();
           this.log.scrollTop += line.getBoundingClientRect().top - this.log.getBoundingClientRect().top - newGap;
-          this.host.vreport.excuse(3000, "restore");
           this.scroll.look();
+          // With only a few new replies the browser clamps to the end.
+          // Don't let Jump to latest cover the end of the last reply.
+          if (!this.hasAfter() && this.log.scrollHeight - this.log.clientHeight - this.log.scrollTop < 1) this.scroll.pin();
         }
       }
 
