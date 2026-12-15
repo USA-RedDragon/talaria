@@ -83,16 +83,3 @@ func TestPageSendNeedsUserActivationFirefox(t *testing.T) {
 		t.Fatalf("%v\n%s\n%s", err, out, hubDiag(e.gw, start))
 	}
 }
-
-// firefoxPath finds Firefox, takes a browser slot like chromePath, and skips the test where there is none.
-func firefoxPath(t *testing.T) string {
-	t.Helper()
-	for _, n := range []string{"firefox", "firefox-esr"} {
-		if p, err := exec.LookPath(n); err == nil {
-			takeChromeSlot(t)
-			return p
-		}
-	}
-	t.Skip("Firefox is not installed")
-	return ""
-}

@@ -26,12 +26,12 @@ const (
 
 func TestActivityPagesTheFinishedChrome(t *testing.T) {
 	t.Parallel()
-	activityPages(t, chromePath(t))
+	activityPages(t, browserPath(t, "Chrome", true))
 }
 
 func TestActivityPagesTheFinishedFirefox(t *testing.T) {
 	t.Parallel()
-	activityPages(t, firefoxPath(t))
+	activityPages(t, browserPath(t, "Firefox", true))
 }
 
 func activityPages(t *testing.T, bin string) {
