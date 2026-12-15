@@ -33,6 +33,32 @@ const (
 // leaves nothing to keep.
 func TestSubagentQuestionIsKeptAfterItIsAnswered(t *testing.T) {
 	t.Parallel()
+	testKeptQuestion(t, nil)
+}
+
+type gatedQuestionLog struct {
+	hub.QuestionLog
+	started chan struct{}
+	release chan struct{}
+}
+
+func (q *gatedQuestionLog) AddQuestion(ctx context.Context, backend, session string, record json.RawMessage, keep int) error {
+	close(q.started)
+	select {
+	case <-q.release:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return q.QuestionLog.AddQuestion(ctx, backend, session, record, keep)
+}
+
+func TestQuestionSettlementWaitsForPersistence(t *testing.T) {
+	t.Parallel()
+	testKeptQuestion(t, &gatedQuestionLog{started: make(chan struct{}), release: make(chan struct{})})
+}
+
+func testKeptQuestion(t *testing.T, gate *gatedQuestionLog) {
+	t.Helper()
 	gw := gatewaytest.New(hubName, "pw")
 	t.Cleanup(gw.Close)
 	gw.SetCapabilities(gateway.CapClarifyCard)
@@ -51,8 +77,13 @@ func TestSubagentQuestionIsKeptAfterItIsAnswered(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	var questions hub.QuestionLog = st
+	if gate != nil {
+		gate.QuestionLog = st
+		questions = gate
+	}
 	open := func() *service.Service {
-		svc := service.New(cfg.Backends, groups{userAlice: {groupAdmins}}, service.Options{Questions: st, IdleDetach: 20 * time.Millisecond})
+		svc := service.New(cfg.Backends, groups{userAlice: {groupAdmins}}, service.Options{Questions: questions, IdleDetach: 20 * time.Millisecond})
 		t.Cleanup(svc.Close)
 		return svc
 	}
@@ -63,7 +94,25 @@ func TestSubagentQuestionIsKeptAfterItIsAnswered(t *testing.T) {
 		t.Fatal(err)
 	}
 	next(t, ch)
-	if err := first.AnswerPrompt(hub.WithAnsweredVia(ctx, hub.AnsweredInTelegram), userAlice, backendPC, sLive, "sq", hub.Answer{Picks: []string{answerSeparate}}); err != nil {
+	answered := make(chan error, 1)
+	go func() {
+		answered <- first.AnswerPrompt(hub.WithAnsweredVia(ctx, hub.AnsweredInTelegram), userAlice, backendPC, sLive, "sq", hub.Answer{Picks: []string{answerSeparate}})
+	}()
+	if gate != nil {
+		select {
+		case <-gate.started:
+		case <-time.After(time.Second):
+			t.Fatal("question was not submitted")
+		}
+		select {
+		case ev := <-ch:
+			close(gate.release)
+			t.Fatalf("event %s escaped before persistence", ev.Kind)
+		case <-time.After(100 * time.Millisecond):
+			close(gate.release)
+		}
+	}
+	if err := <-answered; err != nil {
 		t.Fatal(err)
 	}
 	until(t, ch, "clarify.settled")

@@ -994,14 +994,13 @@ func (ls *live) keepQuestion(payload json.RawMessage) {
 	if log == nil {
 		return
 	}
-	backend, session := ls.b.cfg.ID, ls.id
-	ls.b.svc.background(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), answerTimeout*2)
-		defer cancel()
-		if err := log.AddQuestion(ctx, backend, session, rec, hub.MaxQuestionLog); err != nil {
-			ls.b.log.Warn("Failed to keep a subagent's question", "session", session, "error", err.Error())
-		}
-	})
+	// A viewer may immediately reload on a different replica after seeing
+	// clarify.settled. Persist before emitting that event, not in a goroutine.
+	ctx, cancel := context.WithTimeout(context.Background(), answerTimeout)
+	defer cancel()
+	if err := log.AddQuestion(ctx, ls.b.cfg.ID, ls.id, rec, hub.MaxQuestionLog); err != nil {
+		ls.b.log.Warn("Failed to keep a subagent's question", "session", ls.id, "error", err.Error())
+	}
 }
 
 // mergeQuestions adds the questions the hub kept in its store to the ones
