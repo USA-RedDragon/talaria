@@ -486,6 +486,29 @@ func (s *Service) Transcript(ctx context.Context, user, backendID, sessionID str
 	return out, nil
 }
 
+// TranscriptPage reads one page of session.transcript: the rows only, with
+// the cursor of the next page ("" at the end).
+func (s *Service) TranscriptPage(ctx context.Context, user, backendID, sessionID, subagentID, cursor, order string, limit int) ([]json.RawMessage, string, error) {
+	b, err := s.backend(ctx, user, backendID)
+	if err != nil {
+		return nil, "", err
+	}
+	limit = min(max(limit, 1), gateway.MaxTranscriptPage)
+	if order != gateway.OrderLatest {
+		order = gateway.OrderOldest
+	}
+	var r gateway.TranscriptResult
+	if err := b.readConn(ctx, gateway.MethodTranscript, gateway.TranscriptParams{SessionID: sessionID, SubagentID: subagentID,
+		Cursor: cursor, Limit: limit, Order: order}, &r); err != nil {
+		return nil, "", refusal(err)
+	}
+	next := ""
+	if r.NextCursor != nil {
+		next = *r.NextCursor
+	}
+	return r.Rows, next, nil
+}
+
 // earlierWalk bounds the pages read to find the row a first page starts
 // before: the rows the resume sent, about a byte budget of them.
 const earlierWalk = 20

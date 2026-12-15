@@ -39,7 +39,8 @@ type rawRow struct {
 	Timestamp *float64 `json:"timestamp"`
 }
 
-func toRow(raw json.RawMessage) (Row, bool) {
+// ToRow reads a transcript row; false when it has no row ID.
+func ToRow(raw json.RawMessage) (Row, bool) {
 	var r rawRow
 	if json.Unmarshal(raw, &r) != nil || r.RowID == nil {
 		return Row{}, false
@@ -75,7 +76,7 @@ func (s *pagedSource) walk(ctx context.Context, id int64, visit func(Row) bool) 
 			return err
 		}
 		for i, raw := range rows {
-			row, ok := toRow(raw)
+			row, ok := ToRow(raw)
 			if !ok {
 				continue
 			}

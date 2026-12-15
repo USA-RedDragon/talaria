@@ -294,3 +294,11 @@ func PinnedFirst(list []Session, marks map[SessionRef]ChatMark) {
 
 // ErrStaleReadKey is returned when a read key changed since the caller read it.
 var ErrStaleReadKey = errors.New("the read position changed")
+
+// RowPager is the optional part of a Service that reads one bounded page of
+// a session's (or a delegated child's) stored rows by cursor.
+type RowPager interface {
+	// TranscriptPage reads at most limit rows (oldest first in either
+	// order). order is "oldest" or "latest"; next is "" after the last page.
+	TranscriptPage(ctx context.Context, user, backendID, sessionID, subagentID, cursor, order string, limit int) (rows []json.RawMessage, next string, err error)
+}

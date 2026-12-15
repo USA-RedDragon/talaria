@@ -533,6 +533,7 @@ func (s *Server) Handler() http.Handler {
 	s.claudeRoutes(mux)
 	s.scheduledRoutes(mux)
 	s.composeRoutes(mux)
+	s.lastReadRoutes(mux)
 	s.promptRoutes(mux)
 	s.partnerRoutes(mux)
 	s.userRoutes(mux)
