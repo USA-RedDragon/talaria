@@ -14,6 +14,20 @@ function slice(head, tail) {
   return src.slice(start, src.indexOf(tail, start) + tail.length);
 }
 
+test("an intercepted download is single-use and bound to its tab, URL, document and expiry", () => {
+  const kit = new Function("Refused", "setTimeout", slice("const downloadTickets =", "// End download tickets") +
+    "\nreturn {issueDownload, takeDownload};")(Error, () => {});
+  const url = "https://example.test/file";
+  const issue = () => kit.issueDownload(4, 123, { url }, 100).token;
+  const token = issue();
+  assert.equal(kit.takeDownload(token, 4, 123, url, 101).url, url);
+  assert.throws(() => kit.takeDownload(token, 4, 123, url, 102));
+  assert.throws(() => kit.takeDownload(issue(), 5, 123, url, 101));
+  assert.throws(() => kit.takeDownload(issue(), 4, 124, url, 101));
+  assert.throws(() => kit.takeDownload(issue(), 4, 123, url + "?other", 101));
+  assert.throws(() => kit.takeDownload(issue(), 4, 123, url, 10101));
+});
+
 test("concurrent closes leave one unowned blank, or just the user's other window", async () => {
   for (const other of [false, true]) {
     const user = { id: 3, windowId: 2, url: "https://example.com/", active: true };
@@ -150,7 +164,7 @@ function loader(tabState, doc, timeoutMs) {
     },
   };
   const make = new Function("browser", "LOAD_TIMEOUT_MS", "LOAD_PROBE_MS",
-    slice("function waitComplete(", "\n}\n") + "\n" + slice("async function documentState(", "\n}\n") + "\nreturn waitComplete;");
+    "const downloadListeners = new Map();\n" + slice("function waitComplete(", "\n}\n") + "\n" + slice("async function documentState(", "\n}\n") + "\nreturn waitComplete;");
   return { run: make(browser, timeoutMs, 20), listeners };
 }
 

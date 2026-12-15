@@ -236,7 +236,9 @@ async function onMessage(msg) {
     if (!handler) {
       throw new Refused("unknown op " + msg.op);
     }
+    if (downloadActions.has(msg.op)) intercepted.delete(msg.args?.tab_id);
     reply = { type: "response", id: msg.id, ok: true, result: await handler(msg.args || {}) };
+    if (downloadActions.has(msg.op)) await attachDownload(reply.result);
     const blocked = drainBlocked();
     if (blocked && reply.result && typeof reply.result === "object" && !Array.isArray(reply.result)) {
       reply.result.blocked_requests = blocked;
@@ -1162,6 +1164,156 @@ async function downloadBlocked(details) {
   }
 }
 
+// A download can reach the picker before Firefox adds it to the download
+// list. Stop it at response headers; the existing daemon pulls the file on
+// the plugin's next call. Never match global downloads by URL or filename.
+const downloadTickets = new Map();
+function issueDownload(tabId, documentId, file, now = Date.now()) {
+  const token = crypto.randomUUID();
+  const expires = now + 10000;
+  downloadTickets.set(token, { tabId, documentId, file, expires });
+  setTimeout(() => downloadTickets.delete(token), 10000);
+  return { token, url: file.url };
+}
+function takeDownload(token, tabId, documentId, url, now = Date.now()) {
+  const ticket = downloadTickets.get(token);
+  downloadTickets.delete(token);
+  if (!ticket || ticket.tabId !== tabId || ticket.documentId !== documentId ||
+      ticket.file.url !== url || now >= ticket.expires) {
+    throw new Refused("the intercepted download expired or does not match this tab, document and URL");
+  }
+  return ticket.file;
+}
+// End download tickets
+
+// A detached <a download> has no event path, and blob: and data: have no
+// HTTP headers. Catch click() in both worlds for the action only. Resolve
+// the bytes here, not by giving page code a privileged background fetch.
+function watchAnchors(max) {
+  const restores = [];
+  let file;
+  function capture(a) {
+    if (!(a instanceof HTMLAnchorElement) || !a.hasAttribute("download") || !a.href) return false;
+    const u = new URL(a.href);
+    const local = u.protocol === "blob:" || u.protocol === "data:";
+    if (!local && (u.origin !== location.origin || !/^https?:$/.test(u.protocol))) return false;
+    const name = a.download || "download";
+    // Start reading synchronously: pages revoke their object URL immediately after click().
+    file = (async () => {
+      const response = await (local ? fetch(u.href) : content.fetch(u.href, { redirect: "error" }));
+      if (!response.ok) throw new Error("download returned HTTP " + response.status);
+      const reader = response.body.getReader();
+      const chunks = [];
+      let size = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > max) {
+          reader.cancel();
+          throw new Error("download exceeds the size limit");
+        }
+        chunks.push(value);
+      }
+      return { name, url: u.protocol === "data:" ? "data:sha256," + Array.from(new Uint8Array(
+        await crypto.subtle.digest("SHA-256", new TextEncoder().encode(u.href))), (b) => b.toString(16).padStart(2, "0")).join("") : u.href, type: response.headers.get("content-type"),
+        bytes: await new Blob(chunks).arrayBuffer() };
+    })().catch((error) => ({ error: String(error) }));
+    return true;
+  }
+  const onClick = (e) => {
+    if (!e.defaultPrevented && capture(e.composedPath().find((x) => x instanceof HTMLAnchorElement))) e.preventDefault();
+  };
+  window.addEventListener("click", onClick, true);
+  const nativeClick = HTMLElement.prototype.click;
+  for (const proto of [HTMLAnchorElement.prototype, window.wrappedJSObject.HTMLAnchorElement.prototype]) {
+    const prior = Object.getOwnPropertyDescriptor(proto, "click");
+    const click = function () {
+      if (!capture(this)) return nativeClick.call(this);
+    };
+    try {
+      if (proto === HTMLAnchorElement.prototype) Object.defineProperty(proto, "click", { value: click, configurable: true });
+      else exportFunction(click, proto, { defineAs: "click" });
+      restores.push(() => {
+        if (prior) Object.defineProperty(proto, "click", prior);
+        else delete proto.click;
+      });
+    } catch (_) { /* A page may have frozen its own prototype. */ }
+  }
+  globalThis.__talariaFinishAnchors = () => {
+    window.removeEventListener("click", onClick, true);
+    for (const restore of restores) restore();
+    delete globalThis.__talariaFinishAnchors;
+    return file || null;
+  };
+}
+
+async function captureAnchors(tabId, frameId, act) {
+  await inFrame(tabId, frameId, watchAnchors, [MAX_DOWNLOAD_BYTES]);
+  try {
+    return await act();
+  } finally {
+    // An ordinary navigation may already have destroyed this document.
+    const file = await inFrame(tabId, frameId, () => globalThis.__talariaFinishAnchors?.()).catch(() => null);
+    if (file?.error) throw new Error(file.error);
+    if (file?.bytes instanceof ArrayBuffer && file.bytes.byteLength <= MAX_DOWNLOAD_BYTES) {
+      intercept(tabId, { method: "GET", url: String(file.url), name: String(file.name),
+        type: String(file.type || ""), bytes: new Uint8Array(file.bytes) });
+    }
+  }
+}
+
+function stageDownload(bytes, type, name, url, status) {
+  const id = crypto.randomUUID();
+  downloads.set(id, bytes);
+  setTimeout(() => downloads.delete(id), UPLOAD_TTL_MS);
+  return { download_id: id, size: bytes.length, type, status, url, name };
+}
+
+const downloadActions = new Set(["tab_open", "navigate", "back", "click", "press", "type", "select", "eval"]);
+const intercepted = new Map();
+const downloadListeners = new Map();
+function intercept(tabId, file) {
+  intercepted.set(tabId, file);
+  downloadListeners.get(tabId)?.();
+}
+function downloadResponse(details) {
+  const header = (name) => (details.responseHeaders || []).find((h) => h.name.toLowerCase() === name)?.value || "";
+  const disposition = header("content-disposition");
+  const mime = header("content-type").split(";")[0].trim().toLowerCase();
+  if (details.statusCode < 200 || details.statusCode >= 300 || details.statusCode === 204) return null;
+  // Do not turn renderable documents (in particular PDF, JSON and XML) into files.
+  const binary = mime.startsWith("application/") &&
+    !/^application\/(?:pdf|json|xml|xhtml\+xml|javascript|x-javascript|[^;]+\+(?:xml|json))$/.test(mime);
+  if (!/^\s*attachment\b/i.test(disposition) && !binary && mime !== "text/csv") return null;
+  return { url: details.url, method: details.method };
+}
+browser.webRequest.onHeadersReceived.addListener(async (d) => {
+  if (!agentTabs.has(d.tabId)) return {};
+  const file = downloadResponse(d);
+  if (!file) return {};
+  const tab = await browser.tabs.get(d.tabId).catch(() => null);
+  if (!tab || !inGroup(tab)) return {};
+  intercept(d.tabId, file);
+  return { cancel: true };
+}, { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "sub_frame"] }, ["blocking", "responseHeaders"]);
+
+async function downloadDocument(tabId) {
+  const tab = await agentTab(tabId, true);
+  if (tab.url === "about:blank") return "blank:" + tabId;
+  const state = await documentState(tabId);
+  if (!state) throw new Refused("the download's document is gone");
+  return state.origin;
+}
+async function attachDownload(result) {
+  const id = result?.tab_id;
+  const file = intercepted.get(id);
+  if (!file) return;
+  intercepted.delete(id);
+  if (file.method !== "GET") throw new Refused("stopped a download rather than replay a " + file.method + " request");
+  result.pending_download = issueDownload(id, await downloadDocument(id), file);
+}
+
 // waitComplete resolves when the tab finishes loading an http(s) page.
 // With fresh set it ignores the tab's current state and waits for the next
 // load; register it before starting the navigation. A page whose status
@@ -1218,7 +1370,12 @@ function waitComplete(tabId, fresh, origin) {
       clearTimeout(timer);
       clearInterval(probe);
       browser.tabs.onUpdated.removeListener(listener);
+      downloadListeners.delete(tabId);
     };
+    downloadListeners.set(tabId, () => {
+      done();
+      browser.tabs.get(tabId).then(resolve, reject);
+    });
     browser.tabs.onUpdated.addListener(listener);
     if (fresh) {
       return;
@@ -1368,6 +1525,8 @@ browser.webRequest.onResponseStarted.addListener((d) => {
 browser.tabs.onRemoved.addListener((tabId) => {
   lastActivity.delete(tabId);
   pendingFetches.delete(tabId);
+  intercepted.delete(tabId);
+  downloadListeners.delete(tabId);
   pageHosts.delete(tabId);
   tabPermits.delete(tabId);
   taintLifted.delete(tabId);
@@ -3693,12 +3852,14 @@ const OPS = {
   async click({ tab_id, ref, guard }) {
     const { frameId, local } = await prepare(tab_id, String(ref), "click", guard);
     const was = await browser.tabs.get(tab_id);
-    const res = await inFrame(tab_id, frameId, pageAct, ["click", local, "", false, pageGuard(guard)], true);
+    const res = await captureAnchors(tab_id, frameId, () =>
+      inFrame(tab_id, frameId, pageAct, ["click", local, "", false, pageGuard(guard)], true));
     if (res.refused) {
       throw new Refused(res.refused);
     }
     // A click that starts a redirect chain (an account chooser, a sign-in method) reports where
     // the tab landed, not a transient address.
+    if (intercepted.has(tab_id)) return Object.assign(res, tabInfo(was));
     const out = await settle(tab_id);
     if (out.url !== was.url || autologinHost(hostOf(was.url))) {
       return Object.assign(res, tabInfo(await settleNav(tab_id)));
@@ -3724,7 +3885,8 @@ const OPS = {
   async press({ tab_id, ref, key, guard }) {
     const k = parseKey(key);
     const { frameId, local } = await prepare(tab_id, ref ? String(ref) : "", k.activates ? "activate" : "key", guard);
-    const res = await inFrame(tab_id, frameId, pageKey, [local, k, pageGuard(guard)], true);
+    const press = () => inFrame(tab_id, frameId, pageKey, [local, k, pageGuard(guard)], true);
+    const res = await (k.activates ? captureAnchors(tab_id, frameId, press) : press());
     if (res.refused) {
       throw new Refused(res.refused);
     }
@@ -3923,8 +4085,8 @@ const OPS = {
       // must not keep the page under its limits: the page's own requests
       // stay cancelled until the reset below, and Lightning shows "Sorry to
       // interrupt" for good.
-      const ran = await scriptDeadline(browser.tabs.executeScript(tab_id, {
-        code: evalCode(script, site, blocked, allows(g, "filled_password", host)), frameId }), SCRIPT_MAX_MS);
+      const ran = await captureAnchors(tab_id, frameId, () => scriptDeadline(browser.tabs.executeScript(tab_id, {
+        code: evalCode(script, site, blocked, allows(g, "filled_password", host)), frameId }), SCRIPT_MAX_MS));
       if (ran === SCRIPT_OVERRAN) {
         overran = true;
       } else {
@@ -4286,7 +4448,10 @@ const OPS = {
   // origin (an attachment host) fails on CORS. The daemon then reads it
   // with download_chunk and frees it with download_done.
   async download({ tab_id, url, guard, max_bytes }) {
-    const tab = await agentTab(tab_id);
+    const pending = guard?.pending_download ? takeDownload(guard.pending_download, tab_id,
+      await downloadDocument(tab_id), url) : null;
+    const tab = await agentTab(tab_id, Boolean(pending));
+    if (pending?.bytes) return stageDownload(pending.bytes, pending.type, pending.name, url, 200);
     let target;
     try {
       target = new URL(String(url), tab.url);
@@ -4295,11 +4460,11 @@ const OPS = {
     }
     const href = checkURL(target.href, guard);
     const site = siteOf(target.hostname);
-    if (!((guard && guard.download_hosts) || []).map(siteOf).includes(site) && !allows(guard, "download", site)) {
+    if (!pending && !((guard && guard.download_hosts) || []).map(siteOf).includes(site) && !allows(guard, "download", site)) {
       throw new Refused("downloading a file from " + site + " needs the user's approval", { kind: "download", host: site });
     }
-    const linked = await inAllFrames(tab_id, pageLinks, [href], true);
-    if (!linked.some((r) => r.result === true) && !allows(guard, "unlinked", site)) {
+    const linked = pending ? [] : await inAllFrames(tab_id, pageLinks, [href], true);
+    if (!pending && !linked.some((r) => r.result === true) && !allows(guard, "unlinked", site)) {
       throw new Refused("the page in tab " + tab_id + " does not link " + href.slice(0, 300) + "; browser_download " +
         "fetches only files the page links to", { kind: "unlinked", host: site });
     }
@@ -4316,7 +4481,7 @@ const OPS = {
     let res;
     let bytes;
     try {
-      res = await fetch(href, { credentials: "include", cache: "no-store", redirect: "follow" });
+      res = await fetch(href, { credentials: "include", cache: "no-store", redirect: pending ? "error" : "follow" });
       if (!res.ok) {
         throw new Error("the site answered " + res.status + " for " + href.slice(0, 300));
       }
@@ -4328,11 +4493,8 @@ const OPS = {
       downloading--;
       permitted.forEach((h) => downloadHosts.delete(h));
     }
-    const id = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
-    downloads.set(id, bytes);
-    setTimeout(() => downloads.delete(id), UPLOAD_TTL_MS);
-    return { download_id: id, size: bytes.length, type: res.headers.get("content-type") || "", status: res.status,
-      url: res.url, name: fileNameOf(res.headers.get("content-disposition"), res.url) };
+    return stageDownload(bytes, res.headers.get("content-type") || "",
+      fileNameOf(res.headers.get("content-disposition"), res.url), res.url, res.status);
   },
   async download_chunk({ download_id, offset, length }) {
     const bytes = downloads.get(download_id);

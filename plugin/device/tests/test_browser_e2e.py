@@ -114,6 +114,39 @@ class PluginEndToEnd(unittest.TestCase):
         line = [ln for ln in snapshot.splitlines() if ln.strip().startswith(f"- {role}")][-1]
         return line.rsplit("[ref=", 1)[1].rstrip("]")
 
+    @unittest.skipUnless(os.environ.get("HERMES_BROWSER_E2E_DOWNLOAD"), "run by TestFirefoxDownloadPrompt")
+    def test_download_prompt(self):
+        self.hub.bind("e2e", "d_e2e", ROOT)
+        folder = Path(ROOT) / "Downloads"
+        folder.mkdir()
+
+        def saved(result, key="downloaded"):
+            self.assertNotIn("pending_download", result)
+            path = Path(result[key])
+            self.assertEqual(path.parent, folder)
+            self.assertEqual(path.name, result["name"])
+            self.assertEqual(path.read_bytes(), b"download prompt body 456")
+            self.assertEqual(path.stat().st_size, result["size"])
+
+        tab = self.tool("browser_navigate", url=FORM + "/page")["tab_id"]
+        snap = self.tool("browser_snapshot", tab_id=tab, mode="interactive")["snapshot"]
+        link = self.ref(snap, "link")
+        saved(self.tool("browser_click", tab_id=tab, ref=link))
+        # The same page and refs must be usable immediately, without a reload.
+        for label in ("get button", "get blob", "get http"):
+            line = next(line for line in snap.splitlines() if label in line)
+            saved(self.tool("browser_click", tab_id=tab, ref=self.ref(line, "button")))
+        saved(self.tool("browser_navigate", tab_id=tab, url=FORM + "/file.txt"))
+        saved(self.tool("browser_click", tab_id=tab, ref=link))
+        saved(self.tool("browser_navigate", new_tab=True, url=FORM + "/file.txt"))
+        saved(self.tool("browser_navigate", tab_id=tab, url=FORM + "/file.bin"))
+        for src in ('URL.createObjectURL(new Blob(["download prompt body 456"], {type:"text/plain"}))', '"/file.txt"'):
+            self.tool("browser_navigate", tab_id=tab, url=FORM + "/page")
+            saved(self.tool("browser_eval", tab_id=tab, allow_writes=True, script=
+                            f'const a=document.createElement("a"); a.href={src}; a.download="script.txt"; a.click();'))
+        self.tool("browser_navigate", tab_id=tab, url=FORM + "/page")
+        saved(self.tool("browser_download", tab_id=tab, url=FORM + "/file.txt"), "path")
+
     def test_tools_drive_firefox(self):
         deadline = threading.Event()
         for _ in range(100):

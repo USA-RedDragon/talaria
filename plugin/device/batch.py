@@ -887,6 +887,8 @@ class Runner:
             text += f": {short(res['title'], 60)}"
         if step["action"] == "scroll" and res.get("at_bottom"):
             text += " (at the bottom)"
+        if res.get("downloaded"):
+            text += f" (downloaded: {res['downloaded']})"
         if res.get("note"):
             text += f" [{res['note']}]"
         return text

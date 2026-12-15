@@ -803,6 +803,13 @@ def call(conn: Any, op: str, args: dict, timeout: float = 0) -> Any:
                 guard[_ALLOW_FLAGS[kind]] = True  # the in-page check reads the same answer
             args = dict(args, guard=guard)
             continue
+        if isinstance(res, dict) and isinstance(res.get("pending_download"), dict):
+            pending = res.pop("pending_download")
+            # Redeem the tab-bound ticket directly; never expose it to the model or retry it.
+            saved = core.hub().browser_call(conn.device_id, "download", {
+                "tab_id": res["tab_id"], "url": pending["url"], "guard": {"pending_download": pending["token"]},
+            }, core.BROWSER_MAX_TIMEOUT_S)
+            res.update(downloaded=saved["path"], name=saved["name"], size=saved["size"])
         if isinstance(res, dict) and "blocked_requests" in res:
             res = dict(res)
             _blocked_requests(conn, res.pop("blocked_requests"))
@@ -2042,7 +2049,7 @@ def rule_words(rule: str) -> str:
 
 def _page(result: Any) -> dict:
     r = result if isinstance(result, dict) else {}
-    return {k: r[k] for k in ("tab_id", "url", "title") if k in r}
+    return {k: r[k] for k in ("tab_id", "url", "title", "downloaded", "name", "size") if k in r}
 
 
 def _navigated(before: Any, after: Any) -> bool:
@@ -3565,7 +3572,8 @@ def _eval(args: dict, conn: Any, sid: str) -> Any:
         req["frame"] = frame
     res = call(conn, "eval", req, EVAL_TIMEOUT_S)
     res = res if isinstance(res, dict) else {}
-    keep = ("tab_id", "url", "title", "frame", "read_only", "result", "result_text", "truncated", "result_chars", "hint")
+    keep = ("tab_id", "url", "title", "frame", "read_only", "result", "result_text", "truncated", "result_chars", "hint",
+            "downloaded", "name", "size")
     out = {k: res[k] for k in keep if k in res}
     if waited is not None:
         out["waited"] = waited

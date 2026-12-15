@@ -510,6 +510,20 @@ class ToolTests(BrowserBase):
         self.assertIn("service device", out["error"])
         self.assertEqual(self.fake.requests, [])
 
+    def test_download_result_redemption(self):
+        pending = {"url": "https://example.com/file", "token": "one-use"}
+        saved = {"path": "/Downloads/x", "name": "x", "size": 7, "url": pending["url"]}
+        with mock.patch.object(core.hub(), "browser_call", side_effect=[
+                {"tab_id": 7, "pending_download": pending}, saved]) as send:
+            result = browser.call(self.device.conn, "click", {"tab_id": 7})
+        self.assertEqual(send.call_args.args[2], {"tab_id": 7, "url": pending["url"],
+                                                  "guard": {"pending_download": "one-use"}})
+        self.assertEqual(result, {"tab_id": 7, "downloaded": saved["path"], "name": "x", "size": 7})
+
+    def test_download_result(self):
+        result = {"tab_id": 7, "downloaded": "/Downloads/Talaria/abc/report.txt", "unrelated": "internal"}
+        self.assertEqual(browser._page(result), {"tab_id": 7, "downloaded": result["downloaded"]})
+
     def test_navigate_new_tab_asks_once_per_site(self):
         out = self.run_tool("browser_navigate", url="https://www.Example.com/a")
         self.assertEqual(self.decision["action"], "approve")
