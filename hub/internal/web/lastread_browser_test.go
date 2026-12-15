@@ -99,26 +99,35 @@ func lastRead(t *testing.T, bin, name string) {
 	e.gw.AddSession(&gatewaytest.Session{ID: "s9", Title: "Last read", StartedAt: 900, Messages: ms, ResumeWindow: 40})
 	e.gw.AddSession(&gatewaytest.Session{ID: "s10", Title: "No history", StartedAt: 901, Messages: ms[:4]})
 
-	do := make(chan func())
+	type job struct {
+		text string
+		keep int
+		done chan struct{}
+	}
+	do := make(chan job)
 	go func() {
-		for f := range do {
-			f()
+		for j := range do {
+			if j.keep > 0 {
+				e.gw.Compact("s9", "Summary of the earlier chat", j.keep)
+			} else {
+				e.gw.StoreReply("s9", j.text)
+			}
+			close(j.done)
 		}
 	}()
 	t.Cleanup(func() { close(do) })
 	poke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fin := make(chan struct{})
+		j := job{text: r.URL.Query().Get("text"), done: make(chan struct{})}
 		switch r.URL.Path {
-		case "/reply":
-			text := r.URL.Query().Get("text")
-			do <- func() { e.gw.StoreReply("s9", text); close(fin) }
 		case "/compact":
-			keep, _ := strconv.Atoi(r.URL.Query().Get("keep"))
-			do <- func() { e.gw.Compact("s9", "Summary of the earlier chat", keep); close(fin) }
+			j.keep, _ = strconv.Atoi(r.URL.Query().Get("keep"))
+		case "/reply":
 		default:
-			close(fin)
+			w.WriteHeader(http.StatusNoContent)
+			return
 		}
-		<-fin
+		do <- j
+		<-j.done
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(poke.Close)
