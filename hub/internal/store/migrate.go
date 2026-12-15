@@ -425,6 +425,17 @@ var migrations = []migration{
 			`CREATE INDEX skill_shares_to ON skill_shares (to_user, created_at)`,
 			`CREATE INDEX skill_shares_from ON skill_shares (from_user)`},
 	},
+	{
+		version: 32,
+		sqlite: []string{
+			`ALTER TABLE chat_marks ADD COLUMN read_row INTEGER NOT NULL DEFAULT 0`,
+			`ALTER TABLE chat_marks ADD COLUMN read_hash TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE chat_marks ADD COLUMN read_trail TEXT NOT NULL DEFAULT ''`},
+		postgres: []string{
+			`ALTER TABLE chat_marks ADD COLUMN read_row BIGINT NOT NULL DEFAULT 0`,
+			`ALTER TABLE chat_marks ADD COLUMN read_hash TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE chat_marks ADD COLUMN read_trail TEXT NOT NULL DEFAULT ''`},
+	},
 }
 
 // migrateLockKey is the PostgreSQL advisory lock that keeps two replicas

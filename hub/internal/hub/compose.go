@@ -180,7 +180,25 @@ type ChatMark struct {
 	Unread bool
 	// Page is a chat the Firefox extension's page chat started.
 	Page bool
+	// ReadKey is the furthest verified row the user read; zero when none.
+	ReadKey ReadKey
+	// ReadTrail holds the keys read before ReadKey, oldest first, for a
+	// fallback when ReadKey's row is gone.
+	ReadTrail []ReadKey
 }
+
+// ReadTrailMax is how many earlier read keys a chat keeps.
+const ReadTrailMax = 16
+
+// ReadKey names one transcript row: Hermes' row ID and a hash of the row
+// that verifies the ID still names the same row.
+type ReadKey struct {
+	RowID int64  `json:"row_id"`
+	Hash  string `json:"hash"`
+}
+
+// IsZero reports whether k names no row.
+func (k ReadKey) IsZero() bool { return k.RowID == 0 && k.Hash == "" }
 
 // ChatStore keeps each user's drafts, pins and read state of chats.
 type ChatStore interface {
@@ -201,6 +219,13 @@ type ChatStore interface {
 	// MarkRead moves the chat's read time to at, never back and never past
 	// now, and clears a hand-set unread mark.
 	MarkRead(ctx context.Context, user, backendID, sessionID string, at time.Time) error
+	// AdvanceRead moves the chat's read key forward to k and reports whether
+	// it moved. A key at or before the current one changes nothing. A hand
+	// unread mark stays.
+	AdvanceRead(ctx context.Context, user, backendID, sessionID string, k ReadKey) (bool, error)
+	// ReplaceReadKey sets the read key to k (it may go back) only while the
+	// stored key is still expect; otherwise it fails with ErrStaleReadKey.
+	ReplaceReadKey(ctx context.Context, user, backendID, sessionID string, k, expect ReadKey) error
 	// MarkUnread marks the chat unread by hand.
 	MarkUnread(ctx context.Context, user, backendID, sessionID string) error
 	// MarkPage marks a chat that the page chat started.
@@ -266,3 +291,6 @@ func PinnedFirst(list []Session, marks map[SessionRef]ChatMark) {
 		return y.UpdatedAt.Compare(x.UpdatedAt)
 	})
 }
+
+// ErrStaleReadKey is returned when a read key changed since the caller read it.
+var ErrStaleReadKey = errors.New("the read position changed")

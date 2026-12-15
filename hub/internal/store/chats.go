@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -165,7 +166,7 @@ func (s *Store) ChatMarks(ctx context.Context, user string) (map[hub.SessionRef]
 	if err := s.row(ctx, `SELECT at FROM read_baselines WHERE "user" = ?`, user).Scan(&base); err != nil {
 		return nil, time.Time{}, err
 	}
-	rows, err := s.db.QueryContext(ctx, s.q(`SELECT backend_id, session_id, pinned, pin_pos, seen_at, unread, page FROM chat_marks WHERE "user" = ?`), user)
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT backend_id, session_id, pinned, pin_pos, seen_at, unread, page, read_row, read_hash, read_trail FROM chat_marks WHERE "user" = ?`), user)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
@@ -175,12 +176,17 @@ func (s *Store) ChatMarks(ctx context.Context, user string) (map[hub.SessionRef]
 		var (
 			ref                  hub.SessionRef
 			pinned, unread, page int
-			seen, pos            int64
+			seen, pos, readRow   int64
+			readHash, trail      string
 		)
-		if err := rows.Scan(&ref.BackendID, &ref.SessionID, &pinned, &pos, &seen, &unread, &page); err != nil {
+		if err := rows.Scan(&ref.BackendID, &ref.SessionID, &pinned, &pos, &seen, &unread, &page, &readRow, &readHash, &trail); err != nil {
 			return nil, time.Time{}, err
 		}
 		m := hub.ChatMark{Pinned: pinned != 0, PinPos: pos, Unread: unread != 0, Page: page != 0}
+		m.ReadKey = hub.ReadKey{RowID: readRow, Hash: readHash}
+		if trail != "" {
+			_ = json.Unmarshal([]byte(trail), &m.ReadTrail)
+		}
 		if seen > 0 {
 			m.SeenAt = time.UnixMilli(seen)
 		}
@@ -209,6 +215,87 @@ func (s *Store) DeleteMarks(ctx context.Context, user string, refs []hub.Session
 			user, ref.BackendID, ref.SessionID); err != nil {
 			return err
 		}
+	}
+	return tx.Commit()
+}
+
+// readKeyState reads the stored key and trail inside tx.
+func (s *Store) readKeyState(ctx context.Context, tx *sql.Tx, user, backendID, sessionID string) (hub.ReadKey, []hub.ReadKey, error) {
+	var (
+		k     hub.ReadKey
+		trail string
+	)
+	err := tx.QueryRowContext(ctx, s.q(`SELECT read_row, read_hash, read_trail FROM chat_marks WHERE "user" = ? AND backend_id = ? AND session_id = ?`),
+		user, backendID, sessionID).Scan(&k.RowID, &k.Hash, &trail)
+	if errors.Is(err, sql.ErrNoRows) {
+		return hub.ReadKey{}, nil, nil
+	}
+	if err != nil {
+		return hub.ReadKey{}, nil, err
+	}
+	var tr []hub.ReadKey
+	if trail != "" {
+		_ = json.Unmarshal([]byte(trail), &tr)
+	}
+	return k, tr, nil
+}
+
+func (s *Store) writeReadKey(ctx context.Context, tx *sql.Tx, user, backendID, sessionID string, k hub.ReadKey, trail []hub.ReadKey) error {
+	if len(trail) > hub.ReadTrailMax {
+		trail = trail[len(trail)-hub.ReadTrailMax:]
+	}
+	tb, err := json.Marshal(trail)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, s.q(`INSERT INTO chat_marks ("user", backend_id, session_id, read_row, read_hash, read_trail) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT ("user", backend_id, session_id) DO UPDATE SET read_row = excluded.read_row, read_hash = excluded.read_hash, read_trail = excluded.read_trail`),
+		user, backendID, sessionID, k.RowID, k.Hash, string(tb))
+	return err
+}
+
+// AdvanceRead moves user's read key of a chat forward only.
+func (s *Store) AdvanceRead(ctx context.Context, user, backendID, sessionID string, k hub.ReadKey) (bool, error) {
+	if k.RowID <= 0 {
+		return false, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	cur, trail, err := s.readKeyState(ctx, tx, user, backendID, sessionID)
+	if err != nil {
+		return false, err
+	}
+	if k.RowID <= cur.RowID {
+		return false, nil
+	}
+	if !cur.IsZero() {
+		trail = append(trail, cur)
+	}
+	if err := s.writeReadKey(ctx, tx, user, backendID, sessionID, k, trail); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// ReplaceReadKey sets the key to k while the stored key is expect.
+func (s *Store) ReplaceReadKey(ctx context.Context, user, backendID, sessionID string, k, expect hub.ReadKey) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	cur, trail, err := s.readKeyState(ctx, tx, user, backendID, sessionID)
+	if err != nil {
+		return err
+	}
+	if cur != expect {
+		return hub.ErrStaleReadKey
+	}
+	if err := s.writeReadKey(ctx, tx, user, backendID, sessionID, k, trail); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
