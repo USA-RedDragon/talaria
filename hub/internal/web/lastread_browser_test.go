@@ -93,6 +93,7 @@ func TestLastReadFirstOpenFirefox(t *testing.T) {
 
 // LASTREAD_SHOTS=<dir> saves screenshots of the opened-at-New screen (Chrome).
 func TestLastReadShots(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("LASTREAD_SHOTS") == "" {
 		t.Skip("LASTREAD_SHOTS is not set")
 	}
