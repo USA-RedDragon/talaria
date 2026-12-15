@@ -762,6 +762,7 @@ window.HubChatView = (() => {
         if (text) {
           this.assistantText(text);
           const bubble = this.turn.text;
+          if (!Number.isInteger(rid) && !bubble.sourceRow) bubble.sourceRow = m;
           if (Number.isInteger(rid) && !this.turn.text.dataset.row) this.turn.text.dataset.row = rid;
           if (m.key && !this.turn.text.dataset.key) this.turn.text.dataset.key = m.key;
           // A reply stored in pieces cut inside a fenced block goes on in

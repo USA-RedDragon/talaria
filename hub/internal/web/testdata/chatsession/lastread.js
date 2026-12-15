@@ -97,6 +97,19 @@ const page = (rows, more) => ({ rows, has_before: !!(more && more.before), has_a
     assert.ok(log.querySelector(".new"));
   }
 
+  // Older gateways supply IDs on history but not on the live tail.
+  {
+    const { c, log } = make(async () => page(rowsOf(1, 4)));
+    const opening = c.openAt({ next_key: "k4" });
+    const messages = rowsOf(1, 4).map(({role, text, timestamp}) => ({role, text, timestamp}));
+    c.event("snapshot", { messages, running: true, pending: [] });
+    const card = el("div", "approval");
+    log.append(card);
+    await opening;
+    assert.ok(log.contains(card), "history erased live approval on a tail without row IDs");
+    assert.ok(log.querySelector(".new"));
+  }
+
   // Open at New: a window around the first unread row, the New line above it, more rows below.
   {
     const { c, log, asked } = make(async (url) => page(rowsOf(3, 5), { before: true, after: true }));

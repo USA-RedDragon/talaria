@@ -215,6 +215,25 @@ window.HubChatSession = (() => {
         if (this.shown()) this.scroll.refresh();
       }
 
+      // A gateway with an unnumbered snapshot still supplies history keys.
+      // Bind only a matching suffix, never a search for a repeated reply.
+      bindTail(rows) {
+        if (!this.unkeyedTail) return;
+        const keys = new Map();
+        for (let i = 1; i <= Math.min(rows.length, this.unkeyedTail.length); i++) {
+          const m = this.unkeyedTail.at(-i), r = rows.at(-i);
+          if (m.role !== r.role || (m.text ?? m.content) !== (r.text ?? r.content) || m.timestamp !== r.timestamp) break;
+          keys.set(m, r);
+        }
+        for (const n of this.log.querySelectorAll(".msg.assistant")) {
+          const row = keys.get(n.sourceRow);
+          if (row?.key) {
+            n.dataset.key = row.key;
+            n.dataset.row = row.row_id;
+          }
+        }
+      }
+
       // openAt opens the chat at New: a window around the first unread reply (mark.next_key), the line
       // above it. With no unread reply the chat opens as it always did, at its end.
       async openAt(mark) {
@@ -237,6 +256,7 @@ window.HubChatSession = (() => {
         // The live tail owns its pending prompts, answered cards and any
         // streaming reply. Never replace it with a rows-only history page
         // when the requested reply is already on screen.
+        if (!data.has_after) this.bindTail(data.rows);
         if (!data.has_after && this.rowKeys(key).some(row => row.key === key)) {
           this.setDivider(key);
         } else {
@@ -379,6 +399,7 @@ window.HubChatSession = (() => {
       }
 
       reset() {
+        this.unkeyedTail = null;
         super.reset();
         this.older = [];
         this.olderBox = null;
@@ -904,6 +925,7 @@ window.HubChatSession = (() => {
           this.host.mark("rows");
           const msgs = s.messages || [];
           const cut = olderCut(msgs, msgs.length, firstRows, firstChars);
+          if (msgs.some(m => m.role === "assistant" && !Number.isInteger(m.row_id))) this.unkeyedTail = msgs.slice(cut);
           this.older = msgs.slice(0, cut);
           this.markEarlier(msgs[0]);
           // A split snapshot sends its older rows next (snapshot.older).
