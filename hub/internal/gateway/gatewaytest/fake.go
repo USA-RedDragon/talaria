@@ -1563,9 +1563,11 @@ func (g *Gateway) hConfigSet(_ *conn, p map[string]any) (any, string, func()) {
 	return map[string]any{"key": "show_reasoning", "value": "1", kScope: kSession}, "", nil
 }
 
-func (g *Gateway) hConfigGet(c *conn, p map[string]any) (any, string, func()) {
+// Hermes authorizes config.get yolo by session ID and session:read,
+// independently of the connection's event subscriptions.
+func (g *Gateway) hConfigGet(_ *conn, p map[string]any) (any, string, func()) {
 	s := g.sessions[str(p, kSessionID)]
-	if s == nil || s.subs[c] == "" || !onlyKeys(p, kSessionID, kKey) || str(p, kKey) != gateway.KeyYolo {
+	if s == nil || !onlyKeys(p, kSessionID, kKey) || str(p, kKey) != gateway.KeyYolo {
 		return nil, errInvalidParams, nil
 	}
 	v := "0"

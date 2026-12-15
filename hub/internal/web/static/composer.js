@@ -124,7 +124,7 @@ window.HubComposer = (ctx) => {
     draft.timer = setTimeout(() => { draft.timer = 0; saveDraft(draft.base, draft.text); }, 1500);
   }
 
-  async function open(chat) {
+  function open(chat) {
     flush();
     closePop();
     input.value = "";
@@ -133,7 +133,10 @@ window.HubComposer = (ctx) => {
     draft.saved = "";
     grow();
     update();
-    if (!chat || !drafts) return;
+  }
+
+  async function loadDraft(chat) {
+    if (!drafts || ctx.chat() !== chat || input.value) return;
     try {
       const d = await api("GET", chat.base + "/draft");
       if (ctx.chat() !== chat || input.value || !d || !d.text) return;
@@ -558,5 +561,5 @@ window.HubComposer = (ctx) => {
     document.removeEventListener("visibilitychange", hidden);
   }
 
-  return { open, sent, update, grow, setRunning, mode, changed, flush, popOpen: () => !pop.hidden, closePop, promptsChanged, dispose };
+  return { open, loadDraft, sent, update, grow, setRunning, mode, changed, flush, popOpen: () => !pop.hidden, closePop, promptsChanged, dispose };
 };

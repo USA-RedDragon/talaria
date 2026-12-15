@@ -995,7 +995,7 @@
     signin: (b, p) => claude.chatNotice(b, p),
     listChanged: () => refreshListSoon(),
     listPushed: (d) => listPushed(d),
-    painted: () => perf.painted(),
+    painted: chatPainted,
     streamLost: () => banner("Connection lost. Reconnecting.", false, "stream", true),
     streamBack: () => clearBanner("stream"),
     streamHealthy: () => { vreport.reconnected(); if (!pushing()) updates.check(); },
@@ -2033,7 +2033,6 @@
     line.append(asking);
     line.append(el("span", "who2", me.display || me.user || ""));
     $("qpbtn").hidden = !(view && me.agent);
-    if (view && me.agent) warmQuickPanel(view);
     mirrorTokens();
     const p = view ? view.place : null;
     let cwd = info.cwd;
@@ -2800,6 +2799,8 @@
     view = kept || new Chat(backend, session);
     view.openedAt = Date.now();
     if (!kept) view.log.append(loadingRows());
+    // Give the transcript the first free connection, as a reload does.
+    stream = view.listen();
     msgActs.reset();
     composer.open(view);
     composer.setRunning(false);
@@ -2815,18 +2816,32 @@
     if (known) showPlace(known);
     // The chat's place arrives on the page stream (place).
     if (!pushing()) loadPlace();
-    stream = view.listen();
     // A chat kept from before shows at once, as the reader left it.
     if (kept) {
       kept.unpark();
       mark("painted-kept");
-      perf.painted();
+      chatPainted();
     }
     focusInput();
     if (page) {
       page.remember(backend, session);
       page.shown();
     }
+  }
+
+  // Reading a draft and warming the tools panel can take both connections
+  // a switch frees. Start them only after this visit's first frame, even
+  // when that frame came from the parked chat rather than the stream.
+  function chatPainted() {
+    perf.painted();
+    const visit = current;
+    if (!visit || visit.painted) return;
+    visit.painted = true;
+    afterPaint(() => {
+      if (visit !== current || !view) return;
+      composer.loadDraft(view);
+      if (me.agent) warmQuickPanel(view);
+    });
   }
 
   // showMemory opens the Memory page in place of the chat.
@@ -3518,7 +3533,7 @@
   // connections and safety. A narrow window gets it as a sheet from the
   // bottom; Esc or a click outside closes it.
   let qpFor = "";
-  // warmQuickPanel has the hub read the panel's lists while the chat opens,
+  // warmQuickPanel has the hub read the panel's lists after the chat paints,
   // so the panel shows them at once when it is opened.
   let qpWarm = "";
   function warmQuickPanel(v) {

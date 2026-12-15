@@ -43,6 +43,23 @@ func TestSlowResumeIsSentOnceForSeveralViewers(t *testing.T) {
 	}
 }
 
+// Reading a quick-panel setting on a cold chat must not subscribe to it.
+// In particular it must not take the same lock as the transcript's resume.
+func TestYoloReadDoesNotResumeChat(t *testing.T) {
+	t.Parallel()
+	e := setup(t, service.Options{})
+	on, err := e.svc.Yolo(t.Context(), userAlice, backendPC, sLive, nil)
+	if err != nil || on {
+		t.Fatalf("read yolo = %t, %v", on, err)
+	}
+	if n := calls(e, gateway.MethodSessionResume); n != 0 {
+		t.Fatalf("read yolo made %d resumes, want none", n)
+	}
+	if n := calls(e, gateway.MethodConfigGet); n != 1 {
+		t.Fatalf("read yolo made %d config.get calls, want one", n)
+	}
+}
+
 // A request Hermes did not answer in time is not a restart: the text says
 // what happened, and a restart is named only when Hermes said so.
 func TestUnansweredCommandDoesNotSayRestarting(t *testing.T) {

@@ -396,15 +396,22 @@ func (s *Service) Yolo(ctx context.Context, user, backendID, sessionID string, s
 	var out struct {
 		Value string `json:"value"`
 	}
-	err := s.withSession(ctx, user, backendID, sessionID, func(b *backend, ls *live) error {
-		if set != nil {
-			v := "off"
-			if *set {
-				v = "on"
-			}
-			return refusal(b.call(ctx, ls, gateway.MethodConfigSet, gateway.ConfigSetParams{SessionID: ls.id, Key: gateway.KeyYolo, Value: v}, &out))
+	if set == nil {
+		// config.get authorizes the named session without a subscription.
+		// A panel read must neither start nor queue behind session.resume.
+		b, err := s.backend(ctx, user, backendID)
+		if err != nil {
+			return false, err
 		}
-		return refusal(b.read(ctx, ls, gateway.MethodConfigGet, gateway.ConfigGetParams{SessionID: ls.id, Key: gateway.KeyYolo}, &out))
+		err = b.readConn(ctx, gateway.MethodConfigGet, gateway.ConfigGetParams{SessionID: sessionID, Key: gateway.KeyYolo}, &out)
+		return out.Value == "1", refusal(err)
+	}
+	err := s.withSession(ctx, user, backendID, sessionID, func(b *backend, ls *live) error {
+		v := "off"
+		if *set {
+			v = "on"
+		}
+		return refusal(b.call(ctx, ls, gateway.MethodConfigSet, gateway.ConfigSetParams{SessionID: ls.id, Key: gateway.KeyYolo, Value: v}, &out))
 	})
 	return out.Value == "1", err
 }
