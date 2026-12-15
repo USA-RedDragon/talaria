@@ -6,7 +6,7 @@ const vm = require("node:vm");
 const src = fs.readFileSync("static/chatlist.js", "utf8");
 
 function fixture() {
-  let time = 0, tick = 0;
+  let time = 0, wall = 0, tick = 0;
   const frames = new Map(), calls = [], changes = [], opens = [];
   const document = Object.assign(new EventTarget(), {
     getElementById: () => new EventTarget(), hasFocus: () => true, hidden: false,
@@ -14,7 +14,7 @@ function fixture() {
   });
   const window = new EventTarget();
   const context = { window, document, crypto, AbortController, setTimeout, clearTimeout,
-    innerHeight: 500, innerWidth: 400, performance: {now: () => time},
+    innerHeight: 500, innerWidth: 400, performance: {now: () => time}, Date: {now: () => time + wall},
     requestAnimationFrame: fn => { frames.set(++tick, fn); return tick; }, cancelAnimationFrame: id => frames.delete(id) };
   vm.runInNewContext(src, context);
   const target = {}, log = {isConnected: true, contains: n => n === target, getBoundingClientRect: () => ({top: 0, bottom: 500, left: 0, right: 400})};
@@ -39,7 +39,7 @@ function fixture() {
       await new Promise(resolve => setImmediate(resolve));
     }
   };
-  return { window, document, calls, changes, opens, rows, options, mark, advance };
+  return { window, document, calls, changes, opens, rows, options, mark, advance, resume: () => { wall += 5000; } };
 }
 
 test("a list refresh cannot mark the open chat read", async () => {
@@ -166,4 +166,35 @@ test("manual menu actions use the authoritative marker API, without a device clo
   await list.read(chat, false);
   await list.read(chat, true);
   assert.deepEqual(calls, [["PUT", "/api/sessions/b/s/read", false], ["PUT", "/api/sessions/b/s/read", true]]);
+});
+
+test("a failed initial read is retried on reconnect before counting a dwell", async () => {
+  const f = fixture(), hub = f.window.HubReadMarker;
+  let offline = true;
+  const marker = hub({...f.options, api: (...args) => {
+    if (offline) throw new Error("offline");
+    return f.options.api(...args);
+  }});
+  await marker.start();
+  await f.advance(1300);
+  assert.equal(f.calls.length, 0);
+  offline = false;
+  hub.reconnect();
+  await f.advance(1300);
+  assert.equal(f.opens.length, 1);
+  assert.equal(f.calls.length, 1);
+  marker.stop();
+});
+
+test("one uncertain second after resuming a suspended animation clock does not count", async () => {
+  const f = fixture();
+  const marker = f.window.HubReadMarker(f.options);
+  await marker.start();
+  await f.advance(900);
+  f.resume();
+  await f.advance(250);
+  assert.equal(f.calls.length, 0);
+  await f.advance(900);
+  assert.equal(f.calls.length, 1);
+  marker.stop();
 });

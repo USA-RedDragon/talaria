@@ -15,7 +15,7 @@ window.HubReadMarker = (() => {
     const url = "/api/sessions/" + encodeURIComponent(backend) + "/" + encodeURIComponent(session) + "/read" +
       (subagent ? "?subagent=" + encodeURIComponent(subagent) : "");
     let generation = 0, active = false, saving = false, frame = 0, mark, pending = [];
-    let events, lastFrame = 0;
+    let events, lastFrame = 0, loading = false;
     const since = new Map();
     function pause() {
       cancelAnimationFrame(frame);
@@ -65,8 +65,11 @@ window.HubReadMarker = (() => {
       frame = 0;
       // A suspended animation clock (locked screen, sleeping computer) is
       // not evidence the message stayed in view, even if focus survived.
-      if (now - lastFrame > 250) since.clear();
-      lastFrame = now;
+      // On Linux performance.now() can stop during sleep. Use wall time
+      // only to detect a break; the dwell itself uses the animation clock.
+      const wall = Date.now();
+      if (Math.abs(wall - lastFrame) > 250) since.clear();
+      lastFrame = wall;
       if (document.hidden || !document.hasFocus() || !log.isConnected) return pause();
       const bounds = log.getBoundingClientRect();
       const visibleKeys = new Set();
@@ -98,6 +101,7 @@ window.HubReadMarker = (() => {
     async function refresh(first = false) {
       if (!active) return;
       const g = ++generation;
+      loading = true;
       saving = false;
       try {
         const result = await api("GET", url);
@@ -108,6 +112,7 @@ window.HubReadMarker = (() => {
         else if (moved) divider(mark);
         check();
       } catch (_) { /* Offline: do not advance an unknown position. */ }
+      finally { if (g === generation) loading = false; }
     }
     function stop() {
       active = false;
@@ -123,7 +128,7 @@ window.HubReadMarker = (() => {
       if (d.backend_id !== backend || d.session_id !== session || (d.subagent_id || "") !== (subagent || "")) return;
       if (d.client_id === client || (mark?.seen_at && d.seen_at && d.seen_at < mark.seen_at)) return;
       generation++;
-      saving = false;
+      loading = saving = false;
       pause();
       const initial = !mark;
       mark = d;
@@ -131,7 +136,7 @@ window.HubReadMarker = (() => {
       else divider(mark);
       check();
     }
-    const panel = {start, stop, check, refresh, changed, pause, ready: () => !!mark && !saving};
+    const panel = {start, stop, check, refresh, changed, pause, reconnect: () => { if (!loading && !saving) refresh(!mark); }};
     return panel;
   }
   marker.changed = d => {
@@ -139,7 +144,7 @@ window.HubReadMarker = (() => {
     marker.sidebar?.(d);
     for (const p of panels) p.changed(d);
   };
-  marker.reconnect = () => { for (const p of panels) if (p.ready()) p.refresh(); };
+  marker.reconnect = () => { for (const p of panels) p.reconnect(); };
   return marker;
 })();
 
