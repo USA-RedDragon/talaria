@@ -20,6 +20,7 @@ exports.launch = async (bin, dir) => {
       nav: (u) => c.goto(u),
       size: (w, h) => c.send("browsingContext.setViewport", { context: c.context, viewport: { width: w, height: h } }),
       wheel: (x, y, dy) => c.send("input.performActions", { context: c.context, actions: [{ type: "wheel", id: "wheel", actions: [{ type: "scroll", x: Math.round(x), y: Math.round(y), deltaX: 0, deltaY: Math.round(dy), origin: "viewport" }] }] }),
+      click: (x, y) => c.send("input.performActions", { context: c.context, actions: [{ type: "pointer", id: "mouse", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerMove", x: Math.round(x), y: Math.round(y) }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }] }] }),
       shot: async () => (await c.send("browsingContext.captureScreenshot", { context: c.context })).data,
       dark: async () => {},
     };
@@ -33,6 +34,7 @@ exports.launch = async (bin, dir) => {
     nav: (u) => c.send("Page.navigate", { url: u }),
     size: (w, h, mobile) => c.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: !!mobile }),
     wheel: (x, y, dy) => c.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: dy }),
+    click: async (x, y) => { const m = (type) => c.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 }); await m("mouseMoved"); await m("mousePressed"); await m("mouseReleased"); },
     shot: async () => (await c.send("Page.captureScreenshot", { format: "png" })).data,
     dark: (on) => c.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: on ? "dark" : "light" }] }),
   };

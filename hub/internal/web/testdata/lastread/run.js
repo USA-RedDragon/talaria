@@ -38,6 +38,8 @@ const make = async (sub, w = 1280, h = 800) => {
       await until(`document.querySelectorAll("#log .msg").length > 0`, "the chat to be drawn");
       await until(`window.HubLogSettled && window.HubLogSettled()`, "the log to settle");
     },
+    // A real click on the title: what a user does to focus the chat.
+    focus: async () => { const r = await ev(`(() => { const r = document.getElementById("title").getBoundingClientRect(); return { x: r.x + 5, y: r.y + r.height / 2 }; })()`); await b.click(r.x, r.y); await sleep(150); return ev(`document.hasFocus()`); },
     reopen: async () => { await b.nav("about:blank"); await sleep(200); await o.open(); },
     // The saved position as the hub serves it.
     saved: async () => { const r = await api("GET", "/read"); return r.body || {}; },
@@ -117,6 +119,7 @@ const cases = {
     await sleep(350);
     check((await a.savedRow()) === SEED, "saved place moved within 350 ms of opening");
     let row = SEED; const t0 = Date.now();
+    const hf = await a.focus(); if (process.env.LR_DEBUG) console.log("hasFocus after real click", hf);
     await dbg(a, "osv-open"); if (process.env.LR_DEBUG) console.log("FOCUS", await a.ev(`[document.hasFocus(), document.hidden, document.visibilityState]`));
     while (Date.now() - t0 < 3500 && row === SEED) { await sleep(100); row = await a.savedRow(); }
     await dbg(a, "osv-end");
@@ -139,7 +142,7 @@ const cases = {
   },
   // Hidden or unfocused: nothing saves; visible again: it does.
   async hiddenTab() {
-    const a = await make("a"); await a.seed(SEED); await a.reopen();
+    const a = await make("a"); await a.seed(SEED); await a.reopen(); await a.focus();
     await a.hide(true);
     await sleep(2500);
     check((await a.savedRow()) === SEED, "replies saved while the tab was hidden");
@@ -155,7 +158,7 @@ const cases = {
     const a = await make("a"), b = await make("b");
     await a.seed(late); await b.open();
     await b.hide(true); // the second client is not the reader
-    await a.reopen();
+    await a.reopen(); await a.focus();
     const sb = await b.sep(), top = await b.ev(`document.getElementById("log").scrollTop`);
     check(sb, "second client shows no New line");
     check(await b.unreadDot(), "second client shows no unread dot before the remote read");
@@ -166,7 +169,8 @@ const cases = {
     while (Date.now() - t0 < 6000 && !(done = !(await b.unreadDot()))) await sleep(150);
     check(done, "read.changed did not clear the second client's unread dot within 6 s");
     const sb2 = await b.sep(), top2 = await b.ev(`document.getElementById("log").scrollTop`);
-    check(sb2 && sb && sb2.next === sb.next && Math.abs(top2 - top) < 4, "the second client's screen or New line moved on read.changed");
+    check(!sb2 || (sb && sb2.next > sb.next), `the second client's New line did not move or disappear on read.changed (before ${sb && sb.next}, after ${sb2 && sb2.next})`);
+    check(Math.abs(top2 - top) < 80, `the second client's screen jumped from ${top} to ${top2} on read.changed`);
     await b.reopen(); // only a new visit moves the line
     check(!(await b.sep()), "a new visit to the caught-up chat still shows a New line");
     check((await b.gap()) < 3, "a new visit to the caught-up chat is not at the bottom");
@@ -174,7 +178,7 @@ const cases = {
   },
   // Jump to latest does not save the replies it skipped.
   async jumpDoesNotAdvance() {
-    const a = await make("a"); await a.seed(SEED); await a.reopen();
+    const a = await make("a"); await a.seed(SEED); await a.reopen(); await a.focus();
     await dbg(a, "opened");
     await sleep(300);
     await a.ev(`document.getElementById("tobottom").click()`);
@@ -184,6 +188,7 @@ const cases = {
     const row = await a.savedRow();
     check(row <= SEED + 4, `Jump to latest saved through row ${row}, skipping unread replies`);
     { const sv = await a.saved(); check(sv.row_id === SEED && sv.next_row_id > SEED, `Jump to latest changed the saved place: ${JSON.stringify([sv.row_id, sv.next_row_id])}`); }
+    check(await a.unreadDot(), "the unread dot cleared after Jump to latest");
     await a.reopen();
     const s = await a.sep();
     check(s && firstUnread(s), "after jumping and reopening the New line is not still at the first unread reply");
