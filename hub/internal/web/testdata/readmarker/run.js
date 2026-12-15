@@ -126,3 +126,31 @@ test("reconnecting refreshes a child's own position, not the main chat", async (
   assert.equal(f.changes[0].key, "key2");
   marker.stop();
 });
+
+test("the focused panel alone advances when parent and child are both visible", async () => {
+  const f = fixture();
+  const parent = f.window.HubReadMarker(f.options);
+  const child = f.window.HubReadMarker({...f.options, subagent: "lane"});
+  await parent.start();
+  await child.start();
+  await f.advance(1200);
+  assert.deepEqual(f.calls.map(c => c.path), ["/api/sessions/b/s/read?subagent=lane"]);
+  child.stop();
+  await f.advance(1200);
+  assert.equal(f.calls[1].path, "/api/sessions/b/s/read");
+  parent.stop();
+});
+
+test("a visibility gap between animation frames does not count as reading", async () => {
+  const f = fixture();
+  const marker = f.window.HubReadMarker(f.options);
+  await marker.start();
+  await f.advance(800);
+  f.rows[0].node.bottom = -10;
+  marker.check();
+  f.rows[0].node.bottom = 100;
+  marker.check();
+  await f.advance(400);
+  assert.equal(f.calls.length, 0);
+  marker.stop();
+});

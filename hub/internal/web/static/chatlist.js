@@ -4,6 +4,13 @@
 window.HubReadMarker = (() => {
   const client = crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random();
   const panels = new Set();
+  let focused;
+  function focus(panel) {
+    if (focused === panel) return;
+    focused?.pause();
+    focused = panel;
+    panel?.check();
+  }
   function marker({api, backend, session, subagent, log, shown, rows, open, divider}) {
     const url = "/api/sessions/" + encodeURIComponent(backend) + "/" + encodeURIComponent(session) + "/read" +
       (subagent ? "?subagent=" + encodeURIComponent(subagent) : "");
@@ -19,8 +26,15 @@ window.HubReadMarker = (() => {
       stop();
       active = true;
       panels.add(panel);
+      focus(panel);
       events = new AbortController();
       const opts = { signal: events.signal };
+      const select = e => {
+        if (e.target.closest?.(".mc, .main") === log.closest?.(".mc, .main")) focus(panel);
+      };
+      for (const name of ["pointerdown", "wheel", "focusin"]) {
+        document.addEventListener(name, select, {...opts, capture: true, passive: true});
+      }
       for (const name of ["blur", "pagehide"]) window.addEventListener(name, pause, opts);
       for (const name of ["focus", "pageshow"]) window.addEventListener(name, check, opts);
       document.addEventListener("visibilitychange", () => document.hidden ? pause() : check(), opts);
@@ -37,10 +51,14 @@ window.HubReadMarker = (() => {
       return node.contains(document.elementFromPoint(x, r.bottom - 2));
     }
     function check() {
-      if (!active || !mark) return;
+      if (!active || !mark || focused !== panel) return;
       const list = mark.next_key ? rows() : [];
       const start = list.findIndex(r => r.key === mark.next_key);
       pending = start < 0 ? [] : list.slice(start);
+      if (since.size) {
+        const bounds = log.getBoundingClientRect();
+        if (!pending.length || !visible(pending[0].node, bounds)) pause();
+      }
       if (pending.length && !frame && !saving) frame = requestAnimationFrame(sample);
     }
     function sample(now) {
@@ -94,6 +112,7 @@ window.HubReadMarker = (() => {
     function stop() {
       active = false;
       panels.delete(panel);
+      if (focused === panel) focus([...panels].at(-1));
       generation++;
       events?.abort();
       pause();
@@ -112,7 +131,7 @@ window.HubReadMarker = (() => {
       else divider(mark);
       check();
     }
-    const panel = {start, stop, check, refresh, changed, ready: () => !!mark && !saving};
+    const panel = {start, stop, check, refresh, changed, pause, ready: () => !!mark && !saving};
     return panel;
   }
   marker.changed = d => {
