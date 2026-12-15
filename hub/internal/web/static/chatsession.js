@@ -234,7 +234,14 @@ window.HubChatSession = (() => {
           this.host.vreport.note("window:err");
         }
         if (this.opening !== opening || !this.shown() || !data || !Array.isArray(data.rows) || !data.rows.length) return;
-        this.loadWindow(data, key);
+        // The live tail owns its pending prompts, answered cards and any
+        // streaming reply. Never replace it with a rows-only history page
+        // when the requested reply is already on screen.
+        if (!data.has_after && this.rowKeys(key).some(row => row.key === key)) {
+          this.setDivider(key);
+        } else {
+          this.loadWindow(data, key);
+        }
         const line = this.log.querySelector(".new");
         if (line && this.scroll.release) {
           this.host.vreport.excuse(3000, "restore");

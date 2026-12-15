@@ -85,6 +85,18 @@ const page = (rows, more) => ({ rows, has_before: !!(more && more.before), has_a
     assert.ok(checked, "rebind after snapshot");
   }
 
+  // A late history page must not replace the live snapshot and its controls.
+  {
+    const { c, log } = make(async () => page(rowsOf(1, 4)));
+    const opening = c.openAt({ next_key: "k4" });
+    c.event("snapshot", { messages: rowsOf(1, 4), running: true, pending: [] });
+    const card = el("div", "approval");
+    log.append(card);
+    await opening;
+    assert.ok(log.contains(card), "history erased live approval");
+    assert.ok(log.querySelector(".new"));
+  }
+
   // Open at New: a window around the first unread row, the New line above it, more rows below.
   {
     const { c, log, asked } = make(async (url) => page(rowsOf(3, 5), { before: true, after: true }));
