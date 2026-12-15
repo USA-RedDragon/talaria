@@ -14,7 +14,7 @@ import (
 
 // historyPages bounds the pages (of readPageRows rows, newest first) one
 // /history request walks back through.
-const historyPages = 20
+const historyPages = maxReadPages + 1
 
 // maxHistoryRows is the most rows one /history page returns.
 const maxHistoryRows = 500

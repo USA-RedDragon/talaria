@@ -92,6 +92,24 @@ func TestHistoryKeysetAroundAndForward(t *testing.T) {
 	}
 }
 
+func TestHistoryReachesEveryResolvableReadKey(t *testing.T) {
+	t.Parallel()
+	e := setup(t)
+	msgs := make([]map[string]any, 10100)
+	for i := range msgs {
+		msgs[i] = map[string]any{kRole: roleAssistant, keyText: "reply"}
+	}
+	e.gw.AddSession(&gatewaytest.Session{ID: "s2", Title: titleSecond, StartedAt: 50, Messages: msgs})
+	c := client(t)
+	login(t, e, c)
+	var h historyJSON
+	key := rowKey(roleAssistant, "reply", 3)
+	u := e.url + "/api/sessions/pc/s2/history?around=" + key + "&before=1&after=1"
+	if status := apiJSON(t, c, http.MethodGet, u, "", nil, &h); status != http.StatusOK || !h.Found || !sameIDs(h.ids(), 2, 3, 4) {
+		t.Fatalf("deep key = %d %v %v", status, h.Found, h.ids())
+	}
+}
+
 // Query names of /history.
 const (
 	qAround = "around"
