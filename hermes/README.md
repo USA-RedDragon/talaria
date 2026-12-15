@@ -30,4 +30,4 @@ A change to the agent (what used to be a patch here) is a commit in talaria-agen
 
 ## What stays in this repository
 
-The hub's contract tests (`TestContractAgainstSource`, `TestClientMethodsAgainstSource`) and the device plugin's tests check the agent's source. Their workflows (`hub-hermes-compat.yaml`, `hermes-compat.yaml`) check out or run talaria-agent at the tag in `HERMES_VERSION`, and Renovate opens a PR here for each new tag. See [Upgrade Hermes](../hub/docs/hermes-upgrade.md).
+The hub's contract tests (`TestContractAgainstSource`, `TestListLookupAgainstSource`, `TestClientMethodsAgainstSource`) and the device plugin's tests check the agent's source. Their workflows (`hub-hermes-compat.yaml`, `hermes-compat.yaml`) check out or run talaria-agent at the version shipped in `deploy/charts/talaria/values.yaml`, read by `scripts/hermes-image.sh`. See [Upgrade Hermes](../hub/docs/hermes-upgrade.md).

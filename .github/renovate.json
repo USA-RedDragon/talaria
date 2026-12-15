@@ -28,20 +28,6 @@
                 "/(^|\\/)usa-reddragon\\/talaria(-hub|-sandbox|-hermes)?$/"
             ],
             "enabled": false
-        },
-        {
-            "description": "Each talaria-agent tag gets its own PR at once, so the Hermes compatibility checks run on it (they pin HERMES_VERSION in the two compat workflows). Tags are v<upstream release>-t<n>: -t5 to -t6 is an update, v0.23.6-t1 is newer than v0.23.5-t9, and the old v<release>-p<n> tags never match. The install kit's talaria-hermes pin is not this PR's: talaria-agent's release moves it itself (deploy-bump.yaml). Merge by hand: see hub/docs/hermes-upgrade.md.",
-            "matchPackageNames": [
-                "USA-RedDragon/talaria-agent"
-            ],
-            "groupName": "talaria-hermes",
-            "schedule": [
-                "at any time"
-            ],
-            "minimumReleaseAge": "0 days",
-            "dependencyDashboardApproval": false,
-            "automerge": false,
-            "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-t(?<build>\\d+)$"
         }
     ]
 }

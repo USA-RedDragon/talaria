@@ -76,12 +76,10 @@ jobs:
 
       - name: Run it in the Hermes image
         run: |
-          # The image tag is the one the compatibility check pins (renovate keeps it current there).
-          version=$(sed -n 's/^  HERMES_VERSION: \(v[0-9.]*-t[0-9]*\)$/\1/p' .github/workflows/hermes-compat.yaml)
-          test -n "$version"
+          image=$(bash scripts/hermes-image.sh)
           docker run --rm --entrypoint /bin/sh -v "$PWD:/src:ro" -v "$RUNNER_TEMP/late:/late:ro" -w /src/internal/device \
             -e TALARIA_LATE_E2E=1 -e HERMES_PYTHON=/opt/hermes/.venv/bin/python -e HERMES_AGENT_SRC=/opt/hermes \
-            "ghcr.io/usa-reddragon/talaria-hermes:$version" \
+            "$image" \
             -c '/late/device.test -test.run TestLateTraceReachesTheChatsLedger -test.v' | tee "$RUNNER_TEMP/late.txt"
           grep -q -- '--- PASS: TestLateTraceReachesTheChatsLedger ' "$RUNNER_TEMP/late.txt" || { echo "the late-trace test did not pass" >&2; exit 1; }
 
