@@ -82,7 +82,7 @@ const { proc, connect } = driver();
     await frames(6);
     assert.strictEqual(await cardCount(), 1, `${kind}: ${what}: the agent message shows as one card`);
     // The surviving card keeps its hop badge.
-    await until(`Array.from(document.querySelectorAll("#log [data-ukey^='n:']")).some((n) => n.innerText.includes("hop 2 of 6"))`, `${what}: the hop badge`);
+    await until(`Array.from(document.querySelectorAll("#log [data-ukey^='n:']")).some((n) => n.innerText.includes("hop 2"))`, `${what}: the hop badge`);
   };
   const open = async (id, title) => {
     await ev(`(() => { location.hash = "#/s/pc/${id}"; return 1; })()`);

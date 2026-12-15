@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -76,21 +75,25 @@ func (s *Store) LastAgentOut(ctx context.Context, backendID, fromRoot, toSession
 		backendID, since.UnixMilli(), fromRoot, toSession))
 }
 
-// AgentCounts counts the recent messages that limit a send. Messages
-// inside one delegation tree are not counted.
-func (s *Store) AgentCounts(ctx context.Context, backendID, fromRoot, toSession string, short, long time.Time) (hub.AgentCounts, error) {
-	var c hub.AgentCounts
-	err := s.row(ctx, `SELECT
-		COALESCE(SUM(CASE WHEN from_root = ? AND created_at >= ? THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN from_root = ? AND to_session = ? AND created_at >= ? THEN 1 ELSE 0 END), 0),
-		COUNT(*)
-		FROM agent_messages WHERE backend_id = ? AND created_at >= ? AND in_tree = 0`,
-		fromRoot, short.UnixMilli(), fromRoot, toSession, short.UnixMilli(), backendID, long.UnixMilli()).
-		Scan(&c.FromRoot, &c.Pair, &c.Backend)
+// RecentExchange reads just enough history to recognize a duplicate or a replayed exchange.
+func (s *Store) RecentExchange(ctx context.Context, backendID, a, b string, since time.Time) ([]hub.AgentMessage, error) {
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT from_session, text FROM agent_messages
+ WHERE backend_id = ? AND created_at >= ? AND status <> ? AND
+ ((from_session = ? AND to_session = ?) OR (from_session = ? AND to_session = ?))
+ ORDER BY created_at DESC, hop DESC LIMIT 3`), backendID, since.UnixMilli(), hub.AgentStatusNotDelivered, a, b, b, a)
 	if err != nil {
-		return hub.AgentCounts{}, fmt.Errorf("count agent messages: %w", err)
+		return nil, err
 	}
-	return c, nil
+	defer rows.Close()
+	var out []hub.AgentMessage
+	for rows.Next() {
+		var m hub.AgentMessage
+		if err := rows.Scan(&m.FromSession, &m.Text); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }
 
 // AgentNames maps each named session of the backend to its name.

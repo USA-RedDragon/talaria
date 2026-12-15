@@ -1394,9 +1394,6 @@ input.toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
   font-size: .72rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ww-chip svg { width: .8rem; height: .8rem; }
 .ww-chip.partner { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
-.ww-refusal { padding: 0 .75rem .55rem; }
-.ww-refusal .link { display: inline-flex; align-items: center; gap: .35rem; font-size: .85rem; color: var(--accent); }
-.ww-refusal .link svg { width: .95rem; height: .95rem; }
 .ww-layer { position: fixed; inset: 0; z-index: 60; }
 .ww-bg { position: absolute; inset: 0; }
 .ww-panel { position: absolute; top: 3.4rem; right: .75rem; width: 21rem; max-width: calc(100vw - 1.5rem); max-height: calc(100dvh - 4.5rem); overflow-y: auto;

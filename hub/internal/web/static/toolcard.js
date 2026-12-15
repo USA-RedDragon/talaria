@@ -1101,7 +1101,6 @@ window.HubToolCard = (() => {
     call.mem.learn(call.name, call.args, res);
     if (call.name === "delegate_task" && isObj(res) && typeof res.delegation_id === "string") call.mem.watch(res.delegation_id, () => node.view.update(call));
     node.view.update(call);
-    if (node.toolName === "agent_send" && ctx.refusal) ctx.refusal(node, call.out + " " + call.error);
     // A refused offer is a failed call that still shows its file card.
     if (node.toolName === "send_file" && ctx.fileCard) fileOffer(ctx, node, res, call.endedAt);
     node.view.shape();

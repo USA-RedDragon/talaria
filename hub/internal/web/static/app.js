@@ -918,8 +918,7 @@
     splitAttachments: (...a) => splitAttachments(...a), sameText: (...a) => sameText(...a),
     cards: { highlight: (...a) => highlightBash(...a), diff: (...a) => diffView(...a), zoom: (...a) => openImage(...a),
       image: (base, p) => (mediaPath(p) && imagePath(p) ? mediaURL(base, p) : ""),
-      seen: (base, id, thumb) => seenURL(base, id, thumb), fileCard: (base, o) => fileCard(base, o), pageCard: (base, p) => pageCard(base, p),
-      refusal: (node, text, b, s) => worksWith.refusal(node, text, b, s) } });
+      seen: (base, id, thumb) => seenURL(base, id, thumb), fileCard: (base, o) => fileCard(base, o), pageCard: (base, p) => pageCard(base, p) } });
   const pageHost = {
     log: $("log"), ui, scroll: stick, shown: (c) => view === c, vreport, mark: (step) => mark(step),
     activity: { running: (on) => activity.running(on), event: (k, p) => activity.event(k, p), pushed: (c, d) => { if (view === c) activity.pushed(d); },

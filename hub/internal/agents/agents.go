@@ -32,36 +32,9 @@ import (
 const (
 	// MaxText is the longest message, in characters.
 	MaxText = 8000
-	// ShortWindow, MaxFromTree and MaxPair: one delegation tree (a chat
-	// and its subagents) may send at most MaxFromTree messages, and at
-	// most MaxPair to one target, in ShortWindow.
-	ShortWindow = 10 * time.Minute
-	MaxFromTree = 20
-	MaxPair     = 8
-	// LongWindow and MaxBackend: all agents of a backend may send at most
-	// MaxBackend messages in LongWindow.
-	LongWindow = time.Hour
-	MaxBackend = 200
-	// MaxHop is the longest back-and-forth chain. Only an answer continues
-	// a chain: a message counts one hop more than the message it answers
-	// (reply_to), or than the newest message in HopWindow from its target
-	// that its sender's tree has not answered yet. Any other message
-	// starts a chain at 1.
-	MaxHop    = 6
+	// HopWindow bounds implicit reply inference and recent duplicate detection.
 	HopWindow = 30 * time.Minute
-	// MaxPartnerHop and MaxPartnerPair replace MaxHop and MaxPair for two
-	// chats the user marked as working together. The pair limit equals
-	// MaxFromTree: a higher one could never apply.
-	MaxPartnerHop  = 30
-	MaxPartnerPair = 20
-	// MaxTreeHop replaces MaxHop for two agents of one delegation tree (a
-	// chat and its subagents, in either direction, and siblings). Their
-	// messages do not count toward the pair, tree and backend limits, and
-	// do not use up the tree's budget for messages that leave it.
-	MaxTreeHop = 100
 )
-
-const partnerHint = " If these chats work together, the user can mark these chats as working together to raise the limit"
 
 // InputPrefix starts the submission ID of each agent message the hub
 // submits as a chat's input. Devices may not use it (hermes-hub- ids are
@@ -87,7 +60,7 @@ const (
 	maxLabel      = 80
 
 	// cronRoot prefixes the sender identity of a scheduled job's runs in the
-	// message log and the limits: "cron:<job id>".
+	// message log: "cron:<job id>".
 	cronRoot = "cron:"
 )
 
@@ -135,8 +108,7 @@ type Router struct {
 	opts Options
 	log  *slog.Logger
 	sem  chan struct{}
-	// sendMu orders sends, so two sends cannot both pass a
-	// limit that only one of them fits. Several replicas can still race.
+	// Serialize the duplicate check and insert within this replica.
 	sendMu sync.Mutex
 	lim    *limiter
 }
@@ -259,9 +231,7 @@ func (r *Router) handle(ctx context.Context, b config.Backend, p Plugin, req dev
 	}
 	if job := CronJobOf(c); job != nil {
 		c.CronJob = job
-		// One scheduled job is one sender for the limits, whatever run it is:
-		// every run starts a new session, so counting by session would let a
-		// job that fires often send without end.
+		// Group runs under one job for peer discovery and naming.
 		c.RootSessionID = cronRoot + job.ID
 	}
 	var (
@@ -310,8 +280,7 @@ type peerChat struct {
 	Where     string `json:"where,omitempty"`
 	Running   bool   `json:"running"`
 	StartedBy string `json:"started_by,omitempty"`
-	// Partner: the user marked this chat as working with yours, so the
-	// two may exchange longer chains.
+	// Partner: the user marked this chat as working with yours.
 	Partner bool `json:"partner,omitempty"`
 	// Pinned: the user pinned this chat.
 	Pinned bool `json:"pinned,omitempty"`
@@ -330,7 +299,7 @@ var cronSessionRE = regexp.MustCompile(`^cron_([0-9a-f]{6,64})_\d{8}_\d{6}`)
 // chat or a subagent of one. A plugin that knows the job sends it in
 // cron_job; for an older plugin the job id is in the run's session id (the
 // name is then unknown). The id is cleaned either way, since it ends up in
-// a message header and the limits.
+// a message header and the job identity.
 func CronJobOf(c device.AgentCaller) *device.AgentCronJob {
 	id, name := "", ""
 	if c.CronJob != nil {
@@ -807,44 +776,16 @@ func (r *Router) send(ctx context.Context, b config.Backend, p Plugin, c device.
 	}
 	defer unlock()
 	now := r.opts.Now()
-	partner, err := r.isPartner(ctx, b, c, t)
+	recent, err := r.opts.Store.RecentExchange(ctx, b.ID, c.SessionID, t.session, now.Add(-HopWindow))
 	if err != nil {
 		return nil, err
 	}
-	maxPair, maxHop, hint := MaxPair, MaxHop, ""
-	sameTree := inTreeSession(c, t.session)
-	switch {
-	case sameTree:
-		maxHop = MaxTreeHop
-	case partner:
-		maxPair, maxHop = MaxPartnerPair, MaxPartnerHop
-	default:
-		hint = partnerHint
-	}
-	if !sameTree {
-		counts, err := r.opts.Store.AgentCounts(ctx, b.ID, c.RootSessionID, t.session, now.Add(-ShortWindow), now.Add(-LongWindow))
-		if err != nil {
-			return nil, err
-		}
-		switch {
-		case counts.Pair >= maxPair:
-			return nil, refuse("rate_limited", "you sent %s %d messages in the last %s; wait, or let the user decide.%s",
-				t.label, counts.Pair, ShortWindow, hint)
-		case counts.FromRoot >= MaxFromTree:
-			return nil, refuse("rate_limited", "your chat and its subagents sent %d messages in the last %s; wait, "+
-				"or let the user decide", counts.FromRoot, ShortWindow)
-		case counts.Backend >= MaxBackend:
-			return nil, refuse("rate_limited", "the user's agents sent %d messages in the last %s, the most allowed",
-				counts.Backend, LongWindow)
-		}
+	if repeats(recent, c.SessionID, a.Text) {
+		return nil, refuse("no_progress", "this repeats your last message to the same agent without new information; wait for an update or send what changed")
 	}
 	hop, err := r.hop(ctx, b, c, t, a.ReplyTo, now)
 	if err != nil {
 		return nil, err
-	}
-	if hop > maxHop {
-		return nil, refuse("too_many_hops", "this exchange has gone back and forth %d times, the most allowed. "+
-			"Stop messaging about it and tell the user where it stands.%s", hop-1, hint)
 	}
 	from, fromName, err := r.sender(ctx, b, c)
 	if err != nil {
@@ -852,7 +793,7 @@ func (r *Router) send(ctx context.Context, b config.Backend, p Plugin, c device.
 	}
 	m := hub.AgentMessage{ID: newID(), BackendID: b.ID, FromSession: c.SessionID, FromRoot: c.RootSessionID,
 		FromSubagent: c.SubagentID, FromName: fromName, ToSession: t.session, ToSubagent: t.subagent,
-		ToName: t.label, ReplyTo: a.ReplyTo, Hop: hop, InTree: sameTree, Mode: t.mode, Status: hub.AgentStatusSending, CreatedAt: now}
+		ToName: t.label, ReplyTo: a.ReplyTo, Hop: hop, InTree: inTreeSession(c, t.session), Mode: t.mode, Status: hub.AgentStatusSending, CreatedAt: now}
 	m.Text = Format(m.ID, from, replyHint(c, t), t.mode == hub.AgentModeSteer, a.Text)
 	if err := r.opts.Store.AddAgentMessage(ctx, m); err != nil {
 		return nil, err
@@ -868,6 +809,27 @@ func (r *Router) send(ctx context.Context, b config.Backend, p Plugin, c device.
 		return nil, err
 	}
 	return map[string]any{"message_id": m.ID, "to": t.label, "delivery": how}, nil
+}
+
+// repeats compares delivered bodies, not the generated IDs or sender labels.
+// A new incoming message permits the same response, unless both sides are
+// replaying the same exchange. History is newest first, scoped to two sessions.
+func repeats(history []hub.AgentMessage, from, text string) bool {
+	body := func(m hub.AgentMessage) string {
+		_, content, _ := strings.Cut(m.Text, "\n\n")
+		return strings.TrimSpace(content)
+	}
+	if len(history) == 0 {
+		return false
+	}
+	outgoing := history[0]
+	if outgoing.FromSession != from {
+		if len(history) < 3 || history[1].FromSession != from || history[2].FromSession == from || body(history[0]) != body(history[2]) {
+			return false
+		}
+		outgoing = history[1]
+	}
+	return body(outgoing) == strings.TrimSpace(Defuse(text))
 }
 
 func inTree(c device.AgentCaller, id, session string) bool {
@@ -970,19 +932,9 @@ func (r *Router) partnerSet(ctx context.Context, b config.Backend, session strin
 	return out, nil
 }
 
-// isPartner reports whether the sender's chat and the target chat work
-// together. Subagents count with their chat.
-func (r *Router) isPartner(ctx context.Context, b config.Backend, c device.AgentCaller, t target) (bool, error) {
-	if inTreeSession(c, t.session) {
-		return false, nil
-	}
-	set, err := r.partnerSet(ctx, b, c.RootSessionID)
-	return set[t.session], err
-}
-
 // PartnerOwner is the one user whose partner pairs a backend honors: the
 // owner of a single-user backend. A backend with several users has none,
-// so no one's pairs raise another user's limits.
+// so no one's pairs are exposed to another user.
 func PartnerOwner(b config.Backend) string {
 	if len(b.Users) == 1 {
 		return b.Users[0]

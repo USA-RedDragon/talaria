@@ -406,7 +406,7 @@ SCHEMAS = {
             "user's words. An idle chat starts a turn; a busy chat gets it after its current turn; a running "
             "subagent, or your running parent, gets it with its next tool result. Use it to coordinate work, "
             "not to chat: do not send thanks or acknowledgements, and do not answer a message that needs no "
-            "answer. Messages are rate limited and a back-and-forth chain is cut off after a few hops. "
+            "answer. Do not repeat an unchanged message without new information. "
             "Write the message straight into text, not in execute_code, a file or a print first. A reply "
             "comes on its own; never make a stub or no-op call to receive one."),
         "parameters": {

@@ -30,10 +30,7 @@ const (
 	unknownPeer     = "unknown_peer"
 	carol           = "carol"
 	keyText         = "text"
-	saZ             = "sa-0-99"
 	keyReplyTo      = "reply_to"
-	codeHops        = "too_many_hops"
-	codeRate        = "rate_limited"
 	keyPing         = "ping"
 	statusDelivered = "delivered"
 	foundIt         = "found it"
@@ -287,42 +284,40 @@ func TestSendRefusals(t *testing.T) {
 	}
 }
 
-func TestHopLimit(t *testing.T) {
+func TestSendAcrossBackends(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	from, to := "s1", "s2"
-	for i := 1; i <= agents.MaxHop; i++ {
-		a := e.do("send", chat(from), map[string]string{"to": to, keyText: keyPing})
-		if a.code != "" {
-			t.Fatalf("hop %d refused: %s", i, a.msg)
+	if err := e.store.SetAgentName(t.Context(), "b2", "foreign", "elsewhere"); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{"foreign", "elsewhere"} {
+		if a := e.do("send", chat("s1"), map[string]string{"to": to, keyText: keyPing}); a.code != unknownPeer {
+			t.Fatalf("%s: %+v", to, a)
 		}
-		e.now = e.now.Add(time.Minute)
-		from, to = to, from
 	}
-	a := e.do("send", chat(from), map[string]string{"to": to, keyText: keyPing})
-	if a.code != codeHops {
-		t.Fatalf("code %q, want too_many_hops", a.code)
-	}
-	e.now = e.now.Add(agents.HopWindow + time.Minute)
-	if a := e.do("send", chat(from), map[string]string{"to": to, keyText: "new topic"}); a.code != "" {
-		t.Fatalf("after the window: %s", a.msg)
+	if len(e.sessions.submitted) != 0 {
+		t.Fatal("cross-backend delivery")
 	}
 }
 
-func TestRateLimits(t *testing.T) {
+func TestNoProgress(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	for i := range agents.MaxPair {
-		_ = e.store.AddAgentMessage(context.Background(), hub.AgentMessage{ID: fmt.Sprintf("am_x%d", i), BackendID: "b1",
-			FromSession: "s1", FromRoot: "s1", ToSession: "s2", Hop: 1, Mode: hub.AgentModeInput, Status: statusDelivered,
-			CreatedAt: e.now})
+	ping := map[string]string{keyText: " ping "}
+	e.wantHop(chat("s1"), "s2", ping, 1)
+	if _, _, a := e.sendHop(chat("s1"), "s2", map[string]string{keyText: keyPing}); a.code != "no_progress" {
+		t.Fatalf("duplicate: %+v", a)
 	}
-	if a := e.do("send", chat("s1"), map[string]string{"to": "s2", keyText: "x"}); a.code != codeRate {
-		t.Fatalf("code %q, want rate_limited", a.code)
+	e.wantHop(chat("s2"), "s1", map[string]string{keyText: "build 1"}, 2)
+	e.wantHop(chat("s1"), "s2", ping, 3)
+	e.wantHop(chat("s2"), "s1", map[string]string{keyText: "build 2"}, 4)
+	e.wantHop(chat("s1"), "s2", ping, 5)
+	if _, _, a := e.sendHop(chat("s2"), "s1", map[string]string{keyText: "build 2"}); a.code != "no_progress" {
+		t.Fatalf("unchanged exchange: %+v", a)
 	}
-	if a := e.do("send", chat("s1"), map[string]string{"to": "s3", keyText: "x"}); a.code != "" {
-		t.Fatalf("other target: %s", a.msg)
-	}
+	e.wantHop(chat("s1"), "s3", ping, 1)
+	e.now = e.now.Add(agents.HopWindow)
+	e.wantHop(chat("s1"), "s2", ping, 1)
 }
 
 func subagentCaller() device.AgentCaller {
@@ -491,26 +486,6 @@ func TestDefuse(t *testing.T) {
 	}
 }
 
-func TestSubagentCannotResetHops(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	for i := 1; i < agents.MaxHop; i++ {
-		_ = e.store.AddAgentMessage(context.Background(), hub.AgentMessage{ID: fmt.Sprintf("am_h%d", i), BackendID: "b1",
-			FromSession: "s2", FromRoot: "s2", ToSession: "s1", Hop: i, Mode: hub.AgentModeInput, Status: statusDelivered,
-			CreatedAt: e.now})
-	}
-	if a := e.do("send", chat("s1"), map[string]string{"to": "s2", keyText: "last"}); a.code != "" {
-		t.Fatalf("hop %d: %s", agents.MaxHop, a.msg)
-	}
-	// A new subagent of s2 counts the hops s2 got, so it cannot answer
-	// with a fresh chain.
-	sub := device.AgentCaller{SessionID: "c9", RootSessionID: "s2", SubagentID: saZ, ParentSessionID: "s2",
-		Tree: []device.AgentSubagent{{SubagentID: saZ, SessionID: "c9"}}}
-	if a := e.do("send", sub, map[string]string{"to": "s1", keyText: "again"}); a.code != codeHops {
-		t.Fatalf("code %q, want too_many_hops", a.code)
-	}
-}
-
 func TestDeliveryErrorsStayVague(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -525,7 +500,7 @@ func TestDeliveryErrorsStayVague(t *testing.T) {
 // the message, or the refusal.
 func (e *env) sendHop(caller device.AgentCaller, to string, extra map[string]string) (int, string, answer) {
 	e.t.Helper()
-	args := map[string]string{"to": to, keyText: keyPing}
+	args := map[string]string{"to": to, keyText: fmt.Sprintf("update %d", e.n)}
 	maps.Copy(args, extra)
 	a := e.do("send", caller, args)
 	if a.code != "" {
@@ -553,7 +528,7 @@ func TestUnrelatedMessagesDoNotPileUp(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	// Messages that answer nothing each start a chain, however many.
-	for range 2 * agents.MaxHop {
+	for range 12 {
 		e.wantHop(chat("s1"), "s2", nil, 1)
 		e.now = e.now.Add(2 * time.Minute)
 	}
@@ -591,105 +566,18 @@ func TestAnswerWithoutReplyToCounts(t *testing.T) {
 	e.wantHop(chat("s2"), "s1", nil, 1)
 }
 
-func TestLoopWithoutReplyToStops(t *testing.T) {
+func TestPartnerExchange(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	from, to := "s1", "s2"
-	extra := map[string]string{keyReplyTo: "am_0000000000000000"}
-	for i := 1; i <= agents.MaxHop; i++ {
-		// A made-up reply_to cannot reset the count.
-		e.wantHop(chat(from), to, extra, i)
-		from, to = to, from
-	}
-	hop, _, a := e.sendHop(chat(from), to, extra)
-	if a.code != codeHops || hop != 0 {
-		t.Fatalf("code %q, want too_many_hops", a.code)
-	}
-	if !strings.Contains(a.msg, "mark these chats as working together") {
-		t.Fatalf("message %q", a.msg)
-	}
-	// A subagent of the chat that is stuck counts what its chat got.
-	sub := device.AgentCaller{SessionID: "c9", RootSessionID: from, SubagentID: saZ, ParentSessionID: from,
-		Tree: []device.AgentSubagent{{SubagentID: saZ, SessionID: "c9"}}}
-	if _, _, a := e.sendHop(sub, to, nil); a.code != codeHops {
-		t.Fatalf("subagent code %q", a.code)
-	}
-}
-
-func TestPartnersChainLonger(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	if err := e.store.AddAgentPartner(context.Background(), alice, "b1", hub.NewAgentPartner("s2", "s1")); err != nil {
+	if err := e.store.AddAgentPartner(t.Context(), alice, "b1", hub.NewAgentPartner("s2", "s1")); err != nil {
 		t.Fatal(err)
 	}
-	from, to := "s1", "s2"
-	for i := 1; i <= agents.MaxPartnerHop; i++ {
-		e.wantHop(chat(from), to, nil, i)
-		from, to = to, from
-	}
-	_, _, a := e.sendHop(chat(from), to, nil)
-	if a.code != codeHops || strings.Contains(a.msg, "working together") {
-		t.Fatalf("code %q %q", a.code, a.msg)
-	}
-	// A pair with another chat is not a partner.
-	e.now = e.now.Add(agents.HopWindow + time.Minute)
-	from, to = "s1", "s3"
-	for i := 1; i <= agents.MaxHop; i++ {
-		e.wantHop(chat(from), to, nil, i)
-		from, to = to, from
-	}
-	if _, _, a := e.sendHop(chat(from), to, nil); a.code != codeHops {
-		t.Fatalf("non-partner code %q", a.code)
-	}
+	e.exchange(chat("s1"), chat("s2"), "s1", "s2", 60)
 }
 
-func TestPartnerSubagentInherits(t *testing.T) {
+func TestOrdinaryExchange(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t)
-	if err := e.store.AddAgentPartner(context.Background(), alice, "b1", hub.NewAgentPartner("s1", "s2")); err != nil {
-		t.Fatal(err)
-	}
-	for i := 1; i < agents.MaxHop; i++ {
-		_ = e.store.AddAgentMessage(context.Background(), hub.AgentMessage{ID: fmt.Sprintf("am_h%d", i), BackendID: "b1",
-			FromSession: "s2", FromRoot: "s2", ToSession: "s1", Hop: i, Mode: hub.AgentModeInput, Status: statusDelivered,
-			CreatedAt: e.now})
-	}
-	e.wantHop(chat("s1"), "s2", nil, agents.MaxHop)
-	sub := device.AgentCaller{SessionID: "c9", RootSessionID: "s2", SubagentID: saZ, ParentSessionID: "s2",
-		Tree: []device.AgentSubagent{{SubagentID: saZ, SessionID: "c9"}}}
-	e.wantHop(sub, "s1", nil, agents.MaxHop+1)
-}
-
-func TestPartnerPairRate(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	seed := func() {
-		for i := range agents.MaxPair {
-			_ = e.store.AddAgentMessage(context.Background(), hub.AgentMessage{ID: fmt.Sprintf("am_x%d", i), BackendID: "b1",
-				FromSession: "s1", FromRoot: "s1", ToSession: "s2", Hop: 1, Mode: hub.AgentModeInput, Status: statusDelivered,
-				CreatedAt: e.now})
-		}
-	}
-	seed()
-	a := e.do("send", chat("s1"), map[string]string{"to": "s2", keyText: "x"})
-	if a.code != codeRate || !strings.Contains(a.msg, "mark these chats as working together") {
-		t.Fatalf("code %q %q", a.code, a.msg)
-	}
-	if err := e.store.AddAgentPartner(context.Background(), alice, "b1", hub.NewAgentPartner("s1", "s2")); err != nil {
-		t.Fatal(err)
-	}
-	if a := e.do("send", chat("s1"), map[string]string{"to": "s2", keyText: "x"}); a.code != "" {
-		t.Fatalf("partner: %s", a.msg)
-	}
-	// The tree limit still holds.
-	for i := range agents.MaxFromTree {
-		_ = e.store.AddAgentMessage(context.Background(), hub.AgentMessage{ID: fmt.Sprintf("am_t%d", i), BackendID: "b1",
-			FromSession: "s1", FromRoot: "s1", ToSession: "s3", Hop: 1, Mode: hub.AgentModeInput, Status: statusDelivered,
-			CreatedAt: e.now})
-	}
-	if a := e.do("send", chat("s1"), map[string]string{"to": "s2", keyText: "x"}); a.code != codeRate {
-		t.Fatalf("tree limit: %q", a.code)
-	}
+	newEnv(t).exchange(chat("s1"), chat("s2"), "s1", "s2", 210)
 }
 
 func TestPeersFlagsPartners(t *testing.T) {
@@ -774,32 +662,6 @@ func TestCronJobWithoutNameOrPlugin(t *testing.T) {
 	}
 }
 
-func TestCronRunsShareTheLimits(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	sent := 0
-	for i := 0; i < 20; i++ {
-		// Each run is a new session of the same job.
-		sid := fmt.Sprintf("cron_faab67fa8abd_20261113_0200%02d", i)
-		c := device.AgentCaller{SessionID: sid, RootSessionID: sid, CronJob: &device.AgentCronJob{ID: "faab67fa8abd", Name: "j"}}
-		a := e.do("send", c, map[string]string{"to": research, keyText: fmt.Sprint("m", i)})
-		if a.code == codeRate {
-			break
-		}
-		if a.code != "" {
-			t.Fatalf("refused: %s %s", a.code, a.msg)
-		}
-		sent++
-	}
-	if sent == 0 || sent >= 20 {
-		t.Fatalf("sent %d: the job's runs must share one limit", sent)
-	}
-	// Another job is counted on its own.
-	if a := e.do("send", cron("0123456789ab", "other"), map[string]string{"to": research, keyText: "x"}); a.code != "" {
-		t.Fatalf("other job refused: %s", a.code)
-	}
-}
-
 func TestCronCannotBeMessaged(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -874,62 +736,25 @@ func parentWithTree() device.AgentCaller {
 	return c
 }
 
-// chainInTree alternates messages between a and b, each answering the last.
-func chainInTree(t *testing.T, a, b device.AgentCaller, toA, toB string) {
-	t.Helper()
-	e := newEnv(t)
-	from, to, dest := a, b, toB
-	for i := 1; i <= agents.MaxTreeHop; i++ {
-		hop, _, ans := e.sendHop(from, dest, nil)
+func (e *env) exchange(a, b device.AgentCaller, toA, toB string, n int) {
+	e.t.Helper()
+	reply := ""
+	for i := 1; i <= n; i++ {
+		hop, id, ans := e.sendHop(a, toB, map[string]string{keyReplyTo: reply})
 		if ans.code != "" || hop != i {
-			t.Fatalf("message %d: hop %d code %q %s", i, hop, ans.code, ans.msg)
+			e.t.Fatalf("message %d: hop %d code %q %s", i, hop, ans.code, ans.msg)
 		}
+		reply = id
 		e.now = e.now.Add(time.Second)
-		from, to = to, from
-		if dest == toB {
-			dest = toA
-		} else {
-			dest = toB
-		}
-	}
-	ans := e.do("send", from, map[string]string{"to": dest, keyText: keyPing})
-	if ans.code != codeHops || !strings.Contains(ans.msg, "gone back and forth 100 times, the most allowed") {
-		t.Fatalf("message %d: code %q %s, want too_many_hops", agents.MaxTreeHop+1, ans.code, ans.msg)
+		a, b = b, a
+		toA, toB = toB, toA
 	}
 }
 
-func TestTreeParentChildChainReaches100(t *testing.T) {
+func TestTreeExchange(t *testing.T) {
 	t.Parallel()
-	chainInTree(t, parentWithTree(), subagentCaller(), parent, saA)
-}
-
-func TestTreeSiblingChainReaches100(t *testing.T) {
-	t.Parallel()
-	chainInTree(t, subagentCaller(), siblingCaller(), saA, saB)
-}
-
-func TestTreeTrafficDoesNotUseCrossTreeBudget(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	for i := range 3 * agents.MaxFromTree {
-		from, to := subagentCaller(), parent
-		if i%2 == 1 {
-			from, to = parentWithTree(), saA
-		}
-		if a := e.do("send", from, map[string]string{"to": to, keyText: keyPing}); a.code != "" {
-			t.Fatalf("in-tree message %d: %s", i, a.msg)
-		}
-		e.now = e.now.Add(time.Second)
-	}
-	// The full cross-tree budget is still there, and still ends at MaxPair.
-	for i := range agents.MaxPair {
-		if a := e.do("send", parentWithTree(), map[string]string{"to": "s2", keyText: fmt.Sprint("x", i)}); a.code != "" {
-			t.Fatalf("cross-tree message %d: %s", i, a.msg)
-		}
-	}
-	if a := e.do("send", parentWithTree(), map[string]string{"to": "s2", keyText: "x"}); a.code != codeRate {
-		t.Fatalf("code %q, want rate_limited", a.code)
-	}
+	newEnv(t).exchange(subagentCaller(), siblingCaller(), saA, saB, 150)
+	newEnv(t).exchange(parentWithTree(), subagentCaller(), parent, saA, 150)
 }
 
 // A subagent can message its own chat whether or not that chat's turn runs:
@@ -1043,30 +868,6 @@ func TestAnyAgentMessagesAnyChat(t *testing.T) {
 		if len(e.sessions.submitted) != 1 || e.sessions.submitted[0].session != "s2" {
 			t.Fatalf("submitted %+v", e.sessions.submitted)
 		}
-	}
-}
-
-// The limits hold for a parent: the hop cap still ends a chain.
-func TestSubagentToParentKeepsTheHopLimit(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	e.plugin.outcome = device.DeliveryNotRunning
-	from, dest := subagentCaller(), parent
-	for i := 1; i <= agents.MaxTreeHop; i++ {
-		if hop, _, ans := e.sendHop(from, dest, nil); ans.code != "" || hop != i {
-			t.Fatalf("message %d: hop %d code %q %s", i, hop, ans.code, ans.msg)
-		}
-		e.now = e.now.Add(time.Second)
-		if dest == parent {
-			from, dest = parentWithTree(), saA
-			e.plugin.outcome = device.DeliverySteered
-		} else {
-			from, dest = subagentCaller(), parent
-			e.plugin.outcome = device.DeliveryNotRunning
-		}
-	}
-	if ans := e.do("send", from, map[string]string{"to": dest, keyText: keyPing}); ans.code != codeHops {
-		t.Fatalf("code %q, want too_many_hops", ans.code)
 	}
 }
 

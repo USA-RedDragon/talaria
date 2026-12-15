@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/talaria/hub/internal/agents"
 	"github.com/USA-RedDragon/talaria/hub/internal/config"
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
@@ -156,24 +155,23 @@ func TestAgentMessagesAPI(t *testing.T) {
 	var got map[string]struct {
 		FromSession string `json:"from_session"`
 		Hop         int    `json:"hop"`
-		MaxHop      int    `json:"max_hop"`
 		Partner     bool   `json:"partner"`
 	}
 	if code != http.StatusOK || json.Unmarshal([]byte(body), &got) != nil || len(got) != 3 {
 		t.Fatalf("agent messages = %d %s", code, body)
 	}
-	if a := got["am_0000000000000001"]; a.FromSession != "s2" || a.Hop != 4 || a.MaxHop != 30 || !a.Partner {
+	if a := got["am_0000000000000001"]; a.FromSession != "s2" || a.Hop != 4 || !a.Partner {
 		t.Errorf("partner message = %+v", a)
 	}
-	if b := got["am_0000000000000002"]; b.Hop != 2 || b.MaxHop != 6 || b.Partner {
+	if b := got["am_0000000000000002"]; b.Hop != 2 || b.Partner {
 		t.Errorf("other message = %+v", b)
 	}
-	if c := got["am_0000000000000003"]; c.Hop != 19 || c.MaxHop != agents.MaxTreeHop || c.Partner {
-		t.Errorf("in-tree message = %+v, want hop 19 of %d", c, agents.MaxTreeHop)
+	if c := got["am_0000000000000003"]; c.Hop != 19 || c.Partner {
+		t.Errorf("in-tree message = %+v, want hop 19", c)
 	}
 	// Without a session nothing counts as a partner.
 	_, body = send(t, c, http.MethodGet, e.url+"/api/backends/pc/agent-messages?ids=am_0000000000000001", "", nil)
-	if !strings.Contains(body, `"max_hop":6`) || !strings.Contains(body, `"partner":false`) {
+	if strings.Contains(body, `"max_hop"`) || !strings.Contains(body, `"partner":false`) {
 		t.Errorf("no session = %s", body)
 	}
 	if code, _ := send(t, c, http.MethodGet, e.url+"/api/backends/"+backendHome+"/agent-messages", "", nil); code != http.StatusNotFound {

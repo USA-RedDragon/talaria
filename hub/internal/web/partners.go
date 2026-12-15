@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/USA-RedDragon/talaria/hub/internal/agents"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
 )
 
@@ -127,7 +126,6 @@ const maxAgentMessageIDs = 50
 type agentMessageInfo struct {
 	FromSession string `json:"from_session"`
 	Hop         int    `json:"hop"`
-	MaxHop      int    `json:"max_hop"`
 	Partner     bool   `json:"partner"`
 }
 
@@ -173,15 +171,10 @@ func (s *Server) handleAgentMessages(w http.ResponseWriter, r *http.Request) {
 		if !found {
 			continue
 		}
-		info := agentMessageInfo{FromSession: m.FromSession, Hop: m.Hop, MaxHop: agents.MaxHop}
-		if m.InTree {
-			// Parent and subagents of one delegation tree have their own, longer cap
-			// (the router applied it when it counted this hop).
-			info.MaxHop = agents.MaxTreeHop
-		}
+		info := agentMessageInfo{FromSession: m.FromSession, Hop: m.Hop}
 		for _, p := range pairs {
 			if m.FromRoot != session && p.Has(m.FromRoot) && p.Has(session) {
-				info.Partner, info.MaxHop = true, agents.MaxPartnerHop
+				info.Partner = true
 			}
 		}
 		out[id] = info

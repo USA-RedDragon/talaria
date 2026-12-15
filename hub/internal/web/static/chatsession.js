@@ -485,7 +485,6 @@ window.HubChatSession = (() => {
           this.mctx = Object.assign({}, this.cardCtx(), {
             more: (call, node) => this.loadOutput(node || [...this.tools.values()].find((c) => c.call === call)),
             background: (key) => (this.canBackground ? this.backgroundActs(key) : null),
-            refusal: (node, text) => P.cards.refusal(node, text, this.backend, this.session),
             question: () => this.cards.retire(),
           });
         }

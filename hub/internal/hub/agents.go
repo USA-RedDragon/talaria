@@ -41,7 +41,6 @@ type AgentMessage struct {
 	Mode   string
 	Status string
 	// InTree is true when sender and target were in one delegation tree.
-	// Such a message does not count toward the rate limits.
 	InTree    bool
 	CreatedAt time.Time
 }
@@ -78,15 +77,6 @@ const (
 	AgentStatusNotDelivered = "not_delivered"
 )
 
-// AgentCounts are the recent messages that limit an agent's sends.
-type AgentCounts struct {
-	// FromRoot is the messages of the sender's whole tree since the
-	// short window began, Pair those from the sender's tree to the target,
-	// Backend all the backend's messages since the long window began.
-	// Messages inside one delegation tree (InTree) are not counted.
-	FromRoot, Pair, Backend int
-}
-
 // ErrAgentNameTaken is a short name another chat of the backend has.
 var ErrAgentNameTaken = errors.New("another chat has this name")
 
@@ -102,7 +92,9 @@ type AgentStore interface {
 	// LastAgentOut is the newest message at or after since that the tree
 	// of fromRoot sent to toSession.
 	LastAgentOut(ctx context.Context, backendID, fromRoot, toSession string, since time.Time) (AgentMessage, bool, error)
-	AgentCounts(ctx context.Context, backendID, fromRoot, toSession string, short, long time.Time) (AgentCounts, error)
+	// RecentExchange returns the last three non-failed messages between two
+	// exact sessions, newest first, with only FromSession and Text populated.
+	RecentExchange(ctx context.Context, backendID, a, b string, since time.Time) ([]AgentMessage, error)
 	// AgentNames maps each named session of the backend to its name.
 	AgentNames(ctx context.Context, backendID string) (map[string]string, error)
 	// SetAgentName names a session; "" removes the name.
@@ -139,8 +131,7 @@ func NewAgentPartner(a, b string) AgentPartner {
 // Has reports whether s is one of the pair.
 func (p AgentPartner) Has(s string) bool { return p.A == s || p.B == s }
 
-// AgentPartners keeps each user's pairs of chats that work together. The
-// agents of a pair, and of their subagents, may exchange longer chains.
+// AgentPartners keeps each user's pairs of chats that work together.
 type AgentPartners interface {
 	// AgentPartners lists the user's pairs on a backend.
 	AgentPartners(ctx context.Context, user, backendID string) ([]AgentPartner, error)

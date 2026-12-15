@@ -38,15 +38,13 @@ const flush = async () => { while (timers.length) await timers.shift()(); await 
 assert.strictEqual(W.countText(0), "None");
 assert.strictEqual(W.countText(1), "1 chat");
 assert.strictEqual(W.countText(3), "3 chats");
-assert.strictEqual(W.hopText({ hop: 4, max_hop: 30 }), "hop 4 of 30");
-assert.strictEqual(W.hopText({ hop: 5, max_hop: 6 }), "hop 5 of 6");
-assert.strictEqual(W.hopText({ hop: 0, max_hop: 6 }), "");
+assert.strictEqual(W.hopText({ hop: 4 }), "hop 4");
+assert.strictEqual(W.hopText({ hop: 5 }), "hop 5");
+assert.strictEqual(W.hopText({ hop: 0 }), "");
 assert.strictEqual(W.hopText(null), "");
-eq(W.chips({ partner: true, hop: 4, max_hop: 30 }).map((c) => c.text), ["Works with this chat", "hop 4 of 30"]);
-eq(W.chips({ partner: false, hop: 2, max_hop: 6 }).map((c) => c.text), ["hop 2 of 6"]);
+eq(W.chips({ partner: true, hop: 4 }).map((c) => c.text), ["Works with this chat", "hop 4"]);
+eq(W.chips({ partner: false, hop: 2 }).map((c) => c.text), ["hop 2"]);
 eq(W.chips(null), []);
-assert.ok(W.mentions("Stop. If these chats work together, the user can mark these chats as working together to raise the limit"));
-assert.ok(!W.mentions("rate limited"));
 eq(W.partnersOf([{ a: "s1", b: "s2" }, { a: "s0", b: "s1" }, { a: "s3", b: "s4" }], "s1"), ["s2", "s0"]);
 const sessions = [
   { backend_id: "pc", id: "s1", title: "Build", updated_at: "2026-01-01T00:00:00Z" },
@@ -62,7 +60,7 @@ eq(W.candidates(sessions, "pc", "s1", ["s2"], "DOCS").map((s) => s.id), ["s3"]);
 (async () => {
   const calls = [];
   let pairs = [{ a: "s1", b: "s2" }];
-  const msgs = { am_0000000000000001: { from_session: "s2", hop: 4, max_hop: 30, partner: true }, am_0000000000000002: { from_session: "s3", hop: 5, max_hop: 6, partner: false } };
+  const msgs = { am_0000000000000001: { from_session: "s2", hop: 4, partner: true }, am_0000000000000002: { from_session: "s3", hop: 5, partner: false } };
   const api = async (method, path, body) => {
     calls.push(method + " " + path);
     if (path.includes("/agent-messages")) return msgs;
@@ -98,29 +96,19 @@ eq(W.candidates(sessions, "pc", "s1", ["s2"], "DOCS").map((s) => s.id), ["s3"]);
   ww.decorate(el("div"), "not-an-id", "pc", "s1");
   await flush();
   assert.ok(calls.some((c) => c === "GET /api/backends/pc/agent-messages?session=s1&ids=am_0000000000000001"), calls.join("\n"));
-  assert.ok(head.text().includes("Works with this chat") && head.text().includes("hop 4 of 30"), head.text());
+  assert.ok(head.text().includes("Works with this chat") && head.text().includes("hop 4"), head.text());
   const box2 = el("div", "notice");
   const head2 = el("button", "notice-head");
   box2.append(head2);
   doc.body.append(box2);
   ww.decorate(box2, "am_0000000000000002", "pc", "s1");
   await flush();
-  assert.ok(!head2.text().includes("Works with this chat") && head2.text().includes("hop 5 of 6"), head2.text());
+  assert.ok(!head2.text().includes("Works with this chat") && head2.text().includes("hop 5"), head2.text());
 
-  // Refusal link.
-  const tool = el("div", "tool");
-  doc.body.append(tool);
-  ww.refusal(tool, "rate_limited: wait. If these chats work together, the user can mark these chats as working together to raise the limit", "pc", "s1");
-  ww.refusal(tool, "the user can mark these chats as working together", "pc", "s1");
-  assert.strictEqual(tool.querySelectorAll(".ww-refusal").length, 1);
-  const none = el("div");
-  ww.refusal(none, "all fine", "pc", "s1");
-  ww.refusal(none, "the user can mark these chats as working together", "home", "h1");
-  assert.strictEqual(none.querySelectorAll(".ww-refusal").length, 0);
-  tool.querySelector(".ww-refusal").children[0].onclick();
+  row[0].onclick({ stopPropagation() {} });
   const panel = doc.body.querySelector(".ww-panel");
-  assert.ok(panel, "the link opens the panel");
-  assert.ok(panel.text().includes("up to 30 back-and-forths, not 6."));
+  assert.ok(panel, "the menu opens the panel");
+  assert.ok(panel.text().includes("Partners appear"));
   assert.ok(panel.text().includes("Research") && panel.text().includes("desktop-pc, ~/Projects/research"), panel.text());
 
   // Add and remove.

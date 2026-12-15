@@ -62,18 +62,10 @@ func TestAgentMessages(t *testing.T) {
 		if _, ok, err := s.LastAgentOut(ctx, "b2", "s1", "s2", now.Add(-time.Hour)); err != nil || ok {
 			t.Fatalf("last out of another backend = %v %v", ok, err)
 		}
-		c, err := s.AgentCounts(ctx, "b1", "s1", "s2", now.Add(-10*time.Minute), now.Add(-time.Hour))
-		if err != nil || c != (hub.AgentCounts{FromRoot: 1, Pair: 0, Backend: 3}) {
-			t.Fatalf("counts = %+v %v", c, err)
-		}
-		c, err = s.AgentCounts(ctx, "b1", "s1", "s2", now.Add(-time.Hour), now.Add(-time.Hour))
-		if err != nil || c != (hub.AgentCounts{FromRoot: 2, Pair: 1, Backend: 3}) {
-			t.Fatalf("counts = %+v %v", c, err)
-		}
 	})
 }
 
-func TestAgentCountsSkipTreeMessages(t *testing.T) {
+func TestAgentMessageTreeFlag(t *testing.T) {
 	t.Parallel()
 	backends(t, func(t *testing.T, s *store.Store) {
 		ctx := context.Background()
@@ -94,10 +86,6 @@ func TestAgentCountsSkipTreeMessages(t *testing.T) {
 			if m, ok, err := s.AgentMessage(ctx, "b1", id); err != nil || !ok || m.InTree != want {
 				t.Fatalf("%s = %+v %v %v", id, m, ok, err)
 			}
-		}
-		c, err := s.AgentCounts(ctx, "b1", "s1", "s2", now.Add(-10*time.Minute), now.Add(-time.Hour))
-		if err != nil || c != (hub.AgentCounts{FromRoot: 1, Pair: 1, Backend: 1}) {
-			t.Fatalf("counts = %+v %v", c, err)
 		}
 	})
 }

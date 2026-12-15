@@ -1,27 +1,24 @@
 "use strict";
 // HubWorksWith is the "Works with" setting: the chats the user marked as
-// working together (the hub lets such a pair message each other in chains
-// of up to 30 back-and-forths, not 6). It adds a row to a chat's options
+// working together. It adds a row to a chat’s options
 // menu that opens a panel (a bottom sheet on a phone) to list, add and
 // remove partners; a link icon next to the partners of the open chat in
 // the list; chips on the card of an agent message (the pair, and the hop
-// of the chain); and a link under a refusal that tells the agent the user
-// can mark chats as working together.
-// The pure helpers (countText, hopText, chips, mentions, partnersOf,
+// of the chain).
+// The pure helpers (countText, hopText, chips, partnersOf,
 // candidates) run against internal/web/testdata/workswith/run.js.
 // ctx: api, el, toast, banner(text, bad), me(), backends() and
 // sessions() (the chat list), where(s) (a chat's computer and folder),
 // current() ({ b, s } of the open chat or null), redraw() (the chat
 // list), phone() (true when the panel is a sheet).
 window.HubWorksWith = (() => {
-  const note = "These chats may message each other in longer chains: up to 30 back-and-forths, not 6.";
-  const refusalRE = /mark these chats as working together/i;
+  const note = "Partners appear in the chat list and in agent_peers.";
   const idRE = /^am_[0-9a-f]{16}$/;
 
   // countText is the right side of the menu row.
   const countText = (n) => (n > 0 ? n + (n === 1 ? " chat" : " chats") : "None");
   // hopText is the hop chip, or "" when the hop is not known.
-  const hopText = (info) => (info && info.hop > 0 && info.max_hop > 0 ? "hop " + info.hop + " of " + info.max_hop : "");
+  const hopText = (info) => (info && info.hop > 0 ? "hop " + info.hop : "");
   // chips lists the chips under an agent message's sender.
   function chips(info) {
     const out = [];
@@ -31,9 +28,6 @@ window.HubWorksWith = (() => {
     if (h) out.push({ kind: "hop", text: h });
     return out;
   }
-  // mentions reports whether a refusal says the user can mark chats as
-  // working together.
-  const mentions = (text) => refusalRE.test(String(text || ""));
   // partnersOf lists the session IDs that work with id.
   function partnersOf(pairs, id) {
     const out = [];
@@ -186,22 +180,6 @@ window.HubWorksWith = (() => {
       }
     }
 
-    // refusal adds the link to this setting under the card of a message
-    // that the hub refused because of the limits.
-    function refusal(card, text, backend, session) {
-      if (!enabled() || !mentions(text) || !available(backend) || card.querySelector(".ww-refusal")) return;
-      const row = el("div", "ww-refusal");
-      const a = el("button", "link", "Mark these chats as working together");
-      a.type = "button";
-      a.prepend(I.icon("link"));
-      a.onclick = () => {
-        const s = (ctx.sessions() || []).find((x) => x.backend_id === backend && x.id === session) || { backend_id: backend, id: session };
-        open(s, a);
-      };
-      row.append(a);
-      card.append(row);
-    }
-
     // The panel, or on a phone the sheet.
     function close() {
       if (!layer) return;
@@ -328,8 +306,8 @@ window.HubWorksWith = (() => {
       if (layer && layer.contains(panel)) redo();
     }
 
-    return { load, open, close, mark, menuItems, decorate, refusal, available, isPartner, isOpen: () => !!layer };
+    return { load, open, close, mark, menuItems, decorate, available, isPartner, isOpen: () => !!layer };
   }
 
-  return { create, countText, hopText, chips, mentions, partnersOf, candidates };
+  return { create, countText, hopText, chips, partnersOf, candidates };
 })();
