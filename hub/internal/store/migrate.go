@@ -9,6 +9,9 @@ import (
 // migration is one schema version: statements per dialect, run in order in
 // one transaction.
 type migration struct {
+	// Breaking is the safe default. Only opt in if older binaries can
+	// still read and write their data unchanged with this migration.
+	additive bool
 	version  int
 	sqlite   []string
 	postgres []string
@@ -426,7 +429,8 @@ var migrations = []migration{
 			`CREATE INDEX skill_shares_from ON skill_shares (from_user)`},
 	},
 	{
-		version: 32,
+		version:  32,
+		additive: true,
 		sqlite: []string{
 			`ALTER TABLE chat_marks ADD COLUMN read_row INTEGER NOT NULL DEFAULT 0`,
 			`ALTER TABLE chat_marks ADD COLUMN read_hash TEXT NOT NULL DEFAULT ''`,
@@ -445,8 +449,9 @@ const migrateLockKey = 0x6875622d6d696772 // "hub-migr"
 // SchemaVersion is the schema version this build migrates to.
 func SchemaVersion() int { return migrations[len(migrations)-1].version }
 
-// migrate brings the schema to SchemaVersion. It refuses a database that a
-// newer build already migrated further.
+// migrate refuses unknown breaking changes. The original ledger is also
+// the compatibility guard read by older hubs. Keep additive versions in a
+// separate ledger so an older binary can start without schema surgery.
 func (s *Store) migrate(ctx context.Context) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -468,9 +473,21 @@ func (s *Store) migrate(ctx context.Context) error {
 	if current > SchemaVersion() {
 		return fmt.Errorf("migrate: database schema version %d is newer than this build's %d", current, SchemaVersion())
 	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_additions (version INTEGER PRIMARY KEY, applied_at BIGINT NOT NULL)`); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
 	for _, m := range migrations {
 		if m.version <= current {
 			continue
+		}
+		if m.additive {
+			var applied bool
+			if err := tx.QueryRowContext(ctx, s.q(`SELECT EXISTS(SELECT 1 FROM schema_additions WHERE version = ?)`), m.version).Scan(&applied); err != nil {
+				return fmt.Errorf("migrate: %w", err)
+			}
+			if applied {
+				continue
+			}
 		}
 		if err := s.apply(ctx, tx, m); err != nil {
 			return err
@@ -492,7 +509,11 @@ func (s *Store) apply(ctx context.Context, tx *sql.Tx, m migration) error {
 			return fmt.Errorf("migrate to version %d: %w", m.version, err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`), m.version, s.now().Unix()); err != nil {
+	insert := `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`
+	if m.additive {
+		insert = `INSERT INTO schema_additions (version, applied_at) VALUES (?, ?)`
+	}
+	if _, err := tx.ExecContext(ctx, s.q(insert), m.version, s.now().Unix()); err != nil {
 		return fmt.Errorf("migrate to version %d: %w", m.version, err)
 	}
 	return nil
