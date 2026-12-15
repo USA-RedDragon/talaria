@@ -220,9 +220,13 @@ window.HubChatSession = (() => {
       async openAt(mark) {
         const opening = this.opening = {};
         const key = mark && mark.next_key;
+        if (!key) {
+          this.setDivider(null);
+          if (this.hasAfter()) this.latest();
+          return;
+        }
         this.win = null;
         this.divKey = null;
-        if (!key) return;
         let data = null;
         try {
           data = await api("GET", this.historyUrl("around=" + encodeURIComponent(key) + "&before=" + windowBefore + "&after=" + windowAfter));

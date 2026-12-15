@@ -110,6 +110,15 @@ const page = (rows, more) => ({ rows, has_before: !!(more && more.before), has_a
     assert.ok(log.querySelector(".other"), "retired window overwrote the active chat");
   }
 
+  // Reopening a parked chat caught up elsewhere clears the old visit's divider.
+  {
+    const { c, log } = make(async () => page(rowsOf(1, 4)));
+    await c.openAt({next_key: "k2"});
+    assert.ok(log.querySelector(".new"));
+    await c.openAt({next_key: ""});
+    assert.ok(!log.querySelector(".new"), "caught-up reopen retained an old divider");
+  }
+
   // No first unread: today's open at the bottom, no New line and no window.
   {
     const { c, log, asked } = make(async () => { throw new Error("no history call"); });
