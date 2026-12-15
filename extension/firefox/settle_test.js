@@ -14,6 +14,24 @@ function slice(head, tail) {
   return src.slice(start, src.indexOf(tail, start) + tail.length);
 }
 
+// Only a successful tab_open response reaches the plugin's ownership ledger.
+test("failed tab opens roll back their own tab, never an existing tab or one moved out", async () => {
+  for (const moved of [false, true]) {
+    const closed = [];
+    const browser = { tabs: {
+      create: async () => ({ id: 42 }), update: async () => {},
+      get: async (id) => ({ id, groupId: moved ? 2 : 1 }), remove: async (id) => closed.push(id),
+    } };
+    const ops = new Function("browser", "inGroup", "waitComplete", "selfRemoving",
+      "const tabInfo = t => t, checkURL = s => s, checkVisit = () => {}, permitTab = () => {}, addToGroup = async () => {};" +
+      "const agentTab = async id => { if (!inGroup(await browser.tabs.get(id))) throw new Error('moved'); };" +
+      "const OPS = {" + slice("async tab_open(", "\n  },") + slice("async tab_close(", "\n  },") + "}; return OPS;")(
+      browser, t => t.groupId === 1, async () => { throw new Error("page load timed out"); }, new Map());
+    await assert.rejects(ops.tab_open({ url: "https://example.com/" }), /page load timed out/);
+    assert.deepStrictEqual(closed, moved ? [] : [42]);
+  }
+});
+
 // settle builds settleNav over a tab that shows the given steps one poll each, then the last one.
 function settle(steps) {
   let n = 0;

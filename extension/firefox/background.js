@@ -3487,11 +3487,19 @@ const OPS = {
     // Group the blank tab first, so the private network block covers the
     // first request and its redirects.
     const tab = await browser.tabs.create({ url: "about:blank", active: false });
-    permitTab(tab.id, target, guard);
-    await addToGroup(tab.id);
-    const loaded = waitComplete(tab.id, true);
-    await browser.tabs.update(tab.id, { url: target });
-    return tabInfo(await loaded);
+    try {
+      permitTab(tab.id, target, guard);
+      await addToGroup(tab.id);
+      const [loaded] = await Promise.all([
+        waitComplete(tab.id, true), browser.tabs.update(tab.id, { url: target }),
+      ]);
+      return tabInfo(loaded);
+    } catch (error) {
+      // Without a successful reply the plugin cannot record this tab for
+      // cleanup. Use the normal ownership check in case the user moved it.
+      await OPS.tab_close({ tab_id: tab.id }).catch(() => {});
+      throw error;
+    }
   },
   // lift_limits lifts, after the user allowed it on a card, the request
   // limits that cancelled requests of a tab: its script taint (taint), the
