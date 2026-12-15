@@ -1267,6 +1267,23 @@ window.HubChatSession = (() => {
         this.host.activity.event(kind, p);
       }
 
+      // A live bubble has no durable ID. Match only the completed tail to
+      // the next verified reply, never the same text across an unread gap.
+      async completedReply() {
+        const node = Array.from(this.log.querySelectorAll(".msg.assistant")).at(-1);
+        const mark = await this.marker.refresh();
+        if (!mark?.next_key || !node || node.dataset.row || !this.shown() || !this.log.contains(node)) return;
+        try {
+          const page = await api("GET", this.historyUrl("around=" + encodeURIComponent(mark.next_key) + "&before=0&after=1"));
+          const row = page?.rows?.[0];
+          if (!page?.found || page.has_after || page.rows.length !== 1 || row.key !== mark.next_key || row.text !== node.raw) return;
+          if (!this.shown() || !this.log.contains(node)) return;
+          node.dataset.key = row.key;
+          node.dataset.row = row.row_id;
+          this.marker.check();
+        } catch (_) { /* Never mark an unverified bubble read. */ }
+      }
+
       dispatch(kind, p) {
         // The rows below a window are not drawn: they come with the page that reaches them.
         if (this.hasAfter() && windowSkips.has(kind)) {
@@ -1293,7 +1310,7 @@ window.HubChatSession = (() => {
             this.clearCmdLines();
             if (p.usage) this.showInfo({ usage: p.usage });
             this.host.replied(this);
-            if (this.marker) this.marker.refresh();
+            if (this.marker) this.completedReply();
             this.setRunning(false);
             this.host.turnDone(this);
             break;

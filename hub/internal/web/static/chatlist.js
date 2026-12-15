@@ -111,6 +111,7 @@ window.HubReadMarker = (() => {
         if (first) await open(mark);
         else if (moved) divider(mark);
         check();
+        return mark;
       } catch (_) { /* Offline: do not advance an unknown position. */ }
       finally { if (g === generation) loading = false; }
     }

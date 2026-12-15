@@ -217,6 +217,17 @@ const page = (rows, more) => ({ rows, has_before: !!(more && more.before), has_a
     c.event("snapshot", { messages: rowsOf(1, 6), running: false, pending: [] });
     assert.deepStrictEqual(order(log), ["k1", "k2", "k3", "NEW", "k4", "k5", "k6"]);
   }
+  // The first reply streamed into a new chat has no row ID until stored.
+  // Only bind a completed bubble to a verified tail, never similar old text.
+  for (const hasAfter of [false, true]) {
+    const { c } = make(async () => page(rowsOf(2, 1), { after: hasAfter }));
+    c.marker = { refresh: async () => ({next_key: "k2"}), check() {} };
+    c.event("message.delta", { text: "m2" });
+    assert.deepStrictEqual(keys(c), []);
+    c.event("message.complete", { status: "complete", text: "m2" });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepStrictEqual(keys(c), hasAfter ? [] : ["k2"], "streamed reply needs a verified tail key");
+  }
   // The read marker starts and stops with the panel, a subagent's too, and refreshes when a turn ends.
   {
     const ev = [];
