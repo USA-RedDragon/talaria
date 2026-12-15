@@ -48,7 +48,10 @@ window.HubReadMarker = (() => {
           r.bottom > Math.min(innerHeight, bounds.bottom)) return false;
       // Includes clipping by an outer Activity scroller, the phone drawer,
       // dialogs and the floating Jump button, not just the log's viewport.
-      return node.contains(document.elementFromPoint(x, r.bottom - 2));
+      const hit = document.elementFromPoint(x, r.bottom - 2);
+      // The transparent ::before bridge to this reply's hover controls
+      // crosses the bottom border. A button or any other overlay still blocks.
+      return node.contains(hit) || (hit === node.nextElementSibling && !!hit?.classList.contains("acts"));
     }
     function check() {
       if (!active || !mark || focused !== panel) return;

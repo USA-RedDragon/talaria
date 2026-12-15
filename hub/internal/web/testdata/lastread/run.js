@@ -86,10 +86,14 @@ const cases = {
     const a = await make("a"); await a.seed(LAST - 2); await a.reopen(); await a.focus();
     const last = `document.querySelector('#log [data-row="${LAST}"]')`;
     await a.until(`${last} && document.querySelector('#log .new')`, "last unread reply");
-    await a.ev(`(() => { window.keptReply = ${last}; window.keptReply.scrollIntoView({block:'end'}); return true; })()`);
+    const point = await a.ev(`(() => { window.keptReply = ${last}; const r = window.keptReply.getBoundingClientRect(); return {x: r.left+10, y: r.bottom-12}; })()`);
+    // The transparent hover strip for the reply's own controls intercepts
+    // pointer hits at the bottom of the bubble, without hiding its text.
+    await a.b.click(point.x, point.y);
+    await a.until(`${last}.matches(':hover') || ${last}.nextElementSibling.matches('.acts:hover')`, "hovered last reply");
     const deadline = Date.now() + 15000;
     while (await a.savedRow() !== LAST && Date.now() < deadline) await sleep(100);
-    assert.equal(await a.savedRow(), LAST, "last reply was not read");
+    assert.equal(await a.savedRow(), LAST, "last reply was not read: " + JSON.stringify(await diag(a, LAST)));
     assert(await a.sep(), "divider must stay for this visit");
     await a.ev(`location.hash = '#/s/pc/s10'`);
     await a.until(`!window.keptReply.isConnected && document.querySelector('#log [data-row="4"]') && window.HubLogSettled()`, "second chat");
@@ -203,12 +207,14 @@ const cases = {
     check(sb, "second client shows no New line");
     check(await b.unreadDot(), "second client shows no unread dot before the remote read");
     const p = await a.centre();
-    for (let i = 0; i < 30 && (await a.gap()) > 3; i++) { await a.b.wheel(p.x, p.y, 600); await sleep(300); }
-    await sleep(1500);
-    if (process.env.LR_DEBUG) console.log("REMOTE a", JSON.stringify(await a.saved()), "b", JSON.stringify(await b.saved()), "agap", await a.gap(), "diag", JSON.stringify(await diag(a, 240)));
-    let done = false; const t0 = Date.now();
-    while (Date.now() - t0 < 6000 && !(done = !(await b.unreadDot()))) await sleep(150);
-    check(done, "read.changed did not clear the second client's unread dot within 6 s");
+    if (await a.gap() > 3) await a.b.wheel(p.x, p.y, 600);
+    await a.until(`((l) => l.scrollHeight - l.clientHeight - l.scrollTop < 3)(${a.log()})`, "last replies in view", 9000);
+    try {
+      await b.until(`!document.querySelector('#sessions .item[data-key$="s9"] .mark.unread')`, "read.changed clearing the other dot", 6000);
+    } catch (err) {
+      console.error("next unread", JSON.stringify(await diag(a, (await a.saved()).next_row_id || LAST)));
+      throw err;
+    }
     const sb2 = await b.sep(), top2 = await b.ev(`document.getElementById("log").scrollTop`);
     check(!sb2 || (sb && sb2.next > sb.next), `the second client's New line did not move or disappear on read.changed (before ${sb && sb.next}, after ${sb2 && sb2.next})`);
     check(Math.abs(top2 - top) < 80, `the second client's screen jumped from ${top} to ${top2} on read.changed`);
