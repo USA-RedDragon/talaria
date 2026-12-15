@@ -669,7 +669,14 @@ window.HubActivity = (ctx) => {
       pickEvent: noop, deleted: noop, clearAway: noop, backendStatus: noop,
       restoring: () => false, jumpFor: () => false, takeJump: () => null, restoreView: noop,
       replied: noop, turnDone: noop, signin: () => null, listChanged: noop, painted: noop,
-      streamLost: noop, streamBack: noop, streamHealthy: noop, restream: noop,
+      streamLost: noop, streamBack: noop, streamHealthy: noop,
+      restream: () => {
+        if (!m.stream) return;
+        m.stream.close();
+        m.session.reset();
+        m.session.fp = "";
+        m.stream = m.session.listen();
+      },
       wasReset: () => { m.started = null; },
       streamFailed: () => note(m, "Could not load the steps. Trying again."),
       clearInput: () => { if (m.input) { m.input.value = ""; m.composer.grow(); m.composer.update(); } },

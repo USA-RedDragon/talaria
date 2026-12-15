@@ -72,6 +72,17 @@ const ev = (o) => {
   return e;
 };
 
+// Jump from history reconnects this child only, replaying its own stream.
+{
+  const m = act.panel({ id: "sa-window", state: "run" }, false);
+  let closed = 0, opened = 0;
+  m.stream = { close() { closed++; } };
+  m.session.listen = () => { opened++; return {}; };
+  m.session.win = { after: true };
+  m.session.latest();
+  assert.deepStrictEqual([closed, opened], [1, 1], "child still shows only the history window");
+}
+
 // The group line uses the chat's words and total time.
 {
   const card = (toolName, duration, failed) => ({ toolName, duration, failed, call: {} });
