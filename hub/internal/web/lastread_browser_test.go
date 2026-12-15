@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
@@ -155,6 +156,9 @@ func lastRead(t *testing.T, bin, name string) {
 	t.Cleanup(poke.Close)
 
 	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "lastread", "run.js"), name, bin, e.url, t.TempDir(), poke.URL)
+	if _, err := exec.LookPath("Xvfb"); err == nil && strings.Contains(bin, "firefox") {
+		cmd.Env = append(os.Environ(), "LR_XVFB=1") // real, focused Firefox on its own X display
+	}
 	done := time.AfterFunc(2*time.Minute, func() { _ = killGroup(cmd) })
 	defer done.Stop()
 	out, err := cmd.CombinedOutput()
