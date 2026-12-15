@@ -86,8 +86,12 @@ type pageSource struct {
 	t readTarget
 }
 
-func (ps pageSource) Page(ctx context.Context, cursor string) ([]json.RawMessage, string, error) {
-	return ps.p.TranscriptPage(ctx, ps.t.user, ps.t.backend, ps.t.session, ps.t.sub, cursor, gateway.OrderOldest, readPageRows)
+func (ps pageSource) Page(ctx context.Context, cursor string, latest bool) ([]json.RawMessage, string, error) {
+	order := gateway.OrderOldest
+	if latest {
+		order = gateway.OrderLatest
+	}
+	return ps.p.TranscriptPage(ctx, ps.t.user, ps.t.backend, ps.t.session, ps.t.sub, cursor, order, readPageRows)
 }
 
 // readSnapshot resolves where the user is in the chat and fills a readState.

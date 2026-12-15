@@ -4,31 +4,34 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sync"
 	"time"
 )
 
 // ErrTooFar means the wanted row is further than the page budget reaches.
 var ErrTooFar = errors.New("readpos: the row is beyond the page budget")
 
-// Pager reads a transcript oldest first, one page at a time, by opaque
-// cursor ("" is the first page); next is "" after the last page.
+// DefaultMaxPages bounds the pages one lookup reads: 20,000 rows.
+const DefaultMaxPages = 40
+
+// Pager reads a transcript one page at a time by opaque cursor ("" starts).
+// With latest the first page holds the newest rows and each next cursor names
+// the page before it; otherwise it starts at the oldest. Rows within a page
+// are oldest first. next is "" after the last page in that direction.
 type Pager interface {
-	Page(ctx context.Context, cursor string) (rows []json.RawMessage, next string, err error)
+	Page(ctx context.Context, cursor string, latest bool) (rows []json.RawMessage, next string, err error)
 }
 
-// pagedSource is a Source over a Pager. It remembers the cursor of each page
-// it has seen by the page's first row ID, so a later read starts near its row.
+// pagedSource is a Source over a Pager. A read of a row near the end of the
+// chat (where a reader usually is) costs a page or two, however long the chat
+// is: it pages back from the newest row and stops once it passes the row.
 type pagedSource struct {
 	p        Pager
 	maxPages int
-	mu       sync.Mutex
-	starts   map[int64]string // first row ID of a page -> its cursor
 }
 
 // NewSource returns a Source that reads at most maxPages pages per call.
 func NewSource(p Pager, maxPages int) Source {
-	return &pagedSource{p: p, maxPages: maxPages, starts: map[int64]string{}}
+	return &pagedSource{p: p, maxPages: maxPages}
 }
 
 type rawRow struct {
@@ -53,85 +56,70 @@ func ToRow(raw json.RawMessage) (Row, bool) {
 	return row, true
 }
 
-// startFor picks the cursor of the page that may hold row id or its successors.
-func (s *pagedSource) startFor(id int64) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	best, cur := int64(0), ""
-	for first, c := range s.starts {
-		if first <= id && first >= best {
-			best, cur = first, c
-		}
-	}
-	return cur
-}
-
-// walk calls visit for each row from the page near id on, until visit says
-// stop, the transcript ends, or the page budget runs out (ErrTooFar).
-func (s *pagedSource) walk(ctx context.Context, id int64, visit func(Row) bool) error {
-	cursor := s.startFor(id)
+// back reads pages from the newest on until reached says the oldest row read
+// is far enough back, or the transcript starts. It returns the rows read,
+// oldest first, and fails with ErrTooFar when the budget ends before either.
+func (s *pagedSource) back(ctx context.Context, reached func(oldest Row) bool) ([]Row, error) {
+	var all []Row
+	cursor := ""
 	for range s.maxPages {
-		rows, next, err := s.p.Page(ctx, cursor)
+		raws, next, err := s.p.Page(ctx, cursor, true)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		for i, raw := range rows {
-			row, ok := ToRow(raw)
-			if !ok {
-				continue
-			}
-			if i == 0 {
-				s.mu.Lock()
-				s.starts[row.ID] = cursor
-				s.mu.Unlock()
-			}
-			if visit(row) {
-				return nil
+		page := make([]Row, 0, len(raws))
+		for _, raw := range raws {
+			if r, ok := ToRow(raw); ok {
+				page = append(page, r)
 			}
 		}
-		if next == "" || len(rows) == 0 {
-			return nil
+		all = append(page, all...)
+		if next == "" || len(raws) == 0 {
+			return all, nil
+		}
+		if len(all) > 0 && reached(all[0]) {
+			return all, nil
 		}
 		cursor = next
 	}
-	return ErrTooFar
+	return nil, ErrTooFar
 }
 
 func (s *pagedSource) Get(ctx context.Context, id int64) (Row, bool, error) {
-	var out Row
-	var found bool
-	err := s.walk(ctx, id, func(r Row) bool {
+	rows, err := s.back(ctx, func(oldest Row) bool { return oldest.ID <= id })
+	if err != nil {
+		return Row{}, false, err
+	}
+	for _, r := range rows {
 		if r.ID == id {
-			out, found = r, true
+			return r, true, nil
 		}
-		return r.ID >= id
-	})
-	return out, found, err
+	}
+	return Row{}, false, nil
 }
 
 func (s *pagedSource) FirstReplyAfter(ctx context.Context, id int64) (Row, bool, error) {
-	var out Row
-	var found bool
-	err := s.walk(ctx, id, func(r Row) bool {
+	rows, err := s.back(ctx, func(oldest Row) bool { return id > 0 && oldest.ID <= id })
+	if err != nil {
+		return Row{}, false, err
+	}
+	for _, r := range rows {
 		if r.ID > id && r.Reply {
-			out, found = r, true
+			return r, true, nil
 		}
-		return found
-	})
-	return out, found, err
+	}
+	return Row{}, false, nil
 }
 
 func (s *pagedSource) FirstReplyAfterTime(ctx context.Context, t time.Time) (Row, bool, error) {
-	var out Row
-	var found bool
-	err := s.walk(ctx, 0, func(r Row) bool {
+	rows, err := s.back(ctx, func(oldest Row) bool { return !oldest.At.IsZero() && !oldest.At.After(t) })
+	if err != nil {
+		return Row{}, false, err
+	}
+	for _, r := range rows {
 		if r.Reply && r.At.After(t) {
-			out, found = r, true
+			return r, true, nil
 		}
-		return found
-	})
-	return out, found, err
+	}
+	return Row{}, false, nil
 }
-
-// DefaultMaxPages bounds the pages one verification reads: 20,000 rows.
-const DefaultMaxPages = 40

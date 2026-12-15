@@ -11,28 +11,48 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/readpos"
 )
 
-// pager serves rows 1..n oldest first, pageSize per page, with cursors "p<i>".
+// pager serves rows 1..n, size per page. Oldest order pages start at the
+// first row ("p<i>" is row index i); latest order pages back from the end
+// ("p<i>" is the end index of the page).
 type pager struct {
 	n, size int
 	calls   int
 	role    func(id int) string
 }
 
-func (p *pager) Page(_ context.Context, cursor string) ([]json.RawMessage, string, error) {
+func (p *pager) row(id int) json.RawMessage {
+	role := "assistant"
+	if p.role != nil {
+		role = p.role(id)
+	}
+	b, _ := json.Marshal(map[string]any{"row_kind": "message", "row_id": id, "role": role, "text": "t", "timestamp": float64(id * 100)})
+	return b
+}
+
+func (p *pager) Page(_ context.Context, cursor string, latest bool) ([]json.RawMessage, string, error) {
 	p.calls++
+	var out []json.RawMessage
+	if latest {
+		end := p.n
+		if cursor != "" {
+			end, _ = strconv.Atoi(cursor[1:])
+		}
+		start := max(end-p.size, 0)
+		for i := start; i < end; i++ {
+			out = append(out, p.row(i+1))
+		}
+		next := ""
+		if start > 0 {
+			next = fmt.Sprintf("p%d", start)
+		}
+		return out, next, nil
+	}
 	start := 0
 	if cursor != "" {
 		start, _ = strconv.Atoi(cursor[1:])
 	}
-	var out []json.RawMessage
 	for i := start; i < min(start+p.size, p.n); i++ {
-		id := i + 1
-		role := "assistant"
-		if p.role != nil {
-			role = p.role(id)
-		}
-		b, _ := json.Marshal(map[string]any{"row_kind": "message", "row_id": id, "role": role, "text": "t", "timestamp": float64(id * 100)})
-		out = append(out, b)
+		out = append(out, p.row(i+1))
 	}
 	next := ""
 	if start+p.size < p.n {
@@ -80,40 +100,30 @@ func TestSourceReadsAtMostMaxPages(t *testing.T) {
 	}
 }
 
-func TestSourceCachesPageCursors(t *testing.T) {
-	p := &pager{n: 100, size: 10}
-	src := readpos.NewSource(p, 20)
-	_, _, _ = src.Get(context.Background(), 85)
-	before := p.calls
-	_, ok, _ := src.Get(context.Background(), 86)
-	if !ok || p.calls-before != 1 {
-		t.Fatalf("second get used %d pages", p.calls-before)
+func TestSourceNearTailKeyCostsOnePageInAHugeChat(t *testing.T) {
+	p := &pager{n: 100000, size: 500}
+	src := readpos.NewSource(p, readpos.DefaultMaxPages)
+	r, ok, err := src.Get(context.Background(), 99900)
+	if err != nil || !ok || r.ID != 99900 || p.calls != 1 {
+		t.Fatalf("%+v %v %v calls=%d", r, ok, err, p.calls)
+	}
+	next, ok, err := src.FirstReplyAfter(context.Background(), 99990)
+	if err != nil || !ok || next.ID != 99991 || p.calls != 2 {
+		t.Fatalf("%+v %v %v calls=%d", next, ok, err, p.calls)
 	}
 }
 
-// Hermes' oldest-order cursor is never empty: an empty page means caught up.
-type endless struct{ pager }
-
-func (e *endless) Page(ctx context.Context, cursor string) ([]json.RawMessage, string, error) {
-	rows, next, err := e.pager.Page(ctx, cursor)
-	if next == "" {
-		next = "p" + strconv.Itoa(e.n)
-	}
-	return rows, next, err
-}
-
-func TestSourceEmptyPageMeansCaughtUp(t *testing.T) {
-	p := &endless{pager{n: 10, size: 4}}
-	_, ok, err := readpos.NewSource(p, 8).Get(context.Background(), 99)
+func TestSourceMissingRowIsNotFoundWithoutError(t *testing.T) {
+	_, ok, err := readpos.NewSource(&pager{n: 10, size: 4}, 8).Get(context.Background(), 99)
 	if ok || err != nil {
-		t.Fatalf("ok=%v err=%v, want not found without error", ok, err)
+		t.Fatalf("ok=%v err=%v", ok, err)
 	}
 }
 
 func TestSourceReachesRowsBeyondTwoThousand(t *testing.T) {
 	p := &pager{n: 6000, size: 500}
-	r, ok, err := readpos.NewSource(p, readpos.DefaultMaxPages).Get(context.Background(), 5800)
-	if err != nil || !ok || r.ID != 5800 {
+	r, ok, err := readpos.NewSource(p, readpos.DefaultMaxPages).Get(context.Background(), 200)
+	if err != nil || !ok || r.ID != 200 {
 		t.Fatalf("%+v %v %v", r, ok, err)
 	}
 }
