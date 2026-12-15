@@ -6,12 +6,12 @@ const path = require("path");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 exports.sleep = sleep;
-exports.launch = async (bin, dir) => {
+exports.launch = async (bin, dir, opts = {}) => {
   const kind = /firefox/.test(bin) ? "firefox" : "chrome";
   fs.mkdirSync(dir, { recursive: true });
   let proc, c;
   if (kind === "firefox") {
-    fs.writeFileSync(path.join(dir, "user.js"), 'user_pref("dom.w3c_touch_events.enabled", 1);\n');
+    fs.writeFileSync(path.join(dir, "user.js"), 'user_pref("dom.w3c_touch_events.enabled", 1);\n' + (opts.noFocus ? "" : 'user_pref("focusmanager.testmode", true);\n'));
     const l = require("../bidi.js").launch(bin, dir);
     proc = l.proc;
     c = await l.connect();

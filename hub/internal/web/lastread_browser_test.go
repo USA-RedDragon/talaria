@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -157,6 +158,9 @@ func lastRead(t *testing.T, bin, name string) {
 	done := time.AfterFunc(2*time.Minute, func() { _ = killGroup(cmd) })
 	defer done.Stop()
 	out, err := cmd.CombinedOutput()
+	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) && ee.ExitCode() == 3 {
+		t.Skipf("%s", out)
+	}
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}

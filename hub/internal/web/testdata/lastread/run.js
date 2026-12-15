@@ -15,7 +15,7 @@ const SEED = 100; // row id of reply 49: "read through here"
 const LAST = 240;
 
 const make = async (sub, w = 1280, h = 800) => {
-  const b = await launch(bin, dir + "/" + sub);
+  const b = await launch(bin, dir + "/" + sub, { noFocus: name === "unfocusedVisible" });
   const ev = b.ev;
   const until = async (expr, what, ms = 15000) => {
     const end = Date.now() + ms;
@@ -39,7 +39,7 @@ const make = async (sub, w = 1280, h = 800) => {
       await until(`window.HubLogSettled && window.HubLogSettled()`, "the log to settle");
     },
     // A real click on the title: what a user does to focus the chat.
-    focus: async () => { const r = await ev(`(() => { const r = document.getElementById("title").getBoundingClientRect(); return { x: r.x + 5, y: r.y + r.height / 2 }; })()`); await b.activate(); await b.click(r.x, r.y); await sleep(150); return ev(`document.hasFocus()`); },
+    focus: async () => { const r = await ev(`(() => { const r = document.getElementById("title").getBoundingClientRect(); return { x: r.x + 5, y: r.y + r.height / 2 }; })()`); await b.activate(); await b.click(r.x, r.y); await sleep(150); const f = await ev(`document.hasFocus()`); if (!f && b.kind === "firefox") { console.log("SKIP: headless Firefox never reports document.hasFocus() true, even after a real click"); b.close(); process.exit(3); } return f; },
     reopen: async () => { await b.nav("about:blank"); await sleep(200); await o.open(); },
     // The saved position as the hub serves it.
     saved: async () => { const r = await api("GET", "/read"); return r.body || {}; },
