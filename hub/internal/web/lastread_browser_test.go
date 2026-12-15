@@ -51,6 +51,14 @@ func TestLastReadHiddenTabFirefox(t *testing.T) {
 	t.Parallel()
 	lastRead(t, firefoxPath(t), "hiddenTab")
 }
+func TestLastReadUnfocusedChrome(t *testing.T) {
+	t.Parallel()
+	lastRead(t, chromePath(t), "unfocusedVisible")
+}
+func TestLastReadUnfocusedFirefox(t *testing.T) {
+	t.Parallel()
+	lastRead(t, firefoxPath(t), "unfocusedVisible")
+}
 func TestLastReadRemoteChangedChrome(t *testing.T) {
 	t.Parallel()
 	lastRead(t, chromePath(t), "remoteReadChanged")

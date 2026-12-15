@@ -39,7 +39,7 @@ const make = async (sub, w = 1280, h = 800) => {
       await until(`window.HubLogSettled && window.HubLogSettled()`, "the log to settle");
     },
     // A real click on the title: what a user does to focus the chat.
-    focus: async () => { const r = await ev(`(() => { const r = document.getElementById("title").getBoundingClientRect(); return { x: r.x + 5, y: r.y + r.height / 2 }; })()`); await b.click(r.x, r.y); await sleep(150); return ev(`document.hasFocus()`); },
+    focus: async () => { const r = await ev(`(() => { const r = document.getElementById("title").getBoundingClientRect(); return { x: r.x + 5, y: r.y + r.height / 2 }; })()`); await b.activate(); await b.click(r.x, r.y); await sleep(150); return ev(`document.hasFocus()`); },
     reopen: async () => { await b.nav("about:blank"); await sleep(200); await o.open(); },
     // The saved position as the hub serves it.
     saved: async () => { const r = await api("GET", "/read"); return r.body || {}; },
@@ -66,6 +66,15 @@ const make = async (sub, w = 1280, h = 800) => {
   };
   return o;
 };
+const diag = (a, row) => a.ev(`(() => { const ROW = ${row};
+      const log = document.getElementById("log"), lr = log.getBoundingClientRect();
+      const n = document.querySelector('#log [data-row="' + ROW + '"]');
+      if (!n) return { hasFocus: document.hasFocus(), hidden: document.hidden, node: null };
+      const r = n.getBoundingClientRect(), x = (r.left + r.right) / 2, y = r.bottom - 2, hit = document.elementFromPoint(x, y);
+      return { hasFocus: document.hasFocus(), hidden: document.hidden, vis: document.visibilityState, innerHeight,
+        log: { top: lr.top, bottom: lr.bottom, left: lr.left, right: lr.right }, node: { row: n.dataset.row, top: r.top, bottom: r.bottom, w: r.width, h: r.height },
+        point: { x, y }, hit: hit && (hit.className || hit.tagName), contains: n.contains(hit), sameMsg: !!hit && hit.closest(".msg.assistant") === n.closest(".msg.assistant"),
+        hitMsgRow: hit && hit.closest(".msg.assistant") && hit.closest(".msg.assistant").dataset.row }; })()`);
 const fails = [];
 const dbg = async (a, what) => { if (process.env.LR_DEBUG) console.log("DBG", what, JSON.stringify({ saved: await a.saved(), dot: await a.unreadDot(), sep: await a.sep(), gap: await a.gap(), item: await a.ev(`(document.querySelector('#sessions .item[data-key$="s9"]')||{}).className`) })); };
 const check = (cond, msg) => { if (!cond) fails.push(msg); };
@@ -123,21 +132,22 @@ const cases = {
     await dbg(a, "osv-open"); if (process.env.LR_DEBUG) console.log("FOCUS", await a.ev(`[document.hasFocus(), document.hidden, document.visibilityState]`));
     while (Date.now() - t0 < 3500 && row === SEED) { await sleep(100); row = await a.savedRow(); }
     await dbg(a, "osv-end");
-    if ((await a.savedRow()) === SEED) console.log("DWELL-DIAG", JSON.stringify(await a.ev(`(() => {
-      const log = document.getElementById("log"), lr = log.getBoundingClientRect();
-      const n = document.querySelector('#log [data-row="102"]') || document.querySelector('#log [data-row="101"]');
-      if (!n) return { hasFocus: document.hasFocus(), hidden: document.hidden, node: null };
-      const r = n.getBoundingClientRect(), x = (r.left + r.right) / 2, y = r.bottom - 2, hit = document.elementFromPoint(x, y);
-      return { hasFocus: document.hasFocus(), hidden: document.hidden, vis: document.visibilityState, innerHeight,
-        log: { top: lr.top, bottom: lr.bottom, left: lr.left, right: lr.right }, node: { row: n.dataset.row, top: r.top, bottom: r.bottom, w: r.width, h: r.height },
-        point: { x, y }, hit: hit && (hit.className || hit.tagName), contains: n.contains(hit), sameMsg: !!hit && hit.closest(".msg.assistant") === n.closest(".msg.assistant"),
-        hitMsgRow: hit && hit.closest(".msg.assistant") && hit.closest(".msg.assistant").dataset.row }; })()`)));
+    if ((await a.savedRow()) === SEED) console.log("DWELL-DIAG", JSON.stringify(await diag(a, 102)));
     check(row > SEED, "a reply fully in view for over a second never saved");
     check(Date.now() - t0 > 600, `saved after only ${Date.now() - t0} ms in view`);
     // Fast scroll: nothing in view for a second.
     const before = row, p = await a.centre();
     for (let i = 0; i < 5; i++) { await a.b.wheel(p.x, p.y, 2500); await sleep(220); }
     check((await a.savedRow()) === before, "a fast scroll past replies saved them");
+    a.b.close(); finish();
+  },
+  // Visible but without focus (a real, never-clicked headless page): nothing saves.
+  async unfocusedVisible() {
+    const a = await make("a"); await a.seed(SEED); await a.reopen();
+    const st = await a.ev(`[document.hasFocus(), document.hidden, document.visibilityState]`);
+    check(st[0] === false && st[1] === false && st[2] === "visible", "precondition: page is visible without focus, got " + JSON.stringify(st));
+    await sleep(3000);
+    check((await a.savedRow()) === SEED, "a visible page without focus saved replies");
     a.b.close(); finish();
   },
   // Hidden or unfocused: nothing saves; visible again: it does.
@@ -165,6 +175,7 @@ const cases = {
     const p = await a.centre();
     for (let i = 0; i < 30 && (await a.gap()) > 3; i++) { await a.b.wheel(p.x, p.y, 600); await sleep(300); }
     await sleep(1500);
+    if (process.env.LR_DEBUG) console.log("REMOTE a", JSON.stringify(await a.saved()), "b", JSON.stringify(await b.saved()), "agap", await a.gap(), "diag", JSON.stringify(await diag(a, 240)));
     let done = false; const t0 = Date.now();
     while (Date.now() - t0 < 6000 && !(done = !(await b.unreadDot()))) await sleep(150);
     check(done, "read.changed did not clear the second client's unread dot within 6 s");
