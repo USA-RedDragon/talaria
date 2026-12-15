@@ -170,10 +170,13 @@ func TestFirefoxLastTab(t *testing.T) { //nolint:paralleltest // one Firefox at 
 	var tab tabResult
 	call(ctx, t, b, "tab_open", map[string]any{keyURL: exampleURL,
 		keyGuard: map[string]any{keyVisit: []string{exampleHost}}}, &tab)
-	// Remove only this throwaway profile's startup blank.
+	// Firefox can replace the throwaway profile's startup URL. tab_open
+	// opens in the background, so only the grouped tab should survive.
 	if got := chromeEval(ctx, t, bc, `(() => {
-		const blank = gBrowser.tabs.find(t => t.linkedBrowser.currentURI.spec === 'about:blank');
-		gBrowser.removeTab(blank, {animate:false});
+		if (!gBrowser.tabs.some(t => t.group)) return 'missing agent group';
+		for (const startup of [...gBrowser.tabs]) {
+			if (!startup.group) gBrowser.removeTab(startup, {animate:false});
+		}
 		return gBrowser.tabs.length;
 	})()`); got != "1" {
 		t.Fatalf("tabs before cleanup = %s", got)
