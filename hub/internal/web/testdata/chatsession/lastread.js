@@ -70,6 +70,21 @@ const page = (rows, more) => ({ rows, has_before: !!(more && more.before), has_a
     assert.strictEqual(c.hasAfter(), false);
   }
 
+  // Ordinary stream snapshots have row IDs but no /history keys. A later
+  // snapshot must not strand the timer on a detached node or lose New.
+  {
+    const { c, log } = make(async () => null);
+    const msgs = rowsOf(1, 4);
+    msgs.forEach(m => delete m.key);
+    let checked = 0;
+    c.marker = { check() { checked++; } };
+    c.setDivider("2.abc");
+    c.event("snapshot", { messages: msgs, running: false, pending: [] });
+    assert.ok(log.querySelector(".new"), "ordinary snapshot dropped New");
+    assert.deepStrictEqual(Array.from(c.rowKeys("4.def"), x => x.key), ["4.def"]);
+    assert.ok(checked, "rebind after snapshot");
+  }
+
   // Open at New: a window around the first unread row, the New line above it, more rows below.
   {
     const { c, log, asked } = make(async (url) => page(rowsOf(3, 5), { before: true, after: true }));

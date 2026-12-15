@@ -140,7 +140,7 @@ window.HubChatSession = (() => {
       markerStart() {
         if (!this.marker && window.HubReadMarker) {
           this.marker = window.HubReadMarker({ api, base: this.base, backend: this.ref.backend, session: this.ref.session, subagent: this.ref.subagent,
-            log: this.log, shown: () => this.shown(), rows: () => this.rowKeys(), divider: (mark) => this.setDivider(mark && mark.next_key),
+            log: this.log, shown: () => this.shown(), rows: key => this.rowKeys(key), divider: (mark) => this.setDivider(mark && mark.next_key),
             open: (mark) => this.openAt(mark) });
         }
         if (this.marker) this.marker.start();
@@ -157,8 +157,13 @@ window.HubChatSession = (() => {
 
       // rowKeys is the ordered, contiguous {key,node} of the replies drawn, whose first and last are the
       // ends a read timer watches.
-      rowKeys() {
-        return Array.from(this.log.querySelectorAll(".msg.assistant")).filter((n) => n.dataset.key).map((n) => ({ key: n.dataset.key, node: n }));
+      rowKeys(next) {
+        // A stream snapshot has row IDs but not /history keys. Only bind
+        // the next key verified by /read; never manufacture a hash here.
+        const id = next && next.split(".")[0];
+        return Array.from(this.log.querySelectorAll(".msg.assistant"), node => ({
+          key: node.dataset.key || (id && String(node.dataset.row) === id ? next : null), node
+        })).filter(row => row.key);
       }
 
       hasAfter() { return !!(this.win && this.win.after); }
@@ -170,7 +175,7 @@ window.HubChatSession = (() => {
         for (const n of Array.from(this.log.querySelectorAll(".new"))) n.remove();
         this.divKey = key || null;
         if (!key) return;
-        const node = Array.from(this.log.querySelectorAll(".msg")).find((n) => n.dataset.key === key);
+        const node = this.rowKeys(key).find(row => row.key === key)?.node;
         if (!node || !node.parentNode) return;
         const line = el("div", "new", "New");
         line.setAttribute("role", "separator");
@@ -950,6 +955,7 @@ window.HubChatSession = (() => {
           // own: the snapshot Hermes sends after the command does not hold them.
           this.placeKept();
           if (this.divKey) this.setDivider(this.divKey);
+          this.marker?.check();
         } catch (err) {
           this.filling = false;
           this.host.vreport.note("snap:err");

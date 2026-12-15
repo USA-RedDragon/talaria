@@ -52,7 +52,7 @@ window.HubReadMarker = (() => {
     }
     function check() {
       if (!active || !mark || focused !== panel) return;
-      const list = mark.next_key ? rows() : [];
+      const list = mark.next_key ? rows(mark.next_key) : [];
       const start = list.findIndex(r => r.key === mark.next_key);
       pending = start < 0 ? [] : list.slice(start);
       if (since.size) {
