@@ -1,20 +1,27 @@
 name: Hub Hermes compatibility
 
-# Runs the contract tests against the talaria-agent tag in HERMES_VERSION. Renovate
-# opens a PR here for each new agent tag, so the check on that PR says whether
-# the hub still works with it. See hub/docs/hermes-upgrade.md.
-
+# Follow the install kit's agent image, including deploy-bump pushes to main.
+# A manual run can check a candidate tag before an upgrade.
 on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/hub-hermes-compat.yaml
+      - deploy/charts/talaria/values.yaml
+      - scripts/hermes-image.sh
+      - hub/internal/gateway/**
+      - hub/internal/device/inventory_test.go
   pull_request:
     paths:
       - .github/workflows/hub-hermes-compat.yaml
-      - hub/internal/gateway/contract_test.go
-      - hub/internal/gateway/gatewaytest/source.go
+      - deploy/charts/talaria/values.yaml
+      - scripts/hermes-image.sh
+      - hub/internal/gateway/**
       - hub/internal/device/inventory_test.go
   workflow_dispatch:
     inputs:
       version:
-        description: talaria-agent tag to check, such as v0.23.5-t5. Empty means HERMES_VERSION.
+        description: Optional talaria-agent tag. Defaults to the deployment chart pin.
         required: false
 
 permissions:
@@ -23,10 +30,6 @@ permissions:
 concurrency:
   group: "${{ github.workflow }} @ ${{ github.ref }}"
   cancel-in-progress: true
-
-env:
-  # renovate: datasource=github-tags versioning=regex:^v(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)-t(?<build>\d+)$ depName=USA-RedDragon/talaria-agent
-  HERMES_VERSION: v0.23.5-t5
 
 defaults:
   run:
@@ -48,12 +51,14 @@ jobs:
 
       - name: Check out talaria-agent
         env:
-          VERSION: ${{ inputs.version || env.HERMES_VERSION }}
+          VERSION: ${{ inputs.version }}
         run: |
-          case "$VERSION" in v[0-9]*.[0-9]*.[0-9]*-t[0-9]*) ;; *) echo "bad version: $VERSION" >&2; exit 1 ;; esac
+          image=$(bash ../scripts/hermes-image.sh "$VERSION")
+          VERSION=${image##*/talaria-hermes:}
+          VERSION=${VERSION%%@*}
           git clone --quiet --depth 1 --branch "$VERSION" -c advice.detachedHead=false \
             https://github.com/USA-RedDragon/talaria-agent "$RUNNER_TEMP/talaria-agent"
-          echo "HERMES_AGENT_SRC=$RUNNER_TEMP/hermes-agent" >> "$GITHUB_ENV"
+          echo "HERMES_AGENT_SRC=$RUNNER_TEMP/talaria-agent" >> "$GITHUB_ENV"
           echo "HERMES_AGENT_VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "talaria-agent $VERSION" >> "$GITHUB_STEP_SUMMARY"
 
@@ -61,6 +66,6 @@ jobs:
         shell: bash
         run: |
           go test -count=1 -v -run 'AgainstSource$' ./internal/gateway/ ./internal/device/ | tee "$RUNNER_TEMP/test.txt"
-          for t in TestContractAgainstSource TestClientMethodsAgainstSource; do
+          for t in TestContractAgainstSource TestListLookupAgainstSource TestClientMethodsAgainstSource; do
             grep -q -- "--- PASS: $t " "$RUNNER_TEMP/test.txt" || { echo "$t did not run" >&2; exit 1; }
           done
