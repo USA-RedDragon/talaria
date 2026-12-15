@@ -117,9 +117,18 @@ const cases = {
     await sleep(350);
     check((await a.savedRow()) === SEED, "saved place moved within 350 ms of opening");
     let row = SEED; const t0 = Date.now();
-    await dbg(a, "osv-open");
+    await dbg(a, "osv-open"); if (process.env.LR_DEBUG) console.log("FOCUS", await a.ev(`[document.hasFocus(), document.hidden, document.visibilityState]`));
     while (Date.now() - t0 < 3500 && row === SEED) { await sleep(100); row = await a.savedRow(); }
     await dbg(a, "osv-end");
+    if ((await a.savedRow()) === SEED) console.log("DWELL-DIAG", JSON.stringify(await a.ev(`(() => {
+      const log = document.getElementById("log"), lr = log.getBoundingClientRect();
+      const n = document.querySelector('#log [data-row="102"]') || document.querySelector('#log [data-row="101"]');
+      if (!n) return { hasFocus: document.hasFocus(), hidden: document.hidden, node: null };
+      const r = n.getBoundingClientRect(), x = (r.left + r.right) / 2, y = r.bottom - 2, hit = document.elementFromPoint(x, y);
+      return { hasFocus: document.hasFocus(), hidden: document.hidden, vis: document.visibilityState, innerHeight,
+        log: { top: lr.top, bottom: lr.bottom, left: lr.left, right: lr.right }, node: { row: n.dataset.row, top: r.top, bottom: r.bottom, w: r.width, h: r.height },
+        point: { x, y }, hit: hit && (hit.className || hit.tagName), contains: n.contains(hit), sameMsg: !!hit && hit.closest(".msg.assistant") === n.closest(".msg.assistant"),
+        hitMsgRow: hit && hit.closest(".msg.assistant") && hit.closest(".msg.assistant").dataset.row }; })()`)));
     check(row > SEED, "a reply fully in view for over a second never saved");
     check(Date.now() - t0 > 600, `saved after only ${Date.now() - t0} ms in view`);
     // Fast scroll: nothing in view for a second.
