@@ -13,6 +13,7 @@ import (
 
 	"github.com/USA-RedDragon/talaria/hub/internal/config"
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
+	"github.com/USA-RedDragon/talaria/hub/internal/readpos"
 	"github.com/USA-RedDragon/talaria/hub/internal/store"
 	"github.com/USA-RedDragon/talaria/hub/internal/web"
 )
@@ -117,6 +118,16 @@ func lastRead(t *testing.T, bin, name string) {
 	}()
 	t.Cleanup(func() { close(do) })
 	poke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/key" {
+			id, _ := strconv.Atoi(r.URL.Query().Get("row"))
+			if id < 1 || id > len(ms) {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			m := ms[id-1]
+			_, _ = fmt.Fprintf(w, "%d.%s", id, readpos.Hash(m[kRole].(string), m[kText].(string), int64(id)))
+			return
+		}
 		j := job{text: r.URL.Query().Get("text"), done: make(chan struct{})}
 		switch r.URL.Path {
 		case "/compact":

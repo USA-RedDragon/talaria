@@ -43,11 +43,7 @@ const make = async (sub, w = 1280, h = 800) => {
     saved: async () => { const r = await api("GET", "/read"); return r.body || {}; },
     savedRow: async () => { const s = await o.saved(); return Number(s.row_id || 0); },
     // The key of a row: from the history page around it (falls back to the id).
-    keyOf: async (row) => {
-      const r = await api("GET", "/history?around=" + row + "&before=1&after=1");
-      const hit = r.body && (r.body.rows || []).find((x) => Number(x.row_id) === row);
-      return hit ? hit.key : String(row);
-    },
+    keyOf: async (row) => (await fetch(poke + "/key?row=" + row)).text(),
     seed: async (row) => {
       await o.open(); // the page must have run for its cookie
       const r = await api("PUT", "/read", { key: await o.keyOf(row), client_id: "seed-" + sub });
@@ -106,7 +102,9 @@ const cases = {
     };
     check(await pageIn(-1, 1), "scrolling up never loaded the first row (page above)");
     check(await pageIn(1, LAST), "scrolling down never loaded the last row (page below)");
-    const rows = [...new Set(await a.rows())].sort((x, y) => x - y);
+    const dom = await a.rows();
+    check(dom.every((r, i) => i === 0 || r > dom[i - 1]), "data-row values are not strictly increasing in DOM order (duplicate or out of order)");
+    const rows = [...new Set(dom)].sort((x, y) => x - y);
     const gaps = rows.slice(1).filter((r, i) => r - rows[i] > 2);
     check(!gaps.length, "gap in loaded rows after paging both ways: " + JSON.stringify(gaps.slice(0, 5)));
     check(await a.sep(), "no New line to page around");
