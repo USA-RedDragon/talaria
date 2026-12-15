@@ -248,6 +248,9 @@ window.HubChatSession = (() => {
         try {
           const r = await api("GET", this.historyUrl("after=" + encodeURIComponent(w.last) + "&limit=" + pageRows));
           if (gen !== this.olderGen || w !== this.win || !this.shown() || !r || !Array.isArray(r.rows)) return;
+          // The bottom of a partial page is not the bottom of the chat.
+          // Keep the last visible row in place as the next page arrives.
+          if (this.scroll.pinned() && this.scroll.release) this.scroll.release();
           this.filling = true;
           try {
             for (const m of r.rows) this.row(m);
@@ -1566,9 +1569,13 @@ window.HubChatSession = (() => {
           if (this.ref.subagent && this.hasEarlier()) this.topUp();
         };
         this.log.addEventListener("scroll", onScroll, { passive: true });
+        // At a page edge another wheel turn may not emit a scroll event.
+        const onWheel = e => { if (e.deltaY > 0) onScroll(); };
+        this.log.addEventListener("wheel", onWheel, { passive: true });
         const tick = setInterval(() => { if (this.shown()) this.checkPending(); }, pendingCheck);
         return { moving: () => s.moving(), close: () => {
           this.log.removeEventListener("scroll", onScroll);
+          this.log.removeEventListener("wheel", onWheel);
           this.markerStop();
           clearInterval(tick);
           s.close();
