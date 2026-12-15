@@ -124,7 +124,7 @@ func TestLastReadRejectsStaleAndKeepsReminder(t *testing.T) {
 func TestLastReadUpdatesTheChatListUnreadDot(t *testing.T) {
 	t.Parallel()
 	e := setup(t)
-	e.gw.AddSession(&gatewaytest.Session{ID: "s2", Title: titleSecond, Live: true, StartedAt: float64(time.Now().Add(2*time.Second).Unix()), Messages: []map[string]any{
+	e.gw.AddSession(&gatewaytest.Session{ID: "s2", Title: titleSecond, Live: true, StartedAt: float64(time.Now().Add(2 * time.Second).Unix()), Messages: []map[string]any{
 		{kRole: roleUser, keyText: "q1"}, {kRole: roleAssistant, keyText: "a1"},
 		{kRole: roleUser, keyText: "q2"}, {kRole: roleAssistant, keyText: "a2"}}})
 	c := client(t)
