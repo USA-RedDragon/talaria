@@ -1,4 +1,4 @@
-// Unit tests of settleNav and the login click check of guardCheck in background.js, with a fake
+// Unit tests of settleNav, pageQuiet and the login click check of guardCheck in background.js, with a fake
 // browser and page: run with `node --test settle_test.js` (settle_node_test.go does).
 "use strict";
 
@@ -241,4 +241,113 @@ test("eval holds the agent's script to the deadline and still loads the page aga
   assert.match(body, /if \(overran\) \{/);
   const cap = src.match(/const SCRIPT_MAX_MS = (\d+);/);
   assert.ok(cap && Number(cap[1]) <= 60000, "the script cap must leave room for the reload within the plugin's 120 s");
+});
+
+// quietKit builds pageQuiet and its activity listeners over a fake clock: each
+// sleep of pageQuiet moves the clock on and delivers the browser events due by
+// then, in order, as Firefox would to the background page.
+function quietKit(events, status = "complete") {
+  let now = 0;
+  const due = events.slice().sort((a, b) => a.at - b.at);
+  const listeners = {};
+  const on = (name) => ({ addListener: (fn) => { listeners[name] = fn; } });
+  const browser = {
+    webRequest: { onBeforeRequest: on("start"), onCompleted: on("end"), onErrorOccurred: on("error"), onResponseStarted: on("response") },
+    tabs: { onUpdated: on("updated"), onRemoved: on("removed"), get: async () => ({ status }) },
+  };
+  const deliver = () => {
+    const at = now;
+    while (due.length && due[0].at <= at) {
+      const e = due.shift();
+      now = e.at;
+      if (e.kind === "complete") {
+        if (listeners.updated) {
+          listeners.updated(1, { status: "complete" });
+        }
+      } else if (listeners[e.kind]) {
+        listeners[e.kind]({ tabId: 1, requestId: e.id || "first", type: e.type || "xmlhttprequest" });
+      }
+    }
+    now = at;
+  };
+  const clock = { now: () => now };
+  const sleep = (fn, ms) => {
+    now += ms;
+    deliver();
+    queueMicrotask(fn);
+  };
+  const body = src.slice(src.indexOf("const lastActivity = new Map();"), src.indexOf("// tabScrollOf"));
+  const pageQuiet = new Function("browser", "Date", "setTimeout", body + "\nreturn pageQuiet;")(browser, clock, sleep);
+  return {
+    run: async (at) => {
+      now = at;
+      deliver();
+      await pageQuiet(1);
+      return now;
+    },
+  };
+}
+
+test("a page whose load handler's request is reported after the tab is complete is not quiet yet", async () => {
+  // The CI run of 2026-12-15: the document's request started long before the
+  // tab was complete, and the load handler's fetch, then its POSTs, reached
+  // the extension only after the tab said complete.
+  const kit = quietKit([
+    { at: 0, kind: "start", type: "main_frame" },
+    { at: 900, kind: "end" },
+    { at: 1000, kind: "complete" },
+    { at: 1050, kind: "start" },
+    { at: 1100, kind: "end" },
+    { at: 1150, kind: "start" },
+    { at: 1200, kind: "end" },
+  ]);
+  assert.ok(await kit.run(1000) >= 1200 + 600);
+});
+
+test("an answer counts as activity: the request it starts is waited for", async () => {
+  // The answer came 550 ms after its request, and the page posted 300 ms
+  // after the answer: counted from the request's start alone, the page
+  // looked quiet in between.
+  const kit = quietKit([
+    { at: 0, kind: "start", type: "main_frame" },
+    { at: 100, kind: "complete" },
+    { at: 150, kind: "start" },
+    { at: 700, kind: "end" },
+    { at: 1000, kind: "start" },
+    { at: 1050, kind: "end" },
+  ]);
+  assert.ok(await kit.run(200) >= 1050 + 600);
+});
+
+test("a fetch still in flight past the quiet interval can trigger more requests", async () => {
+  const kit = quietKit([
+    { at: 100, kind: "complete" },
+    { at: 150, kind: "start" },
+    { at: 200, kind: "start", id: "other" },
+    { at: 250, kind: "error", id: "other" },
+    { at: 1400, kind: "end" },
+    { at: 1450, kind: "start", id: "post" },
+    { at: 1550, kind: "end", id: "post" },
+  ]);
+  const done = await kit.run(300);
+  assert.ok(done >= 1550 + 600 && done < 2400, String(done));
+});
+
+test("a page that loaded and went quiet long ago does not wait", async () => {
+  const kit = quietKit([
+    { at: 0, kind: "start", type: "main_frame" },
+    { at: 100, kind: "end" },
+    { at: 200, kind: "complete" },
+  ]);
+  assert.strictEqual(await kit.run(5000), 5000);
+});
+
+test("a page that never goes quiet holds a script only up to the cap", async () => {
+  const polls = [];
+  for (let at = 0; at < 20000; at += 100) {
+    polls.push({ at, kind: "start" });
+  }
+  const kit = quietKit(polls);
+  const done = await kit.run(0);
+  assert.ok(done >= 10000 && done < 10300, String(done));
 });

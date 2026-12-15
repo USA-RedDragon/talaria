@@ -1281,20 +1281,49 @@ async function loadIn(tabId, url) {
   return loaded;
 }
 
-// lastRequest holds, per tab, when the tab last started a request. A
-// script waits for a quiet page (pageQuiet) before it runs: a page that is
-// still loading (Salesforce Lightning loads a record with POSTs to /aura
-// after the document is complete) would have those requests cancelled by
-// the script's limits.
-const lastRequest = new Map();
-browser.webRequest.onBeforeRequest.addListener((d) => {
+// lastActivity holds, per tab, when the tab last started or finished a
+// request or finished loading a page. A script waits for a quiet page
+// (pageQuiet) before it runs: a page that is still loading (Salesforce
+// Lightning loads a record with POSTs to /aura after the document is
+// complete) would have those requests cancelled by the script's limits.
+// The load's end counts because the requests of the page's load handlers
+// can reach us after the tab reports complete, and a request's end counts
+// because its answer is what starts the page's next request.
+const lastActivity = new Map();
+// Fetch/XHR can outlast QUIET_MS. Track concurrent requests separately so
+// an unrelated response cannot make the page look idle before the slow one.
+const pendingFetches = new Map();
+function finishRequest(d) {
+  const pending = pendingFetches.get(d.tabId);
+  if (pending && pending.delete(d.requestId) && !pending.size) {
+    pendingFetches.delete(d.tabId);
+  }
+  noteActivity(d);
+}
+function noteActivity(d) {
   if (d.tabId >= 0) {
-    lastRequest.set(d.tabId, Date.now());
-    if (d.type === "main_frame") {
-      pageHosts.set(d.tabId, new Set());
-    }
+    lastActivity.set(d.tabId, Date.now());
+  }
+}
+browser.webRequest.onBeforeRequest.addListener((d) => {
+  noteActivity(d);
+  if (d.tabId >= 0 && d.type === "xmlhttprequest") {
+    const pending = pendingFetches.get(d.tabId) || new Set();
+    pending.add(d.requestId);
+    pendingFetches.set(d.tabId, pending);
+  }
+  if (d.tabId >= 0 && d.type === "main_frame") {
+    pendingFetches.delete(d.tabId);
+    pageHosts.set(d.tabId, new Set());
   }
 }, { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] });
+browser.webRequest.onCompleted.addListener(finishRequest, { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] });
+browser.webRequest.onErrorOccurred.addListener(finishRequest, { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] });
+browser.tabs.onUpdated.addListener((tabId, info) => {
+  if (info.status === "complete") {
+    noteActivity({ tabId });
+  }
+}, { properties: ["status"] });
 // pageHosts holds, per tab, the hosts that answered the tab's current page
 // while no script limited it: the page's own hosts (a CDN, a static host).
 const pageHosts = new Map();
@@ -1309,7 +1338,8 @@ browser.webRequest.onResponseStarted.addListener((d) => {
   }
 }, { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] });
 browser.tabs.onRemoved.addListener((tabId) => {
-  lastRequest.delete(tabId);
+  lastActivity.delete(tabId);
+  pendingFetches.delete(tabId);
   pageHosts.delete(tabId);
   tabPermits.delete(tabId);
   taintLifted.delete(tabId);
@@ -1318,14 +1348,15 @@ browser.tabs.onRemoved.addListener((tabId) => {
 const QUIET_MS = 600;
 const QUIET_MAX_MS = 10000;
 
-// pageQuiet waits until the tab has finished loading and started no request
-// for QUIET_MS, at most QUIET_MAX_MS (a page that polls is never quiet).
+// pageQuiet waits until the tab has finished loading and neither loaded nor
+// started or finished a request for QUIET_MS, at most QUIET_MAX_MS (a page
+// that polls is never quiet).
 async function pageQuiet(tabId) {
   const deadline = Date.now() + QUIET_MAX_MS;
   for (;;) {
     const tab = await browser.tabs.get(tabId);
-    const idle = Date.now() - (lastRequest.get(tabId) || 0);
-    if ((tab.status === "complete" && idle >= QUIET_MS) || Date.now() >= deadline) {
+    const idle = Date.now() - (lastActivity.get(tabId) || 0);
+    if ((tab.status === "complete" && !pendingFetches.has(tabId) && idle >= QUIET_MS) || Date.now() >= deadline) {
       return;
     }
     await new Promise((r) => setTimeout(r, Math.max(50, Math.min(QUIET_MS - idle, 200))));

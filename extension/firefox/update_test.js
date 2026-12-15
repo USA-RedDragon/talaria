@@ -38,8 +38,8 @@ test("cold start sends hello before any updater notification", async () => {
       getManifest: () => ({ version: "0.32.0" }), getBrowserInfo: async () => ({ name: "Firefox", version: "153" }),
       getURL: (path) => path, onMessage: event, onUpdateAvailable: event,
     },
-    tabs: { onRemoved: event, onCreated: event, query: async () => [] },
-    webRequest: { onBeforeRequest: event, onHeadersReceived: event, onResponseStarted: event },
+    tabs: { onRemoved: event, onCreated: event, onUpdated: event, query: async () => [] },
+    webRequest: { onBeforeRequest: event, onHeadersReceived: event, onResponseStarted: event, onCompleted: event, onErrorOccurred: event },
     browserAction: { setTitle() {}, setBadgeText() {}, setBadgeBackgroundColor() {}, setBadgeTextColor() {} },
   };
   const ctx = { browser, fetch: async () => ({ ok: false }), createUpdater: (env) => createUpdater({ ...env, setInterval() {} }) };
