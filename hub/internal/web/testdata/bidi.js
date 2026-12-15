@@ -8,8 +8,9 @@ const pageErrors = require("./pageerrors.js");
 
 const TIMEOUT = Number(process.env.CDP_TIMEOUT_MS) || 30000;
 
-exports.launch = (bin, dir) => {
-  const proc = spawn(bin, ["--headless", "--no-remote", "--profile", dir, "--remote-debugging-port=0", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+exports.launch = (bin, dir, opts = {}) => {
+  // opts.headed runs a real window (a caller-owned X display in opts.env).
+  const proc = spawn(bin, [...(opts.headed ? [] : ["--headless"]), "--no-remote", "--profile", dir, "--remote-debugging-port=0", "about:blank"], { stdio: ["ignore", "ignore", "pipe"], env: opts.env || process.env });
   // Never outlive this script: kill the browser on exit and on SIGTERM
   // (the test binary's Pdeathsig, or its cleanup).
   const reap = () => { try { proc.kill("SIGKILL"); } catch (_) { /* gone */ } };

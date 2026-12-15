@@ -1,7 +1,6 @@
 package web_test
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -165,18 +164,12 @@ func lastRead(t *testing.T, bin, name string) {
 	t.Cleanup(poke.Close)
 
 	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "lastread", "run.js"), name, bin, e.url, t.TempDir(), poke.URL)
-	if _, err := exec.LookPath("Xvfb"); err == nil && strings.Contains(bin, "firefox") {
-		cmd.Env = append(os.Environ(), "LR_XVFB=1") // real, focused Firefox on its own X display
-	}
 	if name == "shots" {
 		cmd.Env = append(os.Environ(), "LR_SHOTS="+os.Getenv("LASTREAD_SHOTS"))
 	}
 	done := time.AfterFunc(2*time.Minute, func() { _ = killGroup(cmd) })
 	defer done.Stop()
 	out, err := cmd.CombinedOutput()
-	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) && ee.ExitCode() == 3 {
-		t.Skipf("%s", out)
-	}
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}

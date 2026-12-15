@@ -39,7 +39,7 @@ const make = async (sub, w = 1280, h = 800) => {
       await until(`window.HubLogSettled && window.HubLogSettled()`, "the log to settle");
     },
     // A real click on the title: what a user does to focus the chat.
-    focus: async () => { const r = await ev(`(() => { const r = document.getElementById("title").getBoundingClientRect(); return { x: r.x + 5, y: r.y + r.height / 2 }; })()`); await b.activate(); await b.click(r.x, r.y); await b.xclick(); await sleep(150); const f = await ev(`document.hasFocus()`); if (!f && b.kind === "firefox") { console.log("SKIP: headless Firefox never reports document.hasFocus() true, even after a real click"); b.close(); process.exit(3); } return f; },
+    focus: async () => { const r = await ev(`(() => { const r = document.getElementById("title").getBoundingClientRect(); return { x: r.x + 5, y: r.y + r.height / 2 }; })()`); await b.activate(); await b.click(r.x, r.y); await b.xclick(); await sleep(150); const f = await ev(`document.hasFocus()`); if (!f) throw new Error("the page has no focus after a real click"); return f; },
     reopen: async () => { await b.nav("about:blank"); await sleep(200); await o.open(); },
     // The saved position as the hub serves it.
     saved: async () => { const r = await api("GET", "/read"); return r.body || {}; },

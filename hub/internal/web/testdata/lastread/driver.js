@@ -6,26 +6,34 @@ const path = require("path");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 exports.sleep = sleep;
+
+const { spawn, spawnSync } = require("child_process");
+const hasXvfb = () => !spawnSync("sh", ["-c", "command -v Xvfb >/dev/null && command -v xdotool >/dev/null"]).status;
+// startXvfb starts an X server on a free display and resolves once it says which.
+const startXvfb = () => new Promise((res, rej) => {
+  const proc = spawn("Xvfb", ["-displayfd", "3", "-screen", "0", "1400x1000x24", "-nolisten", "tcp"], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
+  process.on("exit", () => { try { proc.kill("SIGKILL"); } catch (_) { /* gone */ } });
+  let got = "";
+  const t = setTimeout(() => rej(new Error("Xvfb did not report its display")), 15000);
+  proc.stdio[3].on("data", (b) => { got += b; if (got.includes("\n")) { clearTimeout(t); res({ proc, display: ":" + got.trim() }); } });
+  proc.on("exit", () => { clearTimeout(t); rej(new Error("Xvfb exited")); });
+});
 exports.launch = async (bin, dir, opts = {}) => {
   const kind = /firefox/.test(bin) ? "firefox" : "chrome";
   fs.mkdirSync(dir, { recursive: true });
   let proc, c;
   if (kind === "firefox") {
-    fs.writeFileSync(path.join(dir, "user.js"), 'user_pref("dom.w3c_touch_events.enabled", 1);\n' + (opts.noFocus ? "" : 'user_pref("focusmanager.testmode", true);\n'));
-    let xbin = bin, xnum = 0;
-    if (process.env.LR_XVFB) {
-      // Real (headed) Firefox on its own Xvfb display, so focus is real.
-      globalThis.__xn = (globalThis.__xn || 0) + 1; const num = 200 + ((process.pid + globalThis.__xn * 37) % 700); xnum = num;
-      const x = require("child_process").spawn("Xvfb", [":" + num, "-screen", "0", "1400x1000x24", "-nolisten", "tcp"], { stdio: "ignore" });
-      process.on("exit", () => { try { x.kill("SIGKILL"); } catch (_) { /* gone */ } });
-      await sleep(800);
-      const wrap = path.join(dir, "ff.sh");
-      fs.writeFileSync(wrap, `#!/bin/sh\nexport DISPLAY=:${num} MOZ_ENABLE_WAYLAND=0 GDK_BACKEND=x11\nunset MOZ_HEADLESS WAYLAND_DISPLAY\nargs=""\nfor a in "$@"; do [ "$a" = "--headless" ] || args="$args $a"; done\nexec ${bin} $args\n`, { mode: 0o755 });
-      xbin = wrap + "?firefox";
-      fs.writeFileSync(path.join(dir, "firefox"), fs.readFileSync(wrap), { mode: 0o755 });
-      xbin = path.join(dir, "firefox");
+    fs.writeFileSync(path.join(dir, "user.js"), 'user_pref("dom.w3c_touch_events.enabled", 1);\n' + "");
+    // Focus needs a real window: headed Firefox on an Xvfb this script owns
+    // (Xvfb picks a free display and reports it on its own pipe, so no other
+    // display can be touched). The unfocused case stays headless.
+    let x = null, env = process.env;
+    if (!opts.noFocus && hasXvfb()) {
+      x = await startXvfb();
+      env = { ...process.env, DISPLAY: x.display, MOZ_ENABLE_WAYLAND: "0", GDK_BACKEND: "x11" };
+      delete env.WAYLAND_DISPLAY;
     }
-    const l = require("../bidi.js").launch(xbin, dir);
+    const l = require("../bidi.js").launch(bin, dir, x ? { headed: true, env } : {});
     proc = l.proc;
     c = await l.connect();
     return {
@@ -33,13 +41,14 @@ exports.launch = async (bin, dir, opts = {}) => {
       nav: (u) => c.goto(u),
       size: (w, h) => c.send("browsingContext.setViewport", { context: c.context, viewport: { width: w, height: h } }),
       wheel: (x, y, dy) => c.send("input.performActions", { context: c.context, actions: [{ type: "wheel", id: "wheel", actions: [{ type: "scroll", x: Math.round(x), y: Math.round(y), deltaX: 0, deltaY: Math.round(dy), origin: "viewport" }] }] }),
-      activate: async () => {
-        await c.send("browsingContext.activate", { context: c.context }).catch(() => {});
-        if (process.env.LR_XVFB) { const env = { ...process.env, DISPLAY: ":" + xnum }; delete env.WAYLAND_DISPLAY;
-          try { const w = require("child_process").execFileSync("xdotool", ["search", "--onlyvisible", "--class", "firefox"], { env }).toString().trim().split("\n").pop(); require("child_process").execFileSync("xdotool", ["windowfocus", w], { env }); } catch (e) { console.log("xdotool", String(e.message).slice(0, 120)); } }
+      activate: () => c.send("browsingContext.activate", { context: c.context }).catch(() => {}),
+      // xclick is a real X click on the owned display; it refuses unless that Xvfb is still ours and alive.
+      xclick: async () => {
+        if (!x) return;
+        if (x.proc.exitCode !== null || x.proc.signalCode) throw new Error("the owned Xvfb is gone");
+        require("child_process").execFileSync("xdotool", ["mousemove", "640", "450", "click", "1"], { env: { DISPLAY: x.display, PATH: process.env.PATH } });
       },
-      xclick: async () => { if (!process.env.LR_XVFB) return; const env = { ...process.env, DISPLAY: ":" + xnum }; delete env.WAYLAND_DISPLAY; require("child_process").execFileSync("xdotool", ["mousemove", "640", "450", "click", "1"], { env }); },
-      click: (x, y) => c.send("input.performActions", { context: c.context, actions: [{ type: "pointer", id: "mouse", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerMove", x: Math.round(x), y: Math.round(y) }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }] }] }),
+      click: (px, py) => c.send("input.performActions", { context: c.context, actions: [{ type: "pointer", id: "mouse", parameters: { pointerType: "mouse" }, actions: [{ type: "pointerMove", x: Math.round(px), y: Math.round(py) }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }] }] }),
       shot: async () => (await c.send("browsingContext.captureScreenshot", { context: c.context })).data,
       dark: async () => {},
     };
