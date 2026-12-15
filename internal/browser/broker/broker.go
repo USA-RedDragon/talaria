@@ -521,11 +521,36 @@ func (b *Broker) readLoop(cn *conn) {
 			b.mu.Unlock()
 			slog.Info("Browser extension update", "state", m.Update, "version", m.UpdateVersion)
 		case TypeEvent:
-			slog.Debug("Browser event", "op", m.Op)
+			logBrowserEvent(m)
 		default:
 			slog.Debug("Ignoring browser message", "type", m.Type)
 		}
 	}
+}
+
+// Never log raw extension args: even an unexpected reason must not put
+// URLs or page data in the journal.
+func logBrowserEvent(m Message) {
+	switch m.Op {
+	case "agent_tab_closing", "agent_tab_closed", "window_closed":
+	default:
+		return
+	}
+	var e struct {
+		Tab, Win, Before, After int
+		Reason                  string
+	}
+	if json.Unmarshal(m.Args, &e) != nil {
+		return
+	}
+	switch e.Reason {
+	case "turn ended", "chat idle", "kept tab, chat idle", "chat deleted or subagent ended",
+		"tab_close", "failed open", "login restore", "user, page or Firefox":
+	default:
+		e.Reason = "unknown"
+	}
+	slog.Info("Browser lifecycle", "event", m.Op, "tab", e.Tab, "window", e.Win, "reason", e.Reason,
+		"windows_before", e.Before, "windows_after", e.After)
 }
 
 func (cn *conn) close() {

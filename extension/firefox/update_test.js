@@ -38,6 +38,7 @@ test("cold start sends hello before any updater notification", async () => {
       getManifest: () => ({ version: "0.32.0" }), getBrowserInfo: async () => ({ name: "Firefox", version: "153" }),
       getURL: (path) => path, onMessage: event, onUpdateAvailable: event,
     },
+    windows: { onRemoved: { addListener(fn) { this.fire = fn; } }, onCreated: event, getAll: async () => [{id: 7}] },
     tabs: { onRemoved: event, onCreated: event, onUpdated: event, query: async () => [] },
     webRequest: { onBeforeRequest: event, onHeadersReceived: event, onResponseStarted: event, onCompleted: event, onErrorOccurred: event },
     browserAction: { setTitle() {}, setBadgeText() {}, setBadgeBackgroundColor() {}, setBadgeTextColor() {} },
@@ -49,6 +50,10 @@ test("cold start sends hello before any updater notification", async () => {
   assert.equal(messages[0].update, "manual");
   ctx.reportUpdate("current");
   assert.equal(messages[1].type, "update_status");
+  browser.windows.onRemoved.fire(7);
+  assert.equal(messages[2].op, "window_closed");
+  assert.equal(messages[2].args.before, 1);
+  assert.equal(messages[2].args.after, 0);
 });
 
 test("compareVersions", () => {

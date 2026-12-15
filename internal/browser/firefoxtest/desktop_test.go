@@ -41,7 +41,7 @@ func TestFirefoxDesktopMinimizedLogin(t *testing.T) { //nolint:paralleltest // o
 	seedLogins(ctx, t, bc, caDER, [][3]string{{mainSrv.URL, loginUser, password}})
 	rig := &loginRig{r: &recorded{b: gr.gate}, main: main, mainURL: mainSrv.URL}
 
-	pid, err := strconv.Atoi(chromeEval(ctx, t, bc, "Services.appinfo.processID"))
+	pid, err := strconv.Atoi(chromeEval(ctx, t, bc, "String(Services.appinfo.processID)"))
 	if err != nil {
 		t.Fatal(err)
 	}

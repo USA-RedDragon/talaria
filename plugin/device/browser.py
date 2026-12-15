@@ -453,7 +453,7 @@ def _sweep_due(led: Any, core: Any, by_device: dict[str, list[tuple[int, str]]])
             if (device, tab) not in {(d, t) for d, t, _ in led.due()}:
                 continue
             try:
-                call(conn, "tab_close", {"tab_id": tab})
+                call(conn, "tab_close", {"tab_id": tab, "reason": why})
             except core.BrowserError as exc:
                 if any(m in str(exc).lower() for m in ("not in the hermes tab group", "no tab with id", "invalid tab id")):
                     led.forget(device, tab)

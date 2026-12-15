@@ -14,18 +14,66 @@ function slice(head, tail) {
   return src.slice(start, src.indexOf(tail, start) + tail.length);
 }
 
+test("concurrent closes leave one unowned blank, or just the user's other window", async () => {
+  for (const other of [false, true]) {
+    const user = { id: 3, windowId: 2, url: "https://example.com/", active: true };
+    const tabs = [{ id: 1, windowId: 1 }, { id: 2, windowId: 1 }];
+    if (other) tabs.push(user);
+    const browser = { tabs: {
+      query: async () => tabs.slice(),
+      create: async opts => tabs.push({ id: 4, ...opts }),
+      remove: async id => tabs.splice(tabs.findIndex(t => t.id === id), 1),
+    } };
+    const ops = new Function("browser", "agentTab", "selfRemoving",
+      "const closeReasons = new Map(), reportClose = () => {}, agentTabs = new Set([1,2]);" +
+      slice("let closeTail =", "\n}") + "const OPS = {" + slice("async tab_close(", "\n  },") + "}; return OPS;")(
+      browser, async id => tabs.find(t => t.id === id), new Map());
+    await Promise.all([1, 2].map(tab_id => ops.tab_close({ tab_id })));
+    assert.deepStrictEqual(tabs, other ? [user] : [{ id: 4, windowId: 1, url: "about:blank", active: false }]);
+  }
+});
+
+test("moving a lone login tab preserves its source and restore empties only the temporary window", async () => {
+  const tab = { id: 1, index: 0, active: true, windowId: 10 };
+  const tabs = [tab];
+  const browser = {
+    tabs: {
+      get: async () => tab, query: async q => tabs.filter(t => t.windowId === q.windowId),
+      create: async opts => tabs.push({ id: 2, ...opts }),
+      move: async (id, opts) => {
+        assert.ok(tabs.some(t => t.windowId === opts.windowId));
+        tab.windowId = opts.windowId;
+        return [tab];
+      },
+    },
+    windows: { get: async () => ({}), update: async () => {}, create: async () => {
+      tab.windowId = 20;
+      return { id: 20 };
+    } },
+  };
+  const {activate, restore} = new Function("browser",
+    "const windowReasons = new Map(), visibleSoon = async () => false, resolveAlias = id => id, addToGroup = async () => {}, agentTab = async () => browser.tabs.get(1);" +
+    slice("async function keepIdAfterMove(", "\n}") + slice("async function activate(", "\n}") +
+    slice("async function restore(", "\n}") + "return {activate, restore};")(browser);
+  const before = await activate(tab);
+  assert.strictEqual(await restore(before), true);
+  assert.deepStrictEqual(tabs.map(t => t.windowId), [10, 10]);
+  assert.strictEqual(tabs[1].url, "about:blank");
+});
+
 // Only a successful tab_open response reaches the plugin's ownership ledger.
 test("failed tab opens roll back their own tab, never an existing tab or one moved out", async () => {
   for (const moved of [false, true]) {
     const closed = [];
     const browser = { tabs: {
-      create: async () => ({ id: 42 }), update: async () => {},
+      create: async () => ({ id: 42 }), update: async () => {}, query: async () => [{ id: 1 }],
       get: async (id) => ({ id, groupId: moved ? 2 : 1 }), remove: async (id) => closed.push(id),
     } };
     const ops = new Function("browser", "inGroup", "waitComplete", "selfRemoving",
       "const tabInfo = t => t, checkURL = s => s, checkVisit = () => {}, permitTab = () => {}, addToGroup = async () => {};" +
-      "const agentTab = async id => { if (!inGroup(await browser.tabs.get(id))) throw new Error('moved'); };" +
-      "const OPS = {" + slice("async tab_open(", "\n  },") + slice("async tab_close(", "\n  },") + "}; return OPS;")(
+      "const agentTab = async id => { if (!inGroup(await browser.tabs.get(id))) throw new Error('moved'); return browser.tabs.get(id); };" +
+      "const closeReasons = new Map(), reportClose = () => {}, agentTabs = new Set([42]);" +
+      slice("let closeTail =", "\n}") + "const OPS = {" + slice("async tab_open(", "\n  },") + slice("async tab_close(", "\n  },") + "}; return OPS;")(
       browser, t => t.groupId === 1, async () => { throw new Error("page load timed out"); }, new Map());
     await assert.rejects(ops.tab_open({ url: "https://example.com/" }), /page load timed out/);
     assert.deepStrictEqual(closed, moved ? [] : [42]);

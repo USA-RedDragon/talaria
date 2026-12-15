@@ -160,6 +160,31 @@ func TestFirefoxEndToEnd(t *testing.T) { //nolint:paralleltest // one Firefox at
 	t.Run("plugin", func(t *testing.T) { pluginLayer(ctx, t, b, srv.URL, pages, rec) })
 }
 
+func TestFirefoxLastTab(t *testing.T) { //nolint:paralleltest // one Firefox at a time
+	if os.Getenv("HERMES_BROWSER_E2E") != "1" {
+		t.Skip("needs a throwaway headless Firefox")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	b, bc := startFirefox(ctx, t)
+	var tab tabResult
+	call(ctx, t, b, "tab_open", map[string]any{keyURL: exampleURL,
+		keyGuard: map[string]any{keyVisit: []string{exampleHost}}}, &tab)
+	// Remove only this throwaway profile's startup blank.
+	if got := chromeEval(ctx, t, bc, `(() => {
+		const blank = gBrowser.tabs.find(t => t.linkedBrowser.currentURI.spec === 'about:blank');
+		gBrowser.removeTab(blank, {animate:false});
+		return gBrowser.tabs.length;
+	})()`); got != "1" {
+		t.Fatalf("tabs before cleanup = %s", got)
+	}
+	call(ctx, t, b, "tab_close", map[string]any{keyTab: tab.TabID}, nil)
+	if got := chromeEval(ctx, t, bc, `JSON.stringify([...Services.wm.getEnumerator('navigator:browser')].map(
+		w => w.gBrowser.tabs.map(t => [t.linkedBrowser.currentURI.spec, !!t.group])))`); got != `[[["about:blank",false]]]` {
+		t.Fatalf("windows after cleanup = %s", got)
+	}
+}
+
 // The daemon's hub, which agent tabs may not open.
 const (
 	e2eHubHost = "hub.example.com"

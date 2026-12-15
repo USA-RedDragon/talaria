@@ -128,6 +128,7 @@ class TurnEndTests(TabBase):
         self.assertEqual(self.sweep(), 1)
         self.assertEqual(self.fake.closed, [a])
         self.assertNotIn(a, self.fake.tabs)
+        self.assertEqual(self.last("tab_close")["args"]["reason"], "turn ended")
         self.assertIsNone(self.led.get("d_pc", a))
 
     def test_tab_stays_while_the_turn_runs(self):

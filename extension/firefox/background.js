@@ -318,7 +318,37 @@ const everScripted = new Set();
 // (f1, f2, ...), which stay the same for a frame while the tab lives.
 const frameNums = new Map();
 
+// Firefox can tear down the native port before an async query completes.
+// Keep only IDs, and report the intent before removal as well as the events
+// Firefox actually delivers. An external close cannot distinguish the user
+// from the page or Firefox itself; an EOF alone is not a browser exit.
+const openWindows = new Set();
+const closeReasons = new Map();
+const windowReasons = new Map();
+function reportClose(op, tab, win, reason, before, after) {
+  try {
+    port?.postMessage({ type: "event", op, args: { tab, win, reason, before, after } });
+  } catch (e) { /* disconnected during shutdown */ }
+}
+browser.windows.getAll().then(wins => wins.forEach(w => openWindows.add(w.id)), () => {});
+browser.windows.onCreated.addListener(w => openWindows.add(w.id));
+browser.windows.onRemoved.addListener(win => {
+  openWindows.delete(win);
+  reportClose("window_closed", 0, win, windowReasons.get(win) || "user, page or Firefox",
+    openWindows.size + 1, openWindows.size);
+  windowReasons.delete(win);
+});
+
 browser.tabs.onRemoved.addListener((tabId, removeInfo) => {
+  if (agentTabs.has(tabId)) {
+    const win = removeInfo.windowId;
+    const reason = closeReasons.get(tabId) || "user, page or Firefox";
+    const closing = removeInfo.isWindowClosing;
+    const after = openWindows.size - Number(closing && openWindows.has(win));
+    if (closing && openWindows.has(win)) windowReasons.set(win, reason);
+    reportClose("agent_tab_closed", tabId, win, reason, after + Number(closing), after);
+  }
+  closeReasons.delete(tabId);
   noteRemoval(tabId, removeInfo, agentTabs.has(tabId));
   agentTabs.delete(tabId);
   taints.delete(tabId);
@@ -760,9 +790,7 @@ async function agentTab(tabId, anyURL, sessions) {
   if (!inGroup(tab) && !(Array.isArray(sessions) && sessions.some((s) => typeof s === "string" && granted(s, tab)))) {
     throw new Refused("tab " + tabId + " is not in the Talaria tab group");
   }
-  if (inGroup(tab)) {
-    agentTabs.add(tab.id);
-  }
+
   if (!anyURL && !/^https?:/.test(tab.url || "")) {
     throw new Refused("tab " + tabId + " shows " + String(tab.url).split(":")[0] + ": content, which the agent may not use");
   }
@@ -1570,7 +1598,13 @@ async function activate(tab) {
     before.shown = "focus";
     return before;
   }
-  const { index } = await browser.tabs.get(tab.id);
+  // Moving the last tab out destroys the window restore needs. Leave a
+  // blank behind in that case, even when Firefox was launched by Talaria.
+  const siblings = await browser.tabs.query({ windowId: tab.windowId });
+  if (!siblings.some(t => t.id !== tab.id)) {
+    await browser.tabs.create({ windowId: tab.windowId, url: "about:blank", active: false });
+  }
+  const { index } = await agentTab(tab.id, true);
   const own = await browser.windows.create({ tabId: tab.id, focused: true });
   await keepIdAfterMove(tab.id, own.id);
   before.moved = { index, windowId: own.id };
@@ -1588,10 +1622,21 @@ async function restore(before) {
   try {
     if (before.moved) {
       before.tabId = resolveAlias(before.tabId);
-      const [back] = await browser.tabs.move(before.tabId, { windowId: before.windowId, index: before.moved.index });
-      if (back && back.id !== before.tabId) {
-        noteIdChange(before.tabId, back.id);
-        before.tabId = back.id;
+      const current = await browser.tabs.get(before.tabId);
+      if (current.windowId !== before.moved.windowId) return false;
+      // Only a move into a still-open destination may empty the login
+      // window. Never remove the window (it may now have other tabs).
+      await browser.windows.get(before.windowId);
+      windowReasons.set(current.windowId, "login restore");
+      try {
+        const [back] = await browser.tabs.move(before.tabId, { windowId: before.windowId, index: before.moved.index });
+        if (back && back.id !== before.tabId) {
+          noteIdChange(before.tabId, back.id);
+          before.tabId = back.id;
+        }
+      } finally {
+        const win = before.moved.windowId;
+        if (await browser.windows.get(win).catch(() => null)) windowReasons.delete(win);
       }
       await addToGroup(before.tabId);
       if (before.prev !== null) {
@@ -3476,6 +3521,33 @@ async function pageUpload(ref, files, mode, guard) {
   return { uploaded: names, via: "drop", accepted: taken };
 }
 
+// Firefox quits with its last window. Serialize the census and removal so
+// two simultaneous closes cannot each rely on the other's tab surviving.
+let closeTail = Promise.resolve();
+async function closeAgentTab(tabId, reason) {
+  if (!agentTabs.has(tabId)) throw new Refused("not an agent-created tab");
+  const tab = await agentTab(tabId, true);
+  const tabs = await browser.tabs.query({ windowType: "normal" });
+  if (!tabs.some(t => t.id !== tabId && !t.incognito)) {
+    // No opener or group: the replacement must never enter agent cleanup.
+    await browser.tabs.create({ windowId: tab.windowId, url: "about:blank", active: false });
+  }
+  await agentTab(tabId, true); // ownership may have changed during the census
+  const before = new Set(tabs.map(t => t.windowId)).size;
+  const lastInWindow = !tabs.some(t => t.windowId === tab.windowId && t.id !== tabId);
+  closeReasons.set(tabId, reason);
+  reportClose("agent_tab_closing", tabId, tab.windowId, reason, before, before - Number(lastInWindow && before > 1));
+  selfRemoving.set(tabId, "tab_close");
+  try {
+    await browser.tabs.remove(tabId);
+  } catch (e) {
+    selfRemoving.delete(tabId);
+    closeReasons.delete(tabId);
+    throw e;
+  }
+  return { closed: tabId };
+}
+
 const OPS = {
   async tabs_list() {
     const tabs = await browser.tabs.query({});
@@ -3497,7 +3569,7 @@ const OPS = {
     } catch (error) {
       // Without a successful reply the plugin cannot record this tab for
       // cleanup. Use the normal ownership check in case the user moved it.
-      await OPS.tab_close({ tab_id: tab.id }).catch(() => {});
+      await OPS.tab_close({ tab_id: tab.id, reason: "failed open" }).catch(() => {});
       throw error;
     }
   },
@@ -3543,16 +3615,10 @@ const OPS = {
     }
     return out;
   },
-  async tab_close({ tab_id }) {
-    await agentTab(tab_id, true);
-    selfRemoving.set(tab_id, "tab_close");
-    try {
-      await browser.tabs.remove(tab_id);
-    } catch (e) {
-      selfRemoving.delete(tab_id);
-      throw e;
-    }
-    return { closed: tab_id };
+  async tab_close({ tab_id, reason = "tab_close" }) {
+    const close = closeTail.then(() => closeAgentTab(tab_id, reason));
+    closeTail = close.catch(() => {});
+    return close;
   },
   // tab_removals lists why agent tabs went away (see removals), those after
   // since. seq is the newest number, which lets the caller notice a restart.
