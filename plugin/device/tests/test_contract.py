@@ -318,7 +318,10 @@ class HermesContractTests(unittest.TestCase):
         self.assertTrue(callable(_get_session_db))
         if importlib.util.find_spec("persistence_assembly") is not None:
             from persistence.conversation.sessions import SessionRecord, SessionRepository
-            self.assertEqual(params(SessionRepository.get), ["self", "session_id"])
+            self.assertEqual(params(SessionRepository.get), ["self", "session_id", "compact"])
+            compact = inspect.signature(original(SessionRepository.get)).parameters["compact"]
+            self.assertEqual(compact.kind, inspect.Parameter.KEYWORD_ONLY)
+            self.assertIs(compact.default, False)
             self.assertIn("parent_session_id", SessionRecord.__dataclass_fields__)
         else:
             from hermes_state import SessionDB
