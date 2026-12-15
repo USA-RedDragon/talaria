@@ -543,6 +543,26 @@ func TestEarlierPagesBackFromTheOpeningRow(t *testing.T) {
 	}
 }
 
+func TestReadPageRefusesResetBetweenPages(t *testing.T) {
+	t.Parallel()
+	e := setup(t, service.Options{})
+	const child = "sa-reader"
+	e.gw.AddSession(&gatewaytest.Session{ID: sessionNew, StartedAt: 10})
+	row := map[string]any{kRole: roleAsst, kText: textOrig}
+	e.gw.AddChildRows(sessionNew, child, row, row)
+	page := func(cursor string) ([]json.RawMessage, string, error) {
+		return e.svc.TranscriptPage(t.Context(), userAlice, backendPC, sessionNew, child, cursor, gateway.OrderLatest, 1)
+	}
+	_, next, err := page("")
+	if err != nil || next == "" {
+		t.Fatalf("first page = %q %v", next, err)
+	}
+	e.gw.RewriteChild(sessionNew, child, row)
+	if rows, _, err := page(next); err == nil || len(rows) != 0 {
+		t.Fatal("reset page could be appended to pre-compaction history")
+	}
+}
+
 func TestTranscriptWaitsOutARestart(t *testing.T) {
 	t.Parallel()
 	e := setup(t, service.Options{})

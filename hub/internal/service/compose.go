@@ -502,6 +502,9 @@ func (s *Service) TranscriptPage(ctx context.Context, user, backendID, sessionID
 		Cursor: cursor, Limit: limit, Order: order}, &r); err != nil {
 		return nil, "", refusal(err)
 	}
+	if cursor != "" && r.Reset {
+		return nil, "", errors.New("transcript changed while reading a history window")
+	}
 	next := ""
 	if r.NextCursor != nil {
 		next = *r.NextCursor
