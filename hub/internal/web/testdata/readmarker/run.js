@@ -154,3 +154,16 @@ test("a visibility gap between animation frames does not count as reading", asyn
   assert.equal(f.calls.length, 0);
   marker.stop();
 });
+
+test("manual menu actions use the authoritative marker API, without a device clock", async () => {
+  const f = fixture(), calls = [];
+  const list = f.window.HubChatList({api: async (method, path, body) => {
+    calls.push([method, path, body.unread]);
+    assert.equal(body.at, undefined);
+    return {backend_id: "b", session_id: "s", unread: body.unread};
+  }});
+  const chat = {backend_id: "b", id: "s", unread: true};
+  await list.read(chat, false);
+  await list.read(chat, true);
+  assert.deepEqual(calls, [["PUT", "/api/sessions/b/s/read", false], ["PUT", "/api/sessions/b/s/read", true]]);
+});

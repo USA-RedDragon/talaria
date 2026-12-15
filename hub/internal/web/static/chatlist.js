@@ -208,10 +208,16 @@ window.HubChatList = (ctx) => {
     if (ok) { s.pinned = on; ctx.toast(on ? "Pinned" : "Unpinned"); }
   });
 
-  // read marks a chat read (as of the update the page saw) or unread.
-  function read(s, unread) {
-    s.unread = !!unread;
-    return api("POST", base(s) + "/read", { unread: !!unread, at: s.updated_at || new Date().toISOString() }).catch(() => {});
+  // Only this explicit action can mark through a gap. The hub chooses the
+  // current tail; a hand-set unread reminder never rewinds the row key.
+  async function read(s, unread) {
+    try {
+      const result = await api("PUT", base(s) + "/read", { unread: !!unread });
+      s.unread = !!result.unread;
+      window.HubReadMarker.changed(result);
+    } catch (e) {
+      ctx.banner("Could not mark as " + (unread ? "unread: " : "read: ") + e.message, true);
+    }
   }
 
   // menu returns the chat menu entries this module adds.
