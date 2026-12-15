@@ -64,12 +64,20 @@ const { connect } = open;
   const header = () => ev(`(document.getElementById("actsum") || {}).textContent`);
   const secs = () => ev(`Array.from(document.querySelectorAll("#actbody .sec")).map((n) => n.textContent.replace(/\\s+/g, " ").trim())`);
   const moreCalls = () => ev(`performance.getEntriesByType("resource").filter((r) => r.name.includes("/activity/more")).map((r) => r.name)`);
-  const stalls = () => ev(`({ gap: window.__gap, long: window.__long })`);
-  // watch is a probe of the page's own: the longest gap between 10 ms timer ticks, and the long tasks the browser
-  // reports where it does (Chrome).
+  const stalls = () => ev(`(() => {
+    if (window.__tasks) window.__record(window.__tasks.takeRecords());
+    return { gap: window.__gap, long: window.__long };
+  })()`);
+  // Start both probes together, before opening Activity. Buffered entries would replay
+  // unrelated tasks from login and app startup. Drain pending entries at each assertion
+  // as well, so a stall just before the check counts even before callback delivery.
   const watch = () => ev(`(() => { window.__gap = 0; window.__long = 0; let last = performance.now();
     setInterval(() => { const n = performance.now(); window.__gap = Math.max(window.__gap, n - last - 10); last = n; }, 10);
-    try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__long = Math.max(window.__long, e.duration); }).observe({ type: "longtask", buffered: true }); } catch (e) { /* not reported here */ }
+    if (!${firefox} || PerformanceObserver.supportedEntryTypes.includes("longtask")) {
+      window.__record = (entries) => { for (const e of entries) window.__long = Math.max(window.__long, e.duration); };
+      window.__tasks = new PerformanceObserver((l) => window.__record(l.getEntries()));
+      window.__tasks.observe({ type: "longtask" });
+    }
     return 1; })()`);
 
   const openPanel = async (when) => {
