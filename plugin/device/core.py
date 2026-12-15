@@ -44,6 +44,7 @@ TYPE_KILL = "kill"
 TYPE_OUTPUT = "output"
 TYPE_EXIT = "exit"
 TYPE_TRACE = "trace"
+TYPE_DISK = "disk"  # Wire constant only: the hub consumes this frame before the device leg.
 TYPE_PING = "ping"
 TYPE_PONG = "pong"
 TYPE_RESUME = "resume"
