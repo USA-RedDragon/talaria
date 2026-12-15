@@ -15,7 +15,7 @@ import (
 )
 
 // maxReadPages bounds the pages one /read request reads.
-const maxReadPages = 4
+const maxReadPages = readpos.DefaultMaxPages
 
 // readPageRows is how many rows each of those pages has.
 const readPageRows = gateway.MaxTranscriptPage
@@ -112,6 +112,10 @@ func (s *Server) readSnapshot(ctx context.Context, cs hub.ChatStore, t readTarge
 	if err != nil {
 		// A transcript too long to look through, or one that cannot be read
 		// now, leaves the saved key as it is and opens at the bottom.
+		// The saved key stays; it is reported as saved but unverified, with no next row.
+		if !m.ReadKey.IsZero() {
+			out.State = string(readpos.Saved)
+		}
 		return out, nil //nolint:nilerr // an unreadable transcript is not an error of the read position
 	}
 	out.State = string(pos.State)

@@ -89,7 +89,7 @@ func (s *pagedSource) walk(ctx context.Context, id int64, visit func(Row) bool) 
 				return nil
 			}
 		}
-		if next == "" {
+		if next == "" || len(rows) == 0 {
 			return nil
 		}
 		cursor = next
@@ -132,3 +132,6 @@ func (s *pagedSource) FirstReplyAfterTime(ctx context.Context, t time.Time) (Row
 	})
 	return out, found, err
 }
+
+// DefaultMaxPages bounds the pages one verification reads: 20,000 rows.
+const DefaultMaxPages = 40

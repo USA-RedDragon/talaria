@@ -90,3 +90,30 @@ func TestSourceCachesPageCursors(t *testing.T) {
 		t.Fatalf("second get used %d pages", p.calls-before)
 	}
 }
+
+// Hermes' oldest-order cursor is never empty: an empty page means caught up.
+type endless struct{ pager }
+
+func (e *endless) Page(ctx context.Context, cursor string) ([]json.RawMessage, string, error) {
+	rows, next, err := e.pager.Page(ctx, cursor)
+	if next == "" {
+		next = "p" + strconv.Itoa(e.n)
+	}
+	return rows, next, err
+}
+
+func TestSourceEmptyPageMeansCaughtUp(t *testing.T) {
+	p := &endless{pager{n: 10, size: 4}}
+	_, ok, err := readpos.NewSource(p, 8).Get(context.Background(), 99)
+	if ok || err != nil {
+		t.Fatalf("ok=%v err=%v, want not found without error", ok, err)
+	}
+}
+
+func TestSourceReachesRowsBeyondTwoThousand(t *testing.T) {
+	p := &pager{n: 6000, size: 500}
+	r, ok, err := readpos.NewSource(p, readpos.DefaultMaxPages).Get(context.Background(), 5800)
+	if err != nil || !ok || r.ID != 5800 {
+		t.Fatalf("%+v %v %v", r, ok, err)
+	}
+}

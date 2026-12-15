@@ -252,7 +252,7 @@ func (s *Server) pruneMarks(ctx context.Context, user string, ss []hub.Session, 
 		s.checked = map[hub.SessionRef]time.Time{}
 	}
 	for ref := range marks {
-		if !listed[ref.BackendID] || have[ref] || len(ask) >= pruneAsk {
+		if !listed[ref.BackendID] || have[ref] || have[hub.SessionRef{BackendID: ref.BackendID, SessionID: parentSession(ref.SessionID)}] || len(ask) >= pruneAsk {
 			continue
 		}
 		if next, ok := s.checked[ref]; ok && now.Before(next) {
@@ -264,7 +264,7 @@ func (s *Server) pruneMarks(ctx context.Context, user string, ss []hub.Session, 
 	s.pruneMu.Unlock()
 	var gone []hub.SessionRef
 	for _, ref := range ask {
-		exists, err := checker.SessionExists(ctx, user, ref.BackendID, ref.SessionID)
+		exists, err := checker.SessionExists(ctx, user, ref.BackendID, parentSession(ref.SessionID))
 		if err == nil && !exists {
 			gone = append(gone, ref)
 		}
@@ -685,4 +685,11 @@ func unknownCommand(w http.ResponseWriter, err error) bool {
 	}
 	errorJSON(w, http.StatusBadRequest, msg)
 	return true
+}
+
+// parentSession is the chat a stored mark belongs to: a delegated child's
+// read position is kept under "<session>#<subagent>".
+func parentSession(id string) string {
+	p, _, _ := strings.Cut(id, "#")
+	return p
 }
