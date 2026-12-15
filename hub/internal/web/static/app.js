@@ -287,8 +287,7 @@
   // change: a new chat, a turn that starts or ends, a pin from another tab),
   // so the page asks for nothing. pushedAt says pushes come.
   let pushedAt = 0;
-  // seenAfter is the chat whose turn ended, marked seen by the next list.
-  let seenAfter = null;
+
   async function listPushed(d) {
     if (!d || !Array.isArray(d.sessions) || !Array.isArray(d.backends)) return;
     pushedAt = Date.now();
@@ -299,12 +298,7 @@
     if (was && !got.some(isCurrent)) got = got.concat([was]);
     // asked 0: a push never takes the open chat for a gone one.
     await applyList(d.backends, got, unreachableIDs(d.unreachable), unreachableIDs(d.refreshing), unreachableIDs(d.down), 0, d.places || []);
-    const c = seenAfter;
-    const s = c && view === c && lastList.sessions.find(isCurrent);
-    if (s && !s.running) {
-      seenAfter = null;
-      chats.seen(s);
-    }
+
   }
 
   // One quiet note for a drop that outlasts the grace, and one refresh of
@@ -481,8 +475,7 @@
       out.append(group);
     }
     if (q && !found && !cmpLine) out.append(el("p", "none", "No chat titles match."));
-    const open = sessions.find(isCurrent);
-    if (open) chats.seen(open);
+
     search.draw(out);
     const archived = sessions.filter((s) => s.archived).sort(order);
     if (archived.length) {
@@ -981,15 +974,9 @@
       if (me.leftovers) leftPage.soon();
       // The hub pushes the list with the turn's end; a hub that does not
       // push within a few seconds is asked.
-      seenAfter = c;
       const since = Date.now();
       setTimeout(() => {
-        if (seenAfter !== c || pushedAt > since) return;
-        seenAfter = null;
-        refreshList().then(() => {
-          const s = lastList && lastList.sessions.find(isCurrent);
-          if (s && view === c) chats.seen(s);
-        });
+        if (view === c && pushedAt <= since) refreshList();
       }, 5000);
     },
     signin: (b, p) => claude.chatNotice(b, p),
@@ -3618,8 +3605,18 @@
     if (me.devices) feeds.push("devices");
     if (me.claude) feeds.push("claude");
     const here = (d) => d && view && view.backend === d.backend && view.session === d.session;
+    const markers = window.HubReadMarker;
+    markers.sidebar = (d) => {
+      if (!lastList || d.subagent_id) return;
+      const s = lastList.sessions.find(s => s.backend_id === d.backend_id && s.id === d.session_id);
+      if (s && !!s.unread !== !!d.unread) {
+        s.unread = !!d.unread;
+        drawList();
+      }
+    };
     pageStream = window.HubPageStream({ feeds, build: () => me.version || "" }, {
-      hello: (d) => updates.seen(d && d.version),
+      hello: (d) => { updates.seen(d && d.version); markers.reconnect(); },
+      "read.changed": markers.changed,
       "sessions.list": (d) => listPushed(d),
       scheduled: (d) => scheduled.pushed(d),
       "scheduled.chats": (d) => { jobRows.pushed(d); if (lastList) drawList(); },

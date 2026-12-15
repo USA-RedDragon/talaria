@@ -1,4 +1,129 @@
 "use strict";
+// One tracker per mounted chat panel. Keys are opaque: only a contiguous
+// run starting at the server's first unread reply can advance the marker.
+window.HubReadMarker = (() => {
+  const client = crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random();
+  const panels = new Set();
+  function marker({api, backend, session, subagent, log, shown, rows, open, divider}) {
+    const url = "/api/sessions/" + encodeURIComponent(backend) + "/" + encodeURIComponent(session) + "/read" +
+      (subagent ? "?subagent=" + encodeURIComponent(subagent) : "");
+    let generation = 0, active = false, saving = false, frame = 0, mark, pending = [];
+    let events, lastFrame = 0;
+    const since = new Map();
+    function pause() {
+      cancelAnimationFrame(frame);
+      frame = lastFrame = 0;
+      since.clear();
+    }
+    function start() {
+      stop();
+      active = true;
+      panels.add(panel);
+      events = new AbortController();
+      const opts = { signal: events.signal };
+      for (const name of ["blur", "pagehide"]) window.addEventListener(name, pause, opts);
+      for (const name of ["focus", "pageshow"]) window.addEventListener(name, check, opts);
+      document.addEventListener("visibilitychange", () => document.hidden ? pause() : check(), opts);
+      return refresh(true);
+    }
+    function visible(node, bounds) {
+      if (!node?.isConnected) return false;
+      const r = node.getBoundingClientRect();
+      const x = (r.left + r.right) / 2;
+      if (!r.width || !r.height || r.bottom < Math.max(0, bounds.top) + 10 ||
+          r.bottom > Math.min(innerHeight, bounds.bottom)) return false;
+      // Includes clipping by an outer Activity scroller, the phone drawer,
+      // dialogs and the floating Jump button, not just the log's viewport.
+      return node.contains(document.elementFromPoint(x, r.bottom - 2));
+    }
+    function check() {
+      if (!active || !mark) return;
+      const list = mark.next_key ? rows() : [];
+      const start = list.findIndex(r => r.key === mark.next_key);
+      pending = start < 0 ? [] : list.slice(start);
+      if (pending.length && !frame && !saving) frame = requestAnimationFrame(sample);
+    }
+    function sample(now) {
+      frame = 0;
+      // A suspended animation clock (locked screen, sleeping computer) is
+      // not evidence the message stayed in view, even if focus survived.
+      if (now - lastFrame > 250) since.clear();
+      lastFrame = now;
+      if (document.hidden || !document.hasFocus() || !log.isConnected) return pause();
+      const bounds = log.getBoundingClientRect();
+      const visibleKeys = new Set();
+      let key;
+      for (const row of pending) {
+        if (!shown() || !visible(row.node, bounds)) break;
+        visibleKeys.add(row.key);
+        if (!since.has(row.key)) since.set(row.key, now);
+        if (now - since.get(row.key) >= 1000) key = row.key;
+      }
+      for (const k of since.keys()) if (!visibleKeys.has(k)) since.delete(k);
+      if (key) save(key);
+      else if (pending.length) frame = requestAnimationFrame(sample);
+    }
+    async function save(key) {
+      const g = generation;
+      saving = true;
+      try {
+        const result = await api("PUT", url, {key, client_id: client});
+        if (g !== generation) return;
+        mark = result;
+        marker.sidebar?.(result);
+        if (result.accepted === false) divider(result);
+      } catch (_) { /* Retry only after another dwell. */ }
+      finally {
+        if (g === generation) { saving = false; since.clear(); check(); }
+      }
+    }
+    async function refresh(first = false) {
+      if (!active) return;
+      const g = ++generation;
+      saving = false;
+      try {
+        const result = await api("GET", url);
+        if (g !== generation) return;
+        const moved = mark && mark.key !== result.key;
+        mark = result;
+        if (first) await open(mark);
+        else if (moved) divider(mark);
+        check();
+      } catch (_) { /* Offline: do not advance an unknown position. */ }
+    }
+    function stop() {
+      active = false;
+      panels.delete(panel);
+      generation++;
+      events?.abort();
+      pause();
+      mark = null;
+      pending = [];
+    }
+    function changed(d) {
+      if (d.backend_id !== backend || d.session_id !== session || (d.subagent_id || "") !== (subagent || "")) return;
+      if (d.client_id === client || (mark?.seen_at && d.seen_at && d.seen_at < mark.seen_at)) return;
+      generation++;
+      saving = false;
+      pause();
+      const initial = !mark;
+      mark = d;
+      if (initial) open(mark);
+      else divider(mark);
+      check();
+    }
+    const panel = {start, stop, check, refresh, changed, ready: () => !!mark && !saving};
+    return panel;
+  }
+  marker.changed = d => {
+    if (!d) return;
+    marker.sidebar?.(d);
+    for (const p of panels) p.changed(d);
+  };
+  marker.reconnect = () => { for (const p of panels) if (p.ready()) p.refresh(); };
+  return marker;
+})();
+
 // HubChatList adds to the chat list what the hub keeps per user: pinned
 // chats, unread replies and chats that wait on the user, with the marks and
 // menu entries for them. It also runs the new chat menu: "+" starts a chat
@@ -65,10 +190,8 @@ window.HubChatList = (ctx) => {
   });
 
   // read marks a chat read (as of the update the page saw) or unread.
-  const marked = new Map();
   function read(s, unread) {
     s.unread = !!unread;
-    if (unread) marked.delete(s.backend_id + "\n" + s.id);
     return api("POST", base(s) + "/read", { unread: !!unread, at: s.updated_at || new Date().toISOString() }).catch(() => {});
   }
 
@@ -88,18 +211,6 @@ window.HubChatList = (ctx) => {
       ],
       export: b("Export as Markdown", () => ctx.exportChat(s.backend_id, s.id, s.title)),
     };
-  }
-
-  // seen marks the open chat read when the list says it has a new reply.
-  // A chat is told read once per update: a list that still says unread
-  // before the hub's answer is in does not ask again.
-  function seen(s) {
-    if (!s || !s.unread || document.hidden) return;
-    const k = s.backend_id + "\n" + s.id;
-    const at = s.updated_at || "";
-    if (marked.get(k) === at) return;
-    marked.set(k, at);
-    read(s, false);
   }
 
   // The new chat menu.
@@ -155,5 +266,5 @@ window.HubChatList = (ctx) => {
     $("newchat").title = on ? "New chat in the Sandbox (Ctrl+Shift+O)" : "New chat (Ctrl+Shift+O)";
   }
 
-  return { mark, tail, label, menu, seen, read, pin, showChevron, closeNew, newOpen: () => !menuBox.hidden };
+  return { mark, tail, label, menu, read, pin, showChevron, closeNew, newOpen: () => !menuBox.hidden };
 };
