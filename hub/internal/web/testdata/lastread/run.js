@@ -1,0 +1,220 @@
+"use strict";
+// usage: node run.js CASE BROWSER_BIN HUB_URL PROFILE_DIR POKE_URL
+// Drives the real hub page (headless Chrome, or Firefox over BiDi) through the
+// approved last-read flow. Chat pc/s9 has 120 question/reply pairs: row ids
+// 1..240, user rows odd, reply n (0-based) has row id 2n+2; the open window
+// holds only the newest rows, so the rest are pages above (and, when opening
+// mid-chat, below). Wire (hub lane): GET/PUT {base}/read {key,row_id,next_key,
+// next_row_id,unread,...}, PUT {key,client_id}|{unread:true}|{mark:"read"},
+// SSE read.changed, GET {base}/history?around=<key>&before=N&after=M.
+const assert = require("assert");
+const { launch, sleep } = require("./driver.js");
+const [name, bin, url, dir, poke] = process.argv.slice(2);
+const BASE = "/api/sessions/pc/s9";
+const SEED = 100; // row id of reply 49: "read through here"
+const LAST = 240;
+
+const make = async (sub, w = 1280, h = 800) => {
+  const b = await launch(bin, dir + "/" + sub);
+  const ev = b.ev;
+  const until = async (expr, what, ms = 15000) => {
+    const end = Date.now() + ms;
+    let v;
+    for (;;) {
+      v = await ev(`(() => { try { return ${expr}; } catch (e) { return false; } })()`);
+      if (v) return v;
+      if (Date.now() > end) throw new Error("timed out waiting for " + what);
+      await sleep(40);
+    }
+  };
+  await b.size(w, h);
+  const api = (method, p, body) => ev(`(async () => { const me = await (await fetch("/api/me", { credentials: "same-origin" })).json();
+    const r = await fetch(${JSON.stringify(BASE)} + ${JSON.stringify(p)}, { method: ${JSON.stringify(method)}, credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CSRF-Token": me.csrf }, body: ${body ? JSON.stringify(JSON.stringify(body)) : "undefined"} });
+    return { status: r.status, body: await r.json().catch(() => null) }; })()`);
+  const o = {
+    b, ev, until, api,
+    open: async () => {
+      await b.nav(url + "/auth/login?next=" + encodeURIComponent("/#/s/pc/s9"));
+      await until(`document.querySelectorAll("#log .msg").length > 0`, "the chat to be drawn");
+      await until(`window.HubLogSettled && window.HubLogSettled()`, "the log to settle");
+    },
+    reopen: async () => { await b.nav("about:blank"); await sleep(200); await o.open(); },
+    // The saved position as the hub serves it.
+    saved: async () => { const r = await api("GET", "/read"); return r.body || {}; },
+    savedRow: async () => { const s = await o.saved(); return Number(s.row_id || 0); },
+    // The key of a row: from the history page around it (falls back to the id).
+    keyOf: async (row) => {
+      const r = await api("GET", "/history?around=" + row + "&before=1&after=1");
+      const hit = r.body && (r.body.rows || []).find((x) => Number(x.row_id) === row);
+      return hit ? hit.key : String(row);
+    },
+    seed: async (row) => {
+      await o.open(); // the page must have run for its cookie
+      const r = await api("PUT", "/read", { key: await o.keyOf(row), client_id: "seed-" + sub });
+      if (r.status >= 300) console.log(`seed ${row}: PUT /read answered ${r.status}`);
+      return r;
+    },
+    log: () => `document.getElementById("log")`,
+    rows: () => ev(`Array.from(document.querySelectorAll("#log [data-row]")).map((n) => Number(n.dataset.row))`),
+    sep: () => ev(`(() => { const s = document.querySelector('#log .new[role="separator"], #log [role="separator"][aria-label="New messages"]'); if (!s) return null;
+      const l = document.getElementById("log").getBoundingClientRect(), r = s.getBoundingClientRect(), n = s.nextElementSibling;
+      return { top: r.top - l.top, h: l.height, next: n && n.dataset ? Number(n.dataset.row) : null, text: s.textContent.trim(), n: document.querySelectorAll('#log [role="separator"]').length }; })()`),
+    gap: () => ev(`(() => { const l = document.getElementById("log"); return l.scrollHeight - l.scrollTop - l.clientHeight; })()`),
+    centre: () => ev(`(() => { const r = document.getElementById("log").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`),
+    unreadDot: () => ev(`!!document.querySelector('#sessions .item[data-key$="s9"] .mark.unread')`),
+    hide: (on) => ev(`(() => { const d = document; const v = ${on} ? "hidden" : "visible";
+      Object.defineProperty(d, "visibilityState", { configurable: true, get: () => v }); Object.defineProperty(d, "hidden", { configurable: true, get: () => ${on} });
+      d.hasFocus = () => !${on}; d.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new Event(${on} ? "blur" : "focus")); return 1; })()`),
+  };
+  return o;
+};
+const fails = [];
+const check = (cond, msg) => { if (!cond) fails.push(msg); };
+const firstUnread = (s) => s && (s.next === 101 || s.next === 102);
+const finish = () => { if (fails.length) { console.error("RED:\n  " + fails.join("\n  ")); process.exit(1); } console.log("ok"); process.exit(0); };
+
+const cases = {
+  // Open on a chat read through reply 49: the line sits before the first unread
+  // row with context above and replies below, and stays put for the visit.
+  async openAtNew() {
+    const a = await make("a"); await a.seed(SEED); await a.reopen();
+    const s = await a.sep();
+    check(s, "no New separator after opening a chat with unread replies below the saved place");
+    if (s) {
+      check(firstUnread(s), `New line is before row ${s.next}, want the first unread row 101/102`);
+      check(s.top > 20 && s.top < s.h * 0.5, `New line at ${Math.round(s.top)}px of ${Math.round(s.h)}px, want near the top with context above`);
+      check(s.n === 1 && /new/i.test(s.text), "one separator reading New");
+    }
+    const rows = await a.rows();
+    check(rows.some((r) => r <= SEED) && rows.some((r) => r > SEED), "context above and unread rows below the line are drawn");
+    check(!(await a.gap() < 3), "opened at the bottom instead of at New");
+    await sleep(2500); // dwell saves; the line stays for the visit
+    const s2 = await a.sep();
+    check(s2 && s && firstUnread(s2) && Math.abs(s2.top - s.top) < 4, "the New line moved during the visit");
+    a.b.close(); finish();
+  },
+  // Pages above and below the opening window load, with no gaps in the rows.
+  async pagesAboveBelow() {
+    const a = await make("a"); await a.seed(SEED); await a.reopen();
+    const p = await a.centre();
+    const pageIn = async (dir, want) => {
+      for (let i = 0; i < 60; i++) {
+        if ((await a.rows()).includes(want)) return true;
+        await a.b.wheel(p.x, p.y, dir * 3000); await sleep(120);
+      }
+      return (await a.rows()).includes(want);
+    };
+    check(await pageIn(-1, 1), "scrolling up never loaded the first row (page above)");
+    check(await pageIn(1, LAST), "scrolling down never loaded the last row (page below)");
+    const rows = [...new Set(await a.rows())].sort((x, y) => x - y);
+    const gaps = rows.slice(1).filter((r, i) => r - rows[i] > 2);
+    check(!gaps.length, "gap in loaded rows after paging both ways: " + JSON.stringify(gaps.slice(0, 5)));
+    check(await a.sep(), "no New line to page around");
+    a.b.close(); finish();
+  },
+  // A finished reply counts after one second in view, not before; a fast scroll saves nothing.
+  async oneSecondVisible() {
+    const a = await make("a"); await a.seed(SEED); await a.reopen();
+    await sleep(350);
+    check((await a.savedRow()) === SEED, "saved place moved within 350 ms of opening");
+    let row = SEED; const t0 = Date.now();
+    while (Date.now() - t0 < 3500 && row === SEED) { await sleep(100); row = await a.savedRow(); }
+    check(row > SEED, "a reply fully in view for over a second never saved");
+    check(Date.now() - t0 > 600, `saved after only ${Date.now() - t0} ms in view`);
+    // Fast scroll: nothing in view for a second.
+    const before = row, p = await a.centre();
+    for (let i = 0; i < 5; i++) { await a.b.wheel(p.x, p.y, 2500); await sleep(220); }
+    check((await a.savedRow()) === before, "a fast scroll past replies saved them");
+    a.b.close(); finish();
+  },
+  // Hidden or unfocused: nothing saves; visible again: it does.
+  async hiddenTab() {
+    const a = await make("a"); await a.seed(SEED); await a.reopen();
+    await a.hide(true);
+    await sleep(2500);
+    check((await a.savedRow()) === SEED, "replies saved while the tab was hidden");
+    await a.hide(false);
+    let row = SEED; const t0 = Date.now();
+    while (Date.now() - t0 < 4000 && row === SEED) { await sleep(100); row = await a.savedRow(); }
+    check(row > SEED, "nothing saved after the tab was visible again");
+    a.b.close(); finish();
+  },
+  // Another device reads to the end: the sidebar here updates, the screen and the line do not move.
+  async remoteReadChanged() {
+    const late = LAST - 6;
+    const a = await make("a"), b = await make("b");
+    await a.seed(late); await b.open();
+    await b.hide(true); // the second client is not the reader
+    await a.reopen();
+    const sb = await b.sep(), top = await b.ev(`document.getElementById("log").scrollTop`);
+    check(sb, "second client shows no New line");
+    check(await b.unreadDot(), "second client shows no unread dot before the remote read");
+    const p = await a.centre();
+    for (let i = 0; i < 30 && (await a.gap()) > 3; i++) { await a.b.wheel(p.x, p.y, 600); await sleep(300); }
+    await sleep(1500);
+    let done = false; const t0 = Date.now();
+    while (Date.now() - t0 < 6000 && !(done = !(await b.unreadDot()))) await sleep(150);
+    check(done, "read.changed did not clear the second client's unread dot within 6 s");
+    const sb2 = await b.sep(), top2 = await b.ev(`document.getElementById("log").scrollTop`);
+    check(sb2 && sb && sb2.next === sb.next && Math.abs(top2 - top) < 4, "the second client's screen or New line moved on read.changed");
+    await b.reopen(); // only a new visit moves the line
+    check(!(await b.sep()), "a new visit to the caught-up chat still shows a New line");
+    check((await b.gap()) < 3, "a new visit to the caught-up chat is not at the bottom");
+    a.b.close(); b.b.close(); finish();
+  },
+  // Jump to latest does not save the replies it skipped.
+  async jumpDoesNotAdvance() {
+    const a = await make("a"); await a.seed(SEED); await a.reopen();
+    await sleep(300);
+    await a.ev(`document.getElementById("tobottom").click()`);
+    await a.until(`document.getElementById("log").scrollHeight - document.getElementById("log").scrollTop - document.getElementById("log").clientHeight < 3`, "the log at its end");
+    await sleep(2500);
+    const row = await a.savedRow();
+    check(row <= SEED + 4, `Jump to latest saved through row ${row}, skipping unread replies`);
+    check(await a.unreadDot(), "the unread dot cleared after Jump to latest");
+    await a.reopen();
+    const s = await a.sep();
+    check(s && firstUnread(s), "after jumping and reopening the New line is not still at the first unread reply");
+    a.b.close(); finish();
+  },
+  // The saved row is gone (rewind, then compaction): resume after the last row that survived, never at the bottom.
+  async rewindCompactFallback() {
+    const a = await make("a"); await a.seed(SEED); await a.open();
+    const userRow = 61;
+    const r = await a.api("POST", "/rewind", { row_id: userRow, no_send: true });
+    if (r.status >= 300) console.log("rewind answered", r.status);
+    await fetch(poke + "/reply?text=" + encodeURIComponent("Replacement reply after the rewind"));
+    await a.reopen();
+    let s = await a.sep();
+    check(s, "after a rewind past the saved row there is no New line");
+    check(!s || s.next <= userRow + 1, `rewind: New line before row ${s && s.next}, a replacement reply could be skipped`);
+    check(!s || await a.rows().then((rr) => !rr.includes(SEED)), "rewound rows are still shown");
+    await fetch(poke + "/compact?keep=6");
+    await a.reopen();
+    s = await a.sep();
+    check(s, "after compaction removed the saved row there is no New line (fallback must not jump to the bottom)");
+    check(await a.unreadDot(), "compaction cleared the unread dot");
+    a.b.close(); finish();
+  },
+  // A chat with no saved position uses the hub's read time once; with none it opens at the bottom.
+  async firstOpen() {
+    const a = await make("a"); await a.open();
+    const at = new Date((1.7e9 + 50 * 60 + 1) * 1000).toISOString(); // just after reply 49's row
+    const r = await a.api("POST", "/read", { unread: false, at });
+    if (r.status >= 300) console.log("POST /read answered", r.status);
+    await a.reopen();
+    const s = await a.sep();
+    check(s, "a chat with an old read time and no saved position opens without a New line");
+    check(!s || firstUnread(s) || (s.next > 100 && s.next < 110), `old baseline: New line before row ${s && s.next}, want the first row after the read time`);
+    check((await a.gap()) >= 3, "old baseline: opened at the bottom");
+    // A chat with no history at all keeps opening at the bottom, no line.
+    await a.b.nav(url + "/#/s/pc/s10"); await sleep(1500);
+    check(!(await a.sep()), "a chat with no read history shows a New line instead of opening at the bottom");
+    a.b.close(); finish();
+  },
+};
+
+(async () => {
+  if (!cases[name]) throw new Error("no case " + name);
+  await cases[name]();
+})().catch((e) => { console.error("ERROR", e && e.stack || e); process.exit(2); });

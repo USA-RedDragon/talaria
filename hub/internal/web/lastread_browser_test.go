@@ -1,0 +1,121 @@
+package web_test
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/USA-RedDragon/talaria/hub/internal/config"
+	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
+	"github.com/USA-RedDragon/talaria/hub/internal/store"
+	"github.com/USA-RedDragon/talaria/hub/internal/web"
+)
+
+// The last-read flow in a real browser (testdata/lastread/run.js): chat s9 has
+// 120 question/reply pairs (row ids 1..240, the open window holds the newest
+// 40), s10 has no read history. One test per behavior, in Chrome and Firefox;
+// each skips where node or its browser is missing.
+func TestLastReadOpensAtNewChrome(t *testing.T) {
+	t.Parallel()
+	lastRead(t, chromePath(t), "openAtNew")
+}
+func TestLastReadOpensAtNewFirefox(t *testing.T) {
+	t.Parallel()
+	lastRead(t, firefoxPath(t), "openAtNew")
+}
+func TestLastReadPagesAboveBelowChrome(t *testing.T) {
+	t.Parallel()
+	lastRead(t, chromePath(t), "pagesAboveBelow")
+}
+func TestLastReadPagesAboveBelowFirefox(t *testing.T) {
+	t.Parallel()
+	lastRead(t, firefoxPath(t), "pagesAboveBelow")
+}
+func TestLastReadOneSecondVisibleChrome(t *testing.T) {
+	t.Parallel()
+	lastRead(t, chromePath(t), "oneSecondVisible")
+}
+func TestLastReadOneSecondVisibleFirefox(t *testing.T) {
+	t.Parallel()
+	lastRead(t, firefoxPath(t), "oneSecondVisible")
+}
+func TestLastReadHiddenTabChrome(t *testing.T) { t.Parallel(); lastRead(t, chromePath(t), "hiddenTab") }
+func TestLastReadHiddenTabFirefox(t *testing.T) {
+	t.Parallel()
+	lastRead(t, firefoxPath(t), "hiddenTab")
+}
+func TestLastReadRemoteChangedChrome(t *testing.T) {
+	t.Parallel()
+	lastRead(t, chromePath(t), "remoteReadChanged")
+}
+func TestLastReadRemoteChangedFirefox(t *testing.T) {
+	t.Parallel()
+	lastRead(t, firefoxPath(t), "remoteReadChanged")
+}
+func TestLastReadJumpDoesNotAdvanceChrome(t *testing.T) {
+	t.Parallel()
+	lastRead(t, chromePath(t), "jumpDoesNotAdvance")
+}
+func TestLastReadJumpDoesNotAdvanceFirefox(t *testing.T) {
+	t.Parallel()
+	lastRead(t, firefoxPath(t), "jumpDoesNotAdvance")
+}
+func TestLastReadRewindCompactFallbackChrome(t *testing.T) {
+	t.Parallel()
+	lastRead(t, chromePath(t), "rewindCompactFallback")
+}
+func TestLastReadRewindCompactFallbackFirefox(t *testing.T) {
+	t.Parallel()
+	lastRead(t, firefoxPath(t), "rewindCompactFallback")
+}
+func TestLastReadFirstOpenChrome(t *testing.T) { t.Parallel(); lastRead(t, chromePath(t), "firstOpen") }
+func TestLastReadFirstOpenFirefox(t *testing.T) {
+	t.Parallel()
+	lastRead(t, firefoxPath(t), "firstOpen")
+}
+
+func lastRead(t *testing.T, bin, name string) {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	ins := &gwInsights{}
+	e := setupWith(t, func(_ *config.Config, opts *web.Options, _ *store.Store) { opts.Insights = ins })
+	ins.gw = e.gw
+	base := 1.7e9
+	ms := make([]map[string]any, 0, 240)
+	for i := range 120 {
+		ms = append(ms,
+			map[string]any{kRole: roleUser, kText: fmt.Sprintf("question %d", i), "row_id": int64(2*i + 1), kTimestamp: base + float64(i*60)},
+			map[string]any{kRole: roleAssistant, kText: strings.Repeat(fmt.Sprintf("Answer %d fills the log with words. ", i), 6), "row_id": int64(2*i + 2), kTimestamp: base + float64(i*60+30)})
+	}
+	e.gw.AddSession(&gatewaytest.Session{ID: "s9", Title: "Last read", StartedAt: 900, Messages: ms, ResumeWindow: 40})
+	e.gw.AddSession(&gatewaytest.Session{ID: "s10", Title: "No history", StartedAt: 901, Messages: ms[:4]})
+
+	poke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/reply":
+			e.gw.StoreReply("s9", r.URL.Query().Get("text"))
+		case "/compact":
+			keep, _ := strconv.Atoi(r.URL.Query().Get("keep"))
+			e.gw.Compact("s9", "Summary of the earlier chat", keep)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(poke.Close)
+
+	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "lastread", "run.js"), name, bin, e.url, t.TempDir(), poke.URL)
+	done := time.AfterFunc(2*time.Minute, func() { _ = killGroup(cmd) })
+	defer done.Stop()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
