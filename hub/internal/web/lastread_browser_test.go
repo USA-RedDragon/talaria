@@ -84,6 +84,14 @@ func TestLastReadRewindCompactFallbackFirefox(t *testing.T) {
 	t.Parallel()
 	lastRead(t, firefoxPath(t), "rewindCompactFallback")
 }
+func TestLastReadCaughtUpReturnChrome(t *testing.T) {
+	t.Parallel()
+	lastRead(t, chromePath(t), "caughtUpReturn")
+}
+func TestLastReadCaughtUpReturnFirefox(t *testing.T) {
+	t.Parallel()
+	lastRead(t, firefoxPath(t), "caughtUpReturn")
+}
 func TestLastReadFirstOpenChrome(t *testing.T) { t.Parallel(); lastRead(t, chromePath(t), "firstOpen") }
 func TestLastReadFirstOpenFirefox(t *testing.T) {
 	t.Parallel()

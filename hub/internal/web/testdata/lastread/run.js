@@ -82,6 +82,22 @@ const firstUnread = (s) => s && (s.next === 101 || s.next === 102);
 const finish = () => { if (fails.length) { console.error("RED:\n  " + fails.join("\n  ")); process.exit(1); } console.log("ok"); process.exit(0); };
 
 const cases = {
+  async caughtUpReturn() {
+    const a = await make("a"); await a.seed(LAST - 2); await a.reopen(); await a.focus();
+    const last = `document.querySelector('#log [data-row="${LAST}"]')`;
+    await a.until(`${last} && document.querySelector('#log .new')`, "last unread reply");
+    await a.ev(`(() => { window.keptReply = ${last}; window.keptReply.scrollIntoView({block:'end'}); return true; })()`);
+    const deadline = Date.now() + 15000;
+    while (await a.savedRow() !== LAST && Date.now() < deadline) await sleep(100);
+    assert.equal(await a.savedRow(), LAST, "last reply was not read");
+    assert(await a.sep(), "divider must stay for this visit");
+    await a.ev(`location.hash = '#/s/pc/s10'`);
+    await a.until(`!window.keptReply.isConnected && document.querySelector('#log [data-row="4"]') && window.HubLogSettled()`, "second chat");
+    await a.ev(`location.hash = '#/s/pc/s9'`);
+    await a.until(`window.keptReply.isConnected && window.HubLogSettled()`, "restored kept reply");
+    await a.until(`!document.querySelector('#log .new')`, "stale New divider to clear on caught-up return");
+    a.b.close(); finish();
+  },
   // Screenshots of the opened-at-New screen: 1280 and 390, light and dark (Chrome).
   async shots() {
     const out = process.env.LR_SHOTS;
