@@ -125,7 +125,9 @@ func lastRead(t *testing.T, bin, name string) {
 				return
 			}
 			m := ms[id-1]
-			_, _ = fmt.Fprintf(w, "%d.%s", id, readpos.Hash(m[kRole].(string), m[kText].(string), int64(id)))
+			role, _ := m[kRole].(string)
+			text, _ := m[kText].(string)
+			_, _ = fmt.Fprintf(w, "%d.%s", id, readpos.Hash(role, text, int64(id)))
 			return
 		}
 		j := job{text: r.URL.Query().Get("text"), done: make(chan struct{})}

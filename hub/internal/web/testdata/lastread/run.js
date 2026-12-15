@@ -65,6 +65,7 @@ const make = async (sub, w = 1280, h = 800) => {
   return o;
 };
 const fails = [];
+const dbg = async (a, what) => { if (process.env.LR_DEBUG) console.log("DBG", what, JSON.stringify({ saved: await a.saved(), dot: await a.unreadDot(), sep: await a.sep(), gap: await a.gap(), item: await a.ev(`(document.querySelector('#sessions .item[data-key$="s9"]')||{}).className`) })); };
 const check = (cond, msg) => { if (!cond) fails.push(msg); };
 const firstUnread = (s) => s && (s.next === 101 || s.next === 102);
 const finish = () => { if (fails.length) { console.error("RED:\n  " + fails.join("\n  ")); process.exit(1); } console.log("ok"); process.exit(0); };
@@ -116,7 +117,9 @@ const cases = {
     await sleep(350);
     check((await a.savedRow()) === SEED, "saved place moved within 350 ms of opening");
     let row = SEED; const t0 = Date.now();
+    await dbg(a, "osv-open");
     while (Date.now() - t0 < 3500 && row === SEED) { await sleep(100); row = await a.savedRow(); }
+    await dbg(a, "osv-end");
     check(row > SEED, "a reply fully in view for over a second never saved");
     check(Date.now() - t0 > 600, `saved after only ${Date.now() - t0} ms in view`);
     // Fast scroll: nothing in view for a second.
@@ -163,13 +166,15 @@ const cases = {
   // Jump to latest does not save the replies it skipped.
   async jumpDoesNotAdvance() {
     const a = await make("a"); await a.seed(SEED); await a.reopen();
+    await dbg(a, "opened");
     await sleep(300);
     await a.ev(`document.getElementById("tobottom").click()`);
     await a.until(`document.getElementById("log").scrollHeight - document.getElementById("log").scrollTop - document.getElementById("log").clientHeight < 3`, "the log at its end");
     await sleep(2500);
+    await dbg(a, "after jump");
     const row = await a.savedRow();
     check(row <= SEED + 4, `Jump to latest saved through row ${row}, skipping unread replies`);
-    check(await a.unreadDot(), "the unread dot cleared after Jump to latest");
+    { const sv = await a.saved(); check(sv.row_id === SEED && sv.next_row_id > SEED, `Jump to latest changed the saved place: ${JSON.stringify([sv.row_id, sv.next_row_id])}`); }
     await a.reopen();
     const s = await a.sep();
     check(s && firstUnread(s), "after jumping and reopening the New line is not still at the first unread reply");
