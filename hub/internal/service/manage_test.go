@@ -136,6 +136,9 @@ func TestRenameArchiveAndDelete(t *testing.T) {
 	for _, c := range e.gw.Calls() {
 		if c.Method == gateway.MethodMutate && c.Params["operation"] == gateway.OpDelete {
 			_, fenced = c.Params["expected_generation"]
+			if payload, _ := c.Params["payload"].(map[string]any); len(payload) != 0 {
+				t.Fatalf("unexpected user delete payload: %v", payload)
+			}
 		}
 	}
 	if !fenced {
@@ -228,6 +231,16 @@ func TestDeleteSessionLogsWhoDeletedIt(t *testing.T) {
 	ctx := hub.WithDeleteVia(context.Background(), "test: cleanup")
 	if err := e.svc.DeleteSession(ctx, userAlice, backendPC, sLive); err != nil {
 		t.Fatal(err)
+	}
+	var rollback bool
+	for _, c := range e.gw.Calls() {
+		if c.Method == gateway.MethodMutate && c.Params["operation"] == gateway.OpDelete {
+			payload, _ := c.Params["payload"].(map[string]any)
+			rollback = payload["rollback"] == true
+		}
+	}
+	if !rollback {
+		t.Fatal("internal cleanup was sent as a user delete")
 	}
 	got := buf.String()
 	for _, want := range []string{"chat deleted", "user=" + userAlice, "backend=" + backendPC, "session=" + sLive, `via="test: cleanup"`} {

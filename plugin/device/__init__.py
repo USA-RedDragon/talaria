@@ -172,6 +172,7 @@ def register(ctx) -> None:
     core = _core()
     hide_builtin_tools()
     ctx.register_hook("on_session_start", hide_builtin_tools)
+    ctx.register_hook("on_session_delete", core.on_session_delete)
     ctx.register_terminal_environment_provider(make_provider(core))
     ctx.register_hook("pre_tool_call", core.pre_tool_call)
     if "pre_llm_call" in core.valid_hooks():

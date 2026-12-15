@@ -1573,6 +1573,124 @@ class SandboxTests(Base):
     def mkdirs(self, device=None):
         return [m for m in (device or self.sandbox).execs if m["cmd"].startswith("mkdir -p -- ")]
 
+    def test_delete_only_own_sandbox_directory(self):
+        self.sandbox.conn.user = core.SERVICE_USER
+        self.env().execute("touch artifact")
+        other = self.work / "other"
+        other.mkdir()
+        self.store.rows.pop(self.session)
+        core.on_session_delete(session_id=self.session, reason="delete", explicit_delete=True,
+                               deleted_ids=[self.session, "other"])
+        self.wait_removal()
+        self.assertFalse(self.sdir.exists())
+        self.assertTrue(other.exists())
+
+    def wait_removal(self):
+        worker = self.hub._removal_worker
+        if worker:
+            worker.join(5)
+            self.assertFalse(worker.is_alive())
+
+    def test_offline_delete_survives_gateway_restart_and_uses_file_remove(self):
+        conn = self.sandbox.conn
+        conn.user = core.SERVICE_USER
+        conn.capabilities = frozenset({core.CAPABILITY_FILE_REMOVE})
+        self.env().execute("touch artifact")
+        self.hub.detach(conn)
+        self.store.rows.pop(self.session)
+        core.on_session_delete(session_id=self.session, reason="delete", explicit_delete=True)
+        self.wait_removal()
+        self.assertTrue(self.sdir.exists())
+        self.hub = core.Hub(self.hub._state_path, parent_lookup=self.store.lookup)
+        self.sandbox.hub = self.hub
+        sent = []
+        original = conn.send_text
+
+        async def receive(text):
+            msg = json.loads(text)
+            if msg["type"] != "file_remove":
+                return await original(text)
+            sent.append(msg["path"])
+            self.hub.on_message(conn, {"type": "file_result", "id": msg["id"], "ok": True})
+
+        conn.send_text = receive
+        self.hub.attach(conn)
+        self.wait_removal()
+        self.assertEqual(sent, [str(self.sdir)])
+        self.hub.detach(conn)
+        self.hub.attach(conn)
+        self.wait_removal()
+        self.assertEqual(len(sent), 1)
+
+    def test_delete_ignores_pc_explicit_bindings_and_non_user_events(self):
+        self.sandbox.conn.user = core.SERVICE_USER
+        self.sdir.mkdir()
+        for reason in ("delete", "prune", "archive", "rollback"):
+            core.on_session_delete(session_id=self.session, reason=reason)
+        self.assertFalse((self.hub._state_path.parent / "sandbox-removals").exists())
+        self.bind()
+        self.device.execs.clear()  # the bind itself verified pwd -P
+        self.store.rows.pop(self.session)
+        core.on_session_delete(session_id=self.session, reason="delete", explicit_delete=True)
+        self.wait_removal()
+        self.assertEqual(self.sandbox.execs, [])
+        self.assertEqual(self.device.execs, [])
+        self.assertTrue(self.sdir.exists())
+
+    def test_delete_refuses_links_and_escaping_ids(self):
+        self.sandbox.conn.user = core.SERVICE_USER
+        self.store.rows.pop(self.session)
+        self.sdir.symlink_to(self.outside)
+        for sid in ("../outside", str(self.outside), self.session):
+            core.on_session_delete(session_id=sid, reason="delete", explicit_delete=True)
+            self.wait_removal()
+        self.assertTrue(self.sdir.is_symlink())
+        self.sdir.unlink()
+        self.sdir.mkdir()
+        (self.sdir / "out").symlink_to(self.outside)
+        core.on_session_delete(session_id=self.session, reason="delete", explicit_delete=True)
+        self.wait_removal()
+        self.assertTrue((self.sdir / "out").is_symlink())
+        self.assertTrue(self.outside.exists())
+
+    def test_delete_returns_while_device_is_stuck_and_handles_failure(self):
+        self.sandbox.conn.user = core.SERVICE_USER
+        self.store.rows.pop(self.session)
+        started, release = threading.Event(), threading.Event()
+
+        def fail(*args, **kwargs):
+            started.set()
+            release.wait(5)
+            raise core.DeviceError("offline")
+
+        with mock.patch.object(self.hub, "run", fail), self.assertLogs(core.logger, "WARNING"):
+            core.on_session_delete(session_id=self.session, reason="delete", explicit_delete=True)
+            self.assertTrue(started.wait(2))
+            self.assertTrue(self.hub._removal_worker.is_alive())
+            release.set()
+            self.wait_removal()
+
+    def test_delete_never_uses_a_personal_device_named_as_the_fallback(self):
+        self.cfg.update(fallback_device="d_pc", fallback_root=str(self.root))
+        project = self.root / self.session
+        project.mkdir()
+        self.store.rows.pop(self.session)
+        core.on_session_delete(session_id=self.session, reason="delete", explicit_delete=True)
+        self.wait_removal()
+        self.assertEqual(self.device.execs, [])
+        self.assertTrue(project.exists())
+
+    def test_delete_preserves_an_explicit_sandbox_binding_even_at_the_default_path(self):
+        self.sandbox.conn.user = core.SERVICE_USER
+        self.sdir.mkdir()
+        self.hub.bind(self.session, "d_sb", str(self.sdir), operator=True)
+        self.sandbox.execs.clear()
+        self.store.rows.pop(self.session)
+        core.on_session_delete(session_id=self.session, reason="delete", explicit_delete=True)
+        self.wait_removal()
+        self.assertEqual(self.sandbox.execs, [])
+        self.assertTrue(self.sdir.exists())
+
     def test_sandbox_command_waits_for_the_sandbox_to_reconnect(self):
         self.cfg["reconnect_wait_seconds"] = 10
         env = self.env()

@@ -902,6 +902,8 @@ class Hub:
         self._ever_bound: set[str] = set()
         self._sandbox_dirs: dict[tuple[str, str], str] = {}
         self._sandbox_ready: set[tuple[str, str]] = set()
+        self._removal_worker: Optional[threading.Thread] = None
+        self._removal_requested = False
         self._parked: dict[str, dict[str, DeviceProcess]] = {}
         # (device id, command id) -> recorder of a trace that follows the command's exit.
         self._late: dict[tuple[str, str], Callable[[dict], None]] = {}
@@ -1051,6 +1053,11 @@ class Hub:
         logger.info("device: %s (%s) connected from %s with protocol %d, roots=%s, resuming %d commands",
                     conn.device_id, conn.name, conn.hostname, conn.version, conn.roots, len(resume))
         sync_device_safe_roots()
+        if conn.user == SERVICE_USER:
+            try:
+                self.sandbox_removals()
+            except Exception:
+                logger.warning("device: could not resume sandbox removals", exc_info=True)
         return resume
 
     def detach(self, conn: DeviceConn, resumable: bool = False) -> None:
@@ -1427,6 +1434,79 @@ class Hub:
         return call.result
 
     # sandbox directories (section 8.3, fallback device)
+    def sandbox_removals(self, sid: str = "") -> None:
+        """Persist only the exact explicit request. A reconnect wakes the same single worker.
+
+        The queue is scoped to the configured service and root; a change of sandbox cannot
+        redirect an old request. Do not infer work from directory listings on the device.
+        """
+        target, root = fallback_device(), fallback_root()
+        if not self._state_path or fallback() != "device" or not target or not root or root == "/":
+            return
+        key = hashlib.sha256(json.dumps([backend_id(), target, root]).encode()).hexdigest()
+        queue = self._state_path.parent / "sandbox-removals" / key
+        if sid:
+            if not _SANDBOX_NAME.fullmatch(sid) or self._state_error or self.ever_bound(sid):
+                return
+            queue.mkdir(parents=True, exist_ok=True, mode=0o700)
+            (queue / sid).touch(mode=0o600)
+        elif not queue.is_dir():
+            return
+        with self._lock:
+            self._removal_requested = True
+            if self._removal_worker and self._removal_worker.is_alive():
+                return
+            self._removal_worker = threading.Thread(target=self._drain_removals, args=(queue, target, root),
+                                                    daemon=True, name="sandbox-removals")
+            self._removal_worker.start()
+
+    def _drain_removals(self, queue: Path, target: str, root: str) -> None:
+        while True:
+            with self._lock:
+                if not self._removal_requested:
+                    self._removal_worker = None
+                    return
+                self._removal_requested = False
+                conn, _ = self._lookup(target)
+            if conn is None or conn.user != SERVICE_USER or root not in conn.roots:
+                continue
+            try:
+                for marker in queue.iterdir():
+                    if self.device(conn.device_id) is not conn:
+                        break
+                    if _SANDBOX_NAME.fullmatch(marker.name) and not marker.is_symlink() and marker.is_file():
+                        try:
+                            self._remove_sandbox_dir(conn, root, marker.name)
+                            marker.unlink(missing_ok=True)
+                        except Exception:
+                            logger.warning("device: sandbox removal pending for %s", marker.name, exc_info=True)
+            except OSError:
+                logger.warning("device: cannot read sandbox removal queue", exc_info=True)
+
+    def _remove_sandbox_dir(self, conn: DeviceConn, root: str, sid: str) -> None:
+        directory = posixpath.join(root, sid)
+        self._require_state()
+        if self.ever_bound(sid) or any(b.device_id == conn.device_id and is_under(b.dir, directory)
+                                       for b in self.bindings()):
+            return
+        # A delayed delete must not touch a recreated session.
+        if (self._parent_lookup or db_parent_lookup)(sid)[0]:
+            return
+        direct = CAPABILITY_FILE_REMOVE in conn.capabilities
+        cmd = "/usr/bin/python3 -I -B -S -c " + shlex.quote(_CHECK_SANDBOX_TREE) + " " + shlex.quote(directory)
+        if not direct:
+            cmd += " && rm -rf -- " + shlex.quote(directory)
+        code, _, _ = self.run(conn.device_id, cmd, root, timeout=300, expected=conn)
+        if code == 42:  # absent or unsafe: do not retry against a replacement
+            return
+        if code:
+            raise DeviceError(f"sandbox tree check or removal failed ({code})")
+        if direct:
+            _load_sibling("hermes_device_files", "files.py").device_remove(conn, directory)
+        with self._lock:
+            self._sandbox_ready.discard((conn.conn_id, directory))
+            self._sandbox_dirs.pop((conn.device_id, directory), None)
+
     def note_sandbox_dir(self, device_id: str, directory: str, mkdir_cwd: str) -> None:
         """Record a sandbox session directory, created with mkdir -p (run in ``mkdir_cwd``, a
         device root) before the first command that runs in it or below it on each connection of
@@ -1481,10 +1561,10 @@ class Hub:
               stdin: Optional[str], note: str = "", track: Optional[list[str]] = None,
               send_timeout: float = SEND_TIMEOUT_S,
               late: Optional[Callable[[dict], None]] = None,
-              owner: Optional[dict] = None) -> DeviceProcess:
+              owner: Optional[dict] = None, expected: Optional[DeviceConn] = None) -> DeviceProcess:
         """Send ``cmd`` to the device. ``note`` is output that comes before the command's own."""
         conn = self.device(device_id)
-        if conn is None:
+        if conn is None or (expected is not None and conn is not expected):
             return finished_process(EXIT_LOST, f"{note}[device {device_id} is not connected; the command did not run]",
                                     not_run=NOT_RUN_DEVICE_OFFLINE)
         if not posixpath.isabs(cwd or ""):
@@ -1554,10 +1634,11 @@ class Hub:
             return False
 
     def run(self, device_id: str, cmd: str, cwd: str, timeout: float = 20,
-            stdin: Optional[str] = None, wait_slack: float = 5) -> tuple[int, str, DeviceProcess]:
+            stdin: Optional[str] = None, wait_slack: float = 5,
+            expected: Optional[DeviceConn] = None) -> tuple[int, str, DeviceProcess]:
         """Run a short command synchronously and return ``(code, output, process)``. The device's own
         ``timeout`` and ``wait_slack`` seconds after it are the longest this waits."""
-        proc = self.start(device_id, cmd=cmd, cwd=cwd, login=False, timeout=timeout, stdin=stdin)
+        proc = self.start(device_id, cmd=cmd, cwd=cwd, login=False, timeout=timeout, stdin=stdin, expected=expected)
         # Read while the command runs: output past the pipe's buffer would block the pump thread.
         chunks: list[str] = []
         reader = threading.Thread(target=lambda: chunks.append(proc.stdout.read()), daemon=True,
@@ -1935,6 +2016,34 @@ def job_resolution(res: Resolution) -> Optional[Resolution]:
 
 
 _SANDBOX_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}")
+
+
+# file_remove unlinks a symlink rather than following it, but a sandbox delete must
+# leave even the link itself intact. Check the entire tree without following links.
+# Service devices run commands without a spool; isolate Python from the work tree.
+_CHECK_SANDBOX_TREE = """
+import os, sys
+path = sys.argv[1]
+root = os.path.dirname(path)
+if os.getcwd() != root or os.path.islink(path) or not os.path.isdir(path):
+    sys.exit(42)
+def fail(error):
+    raise error
+for base, dirs, files in os.walk(path, onerror=fail):
+    for name in dirs + files:
+        item = os.path.join(base, name)
+        if os.path.islink(item) and os.path.commonpath([root, os.path.realpath(item)]) != root:
+            sys.exit(42)
+"""
+
+
+def on_session_delete(session_id: str = "", reason: str = "", explicit_delete: bool = False, **_kwargs) -> None:
+    """Only the named, committed user delete; never prune, expiry or cascade ids."""
+    if explicit_delete is True and reason == "delete" and session_id:
+        try:
+            hub().sandbox_removals(session_id)
+        except Exception:
+            logger.warning("device: could not queue sandbox removal", exc_info=True)
 
 
 def sandbox_dir_name(session_id: str) -> str:

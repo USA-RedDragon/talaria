@@ -154,7 +154,12 @@ func (s *Service) DeleteSession(ctx context.Context, user, backendID, sessionID 
 		if b.heldCount(sessionID) > 0 {
 			return fmt.Errorf("%w: messages are waiting for the backend", hub.ErrBusy)
 		}
-		if _, err := b.mutate(ctx, ls, gateway.OpDelete, map[string]any{}, true); err != nil {
+		// A failed placement retires a provisional chat, not a user's workspace.
+		payload := map[string]any{}
+		if hub.DeleteVia(ctx) != "web" {
+			payload["rollback"] = true
+		}
+		if _, err := b.mutate(ctx, ls, gateway.OpDelete, payload, true); err != nil {
 			if !b.deleteTookEffect(ctx, ls, err) {
 				return refusal(err)
 			}

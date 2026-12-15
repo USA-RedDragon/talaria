@@ -168,7 +168,7 @@ func (g *Gateway) applyMutation(s *Session, op string, payload, result map[strin
 		s.Archived = archived
 		result["archived"] = archived
 	case gateway.OpDelete:
-		if len(payload) != 0 {
+		if len(payload) != 0 && (len(payload) != 1 || payload["rollback"] != true) {
 			return errInvalidParams
 		}
 		for _, a := range s.Pending {
