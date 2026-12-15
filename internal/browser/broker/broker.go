@@ -251,9 +251,31 @@ func (b *Broker) Serve(ctx context.Context) error {
 	}
 }
 
+// Older extensions can report updates before their async hello finishes.
+// Discard known extension frames under the original handshake deadline:
+// hello carries the latest status, and there are no pending calls yet.
+func readExtensionHello(c net.Conn) (Message, bool) {
+	for {
+		var m Message
+		if err := readMsg(c, &m); err != nil {
+			slog.Warn("Browser extension sent no hello", "error", err)
+			return Message{}, false
+		}
+		switch m.Type {
+		case TypeHello:
+			return m, true
+		case TypeUpdateStatus, TypeEvent, TypeResponse:
+			continue
+		default:
+			slog.Warn("Unexpected browser extension message before hello", "type", m.Type)
+			return Message{}, false
+		}
+	}
+}
+
 func (b *Broker) handshake(c net.Conn) {
 	_ = c.SetReadDeadline(time.Now().Add(b.opts.HelloTimeout))
-	var hh, eh Message
+	var hh Message
 	if err := readMsg(c, &hh); err != nil || hh.Type != TypeHostHello {
 		slog.Warn("Browser host sent no host_hello", "error", err)
 		_ = c.Close()
@@ -264,8 +286,8 @@ func (b *Broker) handshake(c net.Conn) {
 		_ = c.Close()
 		return
 	}
-	if err := readMsg(c, &eh); err != nil || eh.Type != TypeHello {
-		slog.Warn("Browser extension sent no hello", "error", err)
+	eh, ok := readExtensionHello(c)
+	if !ok {
 		_ = c.Close()
 		return
 	}

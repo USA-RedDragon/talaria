@@ -47,7 +47,10 @@ const MODIFIERS = {
   command: "metaKey",
 };
 
+// Publish the port only after hello. The updater starts synchronously and
+// hello carries any status it reports while we await browser/build info.
 let port = null;
+let connecting = false;
 // replaced is set when the daemon took a newer connection (another Firefox
 // with this extension). This one then waits for a click on its button.
 let replaced = false;
@@ -141,9 +144,12 @@ function showStatus() {
 }
 
 async function connect() {
+  if (port || connecting) {
+    return;
+  }
   const p = browser.runtime.connectNative(HOSTS[hostIndex]);
   let answered = false;
-  port = p;
+  connecting = true;
   p.onMessage.addListener((msg) => {
     answered = true;
     return onMessage(msg);
@@ -152,6 +158,7 @@ async function connect() {
     if (!answered) {
       hostIndex = (hostIndex + 1) % HOSTS.length;
     }
+    connecting = false;
     port = null;
     showStatus();
     if (!replaced) {
@@ -169,6 +176,8 @@ async function connect() {
       update: updateState,
       update_version: updateVersion,
     });
+    port = p;
+    connecting = false;
     showStatus();
   } catch (e) {
     // The port went away before the hello; onDisconnect retries.

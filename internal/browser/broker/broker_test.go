@@ -141,6 +141,50 @@ func TestHostRefusesOtherExtension(t *testing.T) {
 	}
 }
 
+func TestExtensionHelloOrder(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		early  []string
+		refuse bool
+	}{
+		{"hello first", nil, false},
+		{"old updater", []string{broker.TypeUpdateStatus, broker.TypeUpdateStatus}, false},
+		{"other extension frames", []string{broker.TypeEvent, broker.TypeResponse}, false},
+		{"unknown", []string{"unknown"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b, sock := start(t)
+			conn := dialRaw(t, sock)
+			send := func(m broker.Message) {
+				t.Helper()
+				if err := nativemsg.Write(conn, mustJSON(t, m), nativemsg.MaxFromBrowser); err != nil {
+					t.Fatal(err)
+				}
+			}
+			send(broker.Message{Type: broker.TypeHostHello, ExtensionID: host.ExtensionID})
+			for _, typ := range tc.early {
+				send(broker.Message{Type: typ, Update: "manual", Version: "stale"})
+			}
+			_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+			if tc.refuse {
+				if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+					t.Fatalf("wanted immediate EOF for unknown message, got %v", err)
+				}
+				return
+			}
+			send(broker.Message{Type: broker.TypeHello, Browser: "Firefox"})
+			if _, err := nativemsg.Read(conn, nativemsg.MaxToBrowser); err != nil {
+				t.Fatal(err)
+			}
+			if h, ok := b.Connected(); !ok || h.Browser != "Firefox" || h.Update != "" || h.Version != "" {
+				t.Fatalf("wrong handshake: %+v, connected=%v", h, ok)
+			}
+		})
+	}
+}
+
 func TestBrokerRefusesOtherExtensionHello(t *testing.T) {
 	t.Parallel()
 	b, sock := start(t)

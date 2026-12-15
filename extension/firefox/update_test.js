@@ -28,6 +28,29 @@ function rig(over = {}) {
 }
 const settle = () => new Promise((r) => setImmediate(r));
 
+test("cold start sends hello before any updater notification", async () => {
+  const src = require("node:fs").readFileSync(require.resolve("./background.js"), "utf8");
+  const messages = [];
+  const event = { addListener() {} };
+  const browser = {
+    runtime: {
+      connectNative: () => ({ onMessage: event, onDisconnect: event, postMessage: (m) => messages.push(m) }),
+      getManifest: () => ({ version: "0.32.0" }), getBrowserInfo: async () => ({ name: "Firefox", version: "153" }),
+      getURL: (path) => path, onMessage: event, onUpdateAvailable: event,
+    },
+    tabs: { onRemoved: event, onCreated: event, query: async () => [] },
+    webRequest: { onBeforeRequest: event, onHeadersReceived: event, onResponseStarted: event },
+    browserAction: { setTitle() {}, setBadgeText() {}, setBadgeBackgroundColor() {}, setBadgeTextColor() {} },
+  };
+  const ctx = { browser, fetch: async () => ({ ok: false }), createUpdater: (env) => createUpdater({ ...env, setInterval() {} }) };
+  require("node:vm").runInNewContext(src, ctx);
+  await settle();
+  assert.deepEqual(messages.map((m) => m.type), ["hello"]);
+  assert.equal(messages[0].update, "manual");
+  ctx.reportUpdate("current");
+  assert.equal(messages[1].type, "update_status");
+});
+
 test("compareVersions", () => {
   assert.equal(compareVersions("0.31.1", "0.28.1"), 1);
   assert.equal(compareVersions("0.9.0", "0.10.0"), -1);
