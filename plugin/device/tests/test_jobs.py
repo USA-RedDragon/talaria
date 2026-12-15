@@ -234,6 +234,42 @@ class JobDeviceTests(tb.BrowserDeviceTests):
 
     # --- site approvals in runs ------------------------------------------------------------------
 
+    def test_parallel_scheduled_visits_retry_slow_inspection_in_handler(self):
+        from concurrent.futures import ThreadPoolExecutor
+        self.bound_chat()
+        self.cron(action="create", prompt="p", schedule="every 3h")
+        self.run_of("job1")
+        together = threading.Barrier(4, timeout=5)
+
+        def inspect(conn, req):
+            if not browser._IN_HANDLER.get():
+                together.wait()
+                raise core.BrowserError(core.BROWSER_TIMEOUT, "busy")
+            return {"url_host": "example.com"}
+
+        with mock.patch.object(browser, "no_user", return_value=True), \
+                mock.patch.object(browser, "approved", lambda rule: rule == "browser:visit:example.com"), \
+                mock.patch.object(browser, "inspect_in_hook", inspect), \
+                mock.patch.object(jobs, "ask_chat", return_value="") as ask, ThreadPoolExecutor(4) as pool:
+            results = list(pool.map(lambda i: self.run_tool("browser_navigate", new_tab=True,
+                                                           url=f"https://example.com/{i}"), range(4)))
+        self.assertEqual([r.get("tab_id") for r in results], [8] * 4, results)
+        ask.assert_not_called()
+        self.assertEqual(self.last("tab_open")["args"]["guard"], {"visit_hosts": ["example.com"]})
+
+    def test_scheduled_visit_refuses_when_both_inspections_fail(self):
+        self.bound_chat()
+        self.cron(action="create", prompt="p", schedule="every 3h")
+        self.run_of("job1")
+        self.fake.fail["inspect"] = (core.BROWSER_TIMEOUT, "busy")
+        with mock.patch.object(browser, "no_user", return_value=True), \
+                mock.patch.object(jobs, "ask_chat", return_value="") as ask:
+            out = self.run_tool("browser_navigate", url="https://example.com/")
+        self.assertIn("could not inspect", out["error"])
+        self.assertEqual([r["op"] for r in self.fake.requests].count("inspect"), 2)
+        self.assertFalse([r for r in self.fake.requests if r["op"] == "tab_open"])
+        ask.assert_not_called()
+
     def test_run_needing_a_site_tells_the_jobs_chat_once(self):
         self.bound_chat()
         self.cron(action="create", prompt="p", schedule="every 3h")
@@ -274,12 +310,11 @@ class JobDeviceTests(tb.BrowserDeviceTests):
         self.run_of("job1")
         with mock.patch.object(agents.BUS, "call", call), mock.patch.object(agents.BUS, "connected", lambda: True), \
                 mock.patch.object(browser, "no_user", lambda: True):
-            self.run_tool("browser_navigate", url="https://chosozo.com/")
-            self.assertTrue(done.wait(5))
-            for _ in range(50):
-                if not json.loads(self.choices_path.read_text())["job_asks"]:
-                    break
-                threading.Event().wait(0.05)
+            out = self.run_tool("browser_navigate", url="https://chosozo.com/")
+            self.assertIn("could not deliver", out["error"])
+            self.assertIn("browser:visit:chosozo.com", out["error"])
+            self.assertNotIn("waited", out["error"])
+            self.assertTrue(done.is_set())
             self.assertEqual(json.loads(self.choices_path.read_text())["job_asks"], {})
 
     def test_no_notice_from_a_process_the_hub_does_not_poll(self):

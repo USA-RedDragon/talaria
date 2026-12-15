@@ -1115,7 +1115,7 @@ class ToolTests(BrowserBase):
         told = []
         jobs = browser._jobs()
         with mock.patch.object(browser, "no_user", lambda: True), \
-                mock.patch.object(jobs, "ask_chat", lambda sid, rule, tool: told.append((rule, tool)) or " The job's chat was told."):
+                mock.patch.object(jobs, "ask_chat", lambda sid, rule, tool: told.append((rule, tool)) or mock.Mock(result=lambda timeout: True)):
             out = self.run_tool("browser_login", tab_id=7)
         self.assertEqual(self.decision["action"], "block")
         self.assertIn("login.example.com", out["error"])
@@ -1274,7 +1274,7 @@ class ToolTests(BrowserBase):
         asked = []
         with mock.patch.object(browser, "no_user", lambda: True), \
                 mock.patch("tools.approval.request_tool_approval", lambda *a, **k: asked.append(k)), \
-                mock.patch.object(jobs, "ask_chat", lambda sid, rule, tool: told.append((rule, tool)) or " The job's chat was told."):
+                mock.patch.object(jobs, "ask_chat", lambda sid, rule, tool: told.append((rule, tool)) or mock.Mock(result=lambda timeout: True)):
             out = self.run_tool("browser_login", tab_id=7)
         self.assertEqual(asked, [])
         self.assertFalse(out["submitted"])

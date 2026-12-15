@@ -24,6 +24,7 @@ import re
 import sys
 import threading
 import time
+from concurrent.futures import Future
 from typing import Any, Callable, Optional
 
 DEVICE_ARG = "device"
@@ -388,17 +389,17 @@ def _job_chat(job_id: str) -> str:
     return str(rec.get("session_id") or br.choices().job_owner_session(job_id) or "")
 
 
-def ask_chat(session_id: str, rule: str, tool_name: str) -> str:
-    """For a run of a job that needs ``rule``: tell the job's chat once, so the user can allow it
-    there. Returns a sentence for the run's block message ("" when nothing was sent)."""
+def ask_chat(session_id: str, rule: str, tool_name: str) -> Optional[Future]:
+    """Start delivery outside the short pre-tool hook. Only the handler waits for the receipt."""
     br = _br()
     job_id = br.cron_job_id(session_id)
     if not job_id or not RULE_RE.fullmatch(rule or ""):
-        return ""
+        return None
     chat = _job_chat(job_id)
     agents = sys.modules.get("hermes_device_agents")
     if not chat or agents is None or not agents.BUS.connected() or not br.choices().mark_ask(job_id, rule):
-        return ""
+        return None
+    receipt = Future()
     kind, site = rule.split(":", 2)[1:]
     if kind == "login":
         text = (f"Scheduled job {job_id} is waiting up to {_br().JOB_WAIT_S // 60} minutes to run {tool_name}: signing in "
@@ -423,8 +424,22 @@ def ask_chat(session_id: str, rule: str, tool_name: str) -> str:
                 br.choices().unmark_ask(job_id, rule)
             except Exception:
                 pass
+            receipt.set_result(False)
+        else:
+            receipt.set_result(True)
     threading.Thread(target=send, daemon=True, name=f"device-job-ask-{job_id[:12]}").start()
-    return f" The job's chat was told once and can ask the user there with {ALLOW_TOOL}."
+    return receipt
+
+
+def notice_text(receipt: Optional[Future]) -> str:
+    if not receipt:
+        return ""
+    try:
+        if receipt.result(timeout=35):  # the message bus itself gives up at 30 seconds
+            return f" The job's chat was told once and can ask the user there with {ALLOW_TOOL}."
+    except TimeoutError:
+        pass
+    return " The approval request could not be delivered to the job's chat."
 
 
 def tell_chat(session_id: str, text: str) -> bool:

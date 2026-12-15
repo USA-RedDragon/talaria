@@ -1860,6 +1860,13 @@ def _pre_tool_call(tool_name: str, args: Optional[dict], session_id: str) -> Opt
         _take_grant(key)
         return approval
     if no_user():
+        # An overloaded Firefox can miss the short hook deadline. An exact-URL
+        # approval is not a substitute for checking the site's standing grant.
+        # Leave no grant: _visit_guard repeats inspection in the handler.
+        if (tool_name in ("browser_navigate", "browser_tabs") and approval
+                and approval.get("rule_key") == _unparsed_visit(str(args.get("url") or ""))):
+            _take_grant(key)
+            return None
         if grant.get("confirm") and not person_cleared(grant.get("person_rules")):
             _take_grant(key)
             return {"action": "block", "message": (
@@ -1882,20 +1889,21 @@ def _pre_tool_call(tool_name: str, args: Optional[dict], session_id: str) -> Opt
                 _core().logger.warning("device-browser: could not tell the job's chat", exc_info=True)
                 told = ""
             if told and cron_job_id(_session(session_id)):
-                # A scheduled run: the job's chat was told now and can allow it there. The handler waits
-                # for that answer (JOB_WAIT_S), then fails with a plain message (section 7.5).
-                _put_grant(key, dict(grant, job_wait={"rule": str(approval.get("rule_key") or "")}))
+                # The hook started delivery; the handler must check the receipt before waiting.
+                _put_grant(key, dict(grant, job_wait={"rule": str(approval.get("rule_key") or ""), "receipt": told}))
                 return None
             return {"action": "block", "message": (
                 f"{tool_name} was not run: it needs the user's approval (rule {approval.get('rule_key')}), and no "
                 f"user is present in this run (a scheduled job or a one-shot query). Only approvals the user gave "
                 f"as \"always\" count here. Do not retry it; report that the user must approve it once with "
-                f"\"always\" in a chat, or add plugin_rule:{approval.get('rule_key')} to command_allowlist.{told}")}
+                f"\"always\" in a chat, or add plugin_rule:{approval.get('rule_key')} to command_allowlist.")}
     return approval
 
 
 # How long a scheduled run waits for the user to allow, in the job's chat, what the run needs.
-JOB_WAIT_S = 600
+# Leave room inside the 420s tool deadline for delivery (35s), the device
+# operation (up to 300s) and its reply margin (10s).
+JOB_WAIT_S = 60
 JOB_WAIT_POLL_S = 5
 
 
@@ -1905,6 +1913,15 @@ def job_wait(grant: dict, conn: Any) -> str:
     chat was asked for. Returns "" once it is allowed, else the refusal."""
     want = grant.get("job_wait") if isinstance(grant.get("job_wait"), dict) else {}
     rule, host = str(want.get("rule") or ""), str(want.get("login_host") or "")
+    receipt = want.get("receipt")
+    if receipt is not None:
+        try:
+            delivered = receipt.result(timeout=35)
+        except TimeoutError:
+            delivered = False
+        if not delivered:
+            return _err(f"not run: could not deliver the approval request for {rule or host} to the job's chat. "
+                        "No user is present to approve it here.", "approval")
     deadline = time.monotonic() + JOB_WAIT_S
     while True:
         if rule:
@@ -1939,11 +1956,11 @@ def _login_grant_unattended(session_id: str, card: dict, tool_name: str) -> Opti
         _core().logger.warning("device-browser: could not tell the job's chat", exc_info=True)
         told = ""
     if told and cron_job_id(_session(session_id)):
-        return {"job_wait": {"login_host": str(host)}}
+        return {"job_wait": {"login_host": str(host), "receipt": told}}
     return {"action": "block", "message": (
         f"{tool_name} was not run: signing in on {host} with Firefox's saved login on {name} has not been allowed by "
         f"the user, only the user can allow it, and no user is present in this run (a scheduled job or a one-shot "
-        f"query). Do not retry it; report that the user can allow it from the job's chat.{told}")}
+        f"query). Do not retry it; report that the user can allow it from the job's chat.")}
 
 
 def bypass() -> bool:
@@ -3041,6 +3058,9 @@ def _late_grant(tool: str, args: dict, conn: Any) -> dict:
                             f"before it could not read the page, so nobody was asked. Try again.", "approval"))
     key = str((approval or {}).get("rule_key") or "")
     if key == _unparsed_visit(str(args.get("url") or "")):
+        if no_user():
+            raise _Refused(_err(f"{tool} was not run: Firefox could not inspect the destination even with the "
+                                "normal timeout. No user is present to approve an unknown site.", "refused"))
         return {}  # the page still cannot be read: the extension decides on its own lists, as before
     if key and not approved(key) and not bypass():
         raise _Refused(_err(f"{tool} was not run: it needs the user's approval (rule {key}), and the check before it "
@@ -3620,7 +3640,7 @@ def _login_pick_method(conn: Any, sid: str, req: dict, res: dict) -> dict:
     methods = grant_methods(res.get("methods_seen"))
     if no_user():
         try:
-            told = _jobs().ask_chat(_session(sid), _rule("login", host), "browser_login")
+            told = _jobs().notice_text(_jobs().ask_chat(_session(sid), _rule("login", host), "browser_login"))
         except Exception:
             _core().logger.warning("device-browser: could not tell the job's chat", exc_info=True)
             told = ""
@@ -3672,7 +3692,7 @@ def _login_post_host(conn: Any, sid: str, req: dict, res: dict, post: str) -> di
     name = str(conn.name or conn.device_id)
     if no_user():
         try:
-            told = _jobs().ask_chat(_session(sid), _rule("login", host), "browser_login")
+            told = _jobs().notice_text(_jobs().ask_chat(_session(sid), _rule("login", host), "browser_login"))
         except Exception:
             _core().logger.warning("device-browser: could not tell the job's chat", exc_info=True)
             told = ""
