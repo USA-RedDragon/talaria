@@ -5,7 +5,9 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 )
@@ -45,6 +47,8 @@ func streamedReplyOnce(t *testing.T, bin string) {
 	parts := []string{"No. All three are doing real work right now.\n", "\n- **Hub tests:** green at 1:52 PM.\n", "- **Chat-list speed:** the lane ", "is rolling out.", "- **Dup fix:** this one.\n"}
 	const secondReply = "Yes.\n\n- **One:** done.\n- **Two:** done too.\n"
 	second := []string{"Yes.\n", "\n- **One:** done.\n- **Two:**", " done too.\n"}
+	resuming := make(chan struct{})
+	var once sync.Once
 	step := func(name string) bool {
 		switch name {
 		case "/start":
@@ -66,6 +70,26 @@ func streamedReplyOnce(t *testing.T, bin string) {
 			}
 			e.gw.Publish(id, "message.delta", map[string]any{kText: second[2]})
 			e.gw.StoreReply(id, secondReply)
+		case "/warm":
+			e.gw.StoreUser(id, "one more")
+			e.gw.SetRunning(id, true)
+			e.gw.Publish(id, "message.start", map[string]any{})
+			e.gw.SlowResume(func(string) time.Duration {
+				once.Do(func() { close(resuming) })
+				return 2 * time.Second
+			})
+		case "/during":
+			select {
+			case <-resuming:
+			case <-time.After(5 * time.Second):
+				return false
+			}
+			for range 12 {
+				e.gw.Publish(id, "message.delta", map[string]any{kText: "stream "})
+				time.Sleep(75 * time.Millisecond)
+			}
+		case "/after":
+			e.gw.Publish(id, "message.delta", map[string]any{kText: "end"})
 		case "/finish2":
 			e.gw.FinishReply(id, secondReply)
 		default:

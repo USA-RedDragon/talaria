@@ -93,6 +93,32 @@ const cutEvents = () => { for (const s of streams) s.socket.destroy(); streams.c
   assert.strictEqual(r[1].text, want2, "the second reply's text: " + JSON.stringify(r));
   assert.strictEqual(r[1].items, 2, "its list: " + JSON.stringify(r));
   console.log("open between store and end: ok");
+  // A second reader opens a warm chat. Its slow resume must not stop
+  // the first reader's text or replace what they already saw.
+  await poke("/warm");
+  await ev(`(() => {
+    window.samples = []; window.joined = "";
+    new MutationObserver(() => {
+      const n = document.querySelectorAll("#log .msg.assistant")[2];
+      if (n && n.textContent.length !== samples.at(-1)?.[1]) samples.push([performance.now(), n.textContent.length]);
+    }).observe(document.getElementById("log"), {subtree:true, childList:true, characterData:true});
+    window.other = new EventSource("/api/sessions/pc/${id}/events?push=0");
+    other.onmessage = ({data}) => {
+      const e = JSON.parse(data);
+      if (e.kind === "snapshot" && !e.provisional) window.fresh = true;
+      if (e.kind === "message.delta") window.joined += e.data.text;
+    };
+    return true;
+  })()`);
+  await poke("/during");
+  const samples = await ev("window.samples");
+  assert(samples.length >= 6 && samples.at(-1)[0] - samples[0][0] > 400, "render progress during another resume: " + JSON.stringify(samples));
+  await until("window.fresh && window.joined.length >= 84", "the other viewer to catch up");
+  await poke("/after");
+  await until(`window.joined.endsWith("end") && document.querySelectorAll("#log .msg.assistant")[2].textContent.endsWith("end")`, "both readers to reach the last delta");
+  assert.strictEqual(await ev("window.joined"), "stream ".repeat(12) + "end");
+  assert.strictEqual((await replies())[2].text, "stream ".repeat(12) + "end");
+  console.log("incremental paints during resume:", samples.length);
   c.close();
   proxy.close();
   process.exit(0);

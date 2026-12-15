@@ -2101,9 +2101,16 @@ func (b *backend) resolveMachineLost(ctx context.Context, ls *live, lost []gatew
 	ls.mu.Unlock()
 }
 
-// subscribed installs a fresh snapshot. ls.pending must be set.
-func (b *backend) subscribed(ctx context.Context, c *gateway.Client, ls *live, snap gateway.Snapshot) {
-	b.reasoning(ctx, c, snap.SessionID)
+type preparedView struct {
+	title        string
+	data         json.RawMessage
+	msgs         []json.RawMessage
+	tail, before []gateway.Event
+	late         bool
+	machineLost  []gateway.PendingAdmission
+}
+
+func (b *backend) prepareView(ctx context.Context, c *gateway.Client, ls *live, snap gateway.Snapshot) preparedView {
 	var tail, before []gateway.Event
 	late := false
 	if snap.Running {
@@ -2139,12 +2146,6 @@ func (b *backend) subscribed(ctx context.Context, c *gateway.Client, ls *live, s
 	}
 	msgs := viewRows(snap.Messages)
 	pending, machineLost := snapshotPending(snap.Pending)
-	// Resolved after the snapshot is installed and every lock is released (this defer runs last).
-	defer func() {
-		if len(machineLost) > 0 {
-			go b.resolveMachineLost(context.WithoutCancel(ctx), ls, machineLost)
-		}
-	}()
 	pending = append(pending, b.loadCommands(ctx, ls)...)
 	ls.mu.Lock()
 	ls.mergeQuestions(saved)
@@ -2159,11 +2160,25 @@ func (b *backend) subscribed(ctx context.Context, c *gateway.Client, ls *live, s
 		b.log.Warn("encode snapshot", "session", snap.SessionID, "error", err.Error())
 		data = json.RawMessage(`{}`)
 	}
+	return preparedView{title: title, data: data, msgs: msgs, tail: tail, before: before, late: late, machineLost: machineLost}
+}
+
+// subscribed installs a fresh snapshot. ls.pending must be set.
+func (b *backend) subscribed(ctx context.Context, c *gateway.Client, ls *live, snap gateway.Snapshot) {
+	b.reasoning(ctx, c, snap.SessionID)
+	view := b.prepareView(ctx, c, ls, snap)
+	machineLost := view.machineLost
+	// Resolved after the snapshot is installed and every lock is released (this defer runs last).
+	defer func() {
+		if len(machineLost) > 0 {
+			go b.resolveMachineLost(context.WithoutCancel(ctx), ls, machineLost)
+		}
+	}()
 	b.holdMu.Lock()
 	defer b.holdMu.Unlock()
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
-	ls.title = title
+	ls.title = view.title
 	switch {
 	case snap.Running && ls.turnStart.IsZero():
 		ls.turnStart = time.Now()
@@ -2191,7 +2206,16 @@ func (b *backend) subscribed(ctx context.Context, c *gateway.Client, ls *live, s
 	if snap.Running {
 		ls.turnAdmission = runningAdmission(snap.Pending, "")
 	}
-	ls.subscribedUsage(snap.Running, snap.Info.Usage, before)
+	ls.showSnapshot(snap, view)
+	ls.flushEarly()
+	ls.kickCommandsLocked()
+}
+
+// showSnapshot emits the stored rows and then the running turn through
+// the snapshot watermark. The caller owns ls and holds b.holdMu.
+func (ls *live) showSnapshot(snap gateway.Snapshot, view preparedView) {
+	tail, late := view.tail, view.late
+	ls.subscribedUsage(snap.Running, snap.Info.Usage, view.before)
 	ls.ring, ls.truncated = nil, false
 	ls.seq++
 	// The snapshot's cursor is the frame before the running turn's first:
@@ -2206,12 +2230,12 @@ func (b *backend) subscribed(ctx context.Context, c *gateway.Client, ls *live, s
 		cur = hub.Cursor{Epoch: epochTag(snap.ReplayEpoch), Seq: at}
 	}
 	ls.lastCursor = cur
-	ls.snapshot = hub.Event{Seq: ls.seq, Kind: hub.KindSnapshot, Data: data, Cursor: cur}
+	ls.snapshot = hub.Event{Seq: ls.seq, Kind: hub.KindSnapshot, Data: view.data, Cursor: cur}
 	// Viewers get the prompts the hub holds, not only the ones this
 	// gateway lists: a gateway that took over a carried turn may not list
 	// them yet, and a snapshot without them would clear their cards.
 	ls.broadcast(ls.snapshotWithPrompts())
-	ls.replayTurn(tail, msgs)
+	ls.replayTurn(tail, view.msgs)
 	ls.late, ls.lateHeld = false, false
 	switch {
 	case !late:
@@ -2228,9 +2252,7 @@ func (b *backend) subscribed(ctx context.Context, c *gateway.Client, ls *live, s
 		// when its whole text comes. The chat shows it is working meanwhile.
 		ls.late = true
 	}
-	b.heldEventsLocked(ls, ls.id, snap.SessionID)
-	ls.flushEarly()
-	ls.kickCommandsLocked()
+	ls.b.heldEventsLocked(ls, ls.id, snap.SessionID)
 }
 
 // snapshotPending sorts the inputs a snapshot lists: the ones the page shows (steering, queued and

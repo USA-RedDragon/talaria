@@ -42,8 +42,12 @@ type live struct {
 	// questionsLoaded says the hub's copy of them was read (ls.mu).
 	questions       []json.RawMessage
 	questionsLoaded bool
-	stale           bool
-	retired         bool
+	// joining groups readers waiting on a private refresh. A projection
+	// collects just their snapshot and replay, outside the live sequence.
+	joining    bool
+	projection []hub.Event
+	stale      bool
+	retired    bool
 	// gone is closed when a retired session has left the map, after the
 	// gateway was told it is detached; nil when it was not retired by an idle detach.
 	gone    chan struct{}
@@ -159,8 +163,11 @@ func (ls *live) canSee() *bool {
 }
 
 type viewer struct {
-	ch     chan hub.Event
-	closed bool
+	// While a warm view loads, collect only this reader's racing events.
+	waiting []hub.Event
+	through hub.Cursor
+	ch      chan hub.Event
+	closed  bool
 }
 
 func newLive(b *backend, id string) *live {
@@ -781,7 +788,7 @@ func (ls *live) emitAt(kind string, data json.RawMessage, at int64) {
 		ls.truncated = true
 	}
 	ls.broadcast(e)
-	if activityEvent(kind, data) {
+	if ls.projection == nil && activityEvent(kind, data) {
 		ls.b.activityKick(ls.id)
 	}
 }
@@ -848,10 +855,13 @@ func (ls *live) attachAfter(c hub.Cursor) (ch <-chan hub.Event, stop func(), ok 
 
 // broadcast sends e to every viewer, dropping any that is full. ls.mu is held.
 func (ls *live) broadcast(e hub.Event) {
+	if ls.projection != nil {
+		e.Seq = 0
+		ls.projection = append(ls.projection, e)
+		return
+	}
 	for v := range ls.viewers {
-		select {
-		case v.ch <- e:
-		default:
+		if !v.offer(e) {
 			ls.b.log.Warn("viewer too slow, dropping it", "session", ls.id)
 			v.closed = true
 			close(v.ch)
@@ -906,12 +916,16 @@ func (ls *live) attach(sinceSeq int64) (<-chan hub.Event, func()) {
 			held := ls.snapshotWithPrompts()
 			v.ch <- hub.Event{Kind: hub.KindSnapshot, Data: withoutPending(held.Data), At: held.At, Provisional: true}
 		}
-		ls.resnapshotLocked()
+		if len(ls.viewers) > 0 && !ls.pending && !ls.stale && alive(ls.cur) {
+			ls.joinLocked(v)
+		} else {
+			ls.resnapshotLocked()
+		}
 	default:
 		v.ch <- ls.snapshotWithPrompts()
 		ls.send(v, 0)
 	}
-	if ask, ok := ls.askEvent(); ok {
+	if ask, ok := ls.askEvent(); ok && v.waiting == nil {
 		v.ch <- ask
 	}
 	ls.viewers[v] = struct{}{}
