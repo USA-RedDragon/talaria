@@ -28,7 +28,7 @@ function driver() {
       connect: async () => {
         const c = await connect();
         await c.send("browsingContext.setViewport", { context: c.context, viewport: { width: W, height: H }, devicePixelRatio: 2.625 });
-        return { ev: c.ev, nav: (u) => c.goto(u), reload: () => c.send("browsingContext.reload", { context: c.context, wait: "complete" }), tap: c.click, close: c.close };
+        return { ev: c.ev, nav: (u) => c.goto(u), reload: () => c.send("browsingContext.reload", { context: c.context, wait: "complete" }), tap: c.click, target: c.target, close: c.close };
       },
     };
   }
@@ -53,7 +53,7 @@ function driver() {
         require("fs").writeFileSync(file, Buffer.from(r.data, "base64"));
         await c.send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 2.625, mobile: true });
       };
-      return { ev: c.ev, nav: (u) => c.send("Page.navigate", { url: u }), reload: () => c.send("Page.reload", {}), tap, shot, close: c.close };
+      return { ev: c.ev, nav: (u) => c.send("Page.navigate", { url: u }), reload: () => c.send("Page.reload", {}), tap, shot, target: c.target, close: c.close };
     },
   };
 }
@@ -62,20 +62,21 @@ const { proc, connect } = driver();
 (async () => {
   const c = await connect();
   const { ev } = c;
-  const until = async (expr, what, ms = 30000) => {
-    const end = Date.now() + ms;
-    let last;
-    for (;;) {
-      last = await ev(`(() => { try { return ${expr}; } catch (e) { return false; } })()`).catch(() => false);
-      if (last) return last;
-      if (Date.now() > end) throw new Error(`${kind}: timed out waiting for ${what}; last ${JSON.stringify(last)}; log tail: ${JSON.stringify(await ev(`document.getElementById("log").innerText.slice(-700)`).catch(() => ""))}`);
-      await sleep(25);
-    }
-  };
+  // The drivers' until, with their bound (CDP_TIMEOUT_MS); a page that is
+  // reloading counts as not yet, and a timeout also says what the log showed.
+  const until = (expr, what) => require("../cdp.js").until((x) => ev(x).catch(() => false), expr, what).catch(async (e) => {
+    throw new Error(`${kind}: ${e.message}; log tail: ${JSON.stringify(await ev(`document.getElementById("log").innerText.slice(-700)`).catch(() => ""))}`);
+  });
   const frames = (n = 3) => ev(`new Promise((res) => { let k = ${n}; const f = () => (--k > 0 ? requestAnimationFrame(f) : res(true)); requestAnimationFrame(f); })`);
+  // tapSel taps the element sel names (a page expression) where the shared
+  // driver finds it shown, settled and not covered: a tap while the log is
+  // hidden for placing (#log.placing, .log.opening) lands on nothing.
+  let mark = 0;
   const tapSel = async (sel) => {
-    const b = await ev(`(() => { const e = ${sel}; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-    await c.tap(b.x, b.y);
+    const id = `tap${++mark}`;
+    await until(`(() => { const e = ${sel}; if (!e) return false; e.dataset.tap = ${JSON.stringify(id)}; return true; })()`, `the element to tap: ${sel}`);
+    const p = await c.target.point(`[data-tap="${id}"]`);
+    await c.tap(p.x, p.y);
   };
   const typeIn = (sel, text) => ev(`(() => { const i = ${sel}; i.focus(); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event("input", { bubbles: true })); return 1; })()`);
   const cards = `[...document.querySelectorAll("#log .approval, #log .notice[data-tool=clarify]")]`;
