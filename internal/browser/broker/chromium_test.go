@@ -50,6 +50,7 @@ func wantClosed(t *testing.T, c net.Conn) {
 	}
 }
 
+const echoOp = "echo"
 const featuresKey = "features"
 const installationKey = "installation_id"
 const engineKey = "engine"
@@ -148,9 +149,9 @@ func TestIndependentEndpoints(t *testing.T) {
 	// Windows AF_UNIX peer that closes before that first read can go
 	// unnoticed until the listener closes. A served call proves the loop runs.
 	echoed := make(chan error, 1)
-	go func() { _, err := ch.Call(ctx, "echo", 1); echoed <- err }()
+	go func() { _, err := ch.Call(ctx, echoOp, 1); echoed <- err }()
 	req := readFrame(t, replacement)
-	if req.Op != "echo" {
+	if req.Op != echoOp {
 		t.Fatalf("replacement request: %+v", req)
 	}
 	sendFrame(t, replacement, broker.Message{Type: broker.TypeResponse, ID: req.ID, OK: true})
