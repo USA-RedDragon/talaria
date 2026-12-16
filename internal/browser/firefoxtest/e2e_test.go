@@ -57,8 +57,11 @@ const (
 	keyInteractive = "interactive_only"
 	loopback       = "127.0.0.1"
 	keyVisit       = "visit_hosts"
-	exampleHost    = "example.com"
-	exampleURL     = "https://example.com/"
+	// hostType is the "type" key, of a native host manifest and of a
+	// WebAuthn credential parameter.
+	hostType    = "type"
+	exampleHost = "example.com"
+	exampleURL  = "https://example.com/"
 )
 
 type tabResult struct {

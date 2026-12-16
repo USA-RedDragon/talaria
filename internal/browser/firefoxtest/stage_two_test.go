@@ -28,7 +28,6 @@ const (
 	managedEngine = "chromium"
 	managedID     = "TALARIA_MANAGED_ID"
 	managedRoot   = "TALARIA_MANAGED_ROOT"
-	hostType      = "type"
 	firstVersion  = "1.0.0"
 	nextVersion   = "1.0.1"
 )
