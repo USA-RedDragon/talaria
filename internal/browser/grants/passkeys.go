@@ -83,6 +83,9 @@ type PasskeyAudit struct {
 	// Action names what caused the record: "Pre-approval", "Chat request",
 	// "Scheduled job", "Sign-in", "Settings" or "Locked".
 	Action string `json:"action,omitempty"`
+	// Account is the site account the credential was registered for, as
+	// the site sent it; never a user handle.
+	Account string `json:"account,omitempty"`
 }
 
 // passkeyState is the grant file's content.

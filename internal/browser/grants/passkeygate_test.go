@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -426,5 +427,91 @@ func TestVaultProxyGetPutAndConflict(t *testing.T) {
 	}
 	if _, err := r.gate.HandleVault(t.Context(), big); err == nil {
 		t.Fatal("an oversized vault blob was accepted")
+	}
+}
+
+const (
+	kOpen   = "open"
+	kWindow = "window"
+)
+
+func TestPasskeyCredsForwardsToExtension(t *testing.T) {
+	t.Parallel()
+	r := newPkRig(t, nil)
+	r.inner.reply["passkey_creds"] = `{"creds":[{"rp_id":"login.example.com","origin":"https://login.example.com",` +
+		`"account":"jacob","created":1,"last_backup":0,"sync":"synced","last_sync":2,"staged":false}]}`
+	out, err := r.op(t, map[string]any{kAction: "creds"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds, ok := out["creds"].([]any)
+	if !ok || len(creds) != 1 {
+		t.Fatalf("creds = %v", out)
+	}
+	c, _ := creds[0].(map[string]any)
+	if c["account"] != testUser || c["sync"] != "synced" {
+		t.Fatalf("cred = %v", c)
+	}
+	// Only the listed metadata passes: a stray key field from the
+	// extension never leaves the daemon.
+	r.inner.reply["passkey_creds"] = `{"creds":[{"rp_id":"a.example","pkcs8":"SECRET","id":"cid"}]}`
+	out, err = r.op(t, map[string]any{kAction: "creds"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "SECRET") || strings.Contains(string(raw), "cid") {
+		t.Fatalf("creds leaked key material: %s", raw)
+	}
+}
+
+func TestPasskeyOpenForwardsOnlyKnownWindows(t *testing.T) {
+	t.Parallel()
+	r := newPkRig(t, nil)
+	r.inner.reply["passkey_open"] = `{"opened":true}`
+	out, err := r.op(t, map[string]any{kAction: kOpen, kRpID: pkRp, kOrigin: pkOrigin, kWindow: "backups"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["opened"] != true {
+		t.Fatalf("open = %v", out)
+	}
+	for _, bad := range []map[string]any{
+		{kAction: kOpen, kRpID: pkRp, kOrigin: pkOrigin, kWindow: "eval"},
+		{kAction: kOpen, kRpID: "other.example", kOrigin: pkOrigin, kWindow: "delete"},
+		{kAction: kOpen, kRpID: pkRp, kOrigin: "http://" + pkRp, kWindow: "delete"},
+	} {
+		if _, err := r.op(t, bad); err == nil {
+			t.Fatalf("open %v was not refused", bad)
+		}
+	}
+	r.inner.mu.Lock()
+	defer r.inner.mu.Unlock()
+	n := 0
+	for _, c := range r.inner.calls {
+		if c == "passkey_open" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("passkey_open forwarded %d times, want 1", n)
+	}
+}
+
+func TestPasskeyUseAuditCarriesAccount(t *testing.T) {
+	t.Parallel()
+	r := newPkRig(t, nil)
+	if err := r.gate.PasskeyUse(t.Context(), map[string]any{kRpID: pkRp, kOrigin: pkOrigin,
+		"result": "ok", "account": testUser}); err != nil {
+		t.Fatal(err)
+	}
+	act, _ := r.op(t, map[string]any{kAction: kActivity})
+	recs, _ := act["audit"].([]any)
+	rec, _ := recs[0].(map[string]any)
+	if rec["account"] != testUser {
+		t.Fatalf("audit = %v", rec)
 	}
 }

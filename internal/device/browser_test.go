@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/talaria/internal/browser/broker"
+	"github.com/USA-RedDragon/talaria/internal/device"
 	"github.com/USA-RedDragon/talaria/protocol"
 	"github.com/coder/websocket"
 )
@@ -396,5 +397,18 @@ func TestBrowserStartRefusals(t *testing.T) {
 				t.Errorf("result = %+v, want %s with %q", r, tc.code, tc.text)
 			}
 		})
+	}
+}
+
+// TestBrowserOpsPassPasskeyOps: the plugin's passkey grant and status calls
+// reach the daemon's gate and extension; the gate-internal extension ops
+// (passkey_creds, passkey_open) stay unreachable from the hub.
+func TestBrowserOpsPassPasskeyOps(t *testing.T) {
+	t.Parallel()
+	for op, want := range map[string]bool{"passkey_grants": true, "passkey_status": true,
+		"passkey_creds": false, "passkey_open": false} {
+		if device.BrowserOps[op] != want {
+			t.Errorf("BrowserOps[%q] = %v, want %v", op, device.BrowserOps[op], want)
+		}
 	}
 }

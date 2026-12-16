@@ -103,6 +103,7 @@ func (g *Gate) passkeyGrantsOp(ctx context.Context, args any) (json.RawMessage, 
 		SessionID  string   `json:"session_id"`
 		JobID      string   `json:"job_id"`
 		TabID      int      `json:"tab_id"`
+		Window     string   `json:"window"`
 	}
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, refuse(PasskeyOpName, "bad arguments: %v", err)
@@ -136,8 +137,71 @@ func (g *Gate) passkeyGrantsOp(ctx context.Context, args any) (json.RawMessage, 
 		return json.Marshal(map[string]any{"revoked": found})
 	case "arm":
 		return json.Marshal(map[string]any{"armed": g.arm(a.TabID, a.RpID, a.Origin, Who{Sessions: sessionIDs(a.SessionIDs), JobID: jobID(a.JobID)})})
+	case "creds":
+		return g.passkeyCreds(ctx)
+	case "open":
+		return g.passkeyOpen(ctx, a.RpID, a.Origin, a.Window)
 	}
 	return nil, refuse(PasskeyOpName, "unknown action %q", a.Action)
+}
+
+// PasskeyCred is what the extension reports of one credential it holds:
+// metadata only. The daemon decodes into this shape, so key material,
+// credential ids and user handles never pass even if an extension sent them.
+type PasskeyCred struct {
+	RpID       string `json:"rp_id"`
+	Origin     string `json:"origin"`
+	Account    string `json:"account"`
+	Created    int64  `json:"created"`     // unix seconds
+	LastBackup int64  `json:"last_backup"` // unix seconds, 0 = never
+	Sync       string `json:"sync"`        // synced, pending, off or none
+	LastSync   int64  `json:"last_sync"`   // unix seconds
+	Staged     bool   `json:"staged,omitempty"`
+}
+
+// passkeyWindow reports whether the hub may ask the extension to open the
+// window: only Backups and Delete.
+func passkeyWindow(w string) bool { return w == "backups" || w == "delete" }
+
+// passkeyCreds asks the extension for its credential metadata.
+func (g *Gate) passkeyCreds(ctx context.Context) (json.RawMessage, error) {
+	res, err := g.o.Inner.Call(ctx, "passkey_creds", map[string]any{})
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		Creds []PasskeyCred `json:"creds"`
+	}
+	if err := json.Unmarshal(res, &in); err != nil {
+		return nil, fmt.Errorf("passkey_creds: %w", err)
+	}
+	if in.Creds == nil {
+		in.Creds = []PasskeyCred{}
+	}
+	return json.Marshal(map[string]any{"creds": in.Creds})
+}
+
+// passkeyOpen asks the extension to open its own Backups or Delete window
+// for a site's passkey. The hub only asks; the user acts in the window.
+func (g *Gate) passkeyOpen(ctx context.Context, rpID, origin, window string) (json.RawMessage, error) {
+	if !passkeyWindow(window) {
+		return nil, refuse(PasskeyOpName, "the hub opens only the backups and delete windows")
+	}
+	if !passkeygrant.ValidRpID(rpID) || !passkeygrant.ValidOrigin(origin, g.o.PasskeyLoopback) ||
+		passkeygrant.OriginHost(origin) != rpID {
+		return nil, refuse(PasskeyOpName, "that is not a site Talaria can hold a passkey for")
+	}
+	res, err := g.o.Inner.Call(ctx, "passkey_open", map[string]any{"rp_id": rpID, "origin": origin, "window": window})
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Opened bool `json:"opened"`
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return nil, fmt.Errorf("passkey_open: %w", err)
+	}
+	return json.Marshal(map[string]any{"opened": out.Opened})
 }
 
 // passkeyStatus returns the best grant for the site that holds for the
@@ -309,6 +373,7 @@ func (g *Gate) PasskeyUse(_ context.Context, args any) error {
 		UV         bool   `json:"uv"`
 		Result     string `json:"result"`
 		Action     string `json:"action"`
+		Account    string `json:"account"`
 	}
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return refuse("passkey_use", "bad arguments: %v", err)
@@ -322,7 +387,7 @@ func (g *Gate) PasskeyUse(_ context.Context, args any) error {
 	}
 	g.o.PasskeyStore.Audit(PasskeyAudit{Op: "get", Site: a.RpID, Origin: a.Origin, Grant: a.ApprovalID,
 		Scope: a.Scope, AuthTime: a.AuthTime, UP: true, UV: a.UV, Mode: "pre-approved, unattended",
-		Result: a.Result, Action: action})
+		Result: a.Result, Action: action, Account: a.Account})
 	return nil
 }
 
