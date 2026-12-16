@@ -42,13 +42,30 @@ const dialTimeout = 5 * time.Second
 // extension.
 var ErrWrongExtension = errors.New("native host started for an unknown extension")
 
+// ciManaged reports whether id is the CI-only managed Chromium id the
+// binary was built with (main's link-time variable, empty in releases).
+func ciManaged(id, built string) bool {
+	return built != "" && len(id) == 32 && id == built && id != broker.DiagnosticChromiumID &&
+		strings.Trim(id, "abcdefghijklmnop") == ""
+}
+
 // Invocation recognizes Firefox's manifest path and extension id, or the
 // diagnostic Chromium origin with an explicit socket (no manifest path).
 func Invocation(args []string) (manifest, extensionID string, ok bool) {
+	return InvocationFor(args, "")
+}
+
+// InvocationFor is Invocation that also accepts the origin of the managed
+// Chromium id the binary was built with for CI (empty: none).
+func InvocationFor(args []string, built string) (manifest, extensionID string, ok bool) {
 	if len(args) == 2 && args[1] == "chrome-extension://"+broker.DiagnosticChromiumID+"/" && filepath.IsAbs(os.Getenv(broker.SocketEnv)) {
 		return "", broker.DiagnosticChromiumID, true
 	}
-	if len(args) != 3 || args[2] == broker.DiagnosticChromiumID || !strings.HasSuffix(args[1], ".json") || !filepath.IsAbs(args[1]) {
+	if len(args) == 2 && ciManaged(built, built) && args[1] == "chrome-extension://"+built+"/" &&
+		filepath.IsAbs(os.Getenv(broker.SocketEnv)) {
+		return "", built, true
+	}
+	if len(args) != 3 || args[2] == built || args[2] == broker.DiagnosticChromiumID || !strings.HasSuffix(args[1], ".json") || !filepath.IsAbs(args[1]) {
 		return "", "", false
 	}
 	return args[1], args[2], true
@@ -57,8 +74,15 @@ func Invocation(args []string) (manifest, extensionID string, ok bool) {
 // Run relays until either side closes. The diagnostic host must never
 // use the manifest lookup or daemon default in place of its test socket.
 func Run(in io.Reader, out io.Writer, sock, extensionID string) error {
+	return RunFor(in, out, sock, extensionID, "")
+}
+
+// RunFor is Run that also serves the managed Chromium id the binary was
+// built with for CI (empty: none).
+func RunFor(in io.Reader, out io.Writer, sock, extensionID, built string) error {
 	diagnostic := extensionID == broker.DiagnosticChromiumID && filepath.IsAbs(sock) && sock == os.Getenv(broker.SocketEnv)
-	if extensionID != ExtensionID && !diagnostic {
+	managed := ciManaged(extensionID, built) && filepath.IsAbs(sock) && sock == os.Getenv(broker.SocketEnv)
+	if extensionID != ExtensionID && !diagnostic && !managed {
 		return fmt.Errorf("%w: %q", ErrWrongExtension, extensionID)
 	}
 	dctx, cancel := context.WithTimeout(context.Background(), dialTimeout)

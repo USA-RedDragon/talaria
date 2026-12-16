@@ -20,7 +20,7 @@ import (
 // native host's stdio.
 func fakeExtension(t *testing.T, fromHost io.Reader, toHost io.Writer) {
 	t.Helper()
-	hello := mustJSON(t, broker.Message{Type: broker.TypeHello, Version: "0.1.0", Browser: "Firefox 157.0"})
+	hello := mustJSON(t, broker.Message{Type: broker.TypeHello, Version: extVersion, Browser: "Firefox 157.0"})
 	if err := nativemsg.Write(toHost, hello, nativemsg.MaxFromBrowser); err != nil {
 		t.Error(err)
 		return
@@ -218,7 +218,7 @@ func TestCallFailsWhenExtensionGoes(t *testing.T) {
 	conn := dialRaw(t, sock)
 	for _, m := range []broker.Message{
 		{Type: broker.TypeHostHello, ExtensionID: host.ExtensionID, HostPID: 1},
-		{Type: broker.TypeHello, Version: "0.1.0"},
+		{Type: broker.TypeHello, Version: extVersion},
 	} {
 		data := mustJSON(t, m)
 		if err := nativemsg.Write(conn, data, nativemsg.MaxToBrowser); err != nil {
@@ -276,7 +276,7 @@ func TestConfigHasHubURL(t *testing.T) {
 		t.Fatalf("config after SetDeviceID = %s, %v", data, err)
 	}
 	ch := b.Changed()
-	send(map[string]string{"type": "auth", "token": "hbt_abc"})
+	send(map[string]string{typeKey: "auth", "token": "hbt_abc"})
 	select {
 	case <-ch:
 		t.Fatal("an auth message changed the broker's state")

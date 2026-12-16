@@ -13,10 +13,12 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -49,10 +51,33 @@ const (
 	// TypeReplaced tells an extension that a newer connection took its
 	// place, so it must not reconnect on its own.
 	TypeReplaced = "replaced"
+	// TypeDNSResolve is a managed extension asking the daemon to resolve a
+	// host name; TypeDNSResult is the answer.
+	TypeDNSResolve = "dns_resolve"
+	TypeDNSResult  = "dns_result"
 )
 
 // CodeRefused is the code of an answer the extension refused on purpose.
 const CodeRefused = "refused"
+
+// Codes of a failed dns_result.
+const (
+	CodeBadRequest   = "bad_request"
+	CodeBusy         = "busy"
+	CodeDNSTimeout   = "timeout"
+	CodeLookupFailed = "lookup_failed"
+	CodeDNSDisabled  = "disabled"
+)
+
+// DNS reverse RPC bounds.
+const (
+	// MaxDNSConcurrent is how many lookups one connection may have running.
+	MaxDNSConcurrent = 4
+	// MaxDNSDeadline caps the request's own deadline_ms.
+	MaxDNSDeadline = 5 * time.Second
+	// MaxDNSAnswers is the most addresses one answer carries; more fails.
+	MaxDNSAnswers = 32
+)
 
 // Errors from Call.
 var (
@@ -114,6 +139,12 @@ type Message struct {
 	DeviceID string `json:"device_id,omitempty"`
 	// State is only in the legacyAuth message.
 	State string `json:"state,omitempty"`
+	// Host, DeadlineMS and Addrs are the dns_resolve request (host and
+	// the request's own deadline in milliseconds) and the dns_result
+	// answer (every address).
+	Host       string   `json:"host,omitempty"`
+	DeadlineMS int      `json:"deadline_ms,omitempty"`
+	Addrs      []string `json:"addrs,omitempty"`
 }
 
 // legacyAuth lets an extension from releases 0.7.0 to 0.15.0, which ran
@@ -165,6 +196,24 @@ type Options struct {
 	HelloTimeout time.Duration
 	// HubURL is the daemon's hub.url, which agent tabs may not open.
 	HubURL string
+	// Lookup resolves a host name for a managed Chromium extension (the
+	// dns_resolve reverse RPC). It is the CI-only switch for managed
+	// Chromium IDs: Listen refuses a Chromium-format ExtensionID without
+	// it, and refuses it for a Firefox ID.
+	Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
+}
+
+// chromiumID is the format of a Chromium extension id.
+var chromiumID = regexp.MustCompile(`^[a-p]{32}$`)
+
+// requestID bounds a dns_resolve id.
+var requestID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// dnsLabel is a lowercase ASCII (punycode) host name label.
+var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+func (o Options) managed() bool {
+	return chromiumID.MatchString(o.ExtensionID) && o.ExtensionID != DiagnosticChromiumID
 }
 
 // Error is an operation the extension answered with ok false.
@@ -191,6 +240,8 @@ type Broker struct {
 	changed  chan struct{}
 	closed   bool
 	chromium *Broker
+	// dnsSlots bounds lookups still running, across connections.
+	dnsSlots chan struct{}
 	// Pin the diagnostic endpoint to its first installation across reconnects.
 	installation string
 	deviceID     string
@@ -205,6 +256,8 @@ type conn struct {
 	mu      sync.Mutex
 	pending map[string]chan Message
 	done    chan struct{}
+	// dns holds the in-flight lookup ids, at most MaxDNSConcurrent.
+	dns map[string]struct{}
 }
 
 // Listen creates the socket. A stale socket file at Path is removed.
@@ -214,6 +267,9 @@ func Listen(opts Options) (*Broker, error) {
 	}
 	if opts.ExtensionID == DiagnosticChromiumID {
 		return nil, errors.New("broker: the diagnostic extension cannot be the default")
+	}
+	if opts.managed() != (opts.Lookup != nil) {
+		return nil, errors.New("broker: Lookup is only for a managed Chromium ExtensionID, and that needs Lookup")
 	}
 	if len(opts.Path) > maxSocketPath {
 		return nil, fmt.Errorf("broker: socket path %s is longer than %d bytes", opts.Path, maxSocketPath)
@@ -238,7 +294,7 @@ func Listen(opts Options) (*Broker, error) {
 		_ = ln.Close()
 		return nil, err
 	}
-	return &Broker{opts: opts, ln: ln, changed: make(chan struct{})}, nil
+	return &Broker{opts: opts, ln: ln, changed: make(chan struct{}), dnsSlots: make(chan struct{}, MaxDNSConcurrent)}, nil
 }
 
 // ForChromium opts a test listener into the unpacked diagnostic extension.
@@ -287,7 +343,7 @@ func (b *Broker) Serve(ctx context.Context) error {
 			_ = c.Close()
 			continue
 		}
-		go b.handshake(c)
+		go b.handshake(ctx, c)
 	}
 }
 
@@ -313,7 +369,7 @@ func readExtensionHello(c net.Conn) (Message, bool) {
 	}
 }
 
-func (b *Broker) handshake(c net.Conn) {
+func (b *Broker) handshake(ctx context.Context, c net.Conn) {
 	_ = c.SetReadDeadline(time.Now().Add(b.opts.HelloTimeout))
 	var hh Message
 	if err := readMsg(c, &hh); err != nil || hh.Type != TypeHostHello {
@@ -326,7 +382,7 @@ func (b *Broker) handshake(c net.Conn) {
 		diagnostic := b.chromium
 		b.mu.Unlock()
 		if diagnostic != nil {
-			diagnostic.connect(c, hh)
+			diagnostic.connect(ctx, c, hh)
 			return
 		}
 	}
@@ -335,7 +391,7 @@ func (b *Broker) handshake(c net.Conn) {
 		_ = c.Close()
 		return
 	}
-	b.connect(c, hh)
+	b.connect(ctx, c, hh)
 }
 
 // crypto.randomUUID() returns canonical lowercase UUIDv4. It identifies
@@ -346,6 +402,9 @@ func (b *Broker) validHello(m Message) bool {
 	if m.ExtensionID != "" && m.ExtensionID != b.opts.ExtensionID {
 		return false
 	}
+	if b.opts.managed() {
+		return m.Engine == "chromium" && installationID.MatchString(m.InstallationID)
+	}
 	if b.opts.ExtensionID != DiagnosticChromiumID {
 		return m.Engine == "" || m.Engine == "firefox"
 	}
@@ -353,7 +412,7 @@ func (b *Broker) validHello(m Message) bool {
 		len(m.Features) == 2 && slices.Contains(m.Features, "fixture_snapshot") && slices.Contains(m.Features, "no_webRequestBlocking")
 }
 
-func (b *Broker) connect(c net.Conn, hh Message) {
+func (b *Broker) connect(ctx context.Context, c net.Conn, hh Message) {
 	eh, ok := readExtensionHello(c)
 	if !ok || !b.validHello(eh) {
 		_ = c.Close()
@@ -366,8 +425,9 @@ func (b *Broker) connect(c net.Conn, hh Message) {
 			Update: eh.Update, UpdateVersion: eh.UpdateVersion, Build: eh.Build, Features: eh.Features},
 		pending: map[string]chan Message{},
 		done:    make(chan struct{}),
+		dns:     map[string]struct{}{},
 	}
-	if hh.ExtensionID == DiagnosticChromiumID {
+	if hh.ExtensionID == DiagnosticChromiumID || b.opts.managed() {
 		cn.hello.Engine, cn.hello.InstallationID = eh.Engine, eh.InstallationID
 	}
 	b.mu.Lock()
@@ -382,7 +442,7 @@ func (b *Broker) connect(c net.Conn, hh Message) {
 		_ = c.Close()
 		return
 	}
-	if hh.ExtensionID != DiagnosticChromiumID {
+	if hh.ExtensionID != DiagnosticChromiumID && !b.opts.managed() {
 		_ = cn.write(legacyAuth)
 	}
 	b.installation = cn.hello.InstallationID
@@ -395,7 +455,7 @@ func (b *Broker) connect(c net.Conn, hh Message) {
 		old.close()
 	}
 	slog.Info("Browser extension connected", "version", eh.Version, "browser", eh.Browser, "host_pid", hh.HostPID)
-	b.readLoop(cn)
+	b.readLoop(ctx, cn)
 	b.drop(cn)
 }
 
@@ -568,7 +628,7 @@ func (cn *conn) write(m Message) error {
 	return nativemsg.Write(cn.c, data, nativemsg.MaxToBrowser)
 }
 
-func (b *Broker) readLoop(cn *conn) {
+func (b *Broker) readLoop(ctx context.Context, cn *conn) {
 	for {
 		var m Message
 		if err := readMsg(cn.c, &m); err != nil {
@@ -586,6 +646,8 @@ func (b *Broker) readLoop(cn *conn) {
 				default:
 				}
 			}
+		case TypeDNSResolve:
+			b.startDNS(ctx, cn, m)
 		case TypeUpdateStatus:
 			b.mu.Lock()
 			cn.hello.Update, cn.hello.UpdateVersion = m.Update, m.UpdateVersion
@@ -650,4 +712,109 @@ func newID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+// dnsFail answers a dns_resolve without addresses.
+func dnsFail(cn *conn, id, code, msg string) {
+	_ = cn.write(Message{Type: TypeDNSResult, ID: id, Code: code, Error: msg})
+}
+
+// startDNS serves one dns_resolve from cn, never blocking the read loop.
+// It fails closed: any problem is an answer with no addresses. The answer
+// goes only to the connection that asked. A slot, shared by every
+// connection, is held until Lookup itself returns, so a Lookup that ignores
+// its context cannot make goroutines pile up: further requests get busy.
+func (b *Broker) startDNS(parent context.Context, cn *conn, m Message) {
+	if b.opts.Lookup == nil {
+		dnsFail(cn, "", CodeDNSDisabled, "dns_resolve is not enabled")
+		return
+	}
+	if !requestID.MatchString(m.ID) {
+		dnsFail(cn, "", CodeBadRequest, "bad request id")
+		return
+	}
+	if !validDNSHost(m.Host) || m.DeadlineMS < 1 || m.DeadlineMS > int(MaxDNSDeadline/time.Millisecond) {
+		dnsFail(cn, m.ID, CodeBadRequest, "bad host or deadline")
+		return
+	}
+	cn.mu.Lock()
+	_, dup := cn.dns[m.ID]
+	if !dup {
+		cn.dns[m.ID] = struct{}{}
+	}
+	cn.mu.Unlock()
+	if dup {
+		dnsFail(cn, m.ID, CodeBadRequest, "duplicate request id")
+		return
+	}
+	release := func() {
+		cn.mu.Lock()
+		delete(cn.dns, m.ID)
+		cn.mu.Unlock()
+	}
+	select {
+	case b.dnsSlots <- struct{}{}:
+	default:
+		release()
+		dnsFail(cn, m.ID, CodeBusy, "too many lookups in flight")
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, time.Duration(m.DeadlineMS)*time.Millisecond)
+	type result struct {
+		addrs []netip.Addr
+		err   error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		a, err := b.opts.Lookup(ctx, m.Host)
+		<-b.dnsSlots
+		ch <- result{a, err}
+	}()
+	go func() {
+		defer cancel()
+		defer release()
+		fail := func(code, msg string) Message {
+			return Message{Type: TypeDNSResult, ID: m.ID, Code: code, Error: msg}
+		}
+		var out Message
+		select {
+		case <-cn.done:
+			return
+		case <-ctx.Done():
+			out = fail(CodeDNSTimeout, "lookup timed out")
+		case r := <-ch:
+			out = answer(m.ID, r.addrs, r.err, fail)
+		}
+		_ = cn.write(out)
+	}()
+}
+
+func answer(id string, addrs []netip.Addr, err error, fail func(code, msg string) Message) Message {
+	if err != nil || len(addrs) == 0 || len(addrs) > MaxDNSAnswers {
+		return fail(CodeLookupFailed, "lookup failed")
+	}
+	out := make([]string, 0, len(addrs))
+	for _, a := range addrs {
+		if !a.IsValid() {
+			return fail(CodeLookupFailed, "lookup failed")
+		}
+		out = append(out, a.Unmap().String())
+	}
+	return Message{Type: TypeDNSResult, ID: id, OK: true, Addrs: out}
+}
+
+// validDNSHost accepts only lowercase ASCII names, not IP literals.
+func validDNSHost(h string) bool {
+	if h == "" || len(h) > 253 {
+		return false
+	}
+	if _, err := netip.ParseAddr(h); err == nil {
+		return false
+	}
+	for _, l := range strings.Split(h, ".") {
+		if !dnsLabel.MatchString(l) {
+			return false
+		}
+	}
+	return true
 }

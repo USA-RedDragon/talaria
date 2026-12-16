@@ -18,12 +18,14 @@ import (
 	"github.com/USA-RedDragon/talaria/internal/browser/nativemsg"
 )
 
+const bin = "talaria"
+
 func TestDiagnosticInvocation(t *testing.T) {
 	const id = "ehdkilnabplbcibeojaohdgaohanpgdf"
 	const fixtureSocket = "/fixture/socket"
 	const origin = "chrome-extension://" + id + "/"
 	t.Setenv(broker.SocketEnv, "")
-	if _, _, ok := host.Invocation([]string{"talaria", origin}); ok {
+	if _, _, ok := host.Invocation([]string{bin, origin}); ok {
 		t.Fatal("accepted diagnostic without socket override")
 	}
 	for _, tc := range []struct {
@@ -40,7 +42,7 @@ func TestDiagnosticInvocation(t *testing.T) {
 		{fixtureSocket, []string{"/manifest.json", id}, false},
 	} {
 		t.Setenv(broker.SocketEnv, tc.socket)
-		manifest, got, ok := host.Invocation(append([]string{"talaria"}, tc.args...))
+		manifest, got, ok := host.Invocation(append([]string{bin}, tc.args...))
 		if ok != tc.ok || ok && (manifest != "" || got != id) {
 			t.Errorf("socket=%q args=%q: got %q %q %t", tc.socket, tc.args, manifest, got, ok)
 		}
@@ -90,7 +92,6 @@ func TestDiagnosticHost(t *testing.T) {
 
 func TestInvocation(t *testing.T) {
 	t.Parallel()
-	const bin = "talaria"
 	cases := []struct {
 		args []string
 		ok   bool
@@ -105,5 +106,49 @@ func TestInvocation(t *testing.T) {
 		if ok != c.ok || (ok && id != host.ExtensionID) {
 			t.Errorf("Invocation(%q) = %q, %v", c.args, id, ok)
 		}
+	}
+}
+
+func TestManagedInvocationIsCIOnly(t *testing.T) {
+	const id = "abcdefghijklmnopabcdefghijklmnop"
+	const origin = "chrome-extension://" + id + "/"
+	const sock = "/fixture/socket"
+	t.Setenv(broker.SocketEnv, sock)
+	if _, _, ok := host.Invocation([]string{bin, origin}); ok {
+		t.Fatal("managed origin accepted in a build without the id")
+	}
+	if err := host.Run(strings.NewReader(""), io.Discard, sock, id); !errors.Is(err, host.ErrWrongExtension) {
+		t.Fatalf("Run without the build id: %v", err)
+	}
+	for _, tc := range []struct {
+		socket string
+		args   []string
+		ok     bool
+	}{
+		{sock, []string{origin}, true},
+		{"relative", []string{origin}, false},
+		{"", []string{origin}, false},
+		{sock, []string{origin + "x"}, false},
+		{sock, []string{origin[:len(origin)-1]}, false},
+		{sock, []string{"chrome-extension://pppppppppppppppppppppppppppppppp/"}, false},
+		{sock, []string{origin, "--parent-window=1"}, false},
+		{sock, []string{"/manifest.json", id}, false},
+	} {
+		t.Setenv(broker.SocketEnv, tc.socket)
+		manifest, got, ok := host.InvocationFor(append([]string{bin}, tc.args...), id)
+		if ok != tc.ok || ok && (manifest != "" || got != id) {
+			t.Errorf("socket=%q args=%q: %q %q %t", tc.socket, tc.args, manifest, got, ok)
+		}
+	}
+	// A malformed build value enables nothing.
+	t.Setenv(broker.SocketEnv, sock)
+	for _, bad := range []string{"short", "ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP", "qbcdefghijklmnopabcdefghijklmnop", broker.DiagnosticChromiumID} {
+		if _, got, ok := host.InvocationFor([]string{bin, "chrome-extension://" + bad + "/"}, bad); ok && got != broker.DiagnosticChromiumID {
+			t.Errorf("accepted malformed id %q", bad)
+		}
+	}
+	t.Setenv(broker.SocketEnv, sock+".other")
+	if err := host.RunFor(strings.NewReader(""), io.Discard, sock, id, id); !errors.Is(err, host.ErrWrongExtension) {
+		t.Fatalf("Run with a socket that is not the override: %v", err)
 	}
 }

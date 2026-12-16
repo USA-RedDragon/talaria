@@ -187,10 +187,10 @@ func nativeHostSocket(manifest string) (string, error) {
 // RunNativeHost is what main runs when Firefox starts the binary as the
 // extension's native messaging host. It speaks native messaging on stdin and
 // stdout.
-func RunNativeHost(manifest, extensionID string) error {
+func RunNativeHost(manifest, extensionID, ciManagedID string) error {
 	sock, err := nativeHostSocket(manifest)
 	if err != nil {
 		return err
 	}
-	return host.Run(os.Stdin, os.Stdout, sock, extensionID)
+	return host.RunFor(os.Stdin, os.Stdout, sock, extensionID, ciManagedID)
 }

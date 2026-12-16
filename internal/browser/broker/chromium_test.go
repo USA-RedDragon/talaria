@@ -56,7 +56,7 @@ const engineKey = "engine"
 const installation = "fd92fe23-a282-4f6c-8344-e4d36c3be108"
 
 func diagnosticHello(id string) map[string]any {
-	return map[string]any{"type": "hello", engineKey: "chromium", installationKey: id, featuresKey: []string{"fixture_snapshot", "no_webRequestBlocking"}}
+	return map[string]any{typeKey: helloType, engineKey: chromiumEngine, installationKey: id, featuresKey: []string{"fixture_snapshot", "no_webRequestBlocking"}}
 }
 
 func TestDiagnosticConfig(t *testing.T) {
