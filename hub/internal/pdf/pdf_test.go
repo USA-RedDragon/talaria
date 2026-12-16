@@ -176,8 +176,6 @@ func TestUnavailable(t *testing.T) {
 	}
 }
 
-// fakeTools writes scripts named after the poppler programs into a new
-// directory and returns it.
 // tools names the fake programs in bin, with the sh they run under.
 func tools(bin string) map[string]string {
 	out := map[string]string{}
@@ -187,6 +185,9 @@ func tools(bin string) map[string]string {
 	return out
 }
 
+// fakeTools runs each fixture through a checked-in executable. A parallel
+// fork can still hold a writable descriptor to a newly written script when
+// the shell tries to exec it (ETXTBSY). Only source the per-test bodies.
 func fakeTools(t *testing.T, info, text string) string {
 	t.Helper()
 	bin := t.TempDir()
@@ -194,12 +195,16 @@ func fakeTools(t *testing.T, info, text string) string {
 	if err != nil {
 		t.Skip("no sh")
 	}
+	runner, err := filepath.Abs("testdata/fake-tool.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, body := range map[string]string{"pdfinfo": info, "pdftotext": text, "pdftoppm": "exit 0"} {
 		script := filepath.Join(bin, name)
-		if err := os.WriteFile(script, []byte("#!"+sh+"\n"+body+"\n"), 0o600); err != nil {
+		if err := os.WriteFile(script+".body", []byte(body+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chmod(script, 0o700); err != nil {
+		if err := os.Symlink(runner, script); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -284,11 +289,8 @@ func TestReadDefusesMarkers(t *testing.T) {
 func TestRenderStopKeepsText(t *testing.T) {
 	t.Parallel()
 	bin := fakeTools(t, `echo "Title: x"; echo "Pages: 4"`, `printf 'some text\f'`)
-	pdftoppm := filepath.Join(bin, "pdftoppm")
-	if err := os.WriteFile(pdftoppm, []byte("#!/bin/sh\nsleep 30\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(pdftoppm, 0o700); err != nil {
+	pdftoppm := filepath.Join(bin, "pdftoppm.body")
+	if err := os.WriteFile(pdftoppm, []byte("sleep 30\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r := pdf.NewWithTools(t.TempDir(), time.Second, tools(bin))
