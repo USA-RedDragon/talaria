@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -40,6 +41,16 @@ func (p *Plugin) RevokePasskeyGrant(ctx context.Context, deviceID, rpID, origin 
 		"?origin=" + url.QueryEscape(origin)
 	err := p.call(ctx, http.MethodDelete, path, nil, &out)
 	return out.Revoked, err
+}
+
+// OpenPasskeyWindow asks a computer's extension to open a passkey window.
+func (p *Plugin) OpenPasskeyWindow(ctx context.Context, deviceID, rpID, origin, window string) (bool, error) {
+	var out struct {
+		Opened bool `json:"opened"`
+	}
+	path := "/devices/" + url.PathEscape(deviceID) + "/passkey-grants/" + url.PathEscape(rpID) + "/open"
+	err := p.call(ctx, http.MethodPost, path, map[string]string{"origin": origin, "window": window}, &out)
+	return out.Opened, err
 }
 
 var _ hub.PasskeyGrants = (*Server)(nil)
@@ -96,8 +107,52 @@ func (s *Server) PasskeyGrants(ctx context.Context, user, deviceID string) (hub.
 	if out.Audit == nil {
 		out.Audit = []hub.PasskeyAudit{}
 	}
+	if out.Creds == nil {
+		out.Creds = []hub.PasskeyCred{}
+	}
 	out.DeviceID = deviceID
+	joinAccounts(&out)
 	return out, nil
+}
+
+// joinAccounts puts the account of a site's credential on its grants and
+// activity rows, when the computer did not.
+func joinAccounts(l *hub.PasskeyGrantList) {
+	account := map[string]string{}
+	for _, c := range l.Creds {
+		if c.Account != "" && account[c.RpID] == "" {
+			account[c.RpID] = c.Account
+		}
+	}
+	for i := range l.Grants {
+		if l.Grants[i].Account == "" {
+			l.Grants[i].Account = account[l.Grants[i].RpID]
+		}
+	}
+	for i := range l.Audit {
+		if l.Audit[i].Account == "" {
+			l.Audit[i].Account = account[l.Audit[i].Site]
+		}
+	}
+}
+
+// OpenPasskeyWindow asks one of user's computers to open its extension's
+// Backups or Delete window for a site's passkey. See hub.PasskeyGrants.
+func (s *Server) OpenPasskeyWindow(ctx context.Context, user, deviceID, rpID, origin, window string) (bool, error) {
+	_, b, err := s.computer(ctx, user, deviceID)
+	if err != nil {
+		return false, err
+	}
+	if !slices.Contains(hub.PasskeyWindows, window) {
+		return false, fmt.Errorf("%w: the hub opens only the Backups and Delete windows", hub.ErrBadValue)
+	}
+	if !passkeygrant.ValidRpID(rpID) || passkeygrant.OriginHost(origin) != rpID {
+		return false, fmt.Errorf("%w: that is not a site Talaria can hold a passkey for", hub.ErrBadValue)
+	}
+	cctx, cancel := context.WithTimeout(ctx, pluginTimeout)
+	defer cancel()
+	ok, err := b.plugin.OpenPasskeyWindow(cctx, deviceID, rpID, origin, window)
+	return ok, loginGrantError(err)
 }
 
 // RevokePasskeyGrant takes back the passkey grants of a site on one of user's

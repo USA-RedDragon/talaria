@@ -274,6 +274,29 @@ func (s *Server) handleRevokePasskeyGrant(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]bool{"revoked": revoked})
 }
 
+// handleOpenPasskeyWindow asks the computer's extension to open its own
+// Backups or Delete window for a site's passkey.
+func (s *Server) handleOpenPasskeyWindow(w http.ResponseWriter, r *http.Request) {
+	if s.passkeyGrants == nil {
+		errorJSON(w, http.StatusNotFound, msgNoComputers)
+		return
+	}
+	var body struct {
+		Origin string `json:"origin"`
+		Window string `json:"window"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	opened, err := s.passkeyGrants.OpenPasskeyWindow(r.Context(), userFrom(r), r.PathValue("device"),
+		r.PathValue("rp"), body.Origin, body.Window)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"opened": opened})
+}
+
 // handlePasskeyVerification tells the passkey card how fresh the user's
 // Authentik sign-in is: the sign-in time, and whether a sign-in now would
 // verify an approval.

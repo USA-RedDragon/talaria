@@ -46,6 +46,10 @@ func (f *fakePasskeyGrants) RevokePasskeyGrant(context.Context, string, string, 
 	return false, nil
 }
 
+func (f *fakePasskeyGrants) OpenPasskeyWindow(context.Context, string, string, string, string, string) (bool, error) {
+	return false, nil
+}
+
 func (f *fakePasskeyGrants) ComputerName(_, id string) string {
 	if id == pkDeviceID {
 		return pkComputer

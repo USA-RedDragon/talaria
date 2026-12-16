@@ -20,10 +20,14 @@ type passkeyGrants struct {
 	// revoked are the sites the DELETE route took, by device id, as
 	// "rp_id origin" pairs.
 	revoked map[string][]string
+	// opened are the windows the open route took, by device id, as
+	// "rp_id window" pairs.
+	opened map[string][]string
 }
 
 func (p *Plugin) mountPasskeyGrants(base string) {
-	p.pk = passkeyGrants{tokens: map[string][]string{}, lists: map[string]map[string]any{}, revoked: map[string][]string{}}
+	p.pk = passkeyGrants{tokens: map[string][]string{}, lists: map[string]map[string]any{}, revoked: map[string][]string{}, opened: map[string][]string{}}
+	p.gw.Handle("POST "+base+"/devices/{device}/passkey-grants/{rp}/open", http.HandlerFunc(p.openPasskeyWindow), true)
 	p.gw.Handle("GET "+base+"/devices/{device}/passkey-grants", http.HandlerFunc(p.listPasskeyGrants), true)
 	p.gw.Handle("POST "+base+"/devices/{device}/passkey-grants", http.HandlerFunc(p.addPasskeyGrant), true)
 	p.gw.Handle("DELETE "+base+"/devices/{device}/passkey-grants/{rp}", http.HandlerFunc(p.revokePasskeyGrant), true)
@@ -149,4 +153,29 @@ func (p *Plugin) revokePasskeyGrant(w http.ResponseWriter, r *http.Request) {
 	p.pk.revoked[id] = append(p.pk.revoked[id], r.PathValue("rp")+" "+r.URL.Query().Get("origin"))
 	p.mu.Unlock()
 	answer(w, map[string]any{"revoked": true})
+}
+
+// OpenedPasskeyWindows returns the windows opened on a device, as "rp_id window".
+func (p *Plugin) OpenedPasskeyWindows(deviceID string) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.pk.opened[deviceID])
+}
+
+func (p *Plugin) openPasskeyWindow(w http.ResponseWriter, r *http.Request) {
+	var body map[string]any
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		pluginError(w, http.StatusBadRequest, "bad_request")
+		return
+	}
+	p.record(r, body)
+	id := r.PathValue("device")
+	if p.passkeyGrantGate(w, id) {
+		return
+	}
+	window, _ := body["window"].(string)
+	p.mu.Lock()
+	p.pk.opened[id] = append(p.pk.opened[id], r.PathValue("rp")+" "+window)
+	p.mu.Unlock()
+	answer(w, map[string]any{"opened": true})
 }

@@ -539,6 +539,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/computers/{device}/login-grants/{host}", s.api(s.handleRevokeLoginGrant))
 	mux.Handle("GET /api/computers/{device}/passkey-grants", s.api(s.handlePasskeyGrants))
 	mux.Handle("DELETE /api/computers/{device}/passkey-grants/{rp}", s.api(s.handleRevokePasskeyGrant))
+	mux.Handle("POST /api/computers/{device}/passkey-grants/{rp}/open", s.api(s.handleOpenPasskeyWindow))
 	mux.Handle("GET /api/passkey-verification", s.api(s.handlePasskeyVerification))
 	s.memoryRoutes(mux)
 	s.modelRoutes(mux)

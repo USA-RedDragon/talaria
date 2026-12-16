@@ -113,3 +113,32 @@ func TestFreshLoginAsksForANewSignIn(t *testing.T) {
 		}
 	}
 }
+
+// The Settings buttons Backups and Delete passkey ask the computer to open
+// its own window; only the owner may, and only those two windows.
+func TestPasskeyOpenWindowAPI(t *testing.T) {
+	t.Parallel()
+	e := setupComputers(t)
+	c := client(t)
+	m := login(t, e.hubEnv, c)
+	url := e.url + "/api/computers/" + e.id + "/passkey-grants/login.example.com/open"
+	body := map[string]any{"origin": pkOrigin, "window": "delete"}
+	if code, _, _ := call(t, c, http.MethodPost, url, "", body); code != http.StatusForbidden {
+		t.Fatalf("open without CSRF = %d", code)
+	}
+	if code, out, text := call(t, c, http.MethodPost, url, m.CSRF, body); code != http.StatusOK || out["opened"] != true {
+		t.Fatalf("open = %d %s", code, text)
+	}
+	if got := e.plugin.OpenedPasskeyWindows(e.id); len(got) != 1 || got[0] != pkSite+" delete" {
+		t.Fatalf("plugin opened = %v", got)
+	}
+	if code, _, _ := call(t, c, http.MethodPost, url, m.CSRF, map[string]any{"origin": pkOrigin, "window": "export"}); code != http.StatusBadRequest {
+		t.Fatalf("a bad window = %d", code)
+	}
+	e.is.as("sub-bob", userBob)
+	bob := client(t)
+	bm := login(t, e.hubEnv, bob)
+	if code, _, _ := call(t, bob, http.MethodPost, url, bm.CSRF, body); code != http.StatusNotFound {
+		t.Fatalf("bob opens = %d", code)
+	}
+}

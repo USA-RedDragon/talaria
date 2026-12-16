@@ -408,6 +408,10 @@ type PasskeyGrant struct {
 	// sign-in, so ceremonies under the grant may set the
 	// user-verified flag.
 	Verified bool `json:"verified"`
+	// Account is the user name or display name the site sent at
+	// registration, as the extension keeps it with the credential. The hub
+	// joins it from the credential list; "" when no credential is known.
+	Account string `json:"account,omitempty"`
 }
 
 // PasskeyAudit is one passkey activity record of a computer, as the device
@@ -425,7 +429,30 @@ type PasskeyAudit struct {
 	Mode     string `json:"mode,omitempty"`
 	Result   string `json:"result"`
 	Action   string `json:"action,omitempty"`
+	// Account is the site's account, joined from the credential list.
+	Account string `json:"account,omitempty"`
 }
+
+// PasskeyCred is what the extension reports of one credential it holds:
+// metadata only, never key material, credential ids or user handles.
+type PasskeyCred struct {
+	RpID   string `json:"rp_id"`
+	Origin string `json:"origin"`
+	// Account is the user name or display name the site sent at registration.
+	Account string `json:"account"`
+	// Created and LastBackup are unix seconds; LastBackup is 0 when the
+	// credential was never backed up.
+	Created    int64 `json:"created"`
+	LastBackup int64 `json:"last_backup"`
+	// Sync is "synced", "pending", "off" or "none"; LastSync is unix seconds.
+	Sync     string `json:"sync"`
+	LastSync int64  `json:"last_sync"`
+	// Staged is true until the site confirms the credential is listed.
+	Staged bool `json:"staged,omitempty"`
+}
+
+// PasskeyWindows are the extension windows the hub may ask a computer to open.
+var PasskeyWindows = []string{"backups", "delete"}
 
 // PasskeyGrantList is what a computer allows with passkeys, and its recent
 // passkey activity.
@@ -433,6 +460,7 @@ type PasskeyGrantList struct {
 	DeviceID string         `json:"device_id"`
 	Grants   []PasskeyGrant `json:"grants"`
 	Audit    []PasskeyAudit `json:"audit"`
+	Creds    []PasskeyCred  `json:"creds"`
 }
 
 // PasskeyGrants signs passkey grants and keeps them on computers. Every
@@ -447,6 +475,10 @@ type PasskeyGrants interface {
 	PasskeyGrants(ctx context.Context, user, deviceID string) (PasskeyGrantList, error)
 	// RevokePasskeyGrant takes back every grant of the site.
 	RevokePasskeyGrant(ctx context.Context, user, deviceID, rpID, origin string) (bool, error)
+	// OpenPasskeyWindow asks the computer's extension to open its own
+	// Backups or Delete window for the site's passkey (one of
+	// PasskeyWindows). The hub never touches a key.
+	OpenPasskeyWindow(ctx context.Context, user, deviceID, rpID, origin, window string) (bool, error)
 	// ComputerName is the hub's name for the computer deviceID on
 	// backendID, "" when the hub has no such computer.
 	ComputerName(backendID, deviceID string) string

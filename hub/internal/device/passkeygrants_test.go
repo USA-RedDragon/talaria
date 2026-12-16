@@ -141,3 +141,36 @@ func TestPasskeyGrantListAndRevoke(t *testing.T) {
 		}
 	})
 }
+
+// The list carries the extension's credential metadata, and the account a
+// site sent at registration is joined to the grants and the activity of that
+// site; opening a Backups or Delete window only asks the computer.
+func TestPasskeyListCarriesAccountsAndOpensWindows(t *testing.T) {
+	t.Parallel()
+	stores(t, func(t *testing.T, st *store.Store) {
+		e := setup(t, st)
+		ctx := context.Background()
+		id := e.computer(deviceName)
+		e.plugin.SetPasskeyGrants(id, map[string]any{
+			"grants": []any{map[string]any{"rp_id": passkeyRp, "origin": passkeyOrigin, "scope": "device"}},
+			"audit":  []any{map[string]any{"site": passkeyRp, "result": "ok"}, map[string]any{"site": "other.example.org", "result": "ok"}},
+			"creds": []any{map[string]any{"rp_id": passkeyRp, "origin": passkeyOrigin, "account": "Jacob", "created": 5,
+				"last_backup": 0, "sync": "synced", "last_sync": 9}},
+		})
+		list, err := e.a.dev.PasskeyGrants(ctx, userAlice, id)
+		if err != nil || len(list.Creds) != 1 || list.Creds[0].Account != "Jacob" || list.Creds[0].Sync != "synced" ||
+			list.Grants[0].Account != "Jacob" || list.Audit[0].Account != "Jacob" || list.Audit[1].Account != "" {
+			t.Fatalf("list = %+v %v", list, err)
+		}
+		ok, err := e.a.dev.OpenPasskeyWindow(ctx, userAlice, id, passkeyRp, passkeyOrigin, "backups")
+		if err != nil || !ok {
+			t.Fatalf("open = %v %v", ok, err)
+		}
+		if got := e.plugin.OpenedPasskeyWindows(id); len(got) != 1 || got[0] != passkeyRp+" backups" {
+			t.Fatalf("opened = %v", got)
+		}
+		if _, err := e.a.dev.OpenPasskeyWindow(ctx, userAlice, id, passkeyRp, passkeyOrigin, "export-keys"); !errors.Is(err, hub.ErrBadValue) {
+			t.Fatalf("a bad window = %v", err)
+		}
+	})
+}
