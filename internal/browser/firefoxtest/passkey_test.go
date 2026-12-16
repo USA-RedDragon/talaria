@@ -82,13 +82,13 @@ type pkRP struct {
 
 func newPkRP(t *testing.T) *pkRP {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	rp := &pkRP{creds: map[string][]byte{}, used: map[string]bool{}, addr: ln.Addr().String()}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte(pkPage))
 	})
@@ -110,13 +110,13 @@ func (rp *pkRP) options(w http.ResponseWriter, _ *http.Request) {
 	defer rp.mu.Unlock()
 	uv := rp.uv
 	out := map[string]any{"challenge": b64(rp.challenge),
-		"pubKeyCredParams": []map[string]any{{"type": "public-key", "alg": -7}},
-		"rp": map[string]string{"id": rp.rpID(), "name": "e2e RP"},
-		"user": map[string]string{"id": b64([]byte("user-1")), "name": "jacob", "displayName": "Jacob"},
+		"pubKeyCredParams": []map[string]any{{hostType: "public-key", "alg": -7}},
+		"rp":               map[string]string{"id": rp.rpID(), rpName: "e2e RP"},
+		"user":             map[string]string{"id": b64([]byte("user-1")), "name": "jacob", "displayName": "Jacob"},
 		"authenticatorSelection": map[string]any{
 			"userVerification": map[bool]string{true: "required", false: "discouraged"}[uv]}}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(out)
+	writeJSONTest(w, out)
 }
 
 func (rp *pkRP) verify(w http.ResponseWriter, r *http.Request) {
@@ -130,10 +130,10 @@ func (rp *pkRP) verify(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if !ok {
 		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": why})
+		writeJSONTest(w, map[string]any{"ok": false, "error": why})
 		return
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	writeJSONTest(w, map[string]any{"ok": true})
 }
 
 // check is the relying party's own verdict on one ceremony.
@@ -237,6 +237,14 @@ func (rp *pkRP) take(id string, resp map[string]any, create bool) (byte, error) 
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
+// writeJSONTest writes a test server's JSON answer.
+func writeJSONTest(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+	}
+}
+
 func unb64(s string) []byte {
 	b, _ := base64.RawURLEncoding.DecodeString(s)
 	return b
@@ -247,7 +255,8 @@ func str(v any) string {
 	return s
 }
 
-// ecdsaPub reads the COSE EC2 public key of a credential.
+// ecdsaPub reads the COSE EC2 public key of a credential, as the
+// uncompressed SEC 1 point the parser takes.
 func ecdsaPub(cose []byte) (*ecdsa.PublicKey, error) {
 	m, _, err := cborMap(cose)
 	if err != nil {
@@ -258,8 +267,7 @@ func ecdsaPub(cose []byte) (*ecdsa.PublicKey, error) {
 	if !ok || !ok2 || len(x) != 32 || len(y) != 32 {
 		return nil, errors.New("bad COSE key")
 	}
-	return &ecdsa.PublicKey{Curve: elliptic.P256(),
-		X: new(big.Int).SetBytes(x), Y: new(big.Int).SetBytes(y)}, nil
+	return ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append(append([]byte{0x04}, x...), y...))
 }
 
 type attResult struct {
@@ -392,7 +400,12 @@ func cborValue(b []byte) ([]byte, any, error) {
 	return nil, nil, errors.New("cbor: unsupported value")
 }
 
-var pkPage = `<!doctype html><meta charset="utf-8"><title>passkey e2e RP</title>
+const (
+	rpName = "name"
+)
+
+var pkPage = //nolint:gochecknoglobals // the RP fixture page, fixed
+`<!doctype html><meta charset="utf-8"><title>passkey e2e RP</title>
 <p>e2e relying party</p><script>
 async function post(path, body) {
   const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}) });
@@ -582,7 +595,7 @@ func newPasskeyGate(t *testing.T, hub *pkHub, b *broker.Broker, rig *grantRig, d
 			defer hub.mu.Unlock()
 			return hub.keys, nil
 		}},
-		Identity:          func(context.Context) (string, string, error) { return grantUser, "d_e2e", nil },
+		Identity:          func(context.Context) (string, string, error) { return grantUser, grantDevice, nil },
 		PasskeyLoopback:   true,
 		SetPasskey:        b.SetPasskeyHandler,
 		SetVault:          b.SetVaultHandler,
@@ -597,7 +610,7 @@ func addPasskeyGrant(ctx context.Context, t *testing.T, gate *grants.Gate, hub *
 	key := hub.key
 	hub.mu.Unlock()
 	now := time.Now()
-	tok, err := passkeygrant.Sign(key, passkeygrant.Claims{Sub: grantUser, DeviceID: "d_e2e",
+	tok, err := passkeygrant.Sign(key, passkeygrant.Claims{Sub: grantUser, DeviceID: grantDevice,
 		RpID: rp.rpID(), Origin: rp.urlOrigin(), Scope: scope, Via: "web",
 		AuthTime: authTime, IssuedAt: now.Unix(), Expires: now.Add(2 * time.Minute).Unix()},
 		passkeygrant.AllowLoopbackOrigin())
@@ -608,4 +621,3 @@ func addPasskeyGrant(ctx context.Context, t *testing.T, gate *grants.Gate, hub *
 		t.Fatal(err)
 	}
 }
-
