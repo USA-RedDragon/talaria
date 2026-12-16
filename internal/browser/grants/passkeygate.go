@@ -25,13 +25,6 @@ const CodeVaultConflict = "version_conflict"
 // write because another device wrote first.
 var ErrVaultConflict = errors.New("the passkey vault changed on the hub; pull and merge again")
 
-// PasskeySite is one site the extension may answer ceremonies on: the exact
-// (rp_id, origin) pair of a grant.
-type PasskeySite struct {
-	RpID   string `json:"rp_id"`
-	Origin string `json:"origin"`
-}
-
 // armTTL is how long an armed ceremony binding holds.
 const armTTL = 2 * time.Minute
 
@@ -65,14 +58,14 @@ type PasskeyDecision struct {
 
 // PasskeySites returns the distinct sites that have an unexpired grant, the
 // per-site list the daemon pushes to the extension.
-func (g *Gate) PasskeySites() []PasskeySite {
+func (g *Gate) PasskeySites() []broker.PasskeySite {
 	if g.o.PasskeyStore == nil {
-		return []PasskeySite{}
+		return []broker.PasskeySite{}
 	}
-	out := []PasskeySite{}
+	out := []broker.PasskeySite{}
 	for _, gr := range g.o.PasskeyStore.Grants() {
-		if !slices.ContainsFunc(out, func(s PasskeySite) bool { return s.RpID == gr.RpID && s.Origin == gr.Origin }) {
-			out = append(out, PasskeySite{RpID: gr.RpID, Origin: gr.Origin})
+		if !slices.ContainsFunc(out, func(s broker.PasskeySite) bool { return s.RpID == gr.RpID && s.Origin == gr.Origin }) {
+			out = append(out, broker.PasskeySite{RpID: gr.RpID, Origin: gr.Origin})
 		}
 	}
 	return out
@@ -280,6 +273,22 @@ func (g *Gate) HandlePasskey(_ context.Context, raw json.RawMessage) (any, error
 	}
 	g.passkeySync()
 	return PasskeyDecision{Allow: true, UV: gr.Verified, Scope: gr.Scope, ApprovalID: gr.ApprovalID, AuthTime: gr.AuthTime}, nil
+}
+
+// HandlePasskeyCall routes one reverse-RPC call from the extension: a
+// ceremony request or its outcome report.
+func (g *Gate) HandlePasskeyCall(ctx context.Context, kind string, raw json.RawMessage) (any, error) {
+	switch kind {
+	case "request":
+		return g.HandlePasskey(ctx, raw)
+	case "use":
+		var args any
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return nil, refuse("passkey_use", "bad arguments: %v", err)
+		}
+		return nil, g.PasskeyUse(ctx, args)
+	}
+	return nil, refuse("passkey", "unknown call %q", kind)
 }
 
 // PasskeyUse records the outcome of a ceremony the daemon allowed.

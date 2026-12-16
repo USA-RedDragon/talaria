@@ -47,15 +47,16 @@ type Options struct {
 	Apply func(hosts []string, methods map[string]string)
 	// ApplyPasskeySites sends the per-site passkey list to the extension.
 	// Optional.
-	ApplyPasskeySites func(sites []PasskeySite)
+	ApplyPasskeySites func(sites []broker.PasskeySite)
 	// Vault proxies the extension's encrypted vault get and put to the hub:
 	// action "get" or "put", with the version for a put. The daemon never
 	// sees plaintext. Optional; without it sync is refused.
 	Vault func(ctx context.Context, action string, version int64, vault string) (int64, string, error)
 	// SetPasskey and SetVault register the reverse-RPC handlers with the
-	// broker, if it is passed the broker's setters. Optional.
-	SetPasskey func(fn func(ctx context.Context, raw json.RawMessage) (any, error))
-	SetVault   func(fn func(ctx context.Context, raw json.RawMessage) (any, error))
+	// broker, if it is passed the broker's setters. The passkey handler
+	// takes the call kind, "request" or "use". Optional.
+	SetPasskey func(fn broker.PasskeyHandler)
+	SetVault   func(fn broker.VaultHandler)
 	// PasskeyStore holds the passkey grants. Optional: without it the
 	// passkey_grants operation is refused.
 	PasskeyStore *PasskeyStore
@@ -88,7 +89,7 @@ func NewGate(o Options) *Gate {
 	}
 	g := &Gate{o: o, seen: map[string][]string{}, pk: map[int]pkBinding{}}
 	if o.SetPasskey != nil {
-		o.SetPasskey(g.HandlePasskey)
+		o.SetPasskey(g.HandlePasskeyCall)
 	}
 	if o.SetVault != nil {
 		o.SetVault(g.HandleVault)

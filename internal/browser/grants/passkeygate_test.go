@@ -49,7 +49,7 @@ func newHubKey(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 type pkRig struct {
 	gate  *grants.Gate
 	inner *fakeInner
-	sites func() []grants.PasskeySite
+	sites func() []broker.PasskeySite
 	mu    sync.Mutex
 	vault map[string]string // hub vault fixture: version -> blob
 	vq    [][2]string
@@ -62,7 +62,7 @@ func newPkRig(t *testing.T, opts func(*grants.Options)) *pkRig {
 	t.Helper()
 	r := &pkRig{inner: &fakeInner{reply: map[string]string{}}, vault: map[string]string{}, now: time.Now()}
 	r.pub, r.priv = newHubKey(t)
-	r.sites = func() []grants.PasskeySite { return nil }
+	r.sites = func() []broker.PasskeySite { return nil }
 	dir := t.TempDir()
 	store, err := grants.OpenPasskeyStore(filepath.Join(dir, grants.PasskeyFileName), func() time.Time { return r.now })
 	if err != nil {
@@ -75,9 +75,9 @@ func newPkRig(t *testing.T, opts func(*grants.Options)) *pkRig {
 		}},
 		Identity: func(context.Context) (string, string, error) { return testUser, pkDevice, nil },
 		Apply:    func(_ []string, _ map[string]string) {},
-		ApplyPasskeySites: func(s []grants.PasskeySite) {
+		ApplyPasskeySites: func(s []broker.PasskeySite) {
 			r.mu.Lock()
-			r.sites = func() []grants.PasskeySite { return s }
+			r.sites = func() []broker.PasskeySite { return s }
 			r.mu.Unlock()
 		},
 		Vault: func(_ context.Context, action string, version int64, blob string) (int64, string, error) {
