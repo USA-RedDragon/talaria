@@ -1265,8 +1265,17 @@ function waitComplete(tabId, fresh, origin) {
       clearTimeout(timer);
       clearInterval(probe);
       browser.tabs.onUpdated.removeListener(listener);
+      browser.webRequest?.onErrorOccurred.removeListener(onError);
       downloadListeners.delete(tabId);
     };
+    // A blocked first navigation can leave about:blank in place forever.
+    // Attachment interception already settles the waiter before cancelling.
+    const onError = d => {
+      if (d.tabId !== tabId || d.type !== "main_frame" || !["NS_ERROR_ABORT", "net::ERR_BLOCKED_BY_CLIENT"].includes(d.error)) return;
+      done();
+      reject(new Error("navigation cancelled: " + d.error));
+    };
+    browser.webRequest?.onErrorOccurred.addListener(onError, { urls: ["http://*/*", "https://*/*"], types: ["main_frame"] });
     downloadListeners.set(tabId, () => {
       done();
       browser.tabs.get(tabId).then(resolve, reject);

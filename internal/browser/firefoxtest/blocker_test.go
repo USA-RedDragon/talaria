@@ -47,18 +47,18 @@ const (
 	bkDL        = "dl.talaria.test"
 	bkDLPriv    = "dlpriv.talaria.test"
 
-	bkDelay      = 800 * time.Millisecond
-	bkSlow       = 2 * time.Second
-	bkTicketLife = 11 * time.Second // the ticket lives 10 s; this is the one wait that cannot be an event
-	bkEvent      = 8 * time.Second  // longest wait for a browser event
-	bkOpen       = 20 * time.Second // a tab_open that is still running after this hung
-	bkDNSMax     = 4 * time.Second  // the daemon RPC (1.6 s) and the extension cutoff (2.2 s) plus slack
-	bkDNSMin     = time.Second      // a hung lookup must have been waited for, not refused at once
-	bkPublicIP   = "198.51.100.10"
-	keyDelay     = "delay_ms"
-	bkOKTitle    = "blocker ok"
-	bkMarker     = "BLOCKER-SECRET-BODY-4417"
-	keyPending   = "pending_download"
+	bkDelay         = 800 * time.Millisecond
+	bkSlow          = 2 * time.Second
+	bkTicketLife    = 11 * time.Second // the ticket lives 10 s; this is the one wait that cannot be an event
+	bkEvent         = 8 * time.Second  // longest wait for a browser event
+	bkOpen          = 20 * time.Second // a tab_open that is still running after this hung
+	bkDNSMax        = 4 * time.Second  // the daemon RPC (1.6 s) and the extension cutoff (2.2 s) plus slack
+	bkDNSLowerBound = time.Second      // a hung lookup must have been waited for, not refused at once
+	bkPublicIP      = "198.51.100.10"
+	keyDelay        = "delay_ms"
+	bkOKTitle       = "blocker ok"
+	bkMarker        = "BLOCKER-SECRET-BODY-4417"
+	keyPending      = "pending_download"
 )
 
 // blockerAnswer is one synthetic DNS answer.
@@ -514,8 +514,8 @@ func (r *blockerRun) denied(ctx context.Context) {
 				r.t.Fatalf("%s was refused after %v, before its %v answer: %+v", host, elapsed, bkDelay, ev)
 			}
 		case bkTimeout:
-			if ev.Start == 0 || elapsed < bkDNSMin || elapsed > bkDNSMax {
-				r.t.Fatalf("%s was refused after %v, want between %v and %v: %+v", host, elapsed, bkDNSMin, bkDNSMax, ev)
+			if ev.Start == 0 || elapsed < bkDNSLowerBound || elapsed > bkDNSMax {
+				r.t.Fatalf("%s was refused after %v, want between %v and %v: %+v", host, elapsed, bkDNSLowerBound, bkDNSMax, ev)
 			}
 		}
 		r.closeAll(ctx)

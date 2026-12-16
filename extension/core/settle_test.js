@@ -156,7 +156,9 @@ test("a sign-in click that leads off the autologin hosts is refused", () => {
 // waitComplete over a fake tab: Lightning keeps long-polls open, so the tab's status stays "loading".
 function loader(tabState, doc, timeoutMs) {
   const listeners = new Set();
+  const errors = new Set();
   const browser = {
+    webRequest: { onErrorOccurred: { addListener: f => errors.add(f), removeListener: f => errors.delete(f) } },
     tabs: {
       get: async () => tabState(),
       onUpdated: { addListener: (f) => listeners.add(f), removeListener: (f) => listeners.delete(f) },
@@ -165,8 +167,20 @@ function loader(tabState, doc, timeoutMs) {
   };
   const make = new Function("browser", "LOAD_TIMEOUT_MS", "LOAD_PROBE_MS",
     "const downloadListeners = new Map();\n" + slice("function waitComplete(", "\n}\n") + "\n" + slice("async function documentState(", "\n}\n") + "\nreturn waitComplete;");
-  return { run: make(browser, timeoutMs, 20), listeners };
+  return { run: make(browser, timeoutMs, 20), listeners, errors };
 }
+
+test("a cancelled main navigation does not wait for about:blank to change", async () => {
+  const { run, listeners, errors } = loader(() => ({ url: "about:blank", status: "complete" }), () => null, 300);
+  const load = run(1, true);
+  for (const f of errors) {
+    f({ tabId: 2, type: "main_frame", error: "NS_ERROR_ABORT" });
+    f({ tabId: 1, type: "image", error: "NS_ERROR_ABORT" });
+    f({ tabId: 1, type: "main_frame", error: "NS_ERROR_ABORT" });
+  }
+  await assert.rejects(load, /navigation cancelled: NS_ERROR_ABORT/);
+  assert.equal(errors.size + listeners.size, 0);
+});
 
 test("a page that stays loading but whose document is interactive does not hold waitComplete", async () => {
   const { run, listeners } = loader(() => ({ id: 1, url: "https://x.lightning.force.com/a", status: "loading" }),

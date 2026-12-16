@@ -73,6 +73,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // ---- certificates (openssl) ------------------------------------------------------------------
 
 function opensslBin() {
+  // Apple's LibreSSL does not reliably emit the requested X.509 v3 CA
+  // extensions. Use the runner's OpenSSL 3 for the test and the installer.
+  if (process.platform === "darwin") return path.join(run("brew", ["--prefix", "openssl@3"]).trim(), "bin", "openssl");
   if (process.platform !== "win32") return "openssl";
   for (const p of ["C:\\Program Files\\Git\\usr\\bin\\openssl.exe", "C:\\Program Files\\Git\\mingw64\\bin\\openssl.exe", "C:\\Program Files\\OpenSSL-Win64\\bin\\openssl.exe", "C:\\Program Files\\OpenSSL\\bin\\openssl.exe"]) {
     if (fs.existsSync(p)) return p;
@@ -92,6 +95,7 @@ export function makeTls(dir) {
   o("req", "-new", "-key", "leaf.key", "-subj", "/CN=localhost", "-out", "leaf.csr");
   o("x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "2",
     "-sha256", "-extfile", "leaf.ext", "-out", "leaf.pem");
+  o("verify", "-CAfile", "ca.pem", "-purpose", "sslserver", "-verify_hostname", "localhost", "leaf.pem");
 }
 
 function caDerB64(dir) {

@@ -69,6 +69,15 @@ async function openFixture({ url }) {
   try {
     await addToGroup(tab.id);
     await restrict(tab.id);
+    // tabs.create resolves before the initial document commits. Wait only
+    // for this new blank tab, never accept a different pending destination.
+    const until = Date.now() + 3000;
+    for (;;) {
+      const current = await browser.tabs.get(tab.id);
+      if (owned(current)) break;
+      if (current.url || current.pendingUrl !== "about:blank" || Date.now() >= until) unsupported();
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
     if (url === fixtureURL) return await navigateFixture({ tab_id: tab.id });
     return tabInfo(await fixtureTab(tab.id));
   } catch (e) {

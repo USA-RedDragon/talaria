@@ -115,6 +115,12 @@ test("fixture server: trusted TLS, update, crx, upgrade, state, and untrusted cl
 const id = "c".repeat(32);
 const base = { id, updateUrl: "https://localhost:1/updates.xml", requests: [], tlsErrors: [], adminInstall: false };
 
+test("classify: Chrome prefixes an unmanaged off-store entry with [BLOCKED]", () => {
+  const policyLines = ["ExtensionInstallForcelist", JSON.stringify([`[BLOCKED]${id};${base.updateUrl}`]), "Platform", "Machine", "Mandatory", "Error, Warning"];
+  assert.equal(classify({ ...base, policyLines }).status, "denied");
+  assert.equal(classify({ ...base, policyLines, id: "a".repeat(32) }).status, "policy-missing");
+});
+
 test("classify: missing policy is its own failing verdict, never a refusal", () => {
   const v = classify({ ...base, policyLines: ["ExtensionInstallBlocklist", "*"], internalsText: "" });
   assert.equal(v.status, "policy-missing");

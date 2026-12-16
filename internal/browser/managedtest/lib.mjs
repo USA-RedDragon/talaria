@@ -225,6 +225,7 @@ export function classify(o) {
   if (at < 0 || !lines.slice(at, at + 12).some(l => l.includes(entry))) {
     return { status: "policy-missing", detail: `chrome://policy does not list ExtensionInstallForcelist entry ${entry}` };
   }
+  if (section.includes(`"[BLOCKED]${entry}"`)) return { status: "denied", detail: "Chrome marked the exact policy entry [BLOCKED]" };
   if (adminInstall) return { status: "installed" };
   const refusal = /not allowed|is blocked|cannot be installed|not supported on this|not managed|isn.t managed|only (be )?(set|applied|available) on managed/i;
   const internals = internalsText || "";
