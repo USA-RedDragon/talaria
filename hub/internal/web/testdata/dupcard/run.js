@@ -77,7 +77,9 @@ const { proc, connect } = driver();
   const frames = (n = 3) => ev(`new Promise((res) => { let k = ${n}; const f = () => (--k > 0 ? requestAnimationFrame(f) : res(true)); requestAnimationFrame(f); })`);
   const hit = (path) => fetch(poke + path).then((r) => assert.strictEqual(r.status, 204, path));
   const AGENT = "relift chat, cleanup and approval blocks";
-  const cardCount = () => ev(`Array.from(document.querySelectorAll("#log [data-ukey^='n:']")).filter((n) => n.innerText.includes(${JSON.stringify(AGENT)}) || n.innerText.includes("Message from")).length`);
+  const target = require("../target.js")(ev);
+  // The log is hidden while a chat is placed: read the cards once they show.
+  const cardCount = async () => (await target.texts("#log [data-ukey^='n:']")).filter((t) => t.includes(AGENT) || t.includes("Message from")).length;
   const settled = async (what) => {
     await frames(6);
     assert.strictEqual(await cardCount(), 1, `${kind}: ${what}: the agent message shows as one card`);

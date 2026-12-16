@@ -50,11 +50,10 @@ const { connect } = open;
     await until(`document.querySelectorAll('#sessions a.go[href="#/s/pc/joined"]').length === 1`, "the chat list");
     await ev(`location.hash = "#/s/pc/joined"`);
     await until(`document.querySelectorAll("#log .msg.user").length >= 2 && document.querySelectorAll("#log .notice").length >= 4`, tag + ": the rows drawn");
-    const got = await ev(`(() => ({
-      bubbles: Array.from(document.querySelectorAll("#log .msg.user")).map((n) => n.innerText.trim()),
-      cards: Array.from(document.querySelectorAll("#log .notice")).map((n) => n.innerText.replace(/\\s+/g, " ").trim()),
-      order: Array.from(document.querySelectorAll("#log .msg.user, #log .notice")).map((n) => n.classList.contains("user") ? "bubble" : "card"),
-    }))()`);
+    // The log is hidden while the chat is placed: read through the driver, which waits for it to show.
+    const bubbles = (await c.target.texts("#log .msg.user", { min: 2 })).map((t) => t.trim());
+    const cards = (await c.target.texts("#log .notice", { min: 4 })).map((t) => t.replace(/\s+/g, " ").trim());
+    const got = { bubbles, cards, order: await ev(`Array.from(document.querySelectorAll("#log .msg.user, #log .notice")).map((n) => n.classList.contains("user") ? "bubble" : "card")`) };
     assert.deepStrictEqual(JSON.parse(JSON.stringify(got.bubbles)), ["added nds-dev and 3ds-dev", "and the wii one too"], tag + ": the bubbles hold only what was typed: " + JSON.stringify(got.bubbles));
     // user, card, user, card, card, card, card: the typed bubble first, then its cards.
     assert.strictEqual(got.order.join(","), "bubble,card,bubble,card,card,card,card", tag + ": order " + got.order);
@@ -65,7 +64,7 @@ const { connect } = open;
     }
     assert.ok(/Both targets are in the docs table now/.test(got.cards[0]), tag + ": the body is in the card " + got.cards[0]);
     assert.ok(/A second message/.test(got.cards[2]) && /Another one/.test(got.cards[4]), tag + ": every message has a card");
-    assert.ok(await ev(`!/Agent message|Another AI agent/.test(Array.from(document.querySelectorAll("#log .msg.user")).map((n) => n.innerText).join(" "))`), tag + ": nothing of the agent message in a bubble");
+    assert.ok(!/Agent message|Another AI agent/.test(bubbles.join(" ")), tag + ": nothing of the agent message in a bubble");
     // The blue bubble is the user's: no agent card sits inside one.
     assert.ok(await ev(`!document.querySelector("#log .msg.user .notice")`), tag + ": no card inside a bubble");
     assert.ok(await ev(`document.documentElement.scrollWidth <= window.innerWidth + 1`), tag + ": no sideways scroll");
