@@ -48,7 +48,7 @@ func (f *fakeBrowser) Connected() (broker.Hello, bool) {
 	if !f.up {
 		return broker.Hello{}, false
 	}
-	return broker.Hello{Version: "0.2.0", Browser: "Firefox 157.0.1", Features: []string{"upload"}}, true
+	return broker.Hello{Version: "0.2.0", Browser: "Firefox 157.0.1", Features: []string{"upload"}, Dev: true}, true
 }
 
 func (f *fakeBrowser) Changed() <-chan struct{} {
@@ -148,7 +148,7 @@ func TestBrowserStatus(t *testing.T) {
 	}
 	fb.set(true)
 	if st := recv(t, got); !st.Connected || st.Browser != "Firefox 157.0.1" || st.ExtensionVersion != "0.2.0" ||
-		len(st.ExtensionFeatures) != 1 || st.ExtensionFeatures[0] != "upload" {
+		len(st.ExtensionFeatures) != 1 || st.ExtensionFeatures[0] != "upload" || !st.ExtensionDev {
 		t.Fatalf("status after connect = %+v", st)
 	}
 	fb.set(false)

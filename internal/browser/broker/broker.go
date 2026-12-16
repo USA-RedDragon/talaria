@@ -137,6 +137,13 @@ type Message struct {
 	// background.js FEATURES). Empty from an extension older than 0.32.22,
 	// which the plugin maps by its version.
 	Features []string `json:"features,omitempty"`
+	// InstallType is management.getSelf().installType in the hello:
+	// "normal" for an installed release, "development" for an unpacked or
+	// temporary add-on. Empty from an extension older than 0.32.66.
+	InstallType string `json:"install_type,omitempty"`
+	// Standby in the hello: the extension lost its place to another one
+	// and retries on its own; it connects only while nobody else is.
+	Standby bool `json:"standby,omitempty"`
 	// DaemonVersion and PluginVersion are in the config message: the
 	// release versions of the daemon and of the plugin it talks to. An
 	// extension older than either asks Firefox for an update.
@@ -205,6 +212,11 @@ type Hello struct {
 	UpdateVersion string
 	Build         string
 	Features      []string
+	// Dev is a development build: loaded unpacked or as a temporary
+	// add-on (install type "development"), or without the build digest
+	// every release carries. It never takes the place of an installed
+	// extension.
+	Dev bool
 }
 
 // Options configure a Broker.
@@ -268,8 +280,9 @@ func (e *Error) Error() string { return e.Op + ": " + e.Message }
 // to trying it and failing.
 func (e *Error) Refused() bool { return e.Code == CodeRefused }
 
-// Broker serves one extension connection at a time; a newer one replaces
-// the older.
+// Broker serves one extension connection at a time. A newer one replaces
+// the older, except that a development build never replaces an installed
+// extension and a standby hello never replaces anyone (yields).
 type Broker struct {
 	opts Options
 	ln   *net.UnixListener
@@ -480,11 +493,21 @@ func (b *Broker) connect(ctx context.Context, c net.Conn, hh Message) {
 	}
 	if hh.ExtensionID == DiagnosticChromiumID || b.opts.managed() {
 		cn.hello.Engine, cn.hello.InstallationID = eh.Engine, eh.InstallationID
+	} else {
+		cn.hello.Dev = devBuild(eh)
 	}
 	b.mu.Lock()
 	if b.closed || (b.installation != "" && b.installation != cn.hello.InstallationID) {
 		b.mu.Unlock()
 		_ = c.Close()
+		return
+	}
+	if yields(b.cur, cn.hello, eh.Standby) {
+		b.mu.Unlock()
+		// replaced makes the extension stand by instead of retrying at once.
+		_ = cn.write(Message{Type: TypeReplaced})
+		_ = c.Close()
+		slog.Debug("Browser extension standing by", "version", eh.Version, "dev", cn.hello.Dev, "host_pid", hh.HostPID)
 		return
 	}
 	if err := cn.write(b.configLocked()); err != nil {
@@ -505,9 +528,31 @@ func (b *Broker) connect(ctx context.Context, c net.Conn, hh Message) {
 		_ = old.write(Message{Type: TypeReplaced})
 		old.close()
 	}
-	slog.Info("Browser extension connected", "version", eh.Version, "browser", eh.Browser, "host_pid", hh.HostPID)
+	slog.Info("Browser extension connected", "version", eh.Version, "browser", eh.Browser, "host_pid", hh.HostPID,
+		"dev", cn.hello.Dev)
 	b.readLoop(ctx, cn)
 	b.drop(cn)
+}
+
+// devBuild reports a Firefox hello from a development build: one Firefox
+// loaded unpacked or as a temporary add-on, or one without the build
+// digest that every release since 0.32.11 carries (a test harness loading
+// extension/core from an older checkout).
+func devBuild(m Message) bool {
+	return m.InstallType == "development" || m.Build == ""
+}
+
+// yields reports whether a new connection must leave cur in place: a
+// development build never displaces an installed extension, and a standby
+// hello displaces only a development build. Call with mu held.
+func yields(cur *conn, next Hello, standby bool) bool {
+	if cur == nil {
+		return false
+	}
+	if next.Dev && !cur.hello.Dev {
+		return true
+	}
+	return standby && (next.Dev || !cur.hello.Dev)
 }
 
 func (b *Broker) drop(cn *conn) {

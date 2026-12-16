@@ -1476,7 +1476,7 @@ func (s *session) browserStatus(ctx context.Context) {
 			st.Connected, st.Browser, st.ExtensionVersion = true, h.Browser, h.Version
 			st.ExtensionUpdate, st.ExtensionUpdateVersion = h.Update, h.UpdateVersion
 			st.ExtensionBuild, st.ExtensionShipped = h.Build, firefox.Build()
-			st.ExtensionFeatures = h.Features
+			st.ExtensionFeatures, st.ExtensionDev = h.Features, h.Dev
 		}
 		st.CanStart = s.c.opts.StartBrowser != nil
 		if !reflect.DeepEqual(st, last) {
