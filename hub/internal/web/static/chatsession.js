@@ -921,9 +921,16 @@ window.HubChatSession = (() => {
       // rewrote the transcript, but what this view shows is what happened.
       continueAfterCompaction(s, fresh) {
         this.host.clearAway();
-        if (!this.compactionNew) this.compacted();
-        for (const text of fresh) this.handoffs.add(this.ui.hash(text));
-        if (fresh.length) this.compactionNew = 0;
+        if (fresh.length) {
+          // The summary Hermes stored is the card: it takes the place of the bare note a status or the
+          // usage counter drew for the same compaction.
+          if (this.compactionNote) this.compactionNote.remove();
+          this.compactionNote = null;
+          for (const text of fresh) this.originCard1(window.HubOrigin.classify({ role: "user", text }), text);
+          // A status or counter that tells of the same compaction after this adds nothing.
+          this.compactedAt = Date.now();
+          this.compactionNew = 0;
+        } else if (!this.compactionNew) this.compacted();
         this.canBackground = !!s.tool_background;
         this.host.setTitle(s.title);
         this.setRunning(s.running);

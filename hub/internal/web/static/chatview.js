@@ -616,7 +616,8 @@ window.HubChatView = (() => {
       if (last && Math.abs(now - last) < compactionSpan) return;
       if (typeof this.compactions === "number") this.compactions++;
       this.compactionNew = Date.now();
-      this.add(this.env.el("div", "note", "Older messages were summarized to make room."));
+      this.compactionNote = this.env.el("div", "note", "Older messages were summarized to make room.");
+      this.add(this.compactionNote);
     }
 
     setStatus(text) {

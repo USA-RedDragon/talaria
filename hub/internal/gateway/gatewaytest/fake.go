@@ -310,6 +310,8 @@ type Gateway struct {
 	skills          map[string]func(string) string
 	compressed      []string
 	compressGate    chan struct{}
+	compressHandoff string
+	compressKeep    int
 	// stalls hold the next call of a method on its connection (StallNext).
 	stalls map[string]chan struct{}
 	// resumeDelay is how long session.resume takes (SlowResume).

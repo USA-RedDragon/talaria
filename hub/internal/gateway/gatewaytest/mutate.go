@@ -302,7 +302,23 @@ func (g *Gateway) compress(s *Session, payload, result map[string]any) string {
 	summary := map[string]any{"headline": headline, "note": nil}
 	summary["token_line"] = "Approx request size: ~100 → ~10 tokens"
 	result["summary"] = summary
+	if g.compressHandoff != "" {
+		// Hermes commits the summary in place: the rows before the last keep become one handoff row,
+		// and no status event tells viewers (the mutation's own updated event is all they get).
+		row := map[string]any{kRole: roleUser, kText: g.compressHandoff,
+			kDisplayMeta: Authored("hermes", "compaction")}
+		tail := s.Messages[max(0, len(s.Messages)-g.compressKeep):]
+		s.Messages = append([]map[string]any{row}, tail...)
+	}
 	return ""
+}
+
+// CompressInto makes a compress mutation commit as Hermes does: the rows
+// before the last keep become one handoff row (handoff is its text).
+func (g *Gateway) CompressInto(handoff string, keep int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.compressHandoff, g.compressKeep = handoff, keep
 }
 
 // Authored is the display_metadata of a row written by by, with the kind of
