@@ -772,19 +772,21 @@ func (b *Broker) startDNS(parent context.Context, cn *conn, m Message) {
 	}()
 	go func() {
 		defer cancel()
-		defer release()
 		fail := func(code, msg string) Message {
 			return Message{Type: TypeDNSResult, ID: m.ID, Code: code, Error: msg}
 		}
 		var out Message
 		select {
 		case <-cn.done:
+			release()
 			return
 		case <-ctx.Done():
 			out = fail(CodeDNSTimeout, "lookup timed out")
 		case r := <-ch:
 			out = answer(m.ID, r.addrs, r.err, fail)
 		}
+		// The peer can reuse an ID as soon as it reads this reply.
+		release()
 		_ = cn.write(out)
 	}()
 }

@@ -136,8 +136,15 @@ function installPolicy(osName, values, caPem, home) {
     run("certutil", ["-N", "-d", db, "--empty-password"]);
     run("certutil", ["-A", "-d", db, "-t", "C,,", "-n", "talaria-managed-ca", "-i", caPem]);
   } else if (osName === "darwin") {
-    for (const [k, v] of Object.entries(values)) sudo("defaults", ["write", MAC_PLIST, k, "-array", ...v]);
-    sudo("chmod", ["644", `${MAC_PLIST}.plist`]);
+    const plist = `${MAC_PLIST}.plist`;
+    // defaults write is asynchronous and cannot create the managed parent.
+    sudo("mkdir", ["-p", path.dirname(plist)]);
+    if (fs.existsSync(plist)) die("refusing to replace an existing Chrome plist");
+    const src = path.join(home, "policy.json");
+    fs.writeFileSync(src, JSON.stringify(values));
+    run("plutil", ["-convert", "xml1", "-o", `${src}.plist`, src]);
+    sudo("install", ["-o", "root", "-g", "wheel", "-m", "0644", `${src}.plist`, plist]);
+    sudo("plutil", ["-lint", plist]);
     sudo("security", ["add-trusted-cert", "-d", "-r", "trustRoot", "-k", "/Library/Keychains/System.keychain", caPem]);
   } else if (osName === "win32") {
     for (const [k, v] of Object.entries(values)) {

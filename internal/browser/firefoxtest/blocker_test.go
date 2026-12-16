@@ -683,7 +683,6 @@ func (r *blockerRun) downloads(ctx context.Context) {
 	site := newBlockerSite(ctx, r.t)
 	site.attachment("/file")
 	site.attachment("/slow-file")
-	site.page("/ok", bkOKTitle, "<p>ok</p>")
 	file := site.url(bkDL, "/file")
 
 	got, _ := r.openDownload(ctx, site, "/file")
@@ -719,7 +718,8 @@ func (r *blockerRun) downloads(ctx context.Context) {
 	}
 	got, _ = r.openDownload(ctx, site, "/file")
 	r.awaitCancel(ctx, site, "", file, 3)
-	other, _, _, err := r.open(ctx, site.url(bkPublic, "/ok"))
+	// Keep the control page and its automatic favicon off the download server.
+	other, _, _, err := r.open(ctx, okSite(ctx, r.t).url(bkPublic, "/ok"))
 	if err != nil || other.TabID == got.TabID || other.TabID <= 0 {
 		r.t.Fatalf("second tab %+v (err %v), first %+v", other, err, got)
 	}
