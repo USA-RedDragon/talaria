@@ -2810,7 +2810,7 @@ def extension_stale(conn: Any) -> str:
     earlier signed extension has the same digest, so a lower extension version alone is fine."""
     info = getattr(conn, "browser", None) or {}
     shipped = info.get("extension_shipped")
-    if not shipped or not info.get("connected") or info.get("extension_build") == shipped:
+    if not shipped or not info.get("connected") or info.get("extension_build") == shipped or dev_extension(conn):
         return ""
     daemon = getattr(conn, "client_version", "") or ""
     where = conn.name or conn.device_id
@@ -2868,8 +2868,10 @@ def missing_features(conn: Any, needs: Any) -> list:
 
 def unsupported_extension(conn: Any) -> bool:
     """Only an extension below MIN_EXTENSION_VERSION is unsupported; the floor moves by a deliberate change."""
-    ext = (getattr(conn, "browser", None) or {}).get("extension_version")
-    return bool((getattr(conn, "browser", None) or {}).get("connected")) and _older(ext, MIN_EXTENSION_VERSION)
+    info = getattr(conn, "browser", None) or {}
+    if dev_extension(conn):
+        return False
+    return bool(info.get("connected")) and _older(info.get("extension_version"), MIN_EXTENSION_VERSION)
 
 
 def needed_features(tool_name: str, args: dict) -> set:
@@ -2883,7 +2885,26 @@ def needed_features(tool_name: str, args: dict) -> set:
     return set()
 
 
+def dev_extension(conn: Any) -> bool:
+    """A development build of the extension (unpacked or temporary): the daemon flags it, and it
+    reports its features. A release before 0.32.11 also lacks the build digest the daemon flags,
+    but sends no feature list, so it stays an old release."""
+    info = getattr(conn, "browser", None) or {}
+    return bool(info.get("extension_dev")) and isinstance(info.get("extension_features"), list)
+
+
+def _dev_note(conn: Any) -> str:
+    """Plain words for a development build of the extension: its version is the source template's."""
+    where = conn.name or conn.device_id
+    ext = (getattr(conn, "browser", None) or {}).get("extension_version") or "unknown"
+    return (f"The Talaria Firefox extension on {where} is a development build (unpacked or temporary, version {ext} "
+            f"from the source tree), not a release, so its version says nothing about updates. An installed "
+            f"extension takes its place as soon as it connects.")
+
+
 def _update_steps(conn: Any) -> str:
+    if dev_extension(conn):
+        return _dev_note(conn)
     where = conn.name or conn.device_id
     ext = (getattr(conn, "browser", None) or {}).get("extension_version") or "unknown"
     return f"The Talaria Firefox extension on {where} is {ext}. To update it, open about:addons in Firefox, click the gear button, then Check for Updates."
@@ -2910,6 +2931,8 @@ def extension_update_note(conn: Any) -> str:
     The extension version moves only when the extension changes, so older is not always a problem:
     an extension that reports it asked Firefox and heard there is no update says nothing here."""
     info = getattr(conn, "browser", None) or {}
+    if dev_extension(conn):
+        return _dev_note(conn) if info.get("connected") else ""
     if info.get("extension_shipped"):
         return extension_stale(conn)
     ext = info.get("extension_version")

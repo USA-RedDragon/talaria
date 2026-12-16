@@ -443,6 +443,40 @@ class ToolTests(BrowserBase):
         self.assertFalse(self.run_tool("browser_status")["extension_supported"])
         self.assertEqual(self.run_tool("browser_tabs", action="list").get("error"), None)
 
+    def test_a_development_build_is_named_and_never_told_to_update(self):
+        # A test harness's unpacked extension reports the source template's version: it is no
+        # old release, so nothing may refuse it as outdated or send the user to about:addons.
+        conn = self._old_extension("0.3.0", features=sorted(browser.FEATURES_SINCE))
+        conn.browser["extension_dev"] = True
+        self.assertFalse(browser.unsupported_extension(conn))
+        self.assertEqual(browser.missing_features(conn, {"upload"}), [])
+        self.assertEqual(browser.extension_stale(conn), "")
+        out = self.run_tool("browser_status")
+        self.assertTrue(out["extension_supported"])
+        self.assertTrue(out["extension_dev"])
+        self.assertIn("development build", out["extension_update_note"])
+        self.assertNotIn("about:addons", out["extension_update_note"])
+        out = self.run_tool("browser_eval", tab_id=7, script="return 1")
+        self.assertNotIn("about:addons", str(out))
+
+    def test_an_old_release_without_a_feature_list_is_not_a_development_build(self):
+        # A release before 0.32.11 sends no build digest, so the daemon flags it as a development
+        # build; it also sends no feature list, which every development build since 0.32.22 does.
+        conn = self._old_extension("0.32.5")
+        conn.browser.pop("extension_features", None)
+        conn.browser["extension_dev"] = True
+        self.assertTrue(browser.unsupported_extension(conn))
+        self.assertIn("about:addons", self.run_tool("browser_eval", tab_id=7, script="return 1")["error"])
+
+    def test_the_status_message_keeps_the_dev_flag(self):
+        conn = self.device.conn
+        on_browser = core.Hub._on_browser
+        on_browser(self.device, conn, {"type": "browser_status", "connected": True, "extension_version": "0.3.0",
+                                       "extension_dev": True})
+        self.assertIs(conn.browser.get("extension_dev"), True)
+        on_browser(self.device, conn, {"type": "browser_status", "connected": True, "extension_dev": "yes"})
+        self.assertNotIn("extension_dev", conn.browser)
+
     def test_the_floor_is_not_the_shipped_extension(self):
         shipped = core.PLUGIN_VERSION
         self.assertNotEqual(browser.MIN_EXTENSION_VERSION, shipped)
