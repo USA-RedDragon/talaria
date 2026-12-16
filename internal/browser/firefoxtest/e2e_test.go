@@ -211,6 +211,11 @@ func startFirefox(ctx context.Context, t *testing.T) (*broker.Broker, *bidi.Clie
 // in front of the broker, which trusts the hub key in the returned rig.
 func startFirefoxGrants(ctx context.Context, t *testing.T) (*broker.Broker, *bidi.Client, *grantRig) {
 	t.Helper()
+	return startFirefoxWithFixture(ctx, t, nil)
+}
+
+func startFirefoxWithFixture(ctx context.Context, t *testing.T, prepare func(profile, ext string, opts *broker.Options)) (*broker.Broker, *bidi.Client, *grantRig) {
+	t.Helper()
 	root := t.TempDir() // honors TMPDIR; removed after the Firefox cleanup below
 	home := filepath.Join(root, "home")
 	profile := filepath.Join(root, "profile")
@@ -235,11 +240,15 @@ func startFirefoxGrants(ctx context.Context, t *testing.T) (*broker.Broker, *bid
 	}
 
 	sock := filepath.Join(root, "state", broker.SocketName)
-	b, err := broker.Listen(broker.Options{Path: sock, ExtensionID: host.ExtensionID,
+	opts := broker.Options{Path: sock, ExtensionID: host.ExtensionID,
 		AllowHosts: []string{loopback, crossHost, confirmHost, loginHost, otherLoginHost, twoLoginHost, grantHost, postHost,
 			siteFormHost, siteAPIHost},
 		ConfirmHosts: []string{confirmHost}, DaemonVersion: e2eDaemonVersion,
-		AutologinHosts: []string{loginHost, twoLoginHost}, AutologinMethods: map[string]string{loginHost: pickerMethod}, HubURL: e2eHubURL})
+		AutologinHosts: []string{loginHost, twoLoginHost}, AutologinMethods: map[string]string{loginHost: pickerMethod}, HubURL: e2eHubURL}
+	if prepare != nil {
+		prepare(profile, extDir, &opts)
+	}
+	b, err := broker.Listen(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
