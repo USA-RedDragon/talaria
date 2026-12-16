@@ -13,6 +13,7 @@ on:
       - extension/**
       - internal/browser/**
       - internal/device/**
+      - passkeygrant/**
       - plugin/**
       - scripts/test-plugin.sh
       - .github/workflows/firefox-e2e.yaml
@@ -23,6 +24,7 @@ on:
       - extension/**
       - internal/browser/**
       - internal/device/**
+      - passkeygrant/**
       - plugin/**
       - scripts/test-plugin.sh
       - .github/workflows/firefox-e2e.yaml
@@ -74,7 +76,7 @@ jobs:
           echo "HERMES_PYTHON=$PWD/.venv/bin/python" >> "$GITHUB_ENV"
 
       - name: Common extension and worker tests
-        run: nice -n 19 node --test extension/core/*_test.js
+        run: nice -n 19 node --test extension/core/*_test.js extension/core/passkey/*_test.js
 
       - name: Stage one on Firefox
         env:
@@ -91,7 +93,7 @@ jobs:
       - name: End-to-end test
         env:
           HERMES_BROWSER_E2E: "1"
-        run: go test -count=1 -v -timeout 15m -run 'TestFirefoxEndToEnd|TestFirefoxBatchFlow|TestFirefoxSkillScriptPageLoads|TestFirefoxWriteScriptSiblingHost|TestExtensionRequestsUpdateCheck|TestFirefoxUploadTypeDownload|TestFirefoxHungScriptHeals|TestFirefoxLastTab' ./internal/browser/firefoxtest/
+        run: go test -count=1 -v -timeout 15m -run 'TestFirefoxEndToEnd|TestFirefoxBatchFlow|TestFirefoxSkillScriptPageLoads|TestFirefoxWriteScriptSiblingHost|TestExtensionRequestsUpdateCheck|TestFirefoxUploadTypeDownload|TestFirefoxHungScriptHeals|TestFirefoxLastTab|TestFirefoxPasskey' ./internal/browser/firefoxtest/
 
   chromium:
     name: Stage one on unpacked Chrome for Testing

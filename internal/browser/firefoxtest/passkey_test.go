@@ -78,6 +78,8 @@ type pkRP struct {
 	creds     map[string][]byte // credential id -> COSE EC2 public key
 	used      map[string]bool
 	addr      string
+	// accepted counts the ceremonies the RP verified.
+	accepted int
 }
 
 func newPkRP(t *testing.T) *pkRP {
@@ -105,11 +107,15 @@ func newPkRP(t *testing.T) *pkRP {
 func (rp *pkRP) url() string  { return "http://" + rp.addr + "/" }
 func (rp *pkRP) rpID() string { return "127.0.0.1" }
 
-func (rp *pkRP) options(w http.ResponseWriter, _ *http.Request) {
+// options answers both ceremonies' options; ?uv=1 makes user verification
+// required, and the RP then refuses an answer without the UV flag.
+func (rp *pkRP) options(w http.ResponseWriter, r *http.Request) {
 	rp.mu.Lock()
 	defer rp.mu.Unlock()
-	uv := rp.uv
+	uv := r.URL.Query().Get("uv") == "1"
+	rp.uv = uv
 	out := map[string]any{"challenge": b64(rp.challenge),
+		"userVerification": map[bool]string{true: "required", false: "discouraged"}[uv],
 		"pubKeyCredParams": []map[string]any{{hostType: "public-key", "alg": -7}},
 		"rp":               map[string]string{"id": rp.rpID(), rpName: "e2e RP"},
 		"user":             map[string]string{"id": b64([]byte("user-1")), "name": "jacob", "displayName": "Jacob"},
@@ -171,6 +177,7 @@ func (rp *pkRP) check(cred map[string]any) (bool, string) {
 	if rp.uv && flags&0x04 == 0 {
 		return false, "user verification required"
 	}
+	rp.accepted++
 	return true, ""
 }
 
@@ -401,7 +408,8 @@ func cborValue(b []byte) ([]byte, any, error) {
 }
 
 const (
-	rpName = "name"
+	rpName   = "name"
+	actCreds = "creds"
 )
 
 var pkPage = //nolint:gochecknoglobals // the RP fixture page, fixed
@@ -467,6 +475,39 @@ func TestFirefoxPasskey(t *testing.T) { //nolint:paralleltest // one Firefox at 
 	}
 	t.Log("signed in with the device grant")
 
+	// The grant's approval was verified with a fresh sign-in (auth_time a
+	// minute before it was made), so a site that requires user
+	// verification gets the UV flag.
+	if uvAuth := runCeremonyUV(ctx, t, bcA, rp, "auth", true); uvAuth.Error != "" || !uvAuth.Verify.OK {
+		t.Fatalf("required-UV sign-in on a fresh grant failed: %+v %s", uvAuth.Verify, uvAuth.Error)
+	}
+	t.Log("signed in with user verification required, under a fresh grant")
+
+	// The hub's Settings read the credential's metadata through the gate:
+	// the account the site sent, no keys.
+	creds := gateOp(ctx, t, gateA, map[string]any{grantAction: actCreds})
+	if !strings.Contains(creds, `"account":"jacob"`) || strings.Contains(creds, "pkcs8") {
+		t.Fatalf("creds = %s", creds)
+	}
+
+	// A backup made in profile A's Backups window, which the hub opened.
+	blob := exportBackup(ctx, t, gateA, bcA, rp)
+
+	// Without a grant the extension signs nothing: it declines and the
+	// page's call goes to Firefox's own WebAuthn.
+	gateOp(ctx, t, gateA, map[string]any{grantAction: "revoke", "rp_id": rp.rpID(), "origin": rp.urlOrigin()})
+	before := rp.acceptedCount()
+	rp.nextChallenge()
+	evalInTab(ctx, bcA, rp.addr, `window.__talariaPaths = []; window.ceremony("auth", false); "started"`)
+	waitPath(ctx, t, bcA, rp.addr, "native-get")
+	if paths := evalValue(ctx, bcA, rp.addr, `JSON.stringify(window.__talariaPaths)`); strings.Contains(paths, "talaria-get") {
+		t.Fatalf("the extension answered without a grant: %s", paths)
+	}
+	if rp.acceptedCount() != before {
+		t.Fatal("the RP accepted a sign-in without a grant")
+	}
+	t.Log("no grant: the extension declined and native WebAuthn took over")
+
 	// The vault reached the hub, so a second profile signs in with the same
 	// credential after unlocking with the same passphrase.
 	hub.mu.Lock()
@@ -487,6 +528,138 @@ func TestFirefoxPasskey(t *testing.T) { //nolint:paralleltest // one Firefox at 
 		t.Fatalf("the second profile could not sign in with the synced passkey: %+v %s", again.Verify, again.Error)
 	}
 	t.Log("profile B signed in with the credential profile A registered")
+
+	// B's grant was approved without a fresh sign-in, so a site that
+	// requires user verification is refused, never signed for.
+	before = rp.acceptedCount()
+	if noUV := runCeremonyUV(ctx, t, bcB, rp, "auth", true); !strings.Contains(noUV.Error, "verification required") {
+		t.Fatalf("required UV under an unverified grant = %+v", noUV)
+	}
+	if rp.acceptedCount() != before {
+		t.Fatal("the RP accepted a required-UV sign-in under an unverified grant")
+	}
+	t.Log("required UV refused under an unverified grant")
+
+	// A fresh profile on a hub with no vault gets the passkey only from the
+	// backup file: first-run passphrase, Restore in the Backups window, then
+	// a sign-in under its own grant.
+	lone := newPkHub(t)
+	lone.keys, lone.key = hub.keys, hub.key
+	bC, bcC, rigC := startFirefoxGrants(ctx, t)
+	gateC := newPasskeyGate(t, lone, bC, rigC, t.TempDir())
+	openRP(ctx, t, bC, rp)
+	restoreBackup(ctx, t, gateC, bcC, rp, blob)
+	addPasskeyGrant(ctx, t, gateC, lone, rp, passkeygrant.ScopeDevice, 0)
+	if res := runCeremony(ctx, t, bcC, bC, rp, "auth"); res.Error != "" || !res.Verify.OK {
+		t.Fatalf("the restored passkey did not sign in: %+v %s", res.Verify, res.Error)
+	}
+	t.Log("backup restored into a fresh profile and signed in")
+}
+
+func (rp *pkRP) acceptedCount() int {
+	rp.mu.Lock()
+	defer rp.mu.Unlock()
+	return rp.accepted
+}
+
+// gateOp runs one passkey_grants action and returns its JSON answer.
+func gateOp(ctx context.Context, t *testing.T, gate *grants.Gate, args map[string]any) string {
+	t.Helper()
+	out, err := gate.Call(ctx, grants.PasskeyOpName, args)
+	if err != nil {
+		t.Fatalf("passkey_grants %v: %v", args["action"], err)
+	}
+	return string(out)
+}
+
+// runCeremonyUV starts one ceremony, with user verification required when
+// uv, and waits for its answer.
+func runCeremonyUV(ctx context.Context, t *testing.T, bc *bidi.Client, rp *pkRP, kind string, uv bool) ceremonyOut {
+	t.Helper()
+	rp.nextChallenge()
+	flag := "false"
+	if uv {
+		flag = "true"
+	}
+	evalInTab(ctx, bc, rp.addr, `window.ceremony("`+kind+`", `+flag+`); "started"`)
+	return waitCeremony(ctx, t, bc, rp.addr)
+}
+
+// waitPath waits until the page's shim recorded the path.
+func waitPath(ctx context.Context, t *testing.T, bc *bidi.Client, addr, path string) {
+	t.Helper()
+	deadline := time.Now().Add(time.Minute)
+	for time.Now().Before(deadline) {
+		if strings.Contains(evalValue(ctx, bc, addr, `JSON.stringify(window.__talariaPaths || [])`), path) {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatalf("the page never took the %s path", path)
+}
+
+// openWindow asks the extension, through the gate as the hub does, to open
+// its Backups or Delete window for the RP's passkey.
+func openWindow(ctx context.Context, t *testing.T, gate *grants.Gate, rp *pkRP, window string) {
+	t.Helper()
+	out := gateOp(ctx, t, gate, map[string]any{grantAction: "open", "rp_id": rp.rpID(), "origin": rp.urlOrigin(), "window": window})
+	if !strings.Contains(out, `"opened":true`) {
+		t.Fatalf("open %s = %s", window, out)
+	}
+}
+
+// exportBackup opens the Backups window and makes an encrypted backup with
+// its own passphrase, as the Export button does, returning the file's text.
+func exportBackup(ctx context.Context, t *testing.T, gate *grants.Gate, bc *bidi.Client, rp *pkRP) string {
+	t.Helper()
+	openWindow(ctx, t, gate, rp, "backups")
+	driveWindow(ctx, t, bc, "backups", `window.__blob = "";
+browser.runtime.sendMessage({type: "passkey_ui", cmd: "export", passphrase: "backup words"})
+  .then((o) => { window.__blob = o && o.blob ? JSON.stringify(o.blob) : "error:" + JSON.stringify(o); });
+return "export-clicked";`)
+	deadline := time.Now().Add(time.Minute)
+	for time.Now().Before(deadline) {
+		blob := evalValue(ctx, bc, "passkey.html", `window.__blob || ""`)
+		if strings.HasPrefix(blob, "{") {
+			if strings.Contains(blob, "pkcs8") || !strings.Contains(blob, `"ct"`) {
+				t.Fatalf("the backup is not an encrypted envelope: %s", blob)
+			}
+			evalInTab(ctx, bc, "passkey.html", `window.close(); "closed"`)
+			if !strings.Contains(gateOp(ctx, t, gate, map[string]any{grantAction: actCreds}), `"last_backup":0`) {
+				return blob
+			}
+			t.Fatal("the backup did not set the credential's last backup")
+		}
+		if strings.HasPrefix(blob, "error:") {
+			t.Fatalf("export failed: %s", blob)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatal("the export never answered")
+	return ""
+}
+
+// restoreBackup drives a fresh profile: the hub opens Backups, the first-run
+// window sets the passphrase, and Restore from file takes the backup with
+// its own passphrase. The file picker's choice is set on the window.
+func restoreBackup(ctx context.Context, t *testing.T, gate *grants.Gate, bc *bidi.Client, rp *pkRP, blob string) {
+	t.Helper()
+	openWindow(ctx, t, gate, rp, "backups")
+	driveWindow(ctx, t, bc, "unlock", `const v=i=>{const e=document.getElementById(i);if(e)e.value="fresh profile";};v("pw");v("pw2");document.querySelector('[data-act=unlock]').click();return "unlock-clicked";`)
+	driveWindow(ctx, t, bc, "backups", `const b=document.querySelector('[data-act=import]');if(!b)return "no";b.click();return "import-clicked";`)
+	js, err := json.Marshal(blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	driveWindow(ctx, t, bc, "backups", `const r=document.querySelector('[data-act=restore]');const p=document.getElementById("pw");if(!r||!p)return "no";window.__passkeyBlob=`+string(js)+`;p.value="backup words";r.click();return "restore-clicked";`)
+	deadline := time.Now().Add(time.Minute)
+	for time.Now().Before(deadline) {
+		if strings.Contains(gateOp(ctx, t, gate, map[string]any{grantAction: actCreds}), `"account":"jacob"`) {
+			return
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	t.Fatal("the restore never brought the passkey into the fresh profile")
 }
 
 type ceremonyOut struct {
@@ -617,7 +790,7 @@ func addPasskeyGrant(ctx context.Context, t *testing.T, gate *grants.Gate, hub *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := gate.Call(ctx, grants.PasskeyOpName, map[string]any{"action": "add", "token": tok}); err != nil {
+	if _, err := gate.Call(ctx, grants.PasskeyOpName, map[string]any{grantAction: "add", "token": tok}); err != nil {
 		t.Fatal(err)
 	}
 }
