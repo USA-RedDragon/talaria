@@ -178,7 +178,29 @@ exports.launch = (bin, dir) => {
     };
     // on calls fn with the params of each protocol event of that method.
     const on = (method, fn) => { if (!listeners.has(method)) listeners.set(method, []); listeners.get(method).push(fn); };
-    return { send, on, ev, load, target: require("./target.js")(ev), steady: (el, what) => steady(ev, el, what), poll: (fn, what) => poll(fn, what), until: (expr, what) => until(ev, expr, what), frames: (n) => frames(ev, n), close: () => { sock.close(); proc.kill(); } };
+    // hold stops the page's requests whose URL matches pattern (a Fetch urlPattern) before they leave,
+    // so a step that races their answers happens first in every run. paused() waits for one to be
+    // stopped; release() lets the stopped ones go and every later one through.
+    const hold = async (pattern) => {
+      const held = [];
+      const waiting = [];
+      let released = false;
+      on("Fetch.requestPaused", (p) => {
+        if (released) { send("Fetch.continueRequest", { requestId: p.requestId }).catch(() => {}); return; }
+        held.push(p.requestId);
+        waiting.splice(0).forEach((w) => w());
+      });
+      await send("Fetch.enable", { patterns: [{ urlPattern: pattern, requestStage: "Request" }] });
+      return {
+        paused: () => (held.length ? Promise.resolve() : within(new Promise((res) => waiting.push(res)), TIMEOUT, "the page to request " + pattern)),
+        release: async () => {
+          released = true;
+          for (const id of held.splice(0)) await send("Fetch.continueRequest", { requestId: id });
+          await send("Fetch.disable");
+        },
+      };
+    };
+    return { send, on, ev, load, hold, target: require("./target.js")(ev), steady: (el, what) => steady(ev, el, what), poll: (fn, what) => poll(fn, what), until: (expr, what) => until(ev, expr, what), frames: (n) => frames(ev, n), close: () => { sock.close(); proc.kill(); } };
   }
   return { proc, connect };
 };
