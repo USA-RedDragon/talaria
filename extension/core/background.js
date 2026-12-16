@@ -13,6 +13,10 @@ const HOSTS = platform?.hosts || ["talaria", "hermes_device"];
 let hostIndex = 0;
 const GROUP_TITLE = "Talaria";
 const RETRY_MS = 5000;
+// STANDBY_MS is how often an extension that another Firefox displaced asks
+// to come back. It connects on standby, which the daemon accepts only
+// while no other extension is connected, so two Firefoxes never take turns.
+const STANDBY_MS = 15000;
 const LOAD_TIMEOUT_MS = 30000;
 const LOAD_PROBE_MS = 500;
 const MAX_TEXT = 100000;
@@ -53,7 +57,8 @@ const MODIFIERS = {
 let port = null;
 let connecting = false;
 // replaced is set when the daemon took a newer connection (another Firefox
-// with this extension). This one then waits for a click on its button.
+// with this extension). This one then retries on standby, and takes over at
+// once on a click on its button.
 let replaced = false;
 let groupId = null;
 let inflight = 0;
@@ -167,9 +172,7 @@ async function connect() {
     port = null;
     platform?.disconnected?.();
     showStatus();
-    if (!replaced) {
-      setTimeout(connect, RETRY_MS);
-    }
+    setTimeout(connect, replaced ? STANDBY_MS : RETRY_MS);
   });
   try {
     const info = platform?.identity ? await platform.identity() : await firefoxIdentity();
@@ -177,6 +180,8 @@ async function connect() {
       type: "hello",
       version: browser.runtime.getManifest().version,
       build: await ownBuild(),
+      install_type: await installType(),
+      ...(replaced ? { standby: true } : {}),
       ...info,
       update: updateState,
       update_version: updateVersion,
@@ -186,6 +191,17 @@ async function connect() {
     showStatus();
   } catch (e) {
     // The port went away before the hello; onDisconnect retries.
+  }
+}
+
+// installType is how the browser installed this extension: "normal" for a
+// release, "development" for an unpacked or temporary add-on (a test
+// harness), which the daemon never lets displace an installed one.
+async function installType() {
+  try {
+    return String((await browser.management.getSelf()).installType || "");
+  } catch (e) {
+    return "";
   }
 }
 
@@ -224,6 +240,8 @@ async function onMessage(msg) {
     return;
   }
   if (msg && msg.type === "config") {
+    // The daemon took this connection: any standby is over.
+    replaced = false;
     globalThis.talariaPasskey?.config(msg);
     allowHosts = new Set((msg.allow_hosts || []).map((h) => h.toLowerCase()));
     confirmHosts = (msg.confirm_hosts || []).map((h) => String(h).toLowerCase().replace(/\.$/, "")).filter(Boolean);

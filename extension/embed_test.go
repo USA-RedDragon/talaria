@@ -28,6 +28,28 @@ func TestValidVersion(t *testing.T) {
 	}
 }
 
+// TestSourceManifestIsNoRelease keeps the version in the source manifest at
+// 0.0.0: a release stamps its own version, so an unpacked extension that
+// reports the source's version cannot pass for an old release.
+func TestSourceManifestIsNoRelease(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"core/manifest.json"} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m struct {
+			Version string `json:"version"`
+		}
+		if err := json.Unmarshal(data, &m); err != nil {
+			t.Fatal(err)
+		}
+		if m.Version != "0.0.0" {
+			t.Errorf("%s version = %q, want 0.0.0", path, m.Version)
+		}
+	}
+}
+
 func TestManifestVersion(t *testing.T) {
 	t.Parallel()
 	orig, err := firefox.Files.ReadFile("manifest.json")
