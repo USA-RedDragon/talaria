@@ -38,7 +38,7 @@ function rig() {
   }
   // Sync is off: no daemon in these tests.
   ctx.talariaPasskeySend = () => {};
-  return { pk: ctx.talariaPasskey, opened, storage };
+  return { pk: ctx.talariaPasskey, opened, storage, setSend: (fn) => { ctx.talariaPasskeySend = fn; } };
 }
 
 async function enrolled(r) {
@@ -154,4 +154,26 @@ test('a backup restores into a fresh profile with its own backup passphrase', as
   assert.equal(st.enrolled, true);
   assert.equal(st.rp_name, 'Example Login');
   assert.equal(st.account, 'jacob@example.com');
+});
+
+test('a sync keeps the hub\'s list of computers for the Sync tab', async () => {
+  const r = rig();
+  await r.pk.state.ready;
+  r.pk.state.meta.synced = false;
+  assert.equal((await r.pk.unlock('pw')).ok, true);
+  r.pk.state.meta.synced = true;
+  const list = [
+    { id: 'd_1', name: 'Framework laptop', synced_at: 1800000000, this: false },
+    { id: 'd_2', name: 'desktop', synced_at: 1800000100, this: true },
+  ];
+  let vault = '';
+  r.setSend((msg) => {
+    const res = msg.args.action === 'get' ? { version: vault ? 1 : 0, vault, computers: [] } : { version: 1, computers: list };
+    if (msg.args.action === 'put') { vault = msg.args.vault; }
+    setImmediate(() => r.pk.daemonAnswer({ id: msg.id, ok: true, result: res }));
+  });
+  assert.equal(await r.pk.syncNow(), true);
+  const st = await r.pk.uiCommand({ cmd: 'state' }, {});
+  assert.deepEqual(st.meta.computers, list);
+  assert.equal(Object.keys(JSON.parse(JSON.stringify(st))).includes('vault'), false);
 });

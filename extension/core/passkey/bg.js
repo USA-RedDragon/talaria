@@ -94,8 +94,10 @@ globalThis.talariaPasskey = (() => {
   async function syncNow() {
     if (!state.unlocked) { return false; }
     const transport = (call) => daemonCall("passkey_vault", call);
-    const version = await SYNC.sync(state.store, state.passphrase, transport);
+    const info = {};
+    const version = await SYNC.sync(state.store, state.passphrase, transport, undefined, info);
     state.meta.vault_version = version;
+    state.meta.computers = info.computers;
     state.meta.last_sync = Date.now();
     state.meta.synced = true;
     await persist();

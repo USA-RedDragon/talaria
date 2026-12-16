@@ -46,11 +46,32 @@
   // siteRows are the Site and Account rows the mockup's Backups, Sync and
   // Delete windows start with.
   const siteRows = () => [['Site', data.origin || data.rpId || '—']].concat(data.account ? [['Account', data.account]] : []);
+  // ago words a sync time (ms) the way the mockup does: just now, minutes
+  // ago, then the day and time.
+  const clock = (d) => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(/\u202f/g, ' ');
   const ago = (t) => {
     const min = Math.floor((Date.now() - t) / 60000);
     if (min < 1) { return 'Synced just now'; }
     if (min < 60) { return `Synced ${min} minute${min === 1 ? '' : 's'} ago`; }
-    return 'Last sync ' + new Date(t).toLocaleString();
+    const d = new Date(t);
+    const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const back = Math.round((day(new Date()) - day(d)) / 86400000);
+    if (back === 0) { return 'Last sync today ' + clock(d); }
+    if (back === 1) { return 'Last sync yesterday ' + clock(d); }
+    return 'Last sync ' + d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' ' + clock(d);
+  };
+  // computerRows is the Which-computers list: This computer first, then the
+  // others newest first. The names come from the hub, so they are escaped
+  // like every other value; with no list from the hub only this computer
+  // shows.
+  const computerRows = (meta) => {
+    const list = Array.isArray(meta.computers) ? meta.computers : [];
+    const mine = list.find((c) => c && c.this);
+    const when = mine ? mine.synced_at * 1000 : meta.last_sync;
+    const rows = [['This computer', when ? ago(when) : 'Not synced yet']];
+    list.filter((c) => c && !c.this).sort((x, y) => y.synced_at - x.synced_at)
+      .forEach((c) => rows.push([c.name || 'Another computer', ago(c.synced_at * 1000)]));
+    return rows.map(([name, t]) => h`<div class="event"><strong>${name}</strong><small>${t}</small></div>`);
   };
   // fields, btn and row take plain strings and escape them; pass a Raw only
   // for markup this file wrote.
@@ -144,7 +165,7 @@
       return el(h`<h2>${siteName() || 'Passkey sync'}</h2>
         ${fields(siteRows().concat([['Sync', 'Synced through your hub'], ['Last sync', last]]))}
         <p>Which computers have it:</p>
-        <div class="event"><strong>This computer</strong><small>${meta.last_sync ? ago(meta.last_sync) : 'Not synced yet'}</small></div>
+        ${computerRows(meta)}
         ${row(btn('Sync now', 'syncnow', 'primary'), btn('Turn off sync', 'syncoff', 'danger'))}`);
     },
   };

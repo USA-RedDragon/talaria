@@ -67,3 +67,43 @@ test('enroll labels the relying party name only when there is one', async () => 
   const without = await render('enroll', { rpId: 'w3id.ibm.com', origin: 'https://w3id.ibm.com' }, null);
   assert.doesNotMatch(without, /name supplied by the site/);
 });
+
+// The Sync tab lists every computer with its last sync, as the mockup shows:
+// This computer first, the others newest first. Names come from the hub, so
+// they show as literal text.
+const NOW = Date.now();
+const computersState = (extra) => ({ meta: { last_sync: NOW, computers: [
+  { id: 'd_old', name: 'Living room desktop', synced_at: Math.floor((NOW - 30 * 3600e3) / 1000), this: false },
+  { id: 'd_me', name: 'My machine', synced_at: Math.floor(NOW / 1000), this: true },
+  { id: 'd_fw', name: 'Framework laptop', synced_at: Math.floor((NOW - 12 * 60e3) / 1000), this: false },
+].concat(extra || []) } });
+
+test('sync lists This computer first, then the others newest first, as the mockup words it', async () => {
+  const html = await render('sync', data, computersState());
+  const rows = [...html.matchAll(/<div class="event"><strong>(.*?)<\/strong><small>(.*?)<\/small><\/div>/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(rows.slice(0, 2), [['This computer', 'Synced just now'], ['Framework laptop', 'Synced 12 minutes ago']]);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[2][0], 'Living room desktop');
+  assert.match(rows[2][1], /^Last sync /);
+  assert.ok(html.includes('<p>Which computers have it:</p>'));
+});
+
+test('sync words a sync of the day before like the mockup', async () => {
+  const y = new Date(); y.setDate(y.getDate() - 1); y.setHours(21, 14, 0, 0);
+  const html = await render('sync', data, { meta: { last_sync: NOW, computers: [
+    { id: 'd_a', name: 'Living room desktop', synced_at: Math.floor(y.getTime() / 1000), this: false }] } });
+  assert.ok(html.includes('<strong>Living room desktop</strong><small>Last sync yesterday 9:14 PM</small>'), html);
+});
+
+test('sync shows hub-supplied computer names as text, not markup', async () => {
+  const html = await render('sync', data, computersState([{ id: 'd_x', name: 'Evil <u>machine</u>', synced_at: Math.floor(NOW / 1000), this: false }]));
+  assert.ok(html.includes('&lt;u&gt;machine&lt;/u&gt;'));
+  assert.doesNotMatch(html, /<u>/);
+});
+
+test('sync with no list from the hub still shows This computer', async () => {
+  const html = await render('sync', data, { meta: { last_sync: NOW } });
+  assert.ok(html.includes('<strong>This computer</strong><small>Synced just now</small>'));
+  const never = await render('sync', data, { meta: { last_sync: 0 } });
+  assert.ok(never.includes('<strong>This computer</strong><small>Not synced yet</small>'));
+});

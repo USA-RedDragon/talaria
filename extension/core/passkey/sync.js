@@ -18,7 +18,9 @@ var PKSYNC = (function () {
 
   // sync merges the local credentials with the hub's and pushes the result.
   // It returns the new vault version, and sets store.creds to the merged set.
-  async function sync(store, passphrase, transport, retries) {
+  // When info is given, info.computers is set to the hub's list of computers
+  // that have the vault (id, name, synced_at, this): metadata only.
+  async function sync(store, passphrase, transport, retries, info) {
     const n = retries == null ? RETRIES : retries;
     for (let i = 0; ; i++) {
       const remote = await transport({ action: 'get' });
@@ -28,6 +30,7 @@ var PKSYNC = (function () {
       const blob = await new Authenticator({ creds: merged, audit: [] }).backup(passphrase);
       try {
         const out = await transport({ action: 'put', version: remote.version, vault: blob });
+        if (info) { info.computers = Array.isArray(out.computers) ? out.computers : []; }
         return out.version;
       } catch (err) {
         if (!err || err.code !== 'version_conflict' || i >= n - 1) {
