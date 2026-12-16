@@ -158,8 +158,11 @@ export function updateXml(id, version, codebase) {
 
 // ---- policy documents ----------------------------------------------------------------------
 
-export function policyValues(id, updateUrl, caDerB64) {
+export function policyValues(id, updateUrl, caDerB64, osName) {
   return {
+    // Chrome defaults to denying debugger attachment to policy workers.
+    // Only the disposable Linux runner inspects the worker to prove getSelf.
+    ...(osName === "linux" ? { DeveloperToolsAvailability: 1 } : {}),
     ExtensionInstallForcelist: [`${id};${updateUrl}`],
     CACertificates: [caDerB64],
   };

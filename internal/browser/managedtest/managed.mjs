@@ -281,6 +281,7 @@ async function diagnose(env, port, { requireInstalled, self: knownSelf }) {
       id, updateUrl: env.TALARIA_UPDATE_URL, policyLines, internalsText: internalsLines.join("\n"),
       requests: st.requests, tlsErrors: st.tlsErrors, adminInstall,
     });
+    if (self?.error) throw new Error(`managed worker inspection: ${self.error}`);
     const report = { browser: cdp.version, verdict, getSelf: self, served: st.served, requests: st.requests, tlsErrors: st.tlsErrors };
     const diagDir = path.join(env.TALARIA_MANAGED_ROOT, "diag");
     fs.mkdirSync(diagDir, { recursive: true });
@@ -360,7 +361,7 @@ async function prepare(a) {
     fs.writeFileSync(path.join(root, "crx", `${v}.crx`), packCrx3(zipDir(out), privateKey));
   }
 
-  installPolicy(os, policyValues(id, updateUrl, caDerB64(tlsDir)), path.join(tlsDir, "ca.pem"), home);
+  installPolicy(os, policyValues(id, updateUrl, caDerB64(tlsDir), os), path.join(tlsDir, "ca.pem"), home);
 
   fs.writeFileSync(path.join(root, "state.json"), JSON.stringify({ os, fingerprint: fingerprintSha1(path.join(tlsDir, "ca.pem")) }));
   const env = {

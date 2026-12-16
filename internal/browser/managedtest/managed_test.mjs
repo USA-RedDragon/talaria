@@ -65,6 +65,8 @@ test("update xml and policy documents", () => {
   const p = policyValues(id, "https://localhost:1/updates.xml", "QUJD");
   assert.deepEqual(p.ExtensionInstallForcelist, [`${id};https://localhost:1/updates.xml`]);
   assert.deepEqual(p.CACertificates, ["QUJD"]);
+  assert.equal(p.DeveloperToolsAvailability, undefined);
+  assert.equal(policyValues(id, "https://localhost:1/updates.xml", "QUJD", "linux").DeveloperToolsAvailability, 1);
 });
 
 function get(port, ca, p, method = "GET") {
