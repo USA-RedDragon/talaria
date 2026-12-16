@@ -55,6 +55,7 @@ type ProviderRow struct {
 	Slug              string                       `json:"slug"`
 	Name              string                       `json:"name"`
 	Authenticated     *bool                        `json:"authenticated"`
+	AuthState         string                       `json:"auth_state,omitempty"`
 	Usage             *ProviderUsage               `json:"usage"`
 	Models            []string                     `json:"models"`
 	UnavailableModels []string                     `json:"unavailable_models"`
@@ -99,9 +100,10 @@ func (c *Client) ModelOptions(ctx context.Context) (ModelOptions, error) {
 }
 
 type chatGPTEntry struct {
-	at      time.Time
-	present bool
-	usage   Usage
+	at             time.Time
+	present        bool
+	signInRequired bool
+	usage          Usage
 }
 
 // chatGPTWindow maps a Hermes window label to a window kind and label as
@@ -117,10 +119,14 @@ func chatGPTWindow(w ProviderWindow) Window {
 	return out
 }
 
+func (r *ProviderRow) needsSignIn() bool {
+	return r != nil && r.AuthState == "signin_required"
+}
+
 func codexRow(o ModelOptions) *ProviderRow {
 	for i, p := range o.Providers {
 		if p.Slug == ChatGPTProvider {
-			if p.Authenticated != nil && !*p.Authenticated {
+			if p.Authenticated != nil && !*p.Authenticated && !p.needsSignIn() {
 				return nil
 			}
 			return &o.Providers[i]
@@ -156,7 +162,7 @@ func (s *Service) chatGPT(ctx context.Context, backendID string, c *Client, fres
 		return e, err
 	}
 	row := codexRow(o)
-	if row != nil && !hasUsage(row) {
+	if row != nil && !row.needsSignIn() && !hasUsage(row) {
 		select {
 		case <-cctx.Done():
 		case <-time.After(s.o.UsageRetry):
@@ -167,9 +173,9 @@ func (s *Service) chatGPT(ctx context.Context, backendID string, c *Client, fres
 			}
 		}
 	}
-	e = chatGPTEntry{at: now, present: row != nil}
+	e = chatGPTEntry{at: now, present: row != nil, signInRequired: row.needsSignIn()}
 	switch {
-	case row == nil:
+	case row == nil || e.signInRequired:
 	case !hasUsage(row):
 		e.usage.UnavailableReason = chatGPTNotRead
 	case len(row.Usage.Windows) == 0:
@@ -187,8 +193,8 @@ func (s *Service) chatGPT(ctx context.Context, backendID string, c *Client, fres
 
 // chatGPTAccount is the hub's account of a ChatGPT plan.
 func (s *Service) chatGPTAccount(e chatGPTEntry, usage bool) hub.ClaudeAccount {
-	a := hub.ClaudeAccount{ID: ChatGPTAccount, Label: ChatGPTLabel, Provider: ChatGPTProvider, SignedIn: true, NoSignIn: true}
-	if usage {
+	a := hub.ClaudeAccount{ID: ChatGPTAccount, Label: ChatGPTLabel, Provider: ChatGPTProvider, SignedIn: !e.signInRequired, NoSignIn: true}
+	if usage && !e.signInRequired {
 		u := s.convertUsage(e.usage)
 		a.Usage = &u
 	}

@@ -238,6 +238,11 @@ window.HubClaude = (ctx) => {
     const a = accountFor(backend, info.provider || "");
     box.hidden = !a || a.signed_in;
     if (box.hidden) return;
+    if (a.provider === chatgptProvider) {
+      box.append(el("span", "", "Your ChatGPT sign-in ended. To sign in again, run "),
+        el("code", "", "hermes auth add openai-codex --type oauth --no-browser"));
+      return;
+    }
     box.append(el("span", "", describe(a.label, a.last_email || a.email, a.last_email || a.email ? "expired" : "first") + " "));
     box.append(signInControl(backend, a.id, a.signed_in));
   }

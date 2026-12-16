@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/config"
 	"github.com/USA-RedDragon/talaria/hub/internal/device"
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
+	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 	"github.com/USA-RedDragon/talaria/hub/internal/store"
 	"github.com/USA-RedDragon/talaria/hub/internal/web"
 )
@@ -301,5 +303,38 @@ func TestClaudeAdminWithoutAccess(t *testing.T) {
 	}
 	if _, body := get(t, carol, e.url+"/api/claude/admin-backends"); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("carol's admin backends = %s", body)
+	}
+}
+
+func TestChatGPTSignInBar(t *testing.T) {
+	t.Parallel()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	bin := chromePath(t)
+	for _, state := range []string{"", "signin_required"} {
+		var e *hubEnv
+		var lk sync.RWMutex
+		setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+			cfg.Backends[0].Users = []string{userAlice}
+			d := gateway.NewDialer(gateway.Credentials{BaseURL: cfg.Backends[0].URL, Provider: providerBasic, Username: clientID, Password: "pw"})
+			opts.Claude = claude.New(claude.Options{Access: lateAccess{&e, &lk}, Requesters: map[string]device.Requester{"pc": d}})
+		})
+		plugin := claudetest.New(e.gw)
+		plugin.SetLoggedIn("account1", true, "owner@example.org")
+		e.gw.AddSession(&gatewaytest.Session{ID: "parent", Title: "Parent", Live: true, StartedAt: 899, Provider: "claude-account1", Model: "claude-sonnet-5-5"})
+		e.gw.Handle("GET "+claude.ModelOptionsPath, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			row := `{"slug":"openai-codex","authenticated":true,"usage":{"windows":[{"label":"Session","used_percent":100}]}}`
+			if state != "" {
+				row = `{"slug":"openai-codex","authenticated":false,"auth_state":"signin_required","models":[]}`
+			}
+			_, _ = io.WriteString(w, `{"providers":[`+row+`]}`)
+		}), true)
+		e.gw.AddSession(&gatewaytest.Session{ID: "s1", Title: "Demo", Live: true, StartedAt: 900, Provider: claude.ChatGPTProvider, Model: "gpt-6.3-astra"})
+		cmd := browserCmd(t.Context(), t, node, "testdata/chatgptsignin/run.js", bin, e.url, t.TempDir(), state)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("auth state %q: %v\n%s", state, err, out)
+		}
 	}
 }
