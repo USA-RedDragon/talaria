@@ -29,6 +29,7 @@ import (
 	"github.com/USA-RedDragon/talaria/internal/browser/bidi"
 	"github.com/USA-RedDragon/talaria/internal/browser/broker"
 	"github.com/USA-RedDragon/talaria/internal/browser/grants"
+	"github.com/USA-RedDragon/talaria/internal/hubapi"
 	"github.com/USA-RedDragon/talaria/passkeygrant"
 )
 
@@ -40,6 +41,15 @@ type pkHub struct {
 	vault   string
 	keys    []ed25519.PublicKey
 	key     ed25519.PrivateKey
+	// synced is the computers that pulled or pushed the vault, by device
+	// id: what the hub's device registry and vault endpoint keep.
+	synced map[string]pkComputer
+}
+
+// pkComputer is one computer's name and last vault sync.
+type pkComputer struct {
+	name string
+	at   time.Time
 }
 
 func newPkHub(t *testing.T) *pkHub {
@@ -51,21 +61,43 @@ func newPkHub(t *testing.T) *pkHub {
 	return &pkHub{keys: []ed25519.PublicKey{pub}, key: key}
 }
 
-func (h *pkHub) vaultProxy(_ context.Context, action string, version int64, vault string) (int64, string, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	switch action {
-	case "get":
-		return h.version, h.vault, nil
-	case "put":
-		if version != h.version {
-			return 0, "", grants.ErrVaultConflict
+// vaultProxy is the vault API as seen by the computer id, named name: like
+// the real hub it notes the computer's sync on a push, and on a pull of a
+// vault that exists, and answers with every computer that has the vault.
+func (h *pkHub) vaultProxy(id, name string) func(context.Context, string, int64, string) (hubapi.VaultReply, error) {
+	return func(_ context.Context, action string, version int64, vault string) (hubapi.VaultReply, error) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		note := func() {
+			if h.synced == nil {
+				h.synced = map[string]pkComputer{}
+			}
+			h.synced[id] = pkComputer{name: name, at: time.Now()}
 		}
-		h.version++
-		h.vault = vault
-		return h.version, "", nil
+		list := func() []hubapi.VaultComputer {
+			out := []hubapi.VaultComputer{}
+			for cid, c := range h.synced {
+				out = append(out, hubapi.VaultComputer{ID: cid, Name: c.name, SyncedAt: c.at.Unix(), This: cid == id})
+			}
+			return out
+		}
+		switch action {
+		case "get":
+			if h.version > 0 {
+				note()
+			}
+			return hubapi.VaultReply{Version: h.version, Vault: h.vault, Computers: list()}, nil
+		case "put":
+			if version != h.version {
+				return hubapi.VaultReply{}, grants.ErrVaultConflict
+			}
+			h.version++
+			h.vault = vault
+			note()
+			return hubapi.VaultReply{Version: h.version, Computers: list()}, nil
+		}
+		return hubapi.VaultReply{}, errors.New("bad action")
 	}
-	return 0, "", errors.New("bad action")
 }
 
 // pkRP is a relying party with real WebAuthn checks on 127.0.0.1: fmt none
@@ -452,7 +484,7 @@ func TestFirefoxPasskey(t *testing.T) { //nolint:paralleltest // one Firefox at 
 	rp := newPkRP(t)
 	// Profile A: one daemon, one Firefox.
 	bA, bcA, rigA := startFirefoxGrants(ctx, t)
-	gateA := newPasskeyGate(t, hub, bA, rigA, t.TempDir())
+	gateA := newPasskeyGate(t, hub, bA, rigA, t.TempDir(), "Framework laptop")
 	openRP(ctx, t, bA, rp)
 	// Registration: the extension's windows take the passphrase, the save
 	// and the check-listed answer.
@@ -517,7 +549,7 @@ func TestFirefoxPasskey(t *testing.T) { //nolint:paralleltest // one Firefox at 
 		t.Fatal("the vault never reached the hub")
 	}
 	bB, bcB, rigB := startFirefoxGrants(ctx, t)
-	gateB := newPasskeyGate(t, hub, bB, rigB, t.TempDir())
+	gateB := newPasskeyGate(t, hub, bB, rigB, t.TempDir(), "Living room desktop")
 	addPasskeyGrant(ctx, t, gateB, hub, rp, passkeygrant.ScopeDevice, 0)
 	openRP(ctx, t, bB, rp)
 	rp.nextChallenge()
@@ -528,6 +560,25 @@ func TestFirefoxPasskey(t *testing.T) { //nolint:paralleltest // one Firefox at 
 		t.Fatalf("the second profile could not sign in with the synced passkey: %+v %s", again.Verify, again.Error)
 	}
 	t.Log("profile B signed in with the credential profile A registered")
+
+	// B's Sync tab lists both computers: this one first, then A's, each
+	// with its last sync, worded as the approved mockup words them.
+	// The hub opens only Backups and Delete, so reach the extension's own
+	// Sync view from the Backups window.
+	openWindow(ctx, t, gateB, rp, "backups")
+	waitText(ctx, t, bcB, "Export to file")
+	evalInTab(ctx, bcB, "passkey.html", `location.hash = "#sync"; location.reload(); "reloaded"`)
+	syncText := waitText(ctx, t, bcB, "Framework laptop")
+	thisAt, otherAt := strings.Index(syncText, "This computer"), strings.Index(syncText, "Framework laptop")
+	if thisAt < 0 || thisAt > otherAt || !strings.Contains(syncText, "Which computers have it:") ||
+		!strings.Contains(syncText, "Synced just now") && !strings.Contains(syncText, "Synced 1 minute ago") {
+		t.Fatalf("profile B's Sync tab = %q", syncText)
+	}
+	if strings.Count(syncText, "Framework laptop") != 1 || strings.Contains(syncText, "Living room desktop") {
+		t.Fatalf("profile B's Sync tab names a computer wrongly: %q", syncText)
+	}
+	evalInTab(ctx, bcB, "passkey.html", `window.close(); "closed"`)
+	t.Log("profile B's Sync tab lists both computers")
 
 	// B's grant was approved without a fresh sign-in, so a site that
 	// requires user verification is refused, never signed for.
@@ -546,7 +597,7 @@ func TestFirefoxPasskey(t *testing.T) { //nolint:paralleltest // one Firefox at 
 	lone := newPkHub(t)
 	lone.keys, lone.key = hub.keys, hub.key
 	bC, bcC, rigC := startFirefoxGrants(ctx, t)
-	gateC := newPasskeyGate(t, lone, bC, rigC, t.TempDir())
+	gateC := newPasskeyGate(t, lone, bC, rigC, t.TempDir(), "Restored computer")
 	openRP(ctx, t, bC, rp)
 	restoreBackup(ctx, t, gateC, bcC, rp, blob)
 	addPasskeyGrant(ctx, t, gateC, lone, rp, passkeygrant.ScopeDevice, 0)
@@ -729,6 +780,22 @@ func waitCeremony(ctx context.Context, t *testing.T, bc *bidi.Client, addr strin
 // driveWindow runs js in the extension's passkey window of the given view.
 // The window's URL is passkey.html?flow=...#view, so the hash is checked in
 // the page, not in the URL match.
+// waitText returns the text of the passkey window once it shows want.
+func waitText(ctx context.Context, t *testing.T, bc *bidi.Client, want string) string {
+	t.Helper()
+	deadline := time.Now().Add(45 * time.Second)
+	var text string
+	for time.Now().Before(deadline) {
+		text = evalValue(ctx, bc, "passkey.html", `document.body.innerText`)
+		if strings.Contains(text, want) {
+			return text
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	t.Fatalf("the window never showed %q; it showed %q", want, text)
+	return ""
+}
+
 func driveWindow(ctx context.Context, t *testing.T, bc *bidi.Client, view, js string) {
 	t.Helper()
 	wrapped := `location.hash === "#` + view + `" ? (() => { ` + js + ` })() : "wrong:" + location.hash`
@@ -750,7 +817,7 @@ func (rp *pkRP) nextChallenge() {
 	_, _ = rand.Read(rp.challenge)
 }
 
-func newPasskeyGate(t *testing.T, hub *pkHub, b *broker.Broker, rig *grantRig, dir string) *grants.Gate {
+func newPasskeyGate(t *testing.T, hub *pkHub, b *broker.Broker, rig *grantRig, dir, computer string) *grants.Gate {
 	t.Helper()
 	store, err := grants.OpenPasskeyStore(filepath.Join(dir, grants.PasskeyFileName), nil)
 	if err != nil {
@@ -773,7 +840,7 @@ func newPasskeyGate(t *testing.T, hub *pkHub, b *broker.Broker, rig *grantRig, d
 		SetPasskey:        b.SetPasskeyHandler,
 		SetVault:          b.SetVaultHandler,
 		ApplyPasskeySites: b.SetPasskeySites,
-		Vault:             hub.vaultProxy,
+		Vault:             hub.vaultProxy("d_"+computer, computer),
 	})
 }
 
