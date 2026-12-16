@@ -2,17 +2,27 @@ package web_test
 
 import (
 	"net/http"
+	"net/url"
 	"testing"
 )
 
 const (
-	keyResult = "result"
-	pkSite    = "login.example.com"
-	pkOrigin  = "https://login.example.com"
-	pkTitle   = "Pay"
-	pkOK      = "ok"
-	pkScope   = "device"
-	pkVia     = "web"
+	keyRpID      = "rp_id"
+	keyLastUsed  = "last_used"
+	keyVerified  = "verified"
+	keyGrantedAt = "granted_at"
+	keyAuthTime  = "auth_time"
+	keyOrigin    = "origin"
+	keyGrants    = "grants"
+	keyApproval  = "approval_id"
+	keyChatTitle = "chat_title"
+	keyResult    = "result"
+	pkSite       = "login.example.com"
+	pkOrigin     = "https://login.example.com"
+	pkTitle      = "Pay"
+	pkOK         = "ok"
+	pkScope      = "device"
+	pkVia        = "web"
 )
 
 // Settings lists what a computer allows with passkeys and takes a grant
@@ -23,9 +33,9 @@ func TestPasskeyGrantsAPI(t *testing.T) {
 	c := client(t)
 	m := login(t, e.hubEnv, c)
 	e.plugin.SetPasskeyGrants(e.id, map[string]any{
-		"grants": []any{map[string]any{"rp_id": pkSite, "origin": pkOrigin,
-			"scope": pkScope, "granted_at": 100, keySession: "s1", "chat_title": pkTitle, "via": pkVia,
-			"last_used": 0, "approval_id": "n1", "auth_time": 90, "verified": true}},
+		keyGrants: []any{map[string]any{keyRpID: pkSite, keyOrigin: pkOrigin,
+			keyScope: pkScope, keyGrantedAt: 100, keySession: "s1", keyChatTitle: pkTitle, "via": pkVia,
+			keyLastUsed: 0, keyApproval: "n1", keyAuthTime: 90, keyVerified: true}},
 		"audit": []any{map[string]any{"site": pkSite, keyResult: pkOK, "time": 1000,
 			"action": "Sign-in", "mode": "pre-approved, unattended"}},
 	})
@@ -81,5 +91,25 @@ func TestPasskeyGrantsAPI(t *testing.T) {
 	}
 	if v.SignedInAt == 0 {
 		t.Fatal("the sign-in time did not travel")
+	}
+}
+
+// The card's "Sign in with Authentik" step asks the provider for a new
+// sign-in (prompt=login), so a session the provider already holds cannot pass
+// as a fresh verification. A plain login does not ask.
+func TestFreshLoginAsksForANewSignIn(t *testing.T) {
+	t.Parallel()
+	e := setup(t)
+	noFollow := client(t)
+	noFollow.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	for next, want := range map[string]string{"/auth/login?fresh=1&next=/": "login", "/auth/login?next=/": ""} {
+		resp, _ := get(t, noFollow, e.url+next)
+		loc, err := url.Parse(resp.Header.Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := loc.Query().Get("prompt"); got != want {
+			t.Fatalf("%s: prompt = %q, want %q (%s)", next, got, want, loc)
+		}
 	}
 }

@@ -5,6 +5,11 @@
 // to Hermes, a settled state when Hermes says the prompt is over, and "Not
 // answered" when Hermes dropped it (a restart) with no answer to it.
 window.HubApprovals = (() => {
+  // Back from the Authentik sign-in of a passkey card, the page opens the chat the card is in.
+  try {
+    const back = JSON.parse(sessionStorage.getItem("talaria-passkey-resume") || "null");
+    if (back && typeof back.hash === "string" && /^#\/s\/[^\s]*$/.test(back.hash) && (!location.hash || location.hash === "#/")) location.hash = back.hash;
+  } catch (e) { /* no storage */ }
   const closedWords = "The agent closed this, or restarted, before an answer arrived. Nothing was sent from this page.";
 
   // outcomeOf reads the text of an outcome ("Allowed once (in the hub)",
@@ -84,17 +89,6 @@ window.HubApprovals = (() => {
   // a code source says the chat and always grants cover that source.
   function approvalButtons(choices, p, button) {
     const src = p.grant_source ? String(p.grant_source) : "";
-    if (p.passkey_grant && typeof p.passkey_grant === "object" && !src) {
-      const jobs = "Scheduled jobs on this computer sign in to this site without asking you until you revoke access.";
-      const names = { once: "Once", session: "This chat", device: "Always for this site", deny: "Deny" };
-      const smalls = { once: "One sign-in only.", session: "Only for requests from this chat.", device: jobs, deny: "" };
-      const ordered = [...choices.filter((x) => x !== "deny"), ...choices.filter((x) => x === "deny")];
-      return ordered.map((c) => {
-        const b = button(c === "deny" ? "danger" : c === "once" ? "primary" : "", names[c] || c, { choice: c });
-        if (smalls[c]) b.title = smalls[c];
-        return b;
-      });
-    }
     const names = {
       once: "Allow once",
       session: src ? "Allow code from " + src + " in this chat" : "Allow in this chat",
@@ -231,6 +225,104 @@ window.HubApprovals = (() => {
       card.box.append(card.note);
     }
 
+    // passkeyCard draws the passkey approval as the approved mockup shows it,
+    // one screen at a time: the choices; then the verify screen, where a
+    // fresh Authentik sign-in (within five minutes) makes the approval
+    // verified and a stale one offers to sign in again or to approve
+    // unverified. Nothing is sent until Approve, Approve without
+    // verification or Deny.
+    function passkeyCard(c) {
+      const { box, title, pkBody, actions, buttons, locked, pkg, computer, choices, button, send, note, id } = c;
+      void box;
+      const resumeKey = "talaria-passkey-resume";
+      const names = { once: "Once", session: pkg.job_id ? "This scheduled job" : "This chat", device: "Always for this site" };
+      const jobs = "Scheduled jobs on this computer sign in to this site without asking you until you revoke access.";
+      const subs = { once: "One sign-in only.", session: pkg.job_id ? "Only for this scheduled job." : "Only for requests from this chat.", device: jobs };
+      const known = !!computer;
+      const facts = (rows) => {
+        const dl = el("dl", "parts");
+        for (const [k, v] of rows) dl.append(el("dt", "", k), el("dd", "", v));
+        return dl;
+      };
+      const account = [["Site", String(pkg.origin || "")], ["Account", String(pkg.account || "—")]];
+      const plain = (label, cls, fn) => {
+        const b = el("button", cls, label);
+        b.type = "button";
+        b.onclick = fn;
+        buttons.push(b);
+        return b;
+      };
+      const screen = (heading, body, list, cls) => {
+        buttons.length = 0;
+        title.textContent = heading;
+        pkBody.replaceChildren(...body);
+        actions.className = "actions" + (cls ? " " + cls : "");
+        actions.replaceChildren(...list);
+        note(cards.get(id), "");
+      };
+      const choose = () => {
+        const list = [];
+        for (const ch of choices) {
+          if (ch === "deny") continue;
+          const b = plain(names[ch] || ch, "", () => verify(ch, false));
+          if (subs[ch]) b.append(el("small", "", subs[ch]));
+          if (!known) { locked.add(b); b.disabled = true; }
+          list.push(b);
+        }
+        if (choices.includes("deny")) list.push(button("danger", "Deny", { choice: "deny" }));
+        screen("Let Talaria sign in to " + String(pkg.rp_id || "") + "?",
+          [facts([...account, ["Computer", computer || "A computer this hub does not know"]]),
+            el("p", "", "Sites that use " + String(pkg.rp_id || "") + " may then be able to sign you in.")],
+          list, "pkchoices");
+        if (!known) note(cards.get(id), "This computer is not one of yours in this hub, so a passkey cannot be allowed here.", true);
+      };
+      // verify is the verify screen of a choice; lapsed says the sign-in
+      // ran out while the card waited for Approve.
+      const verify = async (choice, lapsed) => {
+        let v = null;
+        try { v = await api("GET", "/api/passkey-verification"); } catch (e) { v = null; }
+        const fresh = !!(v && v.fresh);
+        const body = [facts([...account, ["Permission", names[choice] || choice]])];
+        if (choice === "device") body.push(el("p", "", jobs));
+        if (fresh) {
+          body.push(el("p", "", "Signed in with Authentik at " + new Date((v.signed_in_at || 0) * 1000).toLocaleString() + "."));
+          const p = el("p", "");
+          p.append(el("strong", "", "Sign-ins on this approval tell the site you verified it."));
+          body.push(p);
+          screen("Confirm your approval", body, [
+            plain("Cancel", "", choose),
+            plain("Approve", "primary", async () => {
+              // The sign-in may have lapsed while the card waited.
+              let again = null;
+              try { again = await api("GET", "/api/passkey-verification"); } catch (e) { again = null; }
+              if (again && again.fresh) send({ choice });
+              else verify(choice, true);
+            }),
+          ]);
+          return;
+        }
+        body.push(el("p", "", (lapsed ? "Your verification expired. " : "") + "Sign in with Authentik again, then approve within five minutes."));
+        body.push(el("p", "", "Without a fresh sign-in, the approval is unverified. Sites that require verification may refuse to sign you in."));
+        screen("Verify this approval", body, [
+          plain("Sign in with Authentik", "primary", () => {
+            try { sessionStorage.setItem(resumeKey, JSON.stringify({ id, choice, hash: location.hash })); } catch (e) { /* no storage: the card opens at the choices */ }
+            location.href = "/auth/login?fresh=1&next=" + encodeURIComponent(location.pathname + location.search);
+          }),
+          plain("Approve without verification", "", () => send({ choice, unverified: true })),
+          plain("Cancel", "", choose),
+        ], "pkchoices");
+      };
+      // Back from the Authentik sign-in, the card opens on the verify screen of the choice.
+      let resume = null;
+      try { resume = JSON.parse(sessionStorage.getItem(resumeKey) || "null"); } catch (e) { resume = null; }
+      if (resume && resume.id === id && choices.includes(resume.choice)) {
+        try { sessionStorage.removeItem(resumeKey); } catch (e) { /* nothing to remove */ }
+        verify(resume.choice, false);
+      } else {
+        choose();
+      }
+    }
+
     function offer(p) {
       const id = p && p.prompt_id;
       if (!id || cards.has(id)) return;
@@ -242,8 +334,26 @@ window.HubApprovals = (() => {
       const pkg = !clarify && p.passkey_grant && typeof p.passkey_grant === "object" ? p.passkey_grant : null;
       const computer = lg ? lg.device_name || "" : pkg ? pkg.device_name || "" : "";
       let method = "";
-      box.append(el("b", "", clarify ? "Question" : lg ? "Sign in with the saved login on " + String(lg.host || "") + "?" :
-        pkg ? "Let Talaria sign in to " + String(pkg.rp_id || "") + "?" : words("approval")));
+      let pkBody = null;
+      const title = el("b", "", clarify ? "Question" : lg ? "Sign in with the saved login on " + String(lg.host || "") + "?" :
+        pkg ? "Let Talaria sign in to " + String(pkg.rp_id || "") + "?" : words("approval"));
+      if (pkg) {
+        // The mockup's brand row, then its heading.
+        box.classList.add("passkey");
+        title.className = "pktitle";
+        const brand = el("div", "pkbrand");
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("aria-hidden", "true");
+        const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+        circle.setAttribute("cx", "8"); circle.setAttribute("cy", "8"); circle.setAttribute("r", "5");
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", "M12 12l9 9m-3-3 3-3m-6 0 3-3");
+        svg.append(circle, path);
+        brand.append(svg, el("span", "", "Passkey permission"));
+        box.append(brand);
+      }
+      box.append(title);
       // A smart approval card comes in parts (Hermes sends rule, reason, the subagent's goal and the source as
       // fields of their own): who asks, then Rule, Why and Source as a list, then the command. A Hermes that
       // sends only the description gets the one-sentence card below.
@@ -280,39 +390,9 @@ window.HubApprovals = (() => {
           box.append(pick);
         }
       } else if (pkg) {
-        // The passkey card, drawn as the approved mockup shows it: the site,
-        // the account, the computer, the shared-sign-in warning, and the
-        // fresh-Authentik step that makes the approval verified.
-        const list = el("dl", "parts");
-        list.append(el("dt", "", "Site"), el("dd", "", String(pkg.origin || "")));
-        list.append(el("dt", "", "Account"), el("dd", "", String(pkg.account || "—")));
-        list.append(el("dt", "", "Computer"), el("dd", "", computer || "A computer this hub does not know"));
-        box.append(list);
-        box.append(el("div", "", "Sites that use " + String(pkg.rp_id || "") + " may then be able to sign you in."));
-        const step = el("div", "fillnote");
-        step.textContent = "Checking how fresh your sign-in is…";
-        box.append(step);
-        const jobs = "Scheduled jobs on this computer sign in to this site without asking you until you revoke access.";
-        if (deps.api) {
-          deps.api("GET", "/api/passkey-verification").then((v) => {
-            step.replaceChildren();
-            if (v && v.fresh) {
-              step.append(el("p", "", "Signed in with Authentik at " + new Date((v.signed_in_at || 0) * 1000).toLocaleString() + "."));
-              step.append(el("p", "", ""));
-              const strong = el("strong", "", "Sign-ins on this approval tell the site you verified it.");
-              step.append(strong);
-            } else {
-              step.append(el("p", "", "Sign in with Authentik again, then approve within five minutes."));
-              step.append(el("p", "", "Without a fresh sign-in, the approval is unverified. Sites that require " +
-                "verification may refuse to sign you in."));
-              const again = el("button", "primary", "Sign in with Authentik");
-              again.type = "button";
-              again.onclick = () => { location.href = "/auth/login?next=" + encodeURIComponent(location.pathname + location.search); };
-              step.append(again);
-            }
-          }).catch(() => { step.replaceChildren(el("p", "", "The site will ask for verification only if it needs it.")); });
-        }
-        void jobs;
+        // The passkey card is drawn step by step below, as the approved mockup shows it.
+        pkBody = el("div", "pkbody");
+        box.append(pkBody);
       } else if (parted) {
         if (p.subagent) {
           const by = el("div", "by");
@@ -406,7 +486,7 @@ window.HubApprovals = (() => {
         return b;
       };
       const given = Array.isArray(p.choices) ? p.choices : [];
-      const choices = clarify || given.length ? given : lg ? ["once", "session", "device", "deny"] : ["once", "session", "always", "deny"];
+      const choices = clarify || given.length ? given : lg || pkg ? ["once", "session", "device", "deny"] : ["once", "session", "always", "deny"];
       if (lg) {
         // The method goes with the allowing choices only; a denied sign-in has none.
         const allow = (c) => () => (method ? { choice: c, method } : { choice: c });
@@ -420,6 +500,8 @@ window.HubApprovals = (() => {
         if (!choices.includes("device")) dev.hidden = true;
         actions.append(once, chat, dev, button("danger", words("deny"), { choice: "deny" }));
         if (!known) box.append(el("div", "sendnote bad", "This computer is not one of yours in this hub, so a sign-in cannot be allowed here."));
+      } else if (pkg) {
+        passkeyCard({ box, title, pkBody, actions, buttons, locked, pkg, computer, choices, button, send, note, id });
       } else if (!clarify) {
         actions.append(...approvalButtons(choices, p, button));
         if (p.scope) box.append(el("div", "who", "This chat and Always cover: " + p.scope));

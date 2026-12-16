@@ -50,6 +50,8 @@ window.HubSettings = (ctx) => {
   const grants = {};
   // passkeys are each open computer's passkey grants and activity: {state, data, msg}.
   const passkeys = {};
+  // pkConfirm is the passkey grant whose Revoke asks first: {id, rp, origin}.
+  let pkConfirm = null;
   // inPane is true on a phone while a section shows instead of the list.
   let inPane = false;
 
@@ -131,7 +133,7 @@ window.HubSettings = (ctx) => {
     tab = k;
     drawTabs();
     mode();
-    if (k === "computers" && !ctx.pushing()) loadDevices();
+    if (k === "computers") { if (ctx.pushing()) drawDevices(); else loadDevices(); }
     if (k === "notifications") ctx.notices.load();
     if (k === "telegram") drawTelegram();
     if (k === "claude") drawClaude();
@@ -157,6 +159,7 @@ window.HubSettings = (ctx) => {
     loaded = true;
     note = "";
     drawGear();
+    if (dlg.open && tab === "computers") drawDevices();
   }
 
   async function loadDevices() {
@@ -368,76 +371,126 @@ window.HubSettings = (ctx) => {
     return sec;
   }
 
+  // loadPasskeys reads the passkey grants and activity of a computer.
+  async function loadPasskeys(id) {
+    passkeys[id] = { state: "loading" };
+    try {
+      passkeys[id] = { state: "ok", data: await api("GET", "/api/computers/" + encodeURIComponent(id) + "/passkey-grants") };
+    } catch (e) {
+      const st = e && e.status;
+      passkeys[id] = { state: st === 409 ? "offline" : st === 501 ? "old" : "error", msg: (e && e.message) || "" };
+    }
+    if (dlg.open) drawDevices();
+  }
+
+  async function revokePasskey(d, rp, origin) {
+    busy = true;
+    try {
+      await api("DELETE", "/api/computers/" + encodeURIComponent(d.id) + "/passkey-grants/" + encodeURIComponent(rp) + "?origin=" + encodeURIComponent(origin));
+    } catch (e) {
+      note = "Could not take back the passkey permission on " + rp + ": " + e.message;
+    }
+    busy = false;
+    pkConfirm = null;
+    await loadPasskeys(d.id);
+  }
+
+  const SCOPES = { once: "Once", session: "This chat", job: "This scheduled job", device: "Always for this site" };
+
+  // wrap puts the grants panel and the activity panel in one node.
+  function wrap(...panels) {
+    const box = el("div", "pkpanels");
+    box.append(...panels);
+    return box;
+  }
+
   // passkeySection lists the sites whose WebAuthn prompts this computer's
-  // Talaria passkey may answer, and its passkey activity, as the approved
-  // mockup shows them.
+  // Talaria passkey may answer and its passkey activity, as the approved
+  // mockup's Settings, Revoke and Activity screens show them.
   function passkeySection(d) {
-    const sec = el("div", "set-grants");
-    sec.append(el("h3", "", "Passkeys on this computer"));
+    const sec = el("div", "set-grants pk");
+    const brand = (text) => {
+      const h = el("h3", "pkbrand");
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      svg.setAttribute("aria-hidden", "true");
+      const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+      circle.setAttribute("cx", "8"); circle.setAttribute("cy", "8"); circle.setAttribute("r", "5");
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", "M12 12l9 9m-3-3 3-3m-6 0 3-3");
+      svg.append(circle, path);
+      h.append(svg, el("span", "", text));
+      return h;
+    };
+    sec.append(brand("Passkeys on this computer"));
     const g = passkeys[d.id];
     if (!g || g.state === "loading") {
       sec.append(el("p", "hint", "Loading..."));
-      return sec;
+      return wrap(sec);
     }
     if (g.state === "offline") {
       sec.append(el("p", "hint", "Computer is offline"));
-      return sec;
+      return wrap(sec);
     }
     if (g.state === "old") {
       sec.append(el("p", "hint", "This computer's talaria is too old to keep passkey grants. Update talaria on it."));
-      return sec;
+      return wrap(sec);
     }
     if (g.state === "error") {
       sec.append(el("p", "err", "Could not load the passkey list" + (g.msg ? ": " + g.msg : "")));
-      return sec;
+      return wrap(sec);
+    }
+    const kv = (rows) => {
+      const dl = el("dl", "pkfacts");
+      for (const [k, v] of rows) {
+        const dd = el("dd", "");
+        dd.append(v);
+        dl.append(el("dt", "", k), dd);
+      }
+      return dl;
+    };
+    if (pkConfirm && pkConfirm.id === d.id) {
+      const x = pkConfirm;
+      sec.append(el("h4", "", "Revoke permission?"));
+      sec.append(kv([["Site", x.origin]]));
+      sec.append(el("p", "", "Talaria can no longer use this permission, including for scheduled jobs. Your passkey stays on this computer."));
+      sec.append(el("p", "", "Existing site sessions stay signed in."));
+      const acts = el("div", "acts");
+      acts.append(button("", "Cancel", () => { pkConfirm = null; drawDevices(); }), button("danger-text", "Revoke", () => revokePasskey(d, x.rp, x.origin)));
+      sec.append(acts);
+      return wrap(sec);
     }
     const items = g.data.grants || [];
-    if (!items.length) {
-      sec.append(el("p", "hint", "No site is allowed. When the agent asks to sign in with the Talaria passkey, the card in the chat lets you allow it."));
-    }
-    const rows = el("div", "set-rows");
+    if (!items.length) sec.append(el("p", "hint", "No site is allowed. When the agent asks to sign in with the Talaria passkey, the card in the chat lets you allow it."));
     for (const x of items) {
-      const row = el("div", "set-row set-grant");
-      const top = el("span", "set-top");
-      top.append(el("span", "nm", x.rp_id), el("span", "pill", { once: "Once", session: "This chat", job: "This scheduled job" }[x.scope] || "Always for this site"));
-      const meta = el("span", "meta");
-      meta.append(el("span", "", "Approval ID: " + (x.approval_id || "None")));
-      meta.append(el("span", "", x.verified
-        ? "Verification time: " + new Date((x.auth_time || 0) * 1000).toLocaleString()
-        : "Verification time: Not verified"));
-      meta.append(el("span", "", x.last_used ? "last used " + ago(x.last_used) : "never used"));
+      const card = el("div", "set-row set-grant");
+      card.append(el("h4", "", x.rp_id));
+      const perm = el("span", "", SCOPES[x.scope] || SCOPES.device);
+      if (x.scope === "device") perm.append(el("small", "", "Scheduled jobs sign in to this site without asking you."));
+      const rows = [["Site", x.origin], ["Permission", perm], ["Last used", x.last_used ? ago(x.last_used) : "Never"]];
+      card.append(kv(rows));
       const acts = el("div", "acts");
-      acts.append(button("danger-text", "Revoke", () => revokePasskey(d, x.rp_id, x.origin)));
-      row.append(top, meta, acts);
-      rows.append(row);
+      acts.append(button("", "Revoke", () => { pkConfirm = { id: d.id, rp: x.rp_id, origin: x.origin }; drawDevices(); }));
+      card.append(acts);
+      sec.append(card);
     }
-    if (rows.childElementCount) sec.append(rows);
+    const log = el("div", "set-grants pk");
+    log.append(brand("Passkey activity"), el("h4", "", "Sign-in permissions"));
     const activity = g.data.audit || [];
-    const h = el("h3", "", "Passkey activity");
-    sec.append(h);
     if (!activity.length) {
-      sec.append(el("p", "hint", "No activity yet."));
-      return sec;
+      log.append(el("p", "", "No activity yet."));
+      return wrap(sec, log);
     }
-    const list = el("div", "set-rows");
     for (const a of activity.slice(0, 50)) {
-      const row = el("div", "set-row set-grant");
-      const top = el("span", "set-top");
-      top.append(el("span", "nm", a.result || ""));
-      const meta = el("span", "meta");
-      meta.append(el("span", "", new Date(a.time || 0).toLocaleString()));
-      meta.append(el("span", "", String(a.site || "")));
-      meta.append(el("span", "", [a.scope, "This computer", a.action || "Sign-in"].filter(Boolean).join(" · ")));
-      meta.append(el("span", "", "Approval ID: " + (a.grant || "None")));
-      meta.append(el("span", "", a.auth_time
-        ? "Verification time: " + new Date(a.auth_time * 1000).toLocaleString()
-        : "Verification time: Not verified"));
-      if (a.mode) meta.append(el("span", "", a.mode));
-      row.append(top, meta);
-      list.append(row);
+      const ev = el("div", "event");
+      ev.append(el("strong", "", a.result || ""), el("small", "", a.time ? new Date(a.time).toLocaleString() : ""), el("p", "", String(a.site || "")));
+      ev.append(el("span", "sub", [SCOPES[a.scope] || a.scope, "This computer", a.action || "Sign-in"].filter(Boolean).join(" \u00b7 ")));
+      ev.append(el("p", "", "Approval ID: " + (a.grant || "None")));
+      ev.append(el("small", "", "Verification time: " + (a.auth_time ? new Date(a.auth_time * 1000).toLocaleString() : "Not verified")));
+      if (a.mode) ev.append(el("small", "", a.mode));
+      log.append(ev);
     }
-    sec.append(list);
-    return sec;
+    return wrap(sec, log);
   }
 
   function rowActs(d) {

@@ -277,6 +277,10 @@ details.toolgroup .group-body { display: flex; flex-direction: column; gap: .5re
 .approval dl.parts dd { margin: 0; min-width: 0; }
 .approval dl.parts dd.rulename { font-weight: 600; }
 .approval dl.parts dd.why div + div { margin-top: .25rem; }
+.approval .actions.pkchoices { display: grid; }
+.approval .actions.pkchoices button { text-align: left; font-weight: 600; }
+.approval .actions small { display: block; font-weight: 400; color: var(--muted); font-size: .85rem; }
+.approval .pkbody p { margin: .35rem 0; }
 .approval .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem; }
 .approval .sendnote { margin-top: .5rem; font-size: .85rem; color: var(--muted, inherit); }
 .approval .sendnote.bad { color: var(--warn); }
@@ -408,6 +412,15 @@ button.danger-text { color: var(--bad); }
 .set-top .nm small { font-weight: 400; color: var(--muted); }
 .set-row .meta > span { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .set-row .meta { min-width: 0; display: flex; flex-wrap: wrap; gap: .1rem .9rem; padding-left: 1.2rem; color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+.set-grants h4 { margin: 0; font-size: 1rem; }
+.pkfacts { display: grid; grid-template-columns: minmax(90px, 30%) 1fr; gap: .4rem .75rem; margin: .5rem 0; padding: .6rem 0; border-block: 1px solid var(--line); font-size: .94rem; }
+.pkfacts dt { color: var(--muted); }
+.pkfacts dd { margin: 0; min-width: 0; }
+.pkfacts small { display: block; color: var(--muted); }
+.set-grants .event { padding: .6rem 0; border-top: 1px solid var(--line); }
+.set-grants .event strong, .set-grants .event small { display: block; }
+.set-grants .event p { margin: .2rem 0; }
+.set-grants .event small, .set-grants .event .sub { color: var(--muted); font-size: .85rem; }
 .set-grants { display: flex; flex-direction: column; gap: .4rem; }
 .set-grants h3 { margin: 0; font-size: .95rem; }
 .set-grant { padding: .55rem .7rem; display: flex; flex-direction: column; gap: .25rem; }
@@ -2170,3 +2183,37 @@ pre.diff.tool-box { tab-size: 4; }
 /* The New line: where the first unread reply starts, above it. */
 .log > .new, .log .part > .new { display: flex; align-items: center; gap: .65rem; color: color-mix(in srgb, var(--accent) 80%, var(--fg)); font-size: .82rem; font-weight: 650; align-self: stretch; flex: none; }
 .new::before, .new::after { content: ""; height: 1px; background: var(--accent); opacity: .65; flex: 1; }
+
+/* The passkey card, as the approved mockup draws its window. */
+.approval.passkey { padding: 1.4rem; max-width: 500px; }
+.approval.passkey .pkbrand { display: flex; align-items: center; gap: .5rem; color: var(--accent); font-size: .91rem; font-weight: 650; margin-bottom: 1rem; }
+.approval.passkey .pkbrand svg { width: 21px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.approval.passkey .pktitle { display: block; font-size: 1.25rem; line-height: 1.25; margin: 0 0 .75rem; }
+.approval.passkey dl.parts { grid-template-columns: minmax(90px, 30%) 1fr; gap: .6rem; padding: .85rem 0; border-block: 1px solid var(--line); margin: 1rem 0; font-size: 1rem; }
+.approval.passkey dl.parts dt { font-size: .9rem; }
+.approval.passkey .pkbody p { margin: 0 0 .75rem; }
+.approval.passkey .actions { margin-top: 1rem; gap: .5rem; }
+.approval.passkey .actions button:not(.primary) { background: var(--card); }
+.approval.passkey .actions button { min-height: 44px; padding: .55rem .8rem; border-radius: 8px; }
+.approval.passkey .actions.pkchoices { gap: .5rem; }
+.approval.passkey .actions button.danger { background: var(--card); color: #b31d28; border: 1px solid var(--line); }
+.approval.passkey .actions button.primary { background: #2864c8; border-color: #2864c8; color: #fff; }
+@media (prefers-color-scheme: dark) { .approval.passkey .actions button.danger { color: #ffa2a2; } }
+@media (max-width: 520px) { .approval.passkey { padding: 1rem; } .approval.passkey dl.parts { grid-template-columns: 1fr; gap: .1rem; } .approval.passkey dl.parts dd + dt { margin-top: .45rem; } }
+
+/* The passkey panels of Settings, as the approved mockup draws its window. */
+.pkpanels { display: flex; flex-direction: column; gap: .75rem; }
+.set-grants.pk { border: 1px solid var(--line); border-radius: 12px; background: var(--card); padding: 1.2rem; gap: .5rem; }
+.set-grants.pk .pkbrand { display: flex; align-items: center; gap: .5rem; color: var(--accent); font-size: .91rem; font-weight: 650; margin: 0 0 .5rem; }
+.set-grants.pk .pkbrand svg { width: 21px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.set-grants.pk h4 { font-size: 1.25rem; line-height: 1.25; }
+.set-grants.pk .set-grant { border: 0; padding: 0; }
+.set-grants.pk .set-grant + .set-grant { border-top: 1px solid var(--line); padding-top: .75rem; }
+.set-grants.pk .acts button { min-height: 44px; padding: .55rem .8rem; border-radius: 8px; background: var(--card); }
+.set-grants.pk .acts button.danger-text { color: #b31d28; }
+@media (prefers-color-scheme: dark) { .set-grants.pk .acts button.danger-text { color: #ffa2a2; } }
+@media (max-width: 520px) { .set-grants.pk { padding: 1rem; } .set-grants.pk .pkfacts { grid-template-columns: 1fr; gap: .1rem; } .set-grants.pk .pkfacts dd + dt { margin-top: .45rem; } }
+.set-grants.pk h3.pkbrand { text-transform: none; letter-spacing: normal; font-size: .91rem; }
+.set-grants.pk p { margin: 0 0 .5rem; line-height: 1.45; }
+.set-grants.pk .acts { margin-top: .5rem; display: flex; flex-wrap: wrap; gap: .5rem; }
+.set-grants.pk { font-size: 1rem; } .set-grants.pk .hint, .set-grants.pk .err { font-size: .9rem; }
