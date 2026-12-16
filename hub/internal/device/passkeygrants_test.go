@@ -14,6 +14,14 @@ import (
 )
 
 const (
+	keyRpID     = "rp_id"
+	keyGrants   = "grants"
+	keyOrigin   = "origin"
+	keySite     = "site"
+	keyAccount  = "account"
+	fieldAction = "action"
+	pkAccount   = "Jacob"
+	pkDevice    = "device"
 	// otherBackend is a backend the user has no computer on.
 	otherBackend  = "elsewhere"
 	passkeyRp     = "login.example.com"         //nolint:gosec // a test site name, not a credential
@@ -112,8 +120,8 @@ func TestPasskeyGrantListAndRevoke(t *testing.T) {
 		ctx := context.Background()
 		id := e.computer(deviceName)
 		e.plugin.SetPasskeyGrants(id, map[string]any{
-			"grants": []any{map[string]any{"rp_id": passkeyRp, "scope": "device"}},
-			"audit":  []any{map[string]any{"site": passkeyRp, "result": "ok"}},
+			keyGrants: []any{map[string]any{keyRpID: passkeyRp, keyScope: pkDevice}},
+			"audit":   []any{map[string]any{keySite: passkeyRp, keyResult: "ok"}},
 		})
 		list, err := e.a.dev.PasskeyGrants(ctx, userAlice, id)
 		if err != nil || list.DeviceID != id || len(list.Grants) != 1 || list.Grants[0].RpID != passkeyRp ||
@@ -152,14 +160,14 @@ func TestPasskeyListCarriesAccountsAndOpensWindows(t *testing.T) {
 		ctx := context.Background()
 		id := e.computer(deviceName)
 		e.plugin.SetPasskeyGrants(id, map[string]any{
-			"grants": []any{map[string]any{"rp_id": passkeyRp, "origin": passkeyOrigin, "scope": "device"}},
-			"audit":  []any{map[string]any{"site": passkeyRp, "result": "ok"}, map[string]any{"site": "other.example.org", "result": "ok"}},
-			"creds": []any{map[string]any{"rp_id": passkeyRp, "origin": passkeyOrigin, "account": "Jacob", "created": 5,
+			keyGrants: []any{map[string]any{keyRpID: passkeyRp, keyOrigin: passkeyOrigin, keyScope: pkDevice}},
+			"audit":   []any{map[string]any{keySite: passkeyRp, keyResult: "ok"}, map[string]any{keySite: "other.example.org", keyResult: "ok"}},
+			"creds": []any{map[string]any{keyRpID: passkeyRp, keyOrigin: passkeyOrigin, keyAccount: pkAccount, "created": 5,
 				"last_backup": 0, "sync": "synced", "last_sync": 9}},
 		})
 		list, err := e.a.dev.PasskeyGrants(ctx, userAlice, id)
-		if err != nil || len(list.Creds) != 1 || list.Creds[0].Account != "Jacob" || list.Creds[0].Sync != "synced" ||
-			list.Grants[0].Account != "Jacob" || list.Audit[0].Account != "Jacob" || list.Audit[1].Account != "" {
+		if err != nil || len(list.Creds) != 1 || list.Creds[0].Account != pkAccount || list.Creds[0].Sync != "synced" ||
+			list.Grants[0].Account != pkAccount || list.Audit[0].Account != pkAccount || list.Audit[1].Account != "" {
 			t.Fatalf("list = %+v %v", list, err)
 		}
 		ok, err := e.a.dev.OpenPasskeyWindow(ctx, userAlice, id, passkeyRp, passkeyOrigin, "backups")

@@ -452,7 +452,7 @@ type PasskeyCred struct {
 }
 
 // PasskeyWindows are the extension windows the hub may ask a computer to open.
-var PasskeyWindows = []string{"backups", "delete"}
+func PasskeyWindows() []string { return []string{"backups", "delete"} }
 
 // PasskeyGrantList is what a computer allows with passkeys, and its recent
 // passkey activity.

@@ -38,17 +38,21 @@ func TestPasskeyUIChrome(t *testing.T) {
 		e.gw.AddSession(&gatewaytest.Session{ID: id, Title: "Shot passkey " + id, Live: true, StartedAt: float64(900 - i), Messages: msgs,
 			Prompts: []gateway.Prompt{{Kind: gateway.PromptApproval, PromptID: "p" + id, Command: &cmd,
 				Choices:      []string{gateway.ChoiceOnce, gateway.ChoiceSession, gateway.ChoiceDevice, gateway.ChoiceDeny},
-				PasskeyGrant: &gateway.PasskeyGrant{DeviceID: e.id, DeviceName: pcName, RpID: pkuiHost, Origin: pkuiOrigin, Account: "Jacob"}}}})
+				PasskeyGrant: &gateway.PasskeyGrant{DeviceID: e.id, DeviceName: pcName, RpID: pkuiHost, Origin: pkuiOrigin, Account: pkAccount}}}})
 	}
 	e.plugin.SetPasskeyGrants(e.id, map[string]any{
 		keyGrants: []any{
-			map[string]any{keyRpID: pkuiHost, "origin": pkuiOrigin, keyScope: pkScope, keyGrantedAt: 100, keyLastUsed: 0,
+			map[string]any{keyRpID: pkuiHost, keyOrigin: pkuiOrigin, keyScope: pkScope, keyGrantedAt: 100, keyLastUsed: 0,
 				keyApproval: "n1", keyAuthTime: 90, keyVerified: true},
-			map[string]any{keyRpID: "id.example.org", "origin": "https://id.example.org", keyScope: choiceSession, keyGrantedAt: 100,
+			map[string]any{keyRpID: "id.example.org", keyOrigin: "https://id.example.org", keyScope: choiceSession, keyGrantedAt: 100,
 				keySession: "k1", keyChatTitle: "Shot passkey k1", keyLastUsed: 0, keyApproval: "n2", keyAuthTime: 0, keyVerified: false},
 		},
-		"audit": []any{map[string]any{"site": pkuiHost, keyResult: "Permission granted", "time": 1700000000000,
-			"action": "Pre-approval", keyScope: pkScope, "grant": "n1", keyAuthTime: 90}},
+		"creds": []any{
+			map[string]any{keyRpID: pkuiHost, keyOrigin: pkuiOrigin, keyAccount: pkAccount, "created": 5, "last_backup": 0, "sync": "synced", "last_sync": 9},
+			map[string]any{keyRpID: "id.example.org", keyOrigin: "https://id.example.org", keyAccount: "Sam", "created": 6, "last_backup": 1700000100, "sync": "off", "last_sync": 0},
+		},
+		"audit": []any{map[string]any{keySite: "other.example.net", keyResult: "Permission granted", keyTime: 1700000000001, fieldAction: "Pre-approval"}, map[string]any{keySite: pkuiHost, keyResult: "Permission granted", "time": 1700000000000,
+			fieldAction: "Pre-approval", keyScope: pkScope, "grant": "n1", keyAuthTime: 90}},
 	})
 	c := browserCmd(t.Context(), t, node, filepath.Join("testdata", "passkeyui", "run.js"), chrome, e.url, t.TempDir(), e.id)
 	c.Env = append(os.Environ(), "PASSKEYUI_SHOTS="+os.Getenv("PASSKEYUI_SHOTS"))
@@ -79,6 +83,9 @@ func TestPasskeyUIChrome(t *testing.T) {
 	}
 	if want := "device unverified,once verified"; strings.Join(got, ",") != want {
 		t.Fatalf("grants signed = %v, want %s", got, want)
+	}
+	if got := e.plugin.OpenedPasskeyWindows(e.id); strings.Join(got, ",") != pkuiHost+" backups,"+pkuiHost+" delete" {
+		t.Fatalf("windows opened = %v", got)
 	}
 	if rev := e.plugin.RevokedPasskeyGrants(e.id); len(rev) != 1 || rev[0] != pkuiHost {
 		t.Fatalf("revoked = %v", rev)

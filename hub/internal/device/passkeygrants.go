@@ -143,7 +143,7 @@ func (s *Server) OpenPasskeyWindow(ctx context.Context, user, deviceID, rpID, or
 	if err != nil {
 		return false, err
 	}
-	if !slices.Contains(hub.PasskeyWindows, window) {
+	if !slices.Contains(hub.PasskeyWindows(), window) {
 		return false, fmt.Errorf("%w: the hub opens only the Backups and Delete windows", hub.ErrBadValue)
 	}
 	if !passkeygrant.ValidRpID(rpID) || passkeygrant.OriginHost(origin) != rpID {

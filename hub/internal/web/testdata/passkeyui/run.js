@@ -24,7 +24,7 @@ const J = JSON.stringify;
   const { ev, send } = c;
   globalThis.__ev = ev;
   const view = async (w, h, dark) => {
-    await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: w < 700 ? 2 : 1, mobile: w < 700 });
+    await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: w < 700 });
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
   };
   await send("Page.enable");
@@ -154,28 +154,42 @@ const J = JSON.stringify;
   await until(ev, `!!document.querySelector("#set-computers .set-rowhead")`, "the computer row");
   await ev(`document.querySelector("#set-computers .set-rowhead").click()`);
   const sec = `document.querySelector("#set-computers .pkpanels")`;
+  const click = (label, scope = sec) => ev(`[...${scope}.querySelectorAll("button")].find((b) => b.textContent === ${J(label)}).click()`);
   await until(ev, `${sec}.querySelectorAll(".set-grant").length >= 2`, "the passkey rows");
   t = await ev(`${sec}.innerText`);
-  for (const w of ["login.example.com", "Always for this site", "Scheduled jobs sign in to this site without asking you.",
-    "Last used", "Never", "id.example.org", "This chat"]) has(t, w, "settings list");
-  assert.ok(await ev(`[...${sec}.querySelectorAll("button")].filter((b) => b.textContent === "Revoke").length === 2`), "a Revoke on each grant");
+  for (const w of ["login.example.com", "Account", "Jacob", "Always for this site", "Scheduled jobs sign in to this site without asking you.",
+    "Last used", "Never", "Backup", "Not backed up", "Last backed up:", "id.example.org", "Sam", "This chat"]) has(t, w, "settings list");
+  const names = await ev(`[...${sec}.querySelectorAll(".set-grant")].map((r) => [...r.querySelectorAll(".acts button")].map((b) => b.textContent).join("|"))`);
+  assert.deepStrictEqual(names, ["Backups|Activity|Revoke|Delete passkey", "Backups|Activity|Revoke|Delete passkey"]);
+  assert.ok(!t.includes("Sign-in permissions"), "the activity panel opens on its button");
   await shoot("settings-passkeys", `${sec}.firstElementChild`);
+  // Backups and Delete only ask the computer's extension to open its own window.
+  await click("Backups");
+  await until(ev, `${sec}.innerText.includes("Opened the Backups window on")`, "the Backups request answered");
+  await ev(`[...${sec}.querySelectorAll(".set-grant")][0].querySelector(".danger-text").click()`);
+  await until(ev, `${sec}.innerText.includes("Opened the Delete passkey window on")`, "the Delete request answered");
+  // Revoke asks first and names the account.
   await ev(`[...${sec}.querySelectorAll("button")].find((b) => b.textContent === "Revoke").click()`);
   await until(ev, `${sec}.innerText.includes("Revoke permission?")`, "the Revoke confirmation");
   t = await ev(`${sec}.innerText`);
-  for (const w of ["Site", "login.example.com", "Talaria can no longer use this permission, including for scheduled jobs. Your passkey stays on this computer.",
+  for (const w of ["Site", "login.example.com", "Account", "Jacob", "Talaria can no longer use this permission, including for scheduled jobs. Your passkey stays on this computer.",
     "Existing site sessions stay signed in."]) has(t, w, "revoke confirm");
   await shoot("settings-revoke", `${sec}.firstElementChild`);
-  await ev(`[...${sec}.querySelectorAll("button")].find((b) => b.textContent === "Cancel").click()`);
+  await click("Cancel");
   await until(ev, `${sec}.querySelectorAll(".set-grant").length >= 2 && !${sec}.innerText.includes("Revoke permission?")`, "the list back");
   await ev(`[...${sec}.querySelectorAll("button")].find((b) => b.textContent === "Revoke").click()`);
   await until(ev, `${sec}.innerText.includes("Revoke permission?")`, "the Revoke confirmation again");
   await ev(`[...${sec}.querySelectorAll("button")].filter((b) => b.textContent === "Revoke").pop().click()`);
   await until(ev, `!${sec}.innerText.includes("Revoke permission?")`, "the revoke done");
-  // History: the result, the time, the site, the scope line, the approval id and the verification time.
-  t = await ev(`${sec}.innerText`);
+  // Activity opens the panel of that site: result, time, site, scope line, approval id, verification time.
+  await ev(`[...${sec}.querySelectorAll(".set-grant")][0].querySelector(".acts button:nth-child(2)").click()`);
+  await until(ev, `${sec}.innerText.includes("Sign-in permissions")`, "the activity panel");
+  t = await ev(`${sec}.lastElementChild.innerText`);
   for (const w of ["Permission granted", "login.example.com", "Always for this site \u00b7 This computer \u00b7 Pre-approval", "Approval ID: n1", "Verification time:"]) has(t, w, "activity");
+  hasNot(t, "other.example.net", "activity is the site's only");
   await shoot("settings-activity", `${sec}.lastElementChild`);
+  await click("Back to passkeys", `${sec}.lastElementChild`);
+  await until(ev, `!${sec}.innerText.includes("Sign-in permissions")`, "back on the passkeys");
   console.log("passkey ui ok");
   process.exit(0);
 })().catch(async (e) => { console.error(e && e.stack || e);

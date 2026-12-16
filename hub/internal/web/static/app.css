@@ -2217,3 +2217,20 @@ pre.diff.tool-box { tab-size: 4; }
 .set-grants.pk p { margin: 0 0 .5rem; line-height: 1.45; }
 .set-grants.pk .acts { margin-top: .5rem; display: flex; flex-wrap: wrap; gap: .5rem; }
 .set-grants.pk { font-size: 1rem; } .set-grants.pk .hint, .set-grants.pk .err { font-size: .9rem; }
+.set-grants.pk .pkperm { display: block; }
+.set-grants.pk strong.warn { color: var(--warn); }
+.set-grants.pk .acts { gap: .5rem; }
+.approval.passkey { border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 6px 22px #10162312; }
+/* The mockup's type scale is fixed at 16px; Settings' own base is smaller. */
+.set-grants.pk { font-size: 16px; line-height: 1.45; }
+.set-grants.pk h4 { font-size: 20px; line-height: 1.25; }
+.set-grants.pk .pkbrand { font-size: 14.5px; }
+.set-grants.pk .pkfacts { font-size: 16px; }
+.set-grants.pk .pkfacts dt, .set-grants.pk .pkfacts small, .set-grants.pk .event small, .set-grants.pk .event .sub { font-size: 14.4px; }
+.set-grants.pk .acts button { font-size: 16px; }
+.set-grants.pk .acts button { flex: 1 1 auto; }
+@media (min-width: 521px) { .set-grants.pk .acts button { flex: 0 1 auto; } }
+.set-grants.pk .event { padding: 14px 0; }
+.set-grants.pk .pkfacts { gap: 10px 12px; padding: 14px 0; margin: 16px 0; }
+.set-grants.pk strong.warn { color: #8c5000; }
+@media (prefers-color-scheme: dark) { .set-grants.pk strong.warn { color: #ffca78; } }

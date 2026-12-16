@@ -7,6 +7,10 @@ import (
 )
 
 const (
+	keyTime      = "time"
+	keySite      = "site"
+	keyAccount   = "account"
+	pkAccount    = "Jacob"
 	keyRpID      = "rp_id"
 	keyLastUsed  = "last_used"
 	keyVerified  = "verified"
@@ -36,8 +40,8 @@ func TestPasskeyGrantsAPI(t *testing.T) {
 		keyGrants: []any{map[string]any{keyRpID: pkSite, keyOrigin: pkOrigin,
 			keyScope: pkScope, keyGrantedAt: 100, keySession: "s1", keyChatTitle: pkTitle, "via": pkVia,
 			keyLastUsed: 0, keyApproval: "n1", keyAuthTime: 90, keyVerified: true}},
-		"audit": []any{map[string]any{"site": pkSite, keyResult: pkOK, "time": 1000,
-			"action": "Sign-in", "mode": "pre-approved, unattended"}},
+		"audit": []any{map[string]any{keySite: pkSite, keyResult: pkOK, keyTime: 1000,
+			fieldAction: "Sign-in", "mode": "pre-approved, unattended"}},
 	})
 	base := e.url + "/api/computers/" + e.id + "/passkey-grants"
 	var list struct {
@@ -122,7 +126,7 @@ func TestPasskeyOpenWindowAPI(t *testing.T) {
 	c := client(t)
 	m := login(t, e.hubEnv, c)
 	url := e.url + "/api/computers/" + e.id + "/passkey-grants/login.example.com/open"
-	body := map[string]any{"origin": pkOrigin, "window": "delete"}
+	body := map[string]any{keyOrigin: pkOrigin, "window": "delete"}
 	if code, _, _ := call(t, c, http.MethodPost, url, "", body); code != http.StatusForbidden {
 		t.Fatalf("open without CSRF = %d", code)
 	}
@@ -132,7 +136,7 @@ func TestPasskeyOpenWindowAPI(t *testing.T) {
 	if got := e.plugin.OpenedPasskeyWindows(e.id); len(got) != 1 || got[0] != pkSite+" delete" {
 		t.Fatalf("plugin opened = %v", got)
 	}
-	if code, _, _ := call(t, c, http.MethodPost, url, m.CSRF, map[string]any{"origin": pkOrigin, "window": "export"}); code != http.StatusBadRequest {
+	if code, _, _ := call(t, c, http.MethodPost, url, m.CSRF, map[string]any{keyOrigin: pkOrigin, "window": "export"}); code != http.StatusBadRequest {
 		t.Fatalf("a bad window = %d", code)
 	}
 	e.is.as("sub-bob", userBob)
