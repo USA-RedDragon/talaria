@@ -137,17 +137,41 @@ window.HubChatSession = (() => {
 
       // markerStart and markerStop run the read marker of this chat (HubReadMarker, chatlist.js) for
       // the main chat and a subagent panel alike, for the lifetime of their stream.
-      markerStart() {
+      markerStart(place = true) {
         if (!this.marker && window.HubReadMarker) {
           this.marker = window.HubReadMarker({ api, base: this.base, backend: this.ref.backend, session: this.ref.session, subagent: this.ref.subagent,
-            log: this.log, shown: () => this.shown(), rows: key => this.rowKeys(key), divider: (mark) => this.setDivider(mark && mark.next_key),
-            open: (mark) => this.openAt(mark) });
+            log: this.log, shown: () => this.shown(), rows: key => this.rowKeys(key),
+            open: mark => this.opening && this.openAt(mark, this.opening) });
         }
-        if (this.marker) this.marker.start();
+        if (!this.marker) return;
+        if (!place) return this.marker.start();
+        // A snapshot or parked window can arrive before /read, and /read
+        // before its history page. Give both one deadline for this visit.
+        this.finishOpening();
+        const visit = this.opening = new AbortController();
+        this.log.classList.add("opening");
+        const cancel = () => this.finishOpening();
+        const opts = { signal: visit.signal, passive: true };
+        for (const type of ["wheel", "touchmove", "pointerdown"]) this.log.addEventListener(type, cancel, opts);
+        const panel = this.log.closest?.(".mc, .main");
+        panel?.addEventListener("input", cancel, opts);
+        panel?.addEventListener("keydown", e => {
+          if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "].includes(e.key)) cancel();
+        }, opts);
+        this.openTimer = setTimeout(() => this.openAt(null, visit), 2500);
+        this.marker.start();
+      }
+
+      finishOpening() {
+        if (!this.opening) return;
+        this.opening.abort();
+        this.opening = null;
+        clearTimeout(this.openTimer);
+        this.log.classList.remove("opening");
       }
 
       markerStop() {
-        this.opening = null;
+        this.finishOpening();
         if (this.marker) this.marker.stop();
       }
 
@@ -256,28 +280,34 @@ window.HubChatSession = (() => {
 
       // openAt opens the chat at New: a window around the first unread reply (mark.next_key), the line
       // above it. With no unread reply the chat opens as it always did, at its end.
-      async openAt(mark) {
-        const opening = this.opening = {};
+      async openAt(mark, opening = this.opening = new AbortController()) {
         const key = mark && mark.next_key;
-        if (!key) {
+        let data;
+        if (key) {
+          try {
+            data = await api("GET", this.historyUrl("around=" + encodeURIComponent(key) + "&before=" + windowBefore + "&after=" + windowAfter));
+          } catch (err) {
+            this.host.vreport.note("window:err");
+          }
+        }
+        if (this.opening !== opening) return;
+        this.finishOpening();
+        if (!this.shown()) return;
+        if (!Array.isArray(data?.rows) || !data.rows.length) {
           this.setDivider(null);
-          if (this.hasAfter()) this.latest();
+          if (this.hasAfter()) {
+            // The end of a parked middle page isn't the end of the chat.
+            // Keep local submissions for reconciliation with the fresh tail.
+            this.log.replaceChildren();
+            this.latest();
+          }
           return;
         }
-        this.win = null;
-        this.divKey = null;
-        let data = null;
-        try {
-          data = await api("GET", this.historyUrl("around=" + encodeURIComponent(key) + "&before=" + windowBefore + "&after=" + windowAfter));
-        } catch (err) {
-          this.host.vreport.note("window:err");
-        }
-        if (this.opening !== opening || !this.shown() || !data || !Array.isArray(data.rows) || !data.rows.length) return;
         // The live tail owns its pending prompts, answered cards and any
         // streaming reply. Never replace it with a rows-only history page
         // when the requested reply is already on screen.
         if (!data.has_after) this.bindTail(data.rows);
-        if (!data.has_after && this.rowKeys(key).some(row => row.key === key)) {
+        if (!this.hasAfter() && !data.has_after && this.rowKeys(key).some(row => row.key === key)) {
           this.setDivider(key);
         } else {
           this.loadWindow(data, key);
@@ -287,7 +317,7 @@ window.HubChatSession = (() => {
           this.host.vreport.excuse(3000, "restore");
           this.scroll.release();
           this.log.scrollTop += line.getBoundingClientRect().top - this.log.getBoundingClientRect().top - newGap;
-          this.scroll.look();
+          this.scroll.look(line);
           // With only a few new replies the browser clamps to the end.
           // Don't let Jump to latest cover the end of the last reply.
           if (!this.hasAfter() && this.log.scrollHeight - this.log.clientHeight - this.log.scrollTop < 1) this.scroll.pin();
@@ -1636,7 +1666,7 @@ window.HubChatSession = (() => {
         }, { showAfter: 10000, query: () => (fp && !this.pending.length ? "fp=" + encodeURIComponent(fp) : "") });
         this.attachScroll();
         const seeking = this.host.jumpFor(this) || this.host.restoring();
-        if (!seeking && !this.returningToTail) this.markerStart();
+        if (!seeking) this.markerStart(!this.returningToTail);
         this.returningToTail = false;
         const onScroll = () => {
           if (!this.win || !this.shown() || !this.scroll.hearing()) return;

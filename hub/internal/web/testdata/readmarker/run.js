@@ -95,7 +95,22 @@ for (const cause of ["hidden", "blur", "covered", "different panel", "gap", "scr
     marker.stop();
   });
 }
-test("remote reads move the other divider, not a child, sender or parked panel", async () => {
+test("an initial read push binds the dwell after the divider page renders", async () => {
+  const f = fixture(), hub = f.window.HubReadMarker;
+  let rendered = false;
+  const marker = hub({...f.options,
+    api: (method, ...args) => method === "GET" ? new Promise(() => {}) : f.options.api(method, ...args),
+    rows: () => rendered ? f.rows : [],
+    open: async () => { await Promise.resolve(); rendered = true; },
+  });
+  marker.start();
+  hub.changed({...f.mark, client_id: "other"});
+  await f.advance(1200);
+  assert.equal(f.calls.length, 1);
+  marker.stop();
+});
+
+test("remote reads never reposition an open or parked panel", async () => {
   const f = fixture(), hub = f.window.HubReadMarker;
   const marker = hub(f.options);
   await marker.start();
@@ -105,12 +120,11 @@ test("remote reads move the other divider, not a child, sender or parked panel",
   hub.changed({...pushed, client_id: "other", subagent_id: "child"});
   assert.equal(f.changes.length, 0);
   hub.changed({...pushed, client_id: "other", key: "key2"});
-  assert.equal(f.changes.length, 1);
-  assert.equal(f.changes[0].next_key, "");
+  assert.equal(f.changes.length, 0);
   assert.equal(f.opens.length, 1);
   marker.stop();
   hub.changed({...pushed, client_id: "other"});
-  assert.equal(f.changes.length, 1);
+  assert.equal(f.changes.length, 0);
 });
 
 test("reconnecting refreshes a child's own position, not the main chat", async () => {
@@ -123,7 +137,8 @@ test("reconnecting refreshes a child's own position, not the main chat", async (
   f.mark.next_key = "";
   hub.reconnect();
   await f.advance(100);
-  assert.equal(f.changes[0].key, "key2");
+  assert.equal(f.changes.length, 0);
+  assert.equal(f.opens.length, 1);
   marker.stop();
 });
 

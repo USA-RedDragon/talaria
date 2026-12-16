@@ -40,7 +40,7 @@ const make = async (sub, w = 1280, h = 800) => {
     },
     // A real click on the title: what a user does to focus the chat.
     focus: async () => { const r = await ev(`(() => { const r = document.getElementById("title").getBoundingClientRect(); return { x: r.x + 5, y: r.y + r.height / 2 }; })()`); await b.activate(); await b.click(r.x, r.y); await b.xclick(); await sleep(150); const f = await ev(`document.hasFocus()`); if (!f) throw new Error("the page has no focus after a real click"); return f; },
-    reopen: async () => { await b.nav("about:blank"); await sleep(200); await o.open(); },
+    reopen: async () => { await b.nav("about:blank"); await until(`location.href === 'about:blank'`, "navigation away"); await o.open(); },
     // The saved position as the hub serves it.
     saved: async () => { const r = await api("GET", "/read"); return r.body || {}; },
     savedRow: async () => { const s = await o.saved(); return Number(s.row_id || 0); },
@@ -81,7 +81,153 @@ const check = (cond, msg) => { if (!cond) fails.push(msg); };
 const firstUnread = (s) => s && (s.next === 101 || s.next === 102);
 const finish = () => { if (fails.length) { console.error("RED:\n  " + fails.join("\n  ")); process.exit(1); } console.log("ok"); process.exit(0); };
 
+// Hold the actual responses, not the requests: each gate is reached only
+// when the hub has returned the data that would otherwise move the view.
+const frames = a => a.ev(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))`);
+async function gated(a, paths) {
+  await a.ev(`(() => {
+    const original = fetch, paths = ${JSON.stringify(paths)};
+    window.gates = {};
+    window.fetch = async (...args) => {
+      const response = await original(...args);
+      const path = paths.find(p => response.url.includes('/pc/s9/' + p));
+      if (path && !gates[path]) await new Promise(resolve => gates[path] = resolve);
+      return response;
+    };
+    return true;
+  })()`);
+}
+async function release(a, path) {
+  await a.ev(`(gates[${JSON.stringify(path)}](), true)`);
+  await frames(a);
+}
+const ready = `document.querySelector('#log .msg')?.checkVisibility({visibilityProperty:true, opacityProperty:true})`;
+async function parked(a, middle = false) {
+  await a.seed(SEED);
+  if (middle) {
+    await a.reopen();
+    await a.until(`!!document.querySelector('#log .new')`, "mid-chat window");
+  }
+  await a.ev(`(window.cached = document.querySelector('#log [data-row="${middle ? 102 : 240}"]'), location.hash = '#/s/pc/s10')`);
+  await a.until(`!cached.isConnected && document.querySelector('#log [data-row="4"]')`, "second chat");
+  await gated(a, ["read", "history?around="]);
+  await watchOpen(a);
+  await a.until(`!!gates.read && cached.isConnected && ${a.log()}.scrollTop > 0`, "parked log before read response");
+  await frames(a);
+}
+// Record every rendered frame, including any transient tail between gates.
+async function watchOpen(a) {
+  await a.ev(`(() => {
+    window.paintLog = [];
+    function sample() {
+      const log = document.getElementById('log');
+      if (location.hash === '#/s/pc/s9' && !log.querySelector('[data-row="4"]') && ${ready}) {
+        const line = log.querySelector('.new');
+        paintLog.push([log.scrollTop, line ? line.getBoundingClientRect().top - log.getBoundingClientRect().top : null]);
+      }
+      requestAnimationFrame(sample);
+    }
+    requestAnimationFrame(sample);
+    location.hash = '#/s/pc/s9';
+    return true;
+  })()`);
+}
+async function verifyOpen(a) {
+  await release(a, "read");
+  await a.until(`!!gates['history?around=']`, "slow divider page");
+  await frames(a);
+  check(!await a.ev(ready), "painted rows before the divider page");
+  await release(a, "history?around=");
+  await a.until(`${ready} && paintLog.length && window.HubLogSettled()`, "settled first paint");
+  const line = await a.sep(), paints = await a.ev(`paintLog`);
+  check(firstUnread(line), `first visible page ${JSON.stringify(line)}`);
+  check(paints.every(([top, y]) => top === paints[0][0] && Math.abs(y - 65) < 2), `unexpected opening frames ${JSON.stringify(paints.slice(0, 4))}`);
+  a.b.close(); finish();
+}
 const cases = {
+  async coldOpen() {
+    const a = await make("a");
+    await a.b.nav(url + "/auth/login?next=" + encodeURIComponent("/#/s/pc/s10"));
+    await a.until(`document.querySelector('#log [data-row="4"]')`, "separate initial chat");
+    assert.equal((await a.api("PUT", "/read", {key: await a.keyOf(SEED), client_id: "seed"})).status, 200);
+    await gated(a, ["read", "history?around="]);
+    await watchOpen(a);
+    await a.until(`!!gates.read && document.querySelector('#log [data-row="240"]')`, "tail snapshot before read");
+    await frames(a);
+    check(!await a.ev(ready), "painted snapshot before /read");
+    await verifyOpen(a);
+  },
+  async gatedOpen() {
+    const a = await make("a", 390, 800);
+    await a.b.android?.();
+    await a.b.size(390, 800, true);
+    await parked(a, true);
+    check(!await a.ev(ready), `painted stale middle before /read (gap ${await a.gap()}, jump shown ${await a.ev("!document.getElementById('tobottom').hidden")})`);
+    await verifyOpen(a);
+  },
+  async typeOpen() {
+    const a = await make("a"); await parked(a);
+    await a.ev(`(() => {
+      const input = document.getElementById('input'); input.focus(); input.value = 'draft';
+      input.dispatchEvent(new InputEvent('input', { bubbles: true })); return true;
+    })()`);
+    await release(a, "read");
+    await a.until(`window.HubLogSettled() && ${ready}`, "typing settled");
+    assert(!await a.ev(`!!gates['history?around=']`), "typing did not cancel opening");
+    assert(await a.gap() < 2);
+    a.b.close(); finish();
+  },
+  async cancelOpen() {
+    const a = await make("a"); await parked(a);
+    await release(a, "read");
+    await a.until(`!!gates['history?around=']`, "divider page");
+    const p = await a.centre();
+    await a.b.wheel(p.x, p.y, -410);
+    await a.until(`(${a.log()}.scrollHeight - ${a.log()}.clientHeight - ${a.log()}.scrollTop) > 100`, "reader wheel");
+    await frames(a);
+    const top = await a.ev(`${a.log()}.scrollTop`);
+    await release(a, "history?around=");
+    await a.until('window.HubLogSettled()', 'settled user scroll');
+    check(await a.ev(`cached.isConnected && ${a.log()}.scrollTop === ${top}`), "late page replaced reader's position");
+    a.b.close(); finish();
+  },
+  async timeoutOpen() {
+    const a = await make("a"); await parked(a);
+    await a.until(ready, "bounded fallback", 7000);
+    assert(await a.gap() < 2);
+    await release(a, "read");
+    await a.until('window.HubLogSettled()', 'late read settled');
+    check(!await a.ev(`!!gates['history?around=']`) && !await a.sep(), "late /read reopened timed-out chat");
+    a.b.close(); finish();
+  },
+  async layoutAbove() {
+    const a = await make("a"); await a.seed(SEED); await a.reopen();
+    const line = await a.sep(), top = await a.ev(`${a.log()}.scrollTop`);
+    await a.ev(`(async () => {
+      const img = new Image();
+      document.querySelector('#log [data-row="101"]').append(img);
+      img.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="225"/>');
+      await img.decode(); return true;
+    })()`);
+    await frames(a);
+    const after = await a.sep();
+    assert(Math.abs(after.top - line.top) < 2, `image moved New from ${line.top} to ${after.top}`);
+    assert(await a.ev(`${a.log()}.scrollTop`) > top + 100, "image did not change layout above New");
+    a.b.close(); finish();
+  },
+  async olderAbove() {
+    const a = await make("a"); await a.seed(SEED); await a.reopen();
+    await gated(a, ["history?before="]);
+    const p = await a.centre(); await a.b.wheel(p.x, p.y, -10000);
+    await a.until(`!!gates['history?before='] && ${a.log()}.scrollTop === 0`, "older response held");
+    const at = `window.firstRow.getBoundingClientRect().top`;
+    const before = await a.ev(`(window.firstRow = document.querySelector('#log [data-row]'), ${at})`);
+    await release(a, "history?before=");
+    await a.until(`document.querySelector('#log .older [data-row]') && ${a.log()}.scrollTop > 0`, "older rows placed");
+    await frames(a);
+    assert(Math.abs(await a.ev(at) - before) < 2, "older page displaced the visible row");
+    a.b.close(); finish();
+  },
   async caughtUpReturn() {
     const a = await make("a"); await a.seed(LAST - 2); await a.reopen(); await a.focus();
     const last = `document.querySelector('#log [data-row="${LAST}"]')`;
@@ -216,8 +362,8 @@ const cases = {
       throw err;
     }
     const sb2 = await b.sep(), top2 = await b.ev(`document.getElementById("log").scrollTop`);
-    check(!sb2 || (sb && sb2.next > sb.next), `the second client's New line did not move or disappear on read.changed (before ${sb && sb.next}, after ${sb2 && sb2.next})`);
-    check(Math.abs(top2 - top) < 80, `the second client's screen jumped from ${top} to ${top2} on read.changed`);
+    check(sb && sb2 && sb.next === sb2.next && Math.abs(sb.top - sb2.top) < 1, "remote read moved this visit's divider");
+    check(Math.abs(top2 - top) < 1, `the second client's screen jumped from ${top} to ${top2} on read.changed`);
     await b.reopen(); // only a new visit moves the line
     check(!(await b.sep()), "a new visit to the caught-up chat still shows a New line");
     check((await b.gap()) < 3, "a new visit to the caught-up chat is not at the bottom");

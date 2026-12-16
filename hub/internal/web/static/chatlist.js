@@ -11,7 +11,7 @@ window.HubReadMarker = (() => {
     focused = panel;
     panel?.check();
   }
-  function marker({api, backend, session, subagent, log, shown, rows, open, divider}) {
+  function marker({api, backend, session, subagent, log, shown, rows, open}) {
     const url = "/api/sessions/" + encodeURIComponent(backend) + "/" + encodeURIComponent(session) + "/read" +
       (subagent ? "?subagent=" + encodeURIComponent(subagent) : "");
     let generation = 0, active = false, saving = false, frame = 0, mark, pending = [];
@@ -38,7 +38,7 @@ window.HubReadMarker = (() => {
       for (const name of ["blur", "pagehide"]) window.addEventListener(name, pause, opts);
       for (const name of ["focus", "pageshow"]) window.addEventListener(name, check, opts);
       document.addEventListener("visibilitychange", () => document.hidden ? pause() : check(), opts);
-      return refresh(true);
+      return refresh();
     }
     function visible(node, bounds) {
       if (!node?.isConnected) return false;
@@ -95,13 +95,12 @@ window.HubReadMarker = (() => {
         if (g !== generation) return;
         mark = result;
         marker.sidebar?.(result);
-        if (result.accepted === false) divider(result);
       } catch (_) { /* Retry only after another dwell. */ }
       finally {
         if (g === generation) { saving = false; since.clear(); check(); }
       }
     }
-    async function refresh(first = false) {
+    async function refresh() {
       if (!active) return;
       const g = ++generation;
       loading = true;
@@ -109,10 +108,9 @@ window.HubReadMarker = (() => {
       try {
         const result = await api("GET", url);
         if (g !== generation) return;
-        const moved = mark && mark.key !== result.key;
+        const initial = !mark;
         mark = result;
-        if (first) await open(mark);
-        else if (moved) divider(mark);
+        if (initial) await open(mark);
         check();
         return mark;
       } catch (_) { /* Offline: do not advance an unknown position. */ }
@@ -128,7 +126,7 @@ window.HubReadMarker = (() => {
       mark = null;
       pending = [];
     }
-    function changed(d) {
+    async function changed(d) {
       if (d.backend_id !== backend || d.session_id !== session || (d.subagent_id || "") !== (subagent || "")) return;
       if (d.client_id === client || (mark?.seen_at && d.seen_at && d.seen_at < mark.seen_at)) return;
       generation++;
@@ -136,11 +134,11 @@ window.HubReadMarker = (() => {
       pause();
       const initial = !mark;
       mark = d;
-      if (initial) open(mark);
-      else divider(mark);
+      // Once open, the new cursor governs future reads, not this visit's line.
+      if (initial) await open(mark);
       check();
     }
-    const panel = {start, stop, check, refresh, changed, pause, reconnect: () => { if (!loading && !saving) refresh(!mark); }};
+    const panel = {start, stop, check, refresh, changed, pause, reconnect: () => { if (!loading && !saving) refresh(); }};
     return panel;
   }
   marker.changed = d => {

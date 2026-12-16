@@ -72,6 +72,10 @@ lib.XCloseDisplay(display)
   return {
     kind, proc, ev: c.ev, close: c.close,
     nav: (u) => c.send("Page.navigate", { url: u }),
+    android: async () => {
+      await c.send("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Mobile Safari/537.36", platform: "Android" });
+      await c.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    },
     size: (w, h, mobile) => c.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: !!mobile }),
     wheel: (x, y, dy) => c.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: dy }),
     activate: async () => {},

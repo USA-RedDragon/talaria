@@ -1226,6 +1226,10 @@ dialog.rewind { width: min(30rem, calc(100vw - 1.5rem)); }
 /* A reload for a new release keeps the view: the list and the chat stay hidden until they are back in place. */
 .restoring #sessions, .restoring #log { visibility: hidden; }
 #log.placing { visibility: hidden; }
+/* Lay out the incoming transcript without exposing the previous window.
+   Keep the scroller itself available for an early wheel or swipe. */
+.log.opening { scrollbar-color: transparent transparent; }
+.log.opening > :not(.loading), .log.opening + .tbhold { visibility: hidden; }
 
 /* Page chat: this page in the Talaria Firefox extension's toolbar popup and sidebar (/pagechat, pagechat.js). */
 html.pagechat, .pagechat body { font-size: 14px; }

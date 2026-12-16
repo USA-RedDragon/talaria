@@ -280,14 +280,18 @@ window.HubStick = (log, o) => {
   }
 
   // look takes the place the log shows now, for a caller that moved it.
-  function look() {
+  function look(target) {
     note();
     // Where the reader is now is theirs: it lets go of the end when it is
     // away from it, and never takes the end (only the reader's own scroll
     // down to it, or pin(), does).
     if (gap() >= gapMax) pinned = false;
     keep("look");
-    take();
+    // Opening at New anchors the line itself, not the partially visible
+    // row above it whose contents may still grow. The next scroll takes
+    // a normal reading anchor again.
+    if (!pinned && target) anchor = { n: target, off: o.place(target, log) };
+    else take();
     changed();
   }
 

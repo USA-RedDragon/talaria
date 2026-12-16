@@ -174,7 +174,16 @@ const page = (rows, more) => ({ rows, has_before: !!(more && more.before), has_a
     assert.strictEqual(c.hasAfter(), false);
   }
 
-  // The divider moves for a remote read without the log scrolling.
+  // A parked middle page can contain the new marker but lack the final replies.
+  {
+    const pages = [page(rowsOf(1, 4), {after: true}), page(rowsOf(1, 6))];
+    const { c } = make(async () => pages.shift());
+    await c.openAt({next_key: "k2"});
+    await c.openAt({next_key: "k4"});
+    assert.strictEqual(c.hasAfter(), false, "stale middle window reused as live tail");
+    assert.deepStrictEqual(keys(c), ["k2", "k4", "k6"]);
+  }
+  // Setting or clearing the divider itself does not scroll the log.
   {
     const { c, log } = make(async () => page(rowsOf(3, 5), { after: true }));
     await c.openAt({ next_key: "k4" });
@@ -302,6 +311,11 @@ const page = (rows, more) => ({ rows, has_before: !!(more && more.before), has_a
     const stream = c.listen();
     stream.close();
     assert.deepStrictEqual(events, ["start", "stop"], "listen owns the read tracker, including the child stream");
+    c.returningToTail = true;
+    const tail = c.listen();
+    assert.ok(!c.opening, "restream must not start another placement");
+    tail.close();
+    assert.deepStrictEqual(events, ["start", "stop", "start", "stop"], "keep tracking after returning to the tail");
     delete W.HubReadMarker;
   }
   console.log("ok");

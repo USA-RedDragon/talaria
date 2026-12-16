@@ -23,6 +23,22 @@ import (
 // 120 question/reply pairs (row ids 1..240, the open window holds the newest
 // 40), s10 has no read history. One test per behavior, in Chrome and Firefox;
 // each skips where node or its browser is missing.
+func TestLastReadOpening(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []string{"gatedOpen", "coldOpen", "cancelOpen", "typeOpen", "timeoutOpen", "layoutAbove", "olderAbove"} {
+		for _, browser := range []string{"Chrome", "Firefox"} {
+			t.Run(tc+browser, func(t *testing.T) {
+				t.Parallel()
+				if browser == "Chrome" {
+					lastRead(t, chromePath(t), tc)
+				} else {
+					lastRead(t, firefoxPath(t), tc)
+				}
+			})
+		}
+	}
+}
+
 func TestLastReadOpensAtNewChrome(t *testing.T) {
 	t.Parallel()
 	lastRead(t, chromePath(t), "openAtNew")
