@@ -201,7 +201,7 @@ Usage:
   talaria browser [command]
 
 Available Commands:
-  extension   Write the Talaria Firefox extension's files to a directory, to load as a temporary add-on
+  extension   Write a temporary Firefox add-on or unpacked Chromium fixture diagnostic
   install     Register this binary as the native messaging host of the Talaria Firefox extension, for this user
   uninstall   Remove the native messaging host manifest that install wrote
 
@@ -235,7 +235,7 @@ Write the extension's files to a folder, to load as a temporary add-on.
 
 <!-- docgen:output exec="scripts/cli-usage.sh browser extension" -->
 ```text
-Write the Talaria Firefox extension's files to a directory, to load as a temporary add-on. Each release also publishes the extension signed by Mozilla, which installs for good and updates itself (docs/browser.md section 6.1).
+Write a temporary Firefox add-on or unpacked Chromium fixture diagnostic. Each release also publishes the extension signed by Mozilla, which installs for good and updates itself (docs/browser.md section 6.1).
 
 Usage:
   talaria browser extension [flags]
@@ -244,6 +244,7 @@ Flags:
       --ext-version string   Version to put in manifest.json (default: this binary's release version, else the embedded one)
   -h, --help[=true|false]    help for extension
   -o, --out string           Directory to write the extension to (default "hermes-browser-extension")
+      --target string        Browser target: firefox or chromium (fixture diagnostic only) (default "firefox")
 ```
 <!-- /docgen:output -->
 
