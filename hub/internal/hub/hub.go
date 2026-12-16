@@ -535,6 +535,8 @@ type PasskeyGrantCard struct {
 	DeviceName string `json:"device_name,omitempty"`
 	RpID       string `json:"rp_id"`
 	Origin     string `json:"origin"`
+	// RpName is the site name the site sent when the passkey was made.
+	RpName string `json:"rp_name,omitempty"`
 	// Account is the site account the passkey signs in as.
 	Account string `json:"account,omitempty"`
 	// JobID is the scheduled job whose run asked, "" for a chat.

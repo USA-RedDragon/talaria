@@ -86,6 +86,14 @@ func loginGrantBody(g *hub.LoginGrantCard) string {
 	return strings.Join(lines, "\n")
 }
 
+// siteName is the name the site sent for itself, or its host.
+func siteName(g *hub.PasskeyGrantCard) string {
+	if g.RpName != "" {
+		return g.RpName
+	}
+	return g.RpID
+}
+
 // passkeyGrantBody is the card that asks to answer a site's WebAuthn prompts
 // with the passkey this computer holds. A Telegram answer cannot verify the
 // approval with a fresh Authentik sign-in, so it says that plainly and never
@@ -96,7 +104,7 @@ func passkeyGrantBody(g *hub.PasskeyGrantCard) string {
 		computer = "a computer this hub does not know"
 	}
 	lines := []string{
-		"<b>Let Talaria sign in to " + escapeHTML(truncate(g.RpID, 120)) + "?</b>",
+		"<b>Let Talaria sign in to " + escapeHTML(truncate(siteName(g), 120)) + "?</b>",
 		"<b>Site:</b> " + escapeHTML(truncate(g.Origin, 300)),
 		"<b>Computer:</b> " + escapeHTML(truncate(computer, 80)),
 	}
@@ -104,7 +112,7 @@ func passkeyGrantBody(g *hub.PasskeyGrantCard) string {
 		lines = append(lines, "<b>Account:</b> "+escapeHTML(truncate(g.Account, 120)))
 	}
 	lines = append(lines,
-		"Sites that use "+escapeHTML(truncate(g.RpID, 120))+" may then be able to sign you in.",
+		"Sites that use "+escapeHTML(truncate(siteName(g), 120))+" may then be able to sign you in.",
 		"Approving here carries no fresh Authentik sign-in. Without a fresh sign-in, the approval is unverified. "+
 			"Sites that require verification may refuse to sign you in.")
 	return strings.Join(lines, "\n")

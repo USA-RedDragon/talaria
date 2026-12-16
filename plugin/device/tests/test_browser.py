@@ -64,6 +64,7 @@ class FakeBrowser:
         self.passkey_audit: list[dict] = []
         self.passkey_cred_list: list[dict] = []
         self.passkey_account = ""
+        self.passkey_rp_name = ""
         self.grants_in_check = True
         self.saved_logins = 1
         self.methods_seen: list[str] = []
@@ -194,7 +195,7 @@ class FakeBrowser:
         if op == "passkey_status":
             rp = str(args.get("rp_id") or "")
             return {"ok": True, "result": {"enrolled": self.passkey_creds.get(rp, False), "locked": False,
-                                           "account": self.passkey_account}}
+                                           "account": self.passkey_account, "rp_name": self.passkey_rp_name}}
         if op == "check":
             res = {"tab_id": 7, "after_activate": {"visibility": "visible"}, "screen_lock": {"known": True, "locked": True}}
             if self.grants_in_check:
@@ -3855,6 +3856,14 @@ class PasskeyTests(BrowserBase):
         self.assertEqual(asked["action"], "approve")
         self.assertEqual(asked["passkey_grant"]["rp_id"], "login.example.com")
         self.assertEqual(asked["passkey_grant"]["origin"], "https://login.example.com")
+        self.assertEqual(asked["passkey_grant"]["rp_name"], "")
+
+    def test_card_carries_the_site_name_the_extension_stored(self):
+        self._site()
+        self.fake.passkey_rp_name = "Example Login"
+        self.answer = False
+        self.run_tool("browser_passkey", url="https://login.example.com/signin")
+        self.assertEqual(self.decision["passkey_grant"]["rp_name"], "Example Login")
         self.assertNotIn("arm", [r["args"].get("action") for r in self.fake.requests if r["op"] == "passkey_grants"])
 
     def test_grant_arms_and_opens_the_sign_in_page(self):

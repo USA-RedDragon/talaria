@@ -38,7 +38,7 @@ func (s *Service) vetPasskeyGrant(backendID string, p *gateway.Prompt) bool {
 		return true
 	}
 	v := &gateway.PasskeyGrant{DeviceID: truncateRunes(g.DeviceID, 64), RpID: truncateRunes(g.RpID, 253),
-		Origin: truncateRunes(g.Origin, 512), Account: truncateRunes(g.Account, 120), JobID: truncateRunes(g.JobID, 64)}
+		Origin: truncateRunes(g.Origin, 512), RpName: truncateRunes(g.RpName, 120), Account: truncateRunes(g.Account, 120), JobID: truncateRunes(g.JobID, 64)}
 	if !passkeygrant.ValidRpID(v.RpID) || !passkeygrant.ValidOrigin(v.Origin, false) || passkeygrant.OriginHost(v.Origin) != v.RpID {
 		p.PasskeyGrant = nil
 		return true
@@ -81,7 +81,7 @@ func passkeyGrantCard(g *gateway.PasskeyGrant) *hub.PasskeyGrantCard {
 		return nil
 	}
 	return &hub.PasskeyGrantCard{DeviceID: g.DeviceID, DeviceName: g.DeviceName, RpID: g.RpID,
-		Origin: g.Origin, Account: g.Account, JobID: g.JobID}
+		Origin: g.Origin, RpName: g.RpName, Account: g.Account, JobID: g.JobID}
 }
 
 // freshAuthTime is the Authentik sign-in time an answer can carry: the web

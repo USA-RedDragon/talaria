@@ -306,6 +306,9 @@ type PasskeyGrant struct {
 	// grant would answer.
 	RpID   string `json:"rp_id"`
 	Origin string `json:"origin"`
+	// RpName is the site name the site sent when the passkey was made
+	// ("IBM w3id"), "" when it sent none.
+	RpName string `json:"rp_name,omitempty"`
 	// Account is the site account the passkey signs in as, as the extension
 	// knows it.
 	Account string `json:"account,omitempty"`

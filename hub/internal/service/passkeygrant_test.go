@@ -69,7 +69,7 @@ func passkeyGrantPrompt() gateway.Prompt {
 	return gateway.Prompt{Kind: gateway.PromptApproval, PromptID: passkeyPromptID, Command: &cmd, Description: &desc,
 		Choices: []string{hub.ChoiceOnce, hub.ChoiceSession, hub.ChoiceDevice, hub.ChoiceDeny},
 		PasskeyGrant: &gateway.PasskeyGrant{DeviceID: pkDeviceID, DeviceName: "pod's own name",
-			RpID: pkRp, Origin: pkOriginURL, Account: "Jacob"}}
+			RpID: pkRp, RpName: "Example Login", Origin: pkOriginURL, Account: "Jacob"}}
 }
 
 // untilApproval reads events until the next approval request.
@@ -112,7 +112,7 @@ func TestPasskeyGrantCardIsVetted(t *testing.T) {
 	if err := json.Unmarshal(ev.Data, &seen); err != nil || seen.PasskeyGrant == nil {
 		t.Fatalf("event = %s, %v", ev.Data, err)
 	}
-	if g := seen.PasskeyGrant; g.DeviceName != pkComputer || g.RpID != pkRp || g.Origin != pkOriginURL || g.Account != "Jacob" {
+	if g := seen.PasskeyGrant; g.DeviceName != pkComputer || g.RpID != pkRp || g.Origin != pkOriginURL || g.Account != "Jacob" || g.RpName != "Example Login" {
 		t.Fatalf("event card = %+v", g)
 	}
 	p, err := e.svc.PendingPrompt(ctx, userAlice, backendPC, sLive, passkeyPromptID)

@@ -2233,3 +2233,9 @@ pre.diff.tool-box { tab-size: 4; }
 .set-grants.pk .pkfacts { gap: 10px 12px; padding: 14px 0; margin: 16px 0; }
 .set-grants.pk strong.warn { color: #8c5000; }
 @media (prefers-color-scheme: dark) { .set-grants.pk strong.warn { color: #ffca78; } }
+/* The mockup's phone width: facts stack tightly and the confirm buttons share the row. */
+@media (max-width: 520px) {
+  .set-grants.pk .pkfacts, .approval.passkey dl.parts { grid-template-columns: 1fr; gap: 2px; padding: 14px 0; margin: 16px 0; }
+  .set-grants.pk .pkfacts dd + dt, .approval.passkey dl.parts dd + dt { margin-top: 7px; }
+  .approval.passkey .actions:not(.pkchoices) button { flex: 1 1 auto; }
+}

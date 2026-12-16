@@ -1123,7 +1123,7 @@ def _passkey_status(conn: Any, rp_id: str, origin: str, in_hook: bool = True, jo
         return None
 
 
-def passkey_grant_card(conn: Any, rp_id: str, origin: str, account: str = "") -> dict:
+def passkey_grant_card(conn: Any, rp_id: str, origin: str, account: str = "", rp_name: str = "") -> dict:
     """The person-only card that asks to let Talaria's own passkey answer this site's sign-in
     prompt: the hub signs the grant only from its answer."""
     name = str(conn.name or conn.device_id)
@@ -1132,7 +1132,8 @@ def passkey_grant_card(conn: Any, rp_id: str, origin: str, account: str = "") ->
         "message": (f"Let Talaria sign in on {rp_id} with its own passkey? Computer: {name}. The site's sign-in "
                     f"prompt is answered with the passkey this computer holds, with no password and no user present."),
         "passkey_grant": {"device_id": conn.device_id, "device_name": name, "rp_id": rp_id,
-                          "origin": origin, "account": str(account or "")[:120]},
+                          "origin": origin, "account": str(account or "")[:120],
+                          "rp_name": str(rp_name or "")[:120]},
     }
 
 
@@ -1571,7 +1572,7 @@ def _decide_passkey(args: dict, conn: Any, where: str) -> tuple[dict, Optional[d
         return {"passkey_site": rp_id, "passkey_origin": origin}, None
     if no_user():
         return {}, {"action": "block", "message": _passkey_grant_unattended(args, conn, rp_id)}
-    card = passkey_grant_card(conn, rp_id, origin, str(enrolled.get("account") or ""))
+    card = passkey_grant_card(conn, rp_id, origin, str(enrolled.get("account") or ""), str(enrolled.get("rp_name") or ""))
     return {}, card
 
 

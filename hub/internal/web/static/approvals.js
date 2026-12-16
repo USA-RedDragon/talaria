@@ -235,6 +235,7 @@ window.HubApprovals = (() => {
       const { box, title, pkBody, actions, buttons, locked, pkg, computer, choices, button, send, note, id } = c;
       void box;
       const resumeKey = "talaria-passkey-resume";
+      const site = String(pkg.rp_name || pkg.rp_id || "");
       const names = { once: "Once", session: pkg.job_id ? "This scheduled job" : "This chat", device: "Always for this site" };
       const jobs = "Scheduled jobs on this computer sign in to this site without asking you until you revoke access.";
       const subs = { once: "One sign-in only.", session: pkg.job_id ? "Only for this scheduled job." : "Only for requests from this chat.", device: jobs };
@@ -270,9 +271,9 @@ window.HubApprovals = (() => {
           list.push(b);
         }
         if (choices.includes("deny")) list.push(button("danger", "Deny", { choice: "deny" }));
-        screen("Let Talaria sign in to " + String(pkg.rp_id || "") + "?",
+        screen("Let Talaria sign in to " + site + "?",
           [facts([...account, ["Computer", computer || "A computer this hub does not know"]]),
-            el("p", "", "Sites that use " + String(pkg.rp_id || "") + " may then be able to sign you in.")],
+            el("p", "", "Sites that use " + site + " may then be able to sign you in.")],
           list, "pkchoices");
         if (!known) note(cards.get(id), "This computer is not one of yours in this hub, so a passkey cannot be allowed here.", true);
       };
@@ -336,7 +337,7 @@ window.HubApprovals = (() => {
       let method = "";
       let pkBody = null;
       const title = el("b", "", clarify ? "Question" : lg ? "Sign in with the saved login on " + String(lg.host || "") + "?" :
-        pkg ? "Let Talaria sign in to " + String(pkg.rp_id || "") + "?" : words("approval"));
+        pkg ? "Let Talaria sign in to " + String(pkg.rp_name || pkg.rp_id || "") + "?" : words("approval"));
       if (pkg) {
         // The mockup's brand row, then its heading.
         box.classList.add("passkey");

@@ -38,7 +38,7 @@ func TestPasskeyUIChrome(t *testing.T) {
 		e.gw.AddSession(&gatewaytest.Session{ID: id, Title: "Shot passkey " + id, Live: true, StartedAt: float64(900 - i), Messages: msgs,
 			Prompts: []gateway.Prompt{{Kind: gateway.PromptApproval, PromptID: "p" + id, Command: &cmd,
 				Choices:      []string{gateway.ChoiceOnce, gateway.ChoiceSession, gateway.ChoiceDevice, gateway.ChoiceDeny},
-				PasskeyGrant: &gateway.PasskeyGrant{DeviceID: e.id, DeviceName: pcName, RpID: pkuiHost, Origin: pkuiOrigin, Account: pkAccount}}}})
+				PasskeyGrant: &gateway.PasskeyGrant{DeviceID: e.id, DeviceName: pcName, RpID: pkuiHost, RpName: "Example Login", Origin: pkuiOrigin, Account: pkAccount}}}})
 	}
 	e.plugin.SetPasskeyGrants(e.id, map[string]any{
 		keyGrants: []any{
