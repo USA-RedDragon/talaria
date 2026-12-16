@@ -9,6 +9,7 @@ name: Firefox end-to-end
 on:
   pull_request:
     paths:
+      - main.go
       - extension/**
       - internal/browser/**
       - internal/device/**
@@ -18,6 +19,7 @@ on:
   push:
     branches: [main]
     paths:
+      - main.go
       - extension/**
       - internal/browser/**
       - internal/device/**
@@ -71,10 +73,67 @@ jobs:
           uv sync --locked --python 3.14 --extra all --extra anthropic --group dev --group test
           echo "HERMES_PYTHON=$PWD/.venv/bin/python" >> "$GITHUB_ENV"
 
+      - name: Common extension and worker tests
+        run: nice -n 19 node --test extension/core/*_test.js
+
+      - name: Stage one on Firefox
+        env:
+          TALARIA_STAGE_ONE: firefox
+          TMPDIR: ${{ runner.temp }}
+        run: nice -n 19 go test -count=1 -v -timeout 5m -run '^TestStageOne$' ./internal/browser/firefoxtest/
+
       - name: End-to-end test
         env:
           HERMES_BROWSER_E2E: "1"
         run: go test -count=1 -v -timeout 15m -run 'TestFirefoxEndToEnd|TestFirefoxBatchFlow|TestFirefoxSkillScriptPageLoads|TestFirefoxWriteScriptSiblingHost|TestExtensionRequestsUpdateCheck|TestFirefoxUploadTypeDownload|TestFirefoxHungScriptHeals|TestFirefoxLastTab' ./internal/browser/firefoxtest/
+
+  chromium:
+    name: Stage one on unpacked Chrome for Testing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+
+      - run: go generate ./...
+
+      # Branded Chrome does not load unpacked extensions from the command line.
+      # Pin both the full browser version and the immutable GCS object generation.
+      - name: Prepare sandboxed Chrome for Testing
+        env:
+          VERSION: '159.0.8154.59'
+          GENERATION: '1796174843618660'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsS --retry 3 --max-time 120 -o cft.zip \
+            "https://storage.googleapis.com/chrome-for-testing-public/$VERSION/linux64/chrome-linux64.zip?generation=$GENERATION"
+          unzip -q cft.zip
+          chrome="$RUNNER_TEMP/chrome-linux64/chrome"
+          "$chrome" --version | grep -F "Chrome for Testing $VERSION"
+          # Ubuntu 24.04 restricts user namespaces. Permit just this executable
+          # to start its sandbox instead of disabling it for the whole runner.
+          if [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns) == 1 ]]; then
+            sudo apparmor_parser -r <<EOF
+          abi <abi/4.0>,
+          profile talaria-cft "$chrome" flags=(unconfined) {
+            userns,
+          }
+          EOF
+          fi
+          echo "TALARIA_CFT_BIN=$chrome" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/chrome-linux64" >> "$GITHUB_PATH"
+
+      - name: Native hello, fixture snapshot and capability refusals
+        env:
+          TALARIA_STAGE_ONE: chromium
+          TMPDIR: ${{ runner.temp }}
+        run: nice -n 19 go test -count=1 -v -timeout 5m -run '^TestStageOne$' ./internal/browser/firefoxtest/
 
   floor:
     name: Firefox end-to-end on the oldest supported extension
