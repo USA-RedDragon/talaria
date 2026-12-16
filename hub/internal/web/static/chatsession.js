@@ -1097,11 +1097,7 @@ window.HubChatSession = (() => {
         let prev = null;
         // A command Hermes stored a row for is drawn from that row: the page's own copy of it (and of its
         // result line, which follows it) is dropped, or the command would show twice.
-        const stored = [...this.log.querySelectorAll(".msg.user.command[data-stored]")];
-        // During placement the stored row is hidden (innerText is empty),
-        // while the detached local command still has its text.
-        const dup = (n) => n.classList.contains("command") && stored.some((b) => b.rawText.trim() === n.rawText.trim()
-          && Math.abs(Number(b.dataset.stored) - Number(n.dataset.sentAt)) < 120000);
+        const dup = this.storedCopy();
         let dropped = null;
         // The nodes this pass put back: a command sent after them goes below them, not between the
         // anchor line and them, which would reverse commands sent in a quick row.
@@ -1133,6 +1129,29 @@ window.HubChatSession = (() => {
           placed.add(n);
           prev = n;
         }
+      }
+
+      // storedCopy tells of a command bubble the page drew itself whether the log also draws it from the
+      // row Hermes stored for it. The stored row may be hidden (innerText is empty): compare rawText.
+      storedCopy() {
+        const stored = [...this.log.querySelectorAll(".msg.user.command[data-stored]")];
+        return (n) => n.classList.contains("command") && !n.dataset.stored && stored.some((b) => b.rawText.trim() === n.rawText.trim()
+          && Math.abs(Number(b.dataset.stored) - Number(n.dataset.sentAt)) < 120000);
+      }
+
+      // dropStoredCopies takes away the page's own copy of each command (and its result line, which has
+      // the same send time) that the log now also draws from its stored row: older rows a snapshot left
+      // out at first (showOlder) can hold that row, after placeKept put the page's copy back.
+      dropStoredCopies() {
+        const dup = this.storedCopy();
+        const gone = new Set();
+        for (const n of this.cmdKeep || []) {
+          if (!n.isConnected || !dup(n)) continue;
+          for (const m of this.cmdKeep) if (m.dataset.sentAt === n.dataset.sentAt) gone.add(m);
+        }
+        if (!gone.size) return;
+        for (const n of gone) n.remove();
+        this.cmdKeep = this.cmdKeep.filter((n) => !gone.has(n));
       }
 
       // holdPlace hides the log while the page shows its end for the older
@@ -1227,6 +1246,7 @@ window.HubChatSession = (() => {
           log.insertBefore(this.olderBox, log.firstChild);
         }
         this.olderBox.insertBefore(frag, this.olderBox.firstChild);
+        this.dropStoredCopies();
         this.marker?.check();
         if (this.divKey && !log.querySelector(".new")) this.setDivider(this.divKey);
         this.scroll.sync();

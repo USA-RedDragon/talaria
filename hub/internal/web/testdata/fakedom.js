@@ -65,7 +65,13 @@ class El {
   replaceWith(n) { const p = this.parentNode; p.insertBefore(n, this); p._drop(this); }
   remove() { if (this.parentNode) this.parentNode._drop(this); }
   setAttribute(k, v) { this.attrs[k] = String(v); }
-  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  // A data-* attribute is the dataset entry, as in a browser (data-sent-at is dataset.sentAt).
+  getAttribute(k) {
+    if (k in this.attrs) return this.attrs[k];
+    if (!k.startsWith("data-")) return null;
+    const d = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    return d in this.dataset ? String(this.dataset[d]) : null;
+  }
   removeAttribute(k) { delete this.attrs[k]; }
   addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
   removeEventListener(t, fn) { this.listeners[t] = (this.listeners[t] || []).filter(f => f !== fn); }

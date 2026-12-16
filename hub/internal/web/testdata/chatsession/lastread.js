@@ -318,5 +318,36 @@ const page = (rows, more) => ({ rows, has_before: !!(more && more.before), has_a
     assert.deepStrictEqual(events, ["start", "stop", "start", "stop"], "keep tracking after returning to the tail");
     delete W.HubReadMarker;
   }
+  // A command the page sent, whose stored row is among the older rows a snapshot leaves out at first
+  // (the turn stored more than a screen of rows since): placeKept puts the page's copy back, and when
+  // the older rows draw, the stored row takes its place. The command shows once.
+  {
+    const { c, log } = make(async () => null);
+    const now = Date.now();
+    const bubble = c.userText("/title one", true);
+    bubble.classList.remove("pending");
+    bubble.classList.add("command");
+    c.pending = [];
+    const line = c.add(el("div", "msg result", "Title set"));
+    bubble.dataset.sentAt = line.dataset.sentAt = String(now);
+    c.cmdKeep = [bubble, line];
+    // fakedom calls every node connected: these two are connected while they are in this log.
+    for (const n of [bubble, line]) Object.defineProperty(n, "isConnected", { get() { let x = this; while (x && x !== log) x = x.parentNode; return x === log; } });
+    const msgs = [{ role: "user", text: "/title one", row_id: 1, timestamp: now / 1000 + 0.2,
+      display_metadata: { authorship: { by: "hermes", kind: "slash_command" }, output: "Title set" } }];
+    for (let i = 2; i <= 60; i++) msgs.push({ role: i % 2 ? "user" : "assistant", text: "m" + i + " " + "x".repeat(1500), row_id: i, timestamp: now / 1000 + i });
+    const commands = () => Array.from(log.querySelectorAll(".msg.user.command"), (n) => (n.dataset.stored ? "stored" : "page"));
+    const results = () => log.querySelectorAll(".msg.result").length;
+    let atPlace = null;
+    const so = c.showOlder.bind(c);
+    c.showOlder = (...x) => { if (atPlace === null) atPlace = commands(); return so(...x); };
+    c.event("snapshot", { messages: msgs, running: true, pending: [] });
+    assert.deepStrictEqual(atPlace, ["page"], "before the older rows draw, the page's copy shows");
+    c.showOlder(() => true);
+    assert.deepStrictEqual(commands(), ["stored"], "the stored row takes the page's copy's place");
+    assert.strictEqual(results(), 1, "one result line");
+    assert.strictEqual(line.isConnected, false);
+    assert.deepStrictEqual(c.cmdKeep, []);
+  }
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });
