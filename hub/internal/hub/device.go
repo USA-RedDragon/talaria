@@ -388,17 +388,17 @@ type PasskeyGrantRequest struct {
 
 // PasskeyGrant is one passkey grant of a computer, as the device keeps it.
 type PasskeyGrant struct {
-	RpID       string `json:"rp_id"`
-	Origin     string `json:"origin"`
-	Scope      string `json:"scope"`
-	GrantedAt  int64  `json:"granted_at"`
-	SessionID  string `json:"session_id"`
-	ChatTitle  string `json:"chat_title"`
-	JobID      string `json:"job_id,omitempty"`
-	Via        string `json:"via"`
-	User       string `json:"user"`
-	LastUsed   int64  `json:"last_used"`
-	ExpiresAt  int64  `json:"expires_at,omitempty"`
+	RpID      string `json:"rp_id"`
+	Origin    string `json:"origin"`
+	Scope     string `json:"scope"`
+	GrantedAt int64  `json:"granted_at"`
+	SessionID string `json:"session_id"`
+	ChatTitle string `json:"chat_title"`
+	JobID     string `json:"job_id,omitempty"`
+	Via       string `json:"via"`
+	User      string `json:"user"`
+	LastUsed  int64  `json:"last_used"`
+	ExpiresAt int64  `json:"expires_at,omitempty"`
 	// ApprovalID names the approval the grant came from.
 	ApprovalID string `json:"approval_id"`
 	// AuthTime is the approval's verification time (unix seconds, 0 when
@@ -430,9 +430,9 @@ type PasskeyAudit struct {
 // PasskeyGrantList is what a computer allows with passkeys, and its recent
 // passkey activity.
 type PasskeyGrantList struct {
-	DeviceID string          `json:"device_id"`
-	Grants   []PasskeyGrant  `json:"grants"`
-	Audit    []PasskeyAudit  `json:"audit"`
+	DeviceID string         `json:"device_id"`
+	Grants   []PasskeyGrant `json:"grants"`
+	Audit    []PasskeyAudit `json:"audit"`
 }
 
 // PasskeyGrants signs passkey grants and keeps them on computers. Every
