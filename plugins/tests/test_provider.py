@@ -260,3 +260,14 @@ def test_diagnostic_help_has_no_side_effects(plugin, provider, routes):
     for _ in range(3):  # never starts a helper, so never "busy"
         assert provider.route_task({"option": "strong", "diagnostic": True}, CONFIG)["label"] == "strong (help)"
     assert provider.route_task({"option": "strong"}, CONFIG)["label"] == "strong (help)"  # first real one still free
+
+
+def test_continue_checks_the_original_option_not_a_new_pin_or_default(provider, routes):
+    check = {"diagnostic": True, "continuing": True, "session_id": "chat-1"}
+    routes.set_choice("chat-1", "paid")
+    assert provider.route_task({**check, "option": "paid"}, CONFIG)["label"] == "paid"
+    assert provider.route_task({**check, "option": "cheap"}, CONFIG)["label"] == "cheap"
+    assert provider.route_task(check, CONFIG) == {}
+    routes.set_choice("chat-1", "none")
+    with pytest.raises(DelegationRouteError):
+        provider.route_task(check, CONFIG)

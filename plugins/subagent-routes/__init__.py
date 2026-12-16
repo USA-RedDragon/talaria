@@ -304,8 +304,13 @@ def _provider():
             if choice == core.NONE:
                 raise DelegationRouteError(
                     "The user turned subagents off for this chat, so no subagent was started. Do this work yourself.")
+            # A continue checks the original selection. No option means it inherited its parent's
+            # endpoint, not that it wants today's default. A matching pin still permits pin-only routes.
+            continuing = diagnostic and task.get("continuing") is True
+            if continuing and not chosen:
+                return {}
             if choice in opts:
-                if not diagnostic:
+                if not diagnostic or (continuing and chosen == choice):
                     return {**opts[choice]["route"], "label": choice, "pinned_option": choice, "fallback_providers": []}
                 choice = core.AUTO  # an internal option check consults Auto's eligibility only
             if choice.startswith(core.HELP):
