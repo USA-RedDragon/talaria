@@ -143,6 +143,20 @@ func TestIndependentEndpoints(t *testing.T) {
 	if err := <-pending; !errors.Is(err, broker.ErrClosed) {
 		t.Fatalf("pending call: %v", err)
 	}
+	// Close only once the broker is reading the replacement: connect() hands
+	// the connection to its read loop after it has told the old one, and a
+	// Windows AF_UNIX peer that closes before that first read can go
+	// unnoticed until the listener closes. A served call proves the loop runs.
+	echoed := make(chan error, 1)
+	go func() { _, err := ch.Call(ctx, "echo", 1); echoed <- err }()
+	req := readFrame(t, replacement)
+	if req.Op != "echo" {
+		t.Fatalf("replacement request: %+v", req)
+	}
+	sendFrame(t, replacement, broker.Message{Type: broker.TypeResponse, ID: req.ID, OK: true})
+	if err := <-echoed; err != nil {
+		t.Fatalf("replacement call: %v", err)
+	}
 	gone := ch.Changed()
 	_ = replacement.Close()
 	select {
