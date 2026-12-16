@@ -77,6 +77,9 @@ func startChromium(ctx context.Context, t *testing.T) *broker.Broker {
 		"XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"),
 		broker.SocketEnv + "=" + sock,
 	}
+	if err := privateEnv(root, cmd.Env); err != nil {
+		t.Fatal(err)
+	}
 	runChromium(t, cmd)
 	wait, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

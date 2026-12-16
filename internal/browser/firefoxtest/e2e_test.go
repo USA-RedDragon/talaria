@@ -219,11 +219,19 @@ func startFirefoxGrants(ctx context.Context, t *testing.T) (*broker.Broker, *bid
 
 func startFirefoxWithFixture(ctx context.Context, t *testing.T, prepare func(profile, ext string, opts *broker.Options)) (*broker.Broker, *bidi.Client, *grantRig) {
 	t.Helper()
+	return startFirefoxRig(ctx, t, prepare, nil)
+}
+
+// startFirefoxRig is startFirefoxWithFixture that calls before with the
+// broker's socket just before Firefox starts.
+func startFirefoxRig(ctx context.Context, t *testing.T, prepare func(profile, ext string, opts *broker.Options),
+	before func(sock string)) (*broker.Broker, *bidi.Client, *grantRig) {
+	t.Helper()
 	root := t.TempDir() // honors TMPDIR; removed after the Firefox cleanup below
 	home := filepath.Join(root, "home")
 	profile := filepath.Join(root, "profile")
 	extDir := filepath.Join(root, "ext")
-	for _, d := range []string{home, profile, extDir, host.ManifestDir(home)} {
+	for _, d := range []string{home, profile, extDir, host.ManifestDir(home), filepath.Join(root, "tmp")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -264,7 +272,7 @@ func startFirefoxWithFixture(ctx context.Context, t *testing.T, prepare func(pro
 		"XDG_CACHE_HOME=" + filepath.Join(home, ".cache"),
 		"XDG_DATA_HOME=" + filepath.Join(home, ".local", "share"),
 		"XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"),
-		"TMPDIR=" + os.TempDir(),
+		"TMPDIR=" + filepath.Join(root, "tmp"),
 		"PATH=" + os.Getenv("PATH"),
 		// Firefox 160 (the CI runner) ignores --remote-allow-system-access and wants this variable;
 		// 157 accepts either.
@@ -279,6 +287,13 @@ func startFirefoxWithFixture(ctx context.Context, t *testing.T, prepare func(pro
 		}
 	} else {
 		env = append(env, "MOZ_HEADLESS=1")
+	}
+	// Never let a test Firefox find the user's native host or daemon.
+	if err := privateEnv(root, env); err != nil {
+		t.Fatal(err)
+	}
+	if before != nil {
+		before(sock)
 	}
 	ffDone := runFirefox(ctx, t, profile, env)
 
