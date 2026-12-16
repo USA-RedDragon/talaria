@@ -101,11 +101,13 @@ func TestManifestPermissions(t *testing.T) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"nativeMessaging", "tabs", "tabGroups", "scripting", "webRequest", "webRequestBlocking", "dns", "<all_urls>"}
+	want := []string{"nativeMessaging", "storage", "tabs", "tabGroups", "scripting", "webRequest", "webRequestBlocking", "dns", "<all_urls>"}
 	if !reflect.DeepEqual(m.Permissions, want) {
 		t.Errorf("permissions = %q, want %q", m.Permissions, want)
 	}
 }
+
+const pageChat = "pagechat.html"
 
 func TestManifestFilesEmbedded(t *testing.T) {
 	t.Parallel()
@@ -125,16 +127,20 @@ func TestManifestFilesEmbedded(t *testing.T) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.BrowserAction.Popup != "pagechat.html" || m.Sidebar.Panel != "pagechat.html" {
+	if m.BrowserAction.Popup != pageChat || m.Sidebar.Panel != pageChat {
 		t.Errorf("popup %q, sidebar %q, want the page chat in both", m.BrowserAction.Popup, m.Sidebar.Panel)
 	}
-	page, err := firefox.Files.ReadFile("pagechat.html")
-	if err != nil {
-		t.Fatal(err)
-	}
 	names := append([]string{m.BrowserAction.Popup, m.Sidebar.Panel}, m.Background.Scripts...)
-	for _, ref := range regexp.MustCompile(`(?:src|href)="([^"]+)"`).FindAllSubmatch(page, -1) {
-		names = append(names, string(ref[1]))
+	// Every file an extension page loads is embedded, at the path the page
+	// names relative to itself.
+	for _, html := range []string{pageChat, "passkey.html"} {
+		page, err := firefox.Files.ReadFile(html)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ref := range regexp.MustCompile(`(?:src|href)="([^"]+)"`).FindAllSubmatch(page, -1) {
+			names = append(names, string(ref[1]))
+		}
 	}
 	for _, n := range names {
 		if _, err := firefox.Files.ReadFile(n); err != nil {

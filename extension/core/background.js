@@ -213,7 +213,7 @@ function ownBuild() {
 
 // talariaPasskeySend carries the passkey module's reverse-RPC calls to the
 // daemon over the native port; background.js owns the port.
-self.talariaPasskeySend = (m) => {
+globalThis.talariaPasskeySend = (m) => {
   if (port) port.postMessage(m);
 };
 
@@ -3651,6 +3651,15 @@ async function closeAgentTab(tabId, reason) {
 const OPS = {
   async passkey_status(args) {
     return globalThis.talariaPasskey.status(args || {});
+  },
+  // passkey_creds and passkey_open come only from the daemon's gate (the
+  // device refuses them from the hub): credential metadata for the hub's
+  // Settings, and the user's own Backups or Delete window.
+  async passkey_creds() {
+    return globalThis.talariaPasskey.creds();
+  },
+  async passkey_open(args) {
+    return globalThis.talariaPasskey.open(args || {});
   },
   async tabs_list() {
     const tabs = await browser.tabs.query({});

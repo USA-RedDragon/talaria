@@ -107,7 +107,7 @@ globalThis.talariaPasskey = (() => {
     return new Promise((resolve, reject) => {
       const id = "pk" + (++state.pkSeq);
       state.pkPending.set(id, { resolve, reject });
-      self.talariaPasskeySend({ type, id, args });
+      globalThis.talariaPasskeySend({ type, id, args });
       setTimeout(() => {
         if (state.pkPending.delete(id)) { reject(new Error("the daemon did not answer")); }
       }, 30000);
@@ -171,7 +171,7 @@ globalThis.talariaPasskey = (() => {
       const stored = await load();
       return { unlocked: state.unlocked, has_store: !!(stored && stored.ct), meta: state.meta,
         sites: [...state.sites.values()],
-        creds: Object.entries(state.store.creds).map(([id, c]) => ({ id, rpId: c.rpId, user: c.user && c.user.name,
+        creds: Object.entries(state.store.creds).filter(([, c]) => !c.deleted).map(([id, c]) => ({ id, rpId: c.rpId, user: c.user && c.user.name,
           confirmed: c.confirmed !== false })) };
     }
     case "unlock": {
@@ -183,7 +183,13 @@ globalThis.talariaPasskey = (() => {
     case "syncon": { state.meta.synced = true; await persist(); return { ok: true, meta: state.meta }; }
     case "syncoff": { state.meta.synced = false; await persist(); return { ok: true, meta: state.meta }; }
     case "export": {
-      const blob = await state.authn.backup(state.passphrase);
+      // The backup file has its own passphrase, the one the user chose in
+      // the Export window; deleted passkeys stay out of it.
+      if (!state.unlocked) { return { error: "locked" }; }
+      const pw = String(msg.passphrase || "");
+      if (!pw) { return { error: "a backup passphrase is needed" }; }
+      const live = Object.fromEntries(Object.entries(state.store.creds).filter(([, c]) => !c.deleted));
+      const blob = await new AUTHN.Authenticator({ creds: live }).backup(pw);
       state.meta.last_backup = Date.now();
       await persist();
       return { blob: JSON.parse(blob), meta: state.meta };
@@ -191,7 +197,13 @@ globalThis.talariaPasskey = (() => {
     case "restore": {
       const creds = await AUTHN.Authenticator.decrypt(typeof msg.blob === "string" ? msg.blob : JSON.stringify(msg.blob),
         String(msg.passphrase || ""));
-      state.store.creds = Object.assign({}, creds, state.store.creds);
+      // A restored key replaces a deleted one of the same id, and is marked
+      // restored now so the vault merge keeps it over the older tombstone.
+      const now = Date.now();
+      for (const [id, c] of Object.entries(creds)) {
+        const mine = state.store.creds[id];
+        if (!mine || mine.deleted) { state.store.creds[id] = Object.assign({}, c, { restored: now }); }
+      }
       state.authn = new AUTHN.Authenticator(state.store);
       await persist();
       syncNow().catch(() => {});
@@ -202,6 +214,16 @@ globalThis.talariaPasskey = (() => {
       await persist();
       syncNow().catch(() => {});
       return { ok: true };
+    }
+    case "delete": {
+      // The user's own Delete window: the site's keys leave this computer
+      // and, through the vault, every computer that syncs.
+      if (!state.unlocked) { return { error: "locked" }; }
+      const rpId = String(msg.rp_id || "");
+      const n = state.authn.remove(rpId);
+      await persist();
+      if (state.meta.synced !== false) { syncNow().catch(() => {}); }
+      return { ok: true, deleted: n };
     }
     case "answer": {
       const done = state.flows.get(String(msg.flow || ""));
@@ -216,6 +238,12 @@ globalThis.talariaPasskey = (() => {
     default:
       return { error: "unknown passkey command" };
     }
+  }
+
+  // accountOf names the site account of rpId's passkey, for audit records.
+  function accountOf(rpId) {
+    const c = Object.values(state.store.creds).find((x) => x.rpId === rpId && !x.deleted);
+    return c && c.user ? String(c.user.name || c.user.displayName || "") : "";
   }
 
   // ---- the page's ceremony (from the relay) ----
@@ -293,11 +321,11 @@ globalThis.talariaPasskey = (() => {
             authTime: decision.auth_time, uv: decision.uv } });
         await persist();
         daemonCall("passkey_use", { rp_id: rpId, origin, approval_id: decision.approval_id,
-          scope: decision.scope, auth_time: decision.auth_time, uv: decision.uv, result: "ok" }).catch(() => {});
+          scope: decision.scope, auth_time: decision.auth_time, uv: decision.uv, account: accountOf(rpId), result: "ok" }).catch(() => {});
         return { result };
       } catch (err) {
         daemonCall("passkey_use", { rp_id: rpId, origin, approval_id: decision.approval_id,
-          scope: decision.scope, auth_time: decision.auth_time, uv: decision.uv, result: err.message }).catch(() => {});
+          scope: decision.scope, auth_time: decision.auth_time, uv: decision.uv, account: accountOf(rpId), result: err.message }).catch(() => {});
         return { error: err.message };
       } finally {
         state.ceremonies.delete(tabId);
@@ -306,11 +334,50 @@ globalThis.talariaPasskey = (() => {
     return { error: "refused: unknown ceremony" };
   }
 
+  // creds is the daemon's passkey_creds op: what the hub may show of each
+  // credential. Metadata only: never a key, a credential id or a user handle.
+  // Locked, nothing is known (the plaintext lives only in memory).
+  async function creds() {
+    await state.ready;
+    if (!state.unlocked) { return { creds: [], locked: true }; }
+    const sec = (ms) => Math.floor((ms || 0) / 1000);
+    const m = state.meta;
+    return { creds: Object.values(state.store.creds).filter((c) => !c.deleted).map((c) => {
+      const created = c.created || 0;
+      let sync = "none";
+      if (m.synced === false) { sync = "off"; } else if (m.last_sync && m.last_sync >= created) { sync = "synced"; } else if (m.vault_version || m.last_sync) { sync = "pending"; }
+      return { rp_id: String(c.rpId), origin: String(c.origin || "https://" + c.rpId),
+        account: String(c.user && (c.user.name || c.user.displayName) || ""), created: sec(created),
+        last_backup: m.last_backup && m.last_backup >= created ? sec(m.last_backup) : 0,
+        sync, last_sync: sec(m.last_sync), staged: c.confirmed === false };
+    }) };
+  }
+
+  // open is the daemon's passkey_open op: the hub asks this extension to
+  // open its own Backups or Delete window for a site's passkey; the user
+  // acts there. Locked, the Unlock window comes first.
+  const HUB_WINDOWS = new Set(["backups", "delete"]);
+  async function open(args) {
+    await state.ready;
+    const rpId = String(args && args.rp_id || ""), origin = String(args && args.origin || "");
+    const view = String(args && args.window || "");
+    if (!HUB_WINDOWS.has(view) || !rpId) { return { opened: false }; }
+    const show = () => {
+      const c = Object.values(state.store.creds).find((x) => x.rpId === rpId && !x.deleted);
+      if (!c) { return false; }
+      openView(view, { rpId, origin, account: c.user && (c.user.name || c.user.displayName) || "" });
+      return true;
+    };
+    if (state.unlocked) { return { opened: show() }; }
+    openView("unlock", null).then(() => { if (state.unlocked) { show(); } });
+    return { opened: true };
+  }
+
   // The plugin's passkey_status op: whether this site has an active passkey.
   async function status(args) {
     await state.ready;
     const rpId = String(args.rp_id || "");
-    const creds = Object.values(state.store.creds).filter((c) => c.rpId === rpId && c.confirmed !== false);
+    const creds = Object.values(state.store.creds).filter((c) => c.rpId === rpId && c.confirmed !== false && !c.deleted);
     return { enrolled: creds.length > 0, locked: !state.unlocked, account: creds[0] && creds[0].user && creds[0].user.name || "" };
   }
 
@@ -328,5 +395,5 @@ globalThis.talariaPasskey = (() => {
     return "a passkey ceremony is running on this tab, so its page cannot be read or driven while the sign-in happens";
   }
 
-  return { state, config, daemonAnswer, ceremony, uiCommand, status, guardOp, syncNow, unlock, lock, hasStore };
+  return { state, config, daemonAnswer, ceremony, uiCommand, status, creds, open, guardOp, syncNow, unlock, lock, hasStore };
 })();

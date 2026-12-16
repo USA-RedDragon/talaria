@@ -31,16 +31,17 @@ var AUTHN = (function () {
         mode: 'pre-approved, unattended', result });
     }
 
-    // usable returns the credential ids of rpId that may sign: confirmed only.
+    // usable returns the credential ids of rpId that may sign: confirmed,
+    // not deleted.
     usable(rpId, allowCredentials = []) {
       return Object.keys(this.store.creds).filter((k) => this.store.creds[k].rpId === rpId &&
-        this.store.creds[k].confirmed !== false &&
+        this.store.creds[k].confirmed !== false && !this.store.creds[k].deleted &&
         (!allowCredentials.length || allowCredentials.includes(k)));
     }
 
     async create({ rpId, origin, challenge, user, rpName, excludeCredentials = [] }) {
       for (const c of excludeCredentials) {
-        if (this.store.creds[c]) { this.audit('create', rpId, origin, null, false, false, 'refused: excluded'); throw new Error('refused: excluded'); }
+        if (this.store.creds[c] && !this.store.creds[c].deleted) { this.audit('create', rpId, origin, null, false, false, 'refused: excluded'); throw new Error('refused: excluded'); }
       }
       const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
       const jwk = await crypto.subtle.exportKey('jwk', kp.publicKey);
@@ -55,7 +56,8 @@ var AUTHN = (function () {
       const att = cbor(new Map([['fmt', 'none'], ['attStmt', new Map()], ['authData', authData]]));
       const cid = b64u(id);
       // Staged: the site has not confirmed it yet.
-      this.store.creds[cid] = { rpId, user, rpName: rpName || null, pkcs8: b64u(pkcs8), confirmed: false, count: 0 };
+      this.store.creds[cid] = { rpId, origin, user, rpName: rpName || null, pkcs8: b64u(pkcs8), confirmed: false, count: 0,
+        created: Date.now() };
       this.audit('create', rpId, origin, null, true, false, 'ok, unconfirmed');
       return { id: cid, rawId: cid, type: 'public-key',
         response: { clientDataJSON: b64u(clientData), attestationObject: b64u(att), transports: ['internal'] },
@@ -69,6 +71,19 @@ var AUTHN = (function () {
       if (!c) { return false; }
       c.confirmed = true;
       return true;
+    }
+
+    // remove deletes every passkey of rpId. Each leaves a tombstone, its id
+    // with no key, so the deletion wins the vault merge on every computer.
+    remove(rpId) {
+      let n = 0;
+      for (const [id, c] of Object.entries(this.store.creds)) {
+        if (c.rpId === rpId && !c.deleted) {
+          this.store.creds[id] = { rpId, deleted: Date.now() };
+          n++;
+        }
+      }
+      return n;
     }
 
     async get({ rpId, origin, challenge, allowCredentials = [], userVerification, allow, grant }) {
@@ -124,12 +139,20 @@ var AUTHN = (function () {
     }
   }
 
-  // merge folds credentials by id: union, local wins on the same id.
+  // merge folds credentials by id: union, local wins on the same id. A
+  // deletion (tombstone) on either side wins over a live key.
   function merge(local, remote) {
     const out = Object.assign({}, remote, local);
-    // A credential confirmed on either side is confirmed.
     for (const id of Object.keys(out)) {
       const l = local[id], r = remote[id];
+      if (l && r && (l.deleted || r.deleted)) {
+        // Two tombstones: either. A tombstone and a key restored from a
+        // backup after it: the key. Otherwise the deletion wins.
+        const tomb = l.deleted ? l : r, other = l.deleted ? r : l;
+        out[id] = !other.deleted && (other.restored || 0) > tomb.deleted ? other : tomb;
+        continue;
+      }
+      // A credential confirmed on either side is confirmed.
       if (l && r && r.confirmed === true) { out[id] = Object.assign({}, l, { confirmed: true }); }
     }
     return out;

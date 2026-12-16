@@ -109,3 +109,34 @@ test('the blob never carries plaintext', async () => {
   assert.ok(JSON.parse(blob).ct, 'the blob is the AES-GCM envelope');
   void merge;
 });
+
+test('a deletion syncs: the other computer drops the passkey and it never comes back', async () => {
+  const { hub } = fakeHub();
+  const t = transportOf(hub);
+  const a = new Authenticator({ creds: {} });
+  const created = await a.create({ rpId: RPID, origin: ORIGIN, challenge: 'c', user: { id: 'dQ', name: 'j' } });
+  a.confirm(created.id);
+  await sync(a.store, PW, t);
+  const b = { creds: {} };
+  await sync(b, PW, t);
+  assert.ok(b.creds[created.id] && b.creds[created.id].pkcs8);
+  a.remove(RPID);
+  assert.deepEqual(a.usable(RPID), []);
+  await sync(a.store, PW, t);
+  // B still holds the live copy locally; the tombstone wins the merge.
+  await sync(b, PW, t);
+  assert.ok(!b.creds[created.id].pkcs8, 'B kept the key of a deleted passkey');
+  assert.deepEqual(new Authenticator(b).usable(RPID), []);
+  // The tombstone carries no key material.
+  assert.deepEqual(Object.keys(b.creds[created.id]).sort(), ['deleted', 'rpId']);
+});
+
+test('restoring a deleted passkey from a backup beats the older tombstone', () => {
+  const live = { rpId: RPID, pkcs8: 'k', confirmed: true, restored: 2000 };
+  const tomb = { rpId: RPID, deleted: 1000 };
+  assert.equal(merge({ x: live }, { x: tomb }).x, live);
+  assert.equal(merge({ x: tomb }, { x: live }).x, live);
+  // A deletion after the restore wins again.
+  const later = { rpId: RPID, deleted: 3000 };
+  assert.equal(merge({ x: live }, { x: later }).x, later);
+});

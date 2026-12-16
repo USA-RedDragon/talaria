@@ -13,7 +13,7 @@ func TestPasskeyLogic(t *testing.T) {
 	if err != nil {
 		t.Skip("node is not installed")
 	}
-	for _, file := range []string{"passkey/authn_test.js", "passkey/sync_test.js"} {
+	for _, file := range []string{"passkey/authn_test.js", "passkey/sync_test.js", "passkey/bg_test.js"} {
 		out, err := exec.CommandContext(t.Context(), node, "--test", file).CombinedOutput()
 		if err != nil {
 			t.Fatalf("node --test %s: %v\n%s", file, err, out)

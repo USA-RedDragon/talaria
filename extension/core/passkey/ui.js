@@ -88,6 +88,15 @@
         ${row(btn('Cancel', 'cancel', ''), btn('Restore', 'restore', 'primary'))}`);
     },
 
+    delete() {
+      const account = data.account ? [['Account', data.account]] : [];
+      return el(`<h2>Delete this passkey?</h2>
+        ${fields([['Site', data.origin || data.rpId], ...account])}
+        <p>This removes the key and its permissions from this computer. It won’t remove the entry on ${data.rpId} or erase backup files. Make sure you have another way to sign in.</p>
+        <p>Existing site sessions stay signed in.</p>
+        ${row(btn('Cancel', 'cancel', ''), btn('Delete passkey', 'deleted', 'danger'))}`);
+    },
+
     sync(st) {
       const meta = (st && st.meta) || {};
       if (meta.synced === false) {
@@ -121,10 +130,17 @@
     });
   }
 
-  async function download(name, text) {
+  // download saves the backup through the page's own link, so the extension
+  // needs no downloads permission; Firefox asks where to save it.
+  function download(name, text) {
     const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-    await browser.downloads.download({ url, filename: name, saveAs: true });
-    URL.revokeObjectURL(url);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
   document.addEventListener('click', async (e) => {
@@ -144,6 +160,11 @@
       return;
     }
     case 'save': act('save', 'save'); return;
+    case 'deleted': {
+      const out = await send('delete', { rp_id: data.rpId });
+      if (out && out.ok) { act('deleted', 'deleted'); window.close(); }
+      return;
+    }
     case 'listed': await send('confirm', { credential: data.credential }); act('listed', 'listed'); return;
     case 'export': await send('state').then(async (st) => draw(views.export, st)); return;
     case 'import': await send('state').then(async (st) => draw(views.import, st)); return;
