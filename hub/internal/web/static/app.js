@@ -121,14 +121,21 @@
   }
 
   // With the on-screen keyboard open, a browser that does not honor
-  // interactive-widget=resizes-content (iOS) pans the page and hides the
-  // header. Bind the app to the visual viewport there and undo the pan.
+  // interactive-widget=resizes-content (iOS, and Chrome set to resize only the
+  // visual viewport) keeps the layout viewport full height and lets a finger
+  // pan the smaller visual viewport over it, which slides the header and the
+  // log off screen above a blank area. While the viewport is shrunk the app is
+  // glued to the visual viewport: its top follows the pan, its height is the
+  // visual height, so a pan moves nothing on screen.
   if (window.visualViewport) {
     const vv = window.visualViewport;
+    const root = document.documentElement;
     const fit = () => {
       const shrunk = window.innerHeight - vv.height > 1;
-      document.documentElement.style.setProperty("--vvh", shrunk ? vv.height + "px" : "");
-      if (shrunk && (window.scrollY || vv.offsetTop)) window.scrollTo(0, 0);
+      root.classList.toggle("kbd", shrunk);
+      root.style.setProperty("--vvh", shrunk ? vv.height + "px" : "");
+      root.style.setProperty("--vvt", shrunk ? vv.offsetTop + "px" : "");
+      if (shrunk && window.scrollY) window.scrollTo(0, 0);
     };
     vv.addEventListener("resize", fit);
     vv.addEventListener("scroll", fit);

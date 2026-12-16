@@ -28,6 +28,8 @@ button.icon { border: 0; background: transparent; font-size: 1.3rem; padding: .2
 
 /* App shell: the page never scrolls; the sidebar list and the conversation scroll on their own. */
 .app { height: var(--vvh, 100dvh); display: grid; grid-template-columns: var(--wl, 17rem) minmax(0, 1fr); position: relative; }
+/* Keyboard open on a browser that only shrinks the visual viewport: stay on it. */
+html.kbd .app { position: fixed; top: var(--vvt, 0px); left: 0; right: 0; }
 .side { display: flex; flex-direction: column; min-height: 0; background: var(--side); border-right: 1px solid var(--line);
   padding-top: env(safe-area-inset-top); padding-left: env(safe-area-inset-left); overflow-x: clip; }
 .side-head { display: flex; align-items: center; gap: .5rem; padding: .6rem .75rem; min-width: 0; }
