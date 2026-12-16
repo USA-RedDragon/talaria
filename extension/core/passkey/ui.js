@@ -18,11 +18,27 @@
   // The flow id lets the background match this window's answer to its waiter.
   const flow = params.get('flow') || null;
 
-  const el = (html) => {
+  // The mockup's own panel titles: the first-run and unlock windows say
+  // Talaria for Firefox, the Backups, Sync and Delete windows name theirs
+  // and run the full width of a wide window.
+  const BRANDS = { backups: 'Passkey backups', export: 'Passkey backups', import: 'Passkey backups',
+    sync: 'Passkey sync', delete: 'Passkeys on this computer' };
+  const WIDE = new Set(['backups', 'delete', 'sync']);
+  const el = (html, brand) => {
     const root = document.createElement('div');
-    root.className = 'window';
-    root.innerHTML = `<div class="brand">${key}${BRAND}</div>${html}`;
+    root.className = 'window' + (WIDE.has(view) ? ' wide' : '');
+    root.innerHTML = `<div class="brand">${key}${brand || BRANDS[view] || BRAND}</div>${html}`;
     return root;
+  };
+  const siteName = () => data.rpName || data.rpId || '';
+  // siteRows are the Site and Account rows the mockup's Backups, Sync and
+  // Delete windows start with.
+  const siteRows = () => [['Site', data.origin || data.rpId || '—']].concat(data.account ? [['Account', data.account]] : []);
+  const ago = (t) => {
+    const min = Math.floor((Date.now() - t) / 60000);
+    if (min < 1) { return 'Synced just now'; }
+    if (min < 60) { return `Synced ${min} minute${min === 1 ? '' : 's'} ago`; }
+    return 'Last sync ' + new Date(t).toLocaleString();
   };
   const fields = (rows) => `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
   const btn = (label, act, cls = '', small = '') =>
@@ -58,7 +74,7 @@
     },
 
     confirm(st) {
-      return el(`<h2>Check your passkey list on ${data.rpId}</h2>
+      return el(`<h2>Check your passkey list on ${siteName()}</h2>
         <p>Talaria hasn’t received confirmation yet. This passkey can’t be used until you confirm it appears on the site.</p>
         ${row(btn('Check later', 'cancel', ''), btn('It’s listed', 'listed', 'primary'))}`);
     },
@@ -66,15 +82,14 @@
     backups(st) {
       const last = st && st.meta && st.meta.last_backup ? 'Last backed up: ' + new Date(st.meta.last_backup).toLocaleString() :
         '<strong class="warn">Not backed up</strong>';
-      return el(`<h2>Passkey backups</h2>
-        ${fields([['Backup', last]])}
+      return el(`<h2>${siteName() || 'Passkey backups'}</h2>
+        ${fields(siteRows().concat([['Backup', last]]))}
         <p>Save an encrypted file somewhere safe. You’ll need both the file and its passphrase to restore your passkey.</p>
-        ${row(btn('Export to file', 'export', 'primary'), btn('Restore from file', 'import'))}
-        <p class="note">Sync through your hub is end to end encrypted: the hub stores the vault, never a key or a passphrase.</p>`);
+        ${row(btn('Export to file', 'export', 'primary'), btn('Restore from file', 'import'))}`);
     },
 
     export(st) {
-      return el(`<h2>Export encrypted backup</h2><p>${data.rpId || 'All passkeys'}${data.account ? ' · ' + data.account : ''}</p>
+      return el(`<h2>Export encrypted backup</h2><p>${siteName() || 'All passkeys'}${data.account ? ' · ' + data.account : ''}</p>
         ${pass('New backup passphrase', 'pw')}${pass('Repeat backup passphrase', 'pw2')}
         <p>Talaria can’t recover this passphrase. Store it separately from the file.</p>
         ${row(btn('Cancel', 'cancel', ''), btn('Choose where to save', 'saved', 'primary'))}`);
@@ -92,25 +107,29 @@
       const account = data.account ? [['Account', data.account]] : [];
       return el(`<h2>Delete this passkey?</h2>
         ${fields([['Site', data.origin || data.rpId], ...account])}
-        <p>This removes the key and its permissions from this computer. It won’t remove the entry on ${data.rpId} or erase backup files. Make sure you have another way to sign in.</p>
+        <p>This removes the key and its permissions from this computer. It won’t remove the entry on ${siteName()} or erase backup files. Make sure you have another way to sign in.</p>
         <p>Existing site sessions stay signed in.</p>
         ${row(btn('Cancel', 'cancel', ''), btn('Delete passkey', 'deleted', 'danger'))}`);
     },
 
-    sync(st) {
+    sync(st, confirmOff) {
       const meta = (st && st.meta) || {};
       if (meta.synced === false) {
         return el(`<h2>Sync passkeys through your hub?</h2>
           <p>Every Talaria extension on your computers gets your passkeys when you unlock it there. The hub stores the vault encrypted; it never sees your passphrase.</p>
           ${row(btn('Cancel', 'close', ''), btn('Turn on sync', 'syncon', 'primary'))}`);
       }
+      if (confirmOff) {
+        return el(`<h2>Turn off sync?</h2>
+          ${fields(siteRows())}
+          <p>Your other computers stop getting this passkey. Passkeys already on them stay.</p>
+          ${row(btn('Cancel', 'syncback', ''), btn('Turn off sync', 'syncyes', 'danger'))}`);
+      }
       const last = meta.last_sync ? new Date(meta.last_sync).toLocaleString() : 'never';
-      const creds = (st && st.creds) || [];
-      return el(`<h2>Passkey sync</h2>
-        ${fields([['Sync', 'Synced through your hub'], ['Last sync', last]])}
+      return el(`<h2>${siteName() || 'Passkey sync'}</h2>
+        ${fields(siteRows().concat([['Sync', 'Synced through your hub'], ['Last sync', last]]))}
         <p>Which computers have it:</p>
-        <div class="event"><strong>This computer</strong><small>${meta.last_sync ? 'Synced ' + new Date(meta.last_sync).toLocaleString() : 'Not synced yet'}</small></div>
-        ${creds.length ? `<p class="note">${creds.length} passkey${creds.length === 1 ? '' : 's'} sync to every Talaria extension of yours.</p>` : '<p class="note">No passkeys yet.</p>'}
+        <div class="event"><strong>This computer</strong><small>${meta.last_sync ? ago(meta.last_sync) : 'Not synced yet'}</small></div>
         ${row(btn('Sync now', 'syncnow', 'primary'), btn('Turn off sync', 'syncoff', 'danger'))}`);
     },
   };
@@ -119,6 +138,7 @@
     document.title = 'Talaria · ' + view;
     const app = $();
     app.replaceChildren(inner(st));
+    app.classList.toggle('wide', WIDE.has(view));
     return st;
   }
 
@@ -200,7 +220,9 @@
       draw(views.sync, st);
       return;
     }
-    case 'syncon': case 'syncoff': {
+    case 'syncoff': { const st = await send('state'); draw((x) => views.sync(x, true), st); return; }
+    case 'syncback': { const st = await send('state'); draw(views.sync, st); return; }
+    case 'syncon': case 'syncyes': {
       await send(a === 'syncon' ? 'syncon' : 'syncoff');
       send('state').then((st) => draw(views.sync, st));
       return;
