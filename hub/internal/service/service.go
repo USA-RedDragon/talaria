@@ -2195,6 +2195,7 @@ func (b *backend) subscribed(ctx context.Context, c *gateway.Client, ls *live, s
 		// left set keeps the chat busy for ever, so queued commands never run.
 		ls.turnStart = time.Time{}
 	}
+	ls.reviewSnapshot(snap.Running, snap.ExecutionGeneration)
 	sameEpoch := ls.epoch == snap.ReplayEpoch
 	ls.subID, ls.epoch, ls.gwSeq = snap.SubscriptionID, snap.ReplayEpoch, snap.LastSequence
 	ls.generation, ls.revision = snap.ExecutionGeneration, snap.Revision

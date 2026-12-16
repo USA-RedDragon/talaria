@@ -134,10 +134,12 @@ type live struct {
 	// nothing left to do (ls.mu).
 	compactedAt time.Time
 	// review is the ID of the leftovers review the chat runs, "" when none;
-	// reviewAt is when it went out, reviewErr why the chat refused one (see
-	// review.go). ls.mu guards them.
+	// reviewAt is when it went out, reviewGen the execution generation
+	// Hermes admitted it in (0 until its receipt), reviewErr why the chat
+	// refused one (see review.go). ls.mu guards them.
 	review    string
 	reviewAt  time.Time
+	reviewGen int64
 	reviewErr string
 	// watched keeps the session subscribed with no viewer while it runs,
 	// so the hub sees its prompts (see Service.Watch).

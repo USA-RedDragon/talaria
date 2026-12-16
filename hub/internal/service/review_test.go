@@ -149,3 +149,36 @@ func TestReviewLeftoversRunsWhenASnapshotShowsTheMissedTurnEnd(t *testing.T) {
 	e.gw.RetireSubscriptions(ctx, sRunning)
 	waitFor(t, "the review to go out after the snapshot", func() bool { return len(reviewSubmits(e)) == 1 })
 }
+
+// The hub misses the end of the review's own turn (its subscription was
+// dropped) and only the next snapshot says the chat is idle: the review is
+// over then, not "running" until reviewStartWait runs out.
+func TestReviewLeftoversEndsWhenASnapshotShowsTheMissedTurnEnd(t *testing.T) {
+	t.Parallel()
+	e := setup(t, service.Options{})
+	e.gw.HoldTurns = true
+	ctx := context.Background()
+	ch, stop, err := e.svc.Attach(ctx, userAlice, backendPC, sLive, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	next(t, ch)
+	if st, err := e.svc.ReviewLeftovers(ctx, userAlice, backendPC, sLive, reviewKind, reviewText); err != nil || st.State != hub.ReviewRunning {
+		t.Fatalf("review = %+v %v", st, err)
+	}
+	e.gw.FinishReplyOffline(sLive, "done")
+	e.gw.RetireSubscriptions(ctx, sLive)
+	// The resubscription's snapshot is the hub's only word that the turn ended.
+	waitFor(t, "the snapshot after the dropped subscription", func() bool {
+		select {
+		case ev := <-ch:
+			return ev.Kind == hub.KindSnapshot
+		default:
+			return false
+		}
+	})
+	if got, err := e.svc.ReviewState(ctx, userAlice, backendPC, sLive); err != nil || got.State != hub.ReviewIdle {
+		t.Fatalf("state after the snapshot showed the turn over = %+v %v", got, err)
+	}
+}

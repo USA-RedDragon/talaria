@@ -67,7 +67,8 @@ func (s *Service) ReviewLeftovers(ctx context.Context, user, backendID, sessionI
 		return hub.ReviewState{State: hub.ReviewQueued}, nil
 	}
 	ls.markReview(id)
-	if _, err := s.submitAgent(ctx, b, ls.id, id, text, kind); err != nil {
+	receipt, err := s.submitAgent(ctx, b, ls.id, id, text, kind)
+	if err != nil {
 		ls.clearReview(id)
 		if gateway.Retryable(err) {
 			// The backend went away just now: wait for it like a busy chat.
@@ -78,6 +79,7 @@ func (s *Service) ReviewLeftovers(ctx context.Context, user, backendID, sessionI
 		}
 		return hub.ReviewState{}, refusal(err)
 	}
+	ls.reviewAdmitted(id, receipt)
 	return hub.ReviewState{State: hub.ReviewRunning}, nil
 }
 
@@ -119,13 +121,34 @@ const reviewStartWait = 2 * time.Minute
 // markReview records that the review id goes out now. ls.mu is not held.
 func (ls *live) markReview(id string) {
 	ls.mu.Lock()
-	ls.review, ls.reviewErr, ls.reviewAt = id, "", time.Now()
+	ls.review, ls.reviewErr, ls.reviewAt, ls.reviewGen = id, "", time.Now(), 0
+	ls.mu.Unlock()
+}
+
+// reviewAdmitted records the execution generation Hermes admitted the
+// review id in, from its receipt. ls.mu is not held.
+func (ls *live) reviewAdmitted(id string, r gateway.Receipt) {
+	ls.mu.Lock()
+	if ls.review == id && r.ExecutionGeneration != nil {
+		ls.reviewGen = *r.ExecutionGeneration
+	}
 	ls.mu.Unlock()
 }
 
 // reviewEnded clears the review when a turn ends. ls.mu is held.
 func (ls *live) reviewEnded() {
-	ls.review = ""
+	ls.review, ls.reviewGen = "", 0
+}
+
+// reviewSnapshot ends the review when a snapshot shows the chat idle at or
+// after the generation the review was admitted in: the hub missed the end
+// of its turn (a dropped subscription), and without this the review would
+// count as running until reviewStartWait is over. A review not yet admitted
+// is left alone: the snapshot may predate its turn. ls.mu is held.
+func (ls *live) reviewSnapshot(running bool, generation int64) {
+	if !running && ls.review != "" && ls.reviewGen > 0 && generation >= ls.reviewGen {
+		ls.reviewEnded()
+	}
 }
 
 // runReview sends a queued review once its chat is idle. A chat that is busy
@@ -135,9 +158,10 @@ func (b *backend) runReview(ctx context.Context, ls *live, c hub.QueuedCommand) 
 	defer cancel()
 	b.cmdEvent(ls.id, hub.KindCommandStarted, hub.HeldInput{ID: c.ID, Text: c.Text})
 	ls.markReview(c.ID)
-	_, err := b.svc.submitAgent(rctx, b, ls.id, c.ID, c.Text, reviewKind)
+	receipt, err := b.svc.submitAgent(rctx, b, ls.id, c.ID, c.Text, reviewKind)
 	switch {
 	case err == nil:
+		ls.reviewAdmitted(c.ID, receipt)
 	case gateway.Retryable(err), errors.Is(err, hub.ErrBusy), errors.Is(err, errAgentHeld):
 		ls.clearReview(c.ID)
 		return true
