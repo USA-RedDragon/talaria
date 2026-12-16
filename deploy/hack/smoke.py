@@ -15,7 +15,6 @@ Exit 0 when every step passed. Works with the demo model (profile demo), picked 
 
 import http.cookiejar
 import json
-import re
 import sys
 import time
 import urllib.error
