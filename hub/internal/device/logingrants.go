@@ -26,7 +26,7 @@ func (p *Plugin) LoginGrants(ctx context.Context, deviceID string) (hub.LoginGra
 
 // AddLoginGrant sends a signed grant to a computer.
 func (p *Plugin) AddLoginGrant(ctx context.Context, deviceID, token string) error {
-	return p.call(ctx, http.MethodPost, "/devices/"+url.PathEscape(deviceID)+"/login-grants", map[string]string{"token": token}, nil)
+	return p.call(ctx, http.MethodPost, "/devices/"+url.PathEscape(deviceID)+"/login-grants", map[string]string{keyToken: token}, nil)
 }
 
 // RevokeLoginGrant takes back the grant of a host on a computer.

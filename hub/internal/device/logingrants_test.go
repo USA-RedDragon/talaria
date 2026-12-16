@@ -67,7 +67,7 @@ func TestGrantLoginSignsAndDelivers(t *testing.T) {
 		ctx := context.Background()
 		id := e.computer(deviceName)
 		req := hub.LoginGrantRequest{User: userAlice, BackendID: backendID, DeviceID: id, Host: grantHost, Method: methodPass, Scope: logingrant.ScopeDevice,
-			SessionID: "s1", ChatTitle: "Pay the bill", Via: grantVia}
+			SessionID: "s1", ChatTitle: pkTitle, Via: grantVia}
 		req.PostHosts = []string{postHost}
 		if err := e.a.dev.GrantLogin(ctx, req); err != nil {
 			t.Fatal(err)
@@ -81,7 +81,7 @@ func TestGrantLoginSignsAndDelivers(t *testing.T) {
 			t.Fatal(err)
 		}
 		if c.Sub != userAlice || c.DeviceID != id || c.Host != grantHost || c.Method != methodPass || c.Scope != logingrant.ScopeDevice ||
-			!slices.Equal(c.PostHosts, []string{postHost}) || c.SessionID != "s1" || c.ChatTitle != "Pay the bill" || c.Via != grantVia || c.Expires-c.IssuedAt != int64((2*time.Minute).Seconds()) {
+			!slices.Equal(c.PostHosts, []string{postHost}) || c.SessionID != "s1" || c.ChatTitle != pkTitle || c.Via != grantVia || c.Expires-c.IssuedAt != int64((2*time.Minute).Seconds()) {
 			t.Fatalf("claims = %+v", c)
 		}
 	})
@@ -121,7 +121,7 @@ func TestGrantLoginRefusesOtherComputers(t *testing.T) {
 			"bob":           func() hub.LoginGrantRequest { r := base; r.User = userBob; return r }(),
 			"sandbox":       func() hub.LoginGrantRequest { r := base; r.DeviceID = sandboxID; return r }(),
 			"unknown":       func() hub.LoginGrantRequest { r := base; r.DeviceID = noDevice; return r }(),
-			"other backend": func() hub.LoginGrantRequest { r := base; r.BackendID = "elsewhere"; return r }(),
+			"other backend": func() hub.LoginGrantRequest { r := base; r.BackendID = otherBackend; return r }(),
 		} {
 			if err := e.a.dev.GrantLogin(ctx, req); !errors.Is(err, hub.ErrUnknownDevice) {
 				t.Errorf("%s: error = %v", name, err)

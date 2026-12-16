@@ -361,3 +361,90 @@ type LoginGrants interface {
 	// backendID, "" when the hub has no such computer.
 	ComputerName(backendID, deviceID string) string
 }
+
+// PasskeyGrantRequest asks the hub to sign a passkey grant and send it to the
+// computer, after the user answered a passkey card.
+type PasskeyGrantRequest struct {
+	User      string
+	BackendID string
+	DeviceID  string
+	// RpID and Origin name the exact site: the host of origin and rp_id are
+	// the same domain.
+	RpID   string
+	Origin string
+	// Scope is passkeygrant.ScopeOnce, ScopeSession, ScopeJob or
+	// ScopeDevice.
+	Scope     string
+	SessionID string
+	ChatTitle string
+	// JobID is the scheduled job of a ScopeJob grant.
+	JobID string
+	// Via is "web" or "telegram".
+	Via string
+	// AuthTime is the user's Authentik sign-in time (unix seconds) when the
+	// approval was verified with a fresh sign-in, 0 when it was not.
+	AuthTime int64
+}
+
+// PasskeyGrant is one passkey grant of a computer, as the device keeps it.
+type PasskeyGrant struct {
+	RpID       string `json:"rp_id"`
+	Origin     string `json:"origin"`
+	Scope      string `json:"scope"`
+	GrantedAt  int64  `json:"granted_at"`
+	SessionID  string `json:"session_id"`
+	ChatTitle  string `json:"chat_title"`
+	JobID      string `json:"job_id,omitempty"`
+	Via        string `json:"via"`
+	User       string `json:"user"`
+	LastUsed   int64  `json:"last_used"`
+	ExpiresAt  int64  `json:"expires_at,omitempty"`
+	// ApprovalID names the approval the grant came from.
+	ApprovalID string `json:"approval_id"`
+	// AuthTime is the approval's verification time (unix seconds, 0 when
+	// it was not verified).
+	AuthTime int64 `json:"auth_time"`
+	// Verified says whether the approval carried a fresh Authentik
+	// sign-in, so ceremonies under the grant may set the
+	// user-verified flag.
+	Verified bool `json:"verified"`
+}
+
+// PasskeyAudit is one passkey activity record of a computer, as the device
+// keeps it. It never carries key material.
+type PasskeyAudit struct {
+	Time     int64  `json:"time"` // unix milliseconds
+	Op       string `json:"op,omitempty"`
+	Site     string `json:"site"`
+	Origin   string `json:"origin,omitempty"`
+	Grant    string `json:"grant,omitempty"`
+	Scope    string `json:"scope,omitempty"`
+	AuthTime int64  `json:"auth_time,omitempty"`
+	UP       bool   `json:"up,omitempty"`
+	UV       bool   `json:"uv,omitempty"`
+	Mode     string `json:"mode,omitempty"`
+	Result   string `json:"result"`
+	Action   string `json:"action,omitempty"`
+}
+
+// PasskeyGrantList is what a computer allows with passkeys, and its recent
+// passkey activity.
+type PasskeyGrantList struct {
+	DeviceID string          `json:"device_id"`
+	Grants   []PasskeyGrant  `json:"grants"`
+	Audit    []PasskeyAudit  `json:"audit"`
+}
+
+// PasskeyGrants signs passkey grants and keeps them on computers. Every
+// method checks that user owns the computer.
+type PasskeyGrants interface {
+	// GrantPasskey signs a passkey grant and sends it to the computer. It
+	// returns only when the computer took it: ErrUnknownDevice,
+	// ErrComputerOffline, ErrLoginGrantsUnsupported or ErrLoginGrantRefused.
+	GrantPasskey(ctx context.Context, req PasskeyGrantRequest) error
+	// PasskeyGrants lists what a computer allows with passkeys and its
+	// recent activity.
+	PasskeyGrants(ctx context.Context, user, deviceID string) (PasskeyGrantList, error)
+	// RevokePasskeyGrant takes back every grant of the site.
+	RevokePasskeyGrant(ctx context.Context, user, deviceID, rpID, origin string) (bool, error)
+}

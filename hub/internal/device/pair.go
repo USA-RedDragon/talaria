@@ -109,6 +109,6 @@ func (s *Server) handlePairToken(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("device paired", "device", res.Device.ID, "user", res.Device.User, "backend", res.Device.BackendID,
 		"name", res.Device.Name)
-	writeJSON(w, http.StatusOK, map[string]string{"token": res.Token, keyDeviceID: res.Device.ID,
+	writeJSON(w, http.StatusOK, map[string]string{keyToken: res.Token, keyDeviceID: res.Device.ID,
 		keyDeviceName: res.Device.Name, keyBackend: res.Device.BackendID})
 }
