@@ -25,7 +25,7 @@ func startChromium(ctx context.Context, t *testing.T) *broker.Broker {
 	if os.Geteuid() == 0 {
 		t.Fatal("need a non-root runner")
 	}
-	root := t.TempDir()
+	root := fixtureRoot(t)
 	home := filepath.Join(root, "home")
 	data := filepath.Join(root, "data")
 	ext := filepath.Join(root, "ext")

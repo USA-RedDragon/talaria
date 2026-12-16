@@ -3,7 +3,9 @@
 package firefoxtest_test
 
 import (
+	"context"
 	"fmt"
+	"os"
 	"os/user"
 	"path/filepath"
 	"strings"
@@ -116,4 +118,72 @@ func replace(env []string, prefix, with string) []string {
 		out = append(out, kv)
 	}
 	return out
+}
+
+// fixtureRoot returns the private root of one browser fixture. The daemon
+// socket lives under it, and a Unix socket path may be at most 103 bytes,
+// so the root cannot be t.TempDir(): that embeds the test name and the
+// whole TMPDIR, which on CI or a long cache path already overflows. It is
+// an mkdtemp with a fixed-length name under the first of TMPDIR,
+// XDG_RUNTIME_DIR and /dev/shm that leaves room for the socket.
+func fixtureRoot(t *testing.T) string {
+	t.Helper()
+	tail := filepath.Join("state", broker.SocketName)
+	var tried []string
+	for _, base := range []string{os.TempDir(), os.Getenv("XDG_RUNTIME_DIR"), "/dev/shm"} {
+		if !filepath.IsAbs(base) {
+			continue
+		}
+		// mkdtemp adds "tf" and a number of up to 10 digits.
+		if len(filepath.Join(base, "tf0123456789", tail)) > maxSocketPath {
+			tried = append(tried, base)
+			continue
+		}
+		root, err := os.MkdirTemp(base, "tf")
+		if err != nil {
+			tried = append(tried, base)
+			continue
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(root) }) //nolint:gosec // root is this function's own mkdtemp
+		return root
+	}
+	t.Fatalf("no private directory short enough for a %s socket: tried %v", broker.SocketName, tried)
+	return ""
+}
+
+// maxSocketPath is the longest Unix socket path Linux and macOS accept.
+const maxSocketPath = 103
+
+func TestFixtureRootKeepsTheSocketPathShort(t *testing.T) {
+	// A root as long as a deep CI cache path, and a test name to match.
+	long := filepath.Join(t.TempDir(), strings.Repeat("deep-cache-dir-", 8))
+	if err := os.MkdirAll(long, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", long)
+	name := strings.Repeat("TestAVeryLongFirefoxEndToEndScenarioName", 3)
+	t.Run(name, func(t *testing.T) {
+		root := fixtureRoot(t)
+		sock := filepath.Join(root, "state", broker.SocketName)
+		if len(sock) > maxSocketPath {
+			t.Fatalf("socket path is %d bytes, over %d: %s", len(sock), maxSocketPath, sock)
+		}
+		if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		b, err := broker.Listen(broker.Options{Path: sock, ExtensionID: "x@y"})
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		served := make(chan struct{})
+		go func() { _ = b.Serve(ctx); close(served) }()
+		t.Cleanup(func() { cancel(); <-served })
+		home := filepath.Join(root, "home")
+		env := []string{"HOME=" + home, "TMPDIR=" + filepath.Join(root, "tmp"), "PATH=/usr/bin",
+			broker.SocketEnv + "=" + sock}
+		if err := privateEnv(root, env); err != nil {
+			t.Fatalf("privateEnv refused the short root: %v", err)
+		}
+	})
 }

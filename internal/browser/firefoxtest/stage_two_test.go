@@ -107,7 +107,7 @@ func mustRead(t *testing.T, path string) []byte {
 
 func startManaged(ctx context.Context, t *testing.T, dns *blockerDNS) (*broker.Broker, string) {
 	t.Helper()
-	root := t.TempDir()
+	root := fixtureRoot(t)
 	data := filepath.Join(root, "data")
 	hosts := filepath.Join(data, "NativeMessagingHosts")
 	for _, path := range []string{hosts, filepath.Join(data, "Default"), filepath.Join(root, "run")} {

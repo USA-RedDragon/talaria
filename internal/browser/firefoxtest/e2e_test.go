@@ -227,7 +227,7 @@ func startFirefoxWithFixture(ctx context.Context, t *testing.T, prepare func(pro
 func startFirefoxRig(ctx context.Context, t *testing.T, prepare func(profile, ext string, opts *broker.Options),
 	before func(sock string)) (*broker.Broker, *bidi.Client, *grantRig) {
 	t.Helper()
-	root := t.TempDir() // honors TMPDIR; removed after the Firefox cleanup below
+	root := fixtureRoot(t) // removed after the Firefox cleanup below
 	home := filepath.Join(root, "home")
 	profile := filepath.Join(root, "profile")
 	extDir := filepath.Join(root, "ext")
