@@ -28,7 +28,7 @@ import tarfile
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 logger = logging.getLogger("hermes_device")
 
@@ -45,8 +45,10 @@ PROJECTS_DIR = "projects"
 _lock = threading.RLock()
 _worker: Optional[threading.Thread] = None
 _wake = threading.Event()
-# Tests replace these two seams; the worker sleeps and sends through them.
-_sleep: Callable[[float], bool] = lambda seconds: _wake.wait(seconds)
+
+
+def _sleep(seconds: float) -> bool:
+    return _wake.wait(seconds)
 
 
 def _core():
