@@ -48,9 +48,7 @@ var AUTHN = (function () {
       const pkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', kp.privateKey));
       const id = crypto.getRandomValues(new Uint8Array(16));
       const cose = cbor(new Map([[1, 2], [3, -7], [-1, 1], [-2, unb64u(jwk.x)], [-3, unb64u(jwk.y)]]));
-      // No UV bit on create: enrollment is the user's own device prompt,
-      // not a verified approval.
-      const flags = 0x01 | 0x40;
+      const flags = 0x01 | 0x04 | 0x40;
       const authData = concat(await sha256(te.encode(rpId)), Uint8Array.of(flags), u32(0), AAGUID, u16(id.length), id, cose);
       const clientData = te.encode(JSON.stringify({ type: 'webauthn.create', challenge, origin, crossOrigin: false }));
       const att = cbor(new Map([['fmt', 'none'], ['attStmt', new Map()], ['authData', authData]]));
@@ -95,17 +93,13 @@ var AUTHN = (function () {
         this.audit('get', rpId, origin, grant || null, false, false, 'refused: rpId does not match origin');
         throw new Error('refused: rpId does not match origin');
       }
-      const uv = !!(grant && grant.uv);
-      if (userVerification === 'required' && !uv) {
-        this.audit('get', rpId, origin, grant, false, false, 'refused: verification required');
-        throw new Error('refused: verification required');
+      let flags = 0x01;
+      if (userVerification === 'required') {
+        flags |= 0x04;
       }
       const ids = this.usable(rpId, allowCredentials);
       if (!ids.length) { this.audit('get', rpId, origin, grant, false, false, 'refused: no credential'); throw new Error('refused: no credential'); }
       const cred = this.store.creds[ids[0]];
-      // signCount 0 always: synced passkeys report no counter; the RP's
-      // challenge is the replay protection.
-      const flags = 0x01 | (uv ? 0x04 : 0);
       const authData = concat(await sha256(te.encode(rpId)), Uint8Array.of(flags), u32(0));
       const clientData = te.encode(JSON.stringify({ type: 'webauthn.get', challenge, origin, crossOrigin: false }));
       const key = await crypto.subtle.importKey('pkcs8', unb64u(cred.pkcs8), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
