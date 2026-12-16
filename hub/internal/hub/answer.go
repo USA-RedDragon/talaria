@@ -93,7 +93,7 @@ func AnsweredVia(ctx context.Context) string {
 type answerAtKey struct{}
 
 // WithAnsweredAt marks answers given with ctx as coming from a session the
-// user signed into at at (unix seconds). The hub's web pages use it to tell
+// user signed into at the unix time at. The hub's web pages use it to tell
 // a fresh Authentik sign-in from an old session.
 func WithAnsweredAt(ctx context.Context, at int64) context.Context {
 	return context.WithValue(ctx, answerAtKey{}, at)
