@@ -108,6 +108,22 @@ func TestLastReadCaughtUpReturnFirefox(t *testing.T) {
 	t.Parallel()
 	lastRead(t, firefoxPath(t), "caughtUpReturn")
 }
+func TestLastReadWatchedReplyChrome(t *testing.T) {
+	t.Parallel()
+	lastRead(t, chromePath(t), "watchedReply")
+}
+func TestLastReadWatchedReplyFirefox(t *testing.T) {
+	t.Parallel()
+	lastRead(t, firefoxPath(t), "watchedReply")
+}
+func TestLastReadWatchedTallReplyChrome(t *testing.T) {
+	t.Parallel()
+	lastRead(t, chromePath(t), "watchedTallReply")
+}
+func TestLastReadWatchedTallReplyFirefox(t *testing.T) {
+	t.Parallel()
+	lastRead(t, firefoxPath(t), "watchedTallReply")
+}
 func TestLastReadFirstOpenChrome(t *testing.T) { t.Parallel(); lastRead(t, chromePath(t), "firstOpen") }
 func TestLastReadFirstOpenFirefox(t *testing.T) {
 	t.Parallel()
@@ -139,10 +155,15 @@ func lastRead(t *testing.T, bin, name string) {
 			map[string]any{kRole: roleUser, kText: fmt.Sprintf("question %d", i), keyRowID: int64(2*i + 1), kTimestamp: base + float64(i*60)},
 			map[string]any{kRole: roleAssistant, kText: strings.Repeat(fmt.Sprintf("Answer %d fills the log with words. ", i), 6), keyRowID: int64(2*i + 2), kTimestamp: base + float64(i*60+30)})
 	}
+	if name == "watchedReply" || name == "watchedTallReply" {
+		ms = ms[:4:4]
+	}
 	e.gw.AddSession(&gatewaytest.Session{ID: "s9", Title: "Last read", StartedAt: 900, Messages: ms, ResumeWindow: 40})
 	e.gw.AddSession(&gatewaytest.Session{ID: "s10", Title: "No history", StartedAt: 901, Messages: ms[:4]})
 
+	const start, finish = "/start", "/finish"
 	type job struct {
+		path string
 		text string
 		keep int
 		done chan struct{}
@@ -150,9 +171,15 @@ func lastRead(t *testing.T, bin, name string) {
 	do := make(chan job)
 	go func() {
 		for j := range do {
-			if j.keep > 0 {
+			switch j.path {
+			case start:
+				e.gw.StartElsewhere("s9", "watch", "Next question", false, true)
+				e.gw.Publish("s9", "message.delta", map[string]any{kText: j.text})
+			case finish:
+				e.gw.FinishReply("s9", j.text)
+			case "/compact":
 				e.gw.Compact("s9", "Summary of the earlier chat", j.keep)
-			} else {
+			default:
 				e.gw.StoreReply("s9", j.text)
 			}
 			close(j.done)
@@ -172,11 +199,11 @@ func lastRead(t *testing.T, bin, name string) {
 			_, _ = fmt.Fprintf(w, "%d.%s", id, readpos.Hash(role, text, int64(id)))
 			return
 		}
-		j := job{text: r.URL.Query().Get("text"), done: make(chan struct{})}
-		switch r.URL.Path {
+		j := job{path: r.URL.Path, text: r.URL.Query().Get("text"), done: make(chan struct{})}
+		switch j.path {
 		case "/compact":
 			j.keep, _ = strconv.Atoi(r.URL.Query().Get("keep"))
-		case "/reply":
+		case "/reply", start, finish:
 		default:
 			w.WriteHeader(http.StatusNoContent)
 			return

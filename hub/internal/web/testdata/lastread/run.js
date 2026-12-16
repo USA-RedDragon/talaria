@@ -406,6 +406,71 @@ const cases = {
     check(await a.unreadDot(), "compaction cleared the unread dot");
     a.b.close(); finish();
   },
+  watchedTallReply() { return this.watchedReply(true); },
+  async watchedReply(tall = false) {
+    const a = await make("a");
+    await a.b.nav(url + "/auth/login?next=" + encodeURIComponent("/#/s/pc/s10"));
+    await a.until(`document.querySelector('#log [data-row="4"]') && window.HubLogSettled()`, "other chat");
+    await a.focus();
+    assert.equal((await a.api("PUT", "/read", { key: await a.keyOf(2), client_id: "seed" })).status, 200);
+    // Hide only the prior reply so it cannot finish its dwell before the
+    // live one arrives. Observe the real read.changed on a second stream.
+    await a.ev(`(() => {
+      window.cover = document.body.appendChild(document.createElement('div'));
+      cover.style.cssText = 'position:fixed;inset:0;z-index:99999;background:white';
+      window.changes = [];
+      window.stream = new EventSource('/api/stream');
+      stream.onmessage = m => {
+        const e = JSON.parse(m.data);
+        if (e.kind === 'hello') window.connected = true;
+        if (e.kind === 'read.changed' && e.data.session_id === 's9') changes.push({...e.data, at: performance.now()});
+      };
+      location.hash = '#/s/pc/s9';
+    })()`);
+    await a.until(`window.connected && document.querySelector('#log .new') && window.HubLogSettled()`, "short unread chat");
+    await a.ev(`(() => {
+      const prior = document.querySelector('#log [data-row="4"]');
+      prior.style.visibility = 'hidden'; cover.remove(); window.prior = prior;
+    })()`);
+    const text = encodeURIComponent(tall ? "Watched paragraph.\n\n".repeat(80) : "Watched");
+    await fetch(poke + "/start?text=" + text);
+    await a.until(`document.querySelector('#log').textContent.includes('Watched')`, "live delta");
+    const p = await a.centre();
+    if (tall) {
+      await a.b.wheel(p.x, p.y, -10000);
+      await a.until(`${a.log()}.scrollTop < 3`, "top of the tall reply");
+    }
+    await fetch(poke + "/finish?text=" + text);
+    await a.until(`performance.getEntriesByType('resource').some(e => e.name.includes('/history?') && e.name.includes('before=0'))`, "completed reply lookup");
+    assert.equal(await a.savedRow(), 2);
+    if (!tall) assert(await a.gap() < 3, "short chat at bottom");
+    let start = await a.ev(`(() => { prior.style.visibility = ''; return document.timeline.currentTime; })()`);
+    if (tall) {
+      await a.until(`changes.some(c => c.row_id === 4 && c.next_row_id === 6)`, "earlier reply read without tall reply");
+      assert.equal(await a.savedRow(), 4);
+      assert(await a.ev(`(() => {
+        const r = Array.from(document.querySelectorAll('#log .msg.assistant')).at(-1).getBoundingClientRect();
+        const log = ${a.log()}.getBoundingClientRect();
+        return r.top < log.bottom && r.bottom > log.bottom;
+      })()`), "only start of tall reply is in view");
+      start = await a.ev(`document.timeline.currentTime`);
+      await a.b.wheel(p.x, p.y, 10000);
+      await a.until(`((l) => l.scrollHeight - l.scrollTop - l.clientHeight < 3)(${a.log()})`, "end of tall reply");
+    }
+    try {
+      await a.until(`changes.some(c => c.row_id === 6 && !c.unread)`, "read.changed through watched reply", 6000);
+    } catch (err) {
+      console.error(JSON.stringify({saved: await a.saved(), changes: await a.ev('changes'), rows: await a.rows(), next: await diag(a, 6)}));
+      throw err;
+    }
+    const saved = await a.saved();
+    assert.equal(saved.row_id, 6);
+    assert(!saved.unread);
+    const change = await a.ev('changes.find(c => c.row_id === 6)');
+    assert.equal(change.key, saved.key);
+    assert(change.at - start >= 1000, "saved before a full second in view");
+    a.b.close(); finish();
+  },
   // A chat with no saved position uses the hub's read time once; with none it opens at the bottom.
   async firstOpen() {
     const a = await make("a"); await a.open();

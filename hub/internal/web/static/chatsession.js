@@ -1352,19 +1352,30 @@ window.HubChatSession = (() => {
         this.host.activity.event(kind, p);
       }
 
-      // A live bubble has no durable ID. Match only the completed tail to
-      // the next verified reply, never the same text across an unread gap.
+      // Live bubbles have no durable ID. Earlier replies can still be in
+      // their dwell when a turn ends. Match every unread reply in order
+      // against the completed tail; never search for text across a gap.
       async completedReply() {
-        const node = Array.from(this.log.querySelectorAll(".msg.assistant")).at(-1);
+        const nodes = Array.from(this.log.querySelectorAll(".msg.assistant"));
+        const node = nodes.at(-1);
         const mark = await this.marker.refresh();
         if (!mark?.next_key || !node || node.dataset.row || !this.shown() || !this.log.contains(node)) return;
         try {
-          const page = await api("GET", this.historyUrl("around=" + encodeURIComponent(mark.next_key) + "&before=0&after=1"));
-          const row = page?.rows?.[0];
-          if (!page?.found || page.has_after || page.rows.length !== 1 || row.key !== mark.next_key || row.text !== node.raw) return;
-          if (!this.shown() || !this.log.contains(node)) return;
-          node.dataset.key = row.key;
-          node.dataset.row = row.row_id;
+          const page = await api("GET", this.historyUrl("around=" + encodeURIComponent(mark.next_key) + "&before=0&after=" + pageRows));
+          if (!page?.found || page.has_after || page.rows[0]?.key !== mark.next_key || !this.shown()) return;
+          const replies = page.rows.filter(r => r.role === "assistant" && r.text);
+          if (replies.length > nodes.length || replies.at(-1) !== page.rows.at(-1)) return;
+          const tail = nodes.slice(-replies.length);
+          for (const [i, row] of replies.entries()) {
+            const n = tail[i];
+            if (!this.log.contains(n) || n.raw !== row.text || !row.key ||
+                (n.dataset.row && n.dataset.row !== String(row.row_id)) ||
+                (n.dataset.key && n.dataset.key !== row.key)) return;
+          }
+          replies.forEach((row, i) => {
+            tail[i].dataset.key = row.key;
+            tail[i].dataset.row = row.row_id;
+          });
           this.marker.check();
         } catch (_) { /* Never mark an unverified bubble read. */ }
       }
