@@ -517,7 +517,12 @@ func TestSendsPingsAndStaysUpWithPongs(t *testing.T) {
 	srv := serve(t, f)
 	opts := options(t, srv.URL, t.TempDir())
 	opts.PingInterval = 20 * time.Millisecond
-	opts.SilenceTimeout = 200 * time.Millisecond
+	// The silence timeout is a wall-clock bound on a real socket round
+	// trip. At 10x the ping interval a loaded -race run (GOMAXPROCS=2,
+	// parallel packages) stalled past it and dropped a healthy connection.
+	// The test never waits for it: it ends at the 20th ping. TestDropsSilentPlugin
+	// covers the drop itself.
+	opts.SilenceTimeout = time.Minute
 	start(t, opts)
 	waitFor(t, "20 pings", func() bool { return pings.Load() >= 20 })
 	if n := f.conns.Load(); n != 1 {
