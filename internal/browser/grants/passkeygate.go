@@ -187,8 +187,9 @@ func (g *Gate) passkeyOpen(ctx context.Context, rpID, origin, window string) (js
 	if !passkeyWindow(window) {
 		return nil, refuse(PasskeyOpName, "the hub opens only the backups and delete windows")
 	}
-	if !passkeygrant.ValidRpID(rpID) || !passkeygrant.ValidOrigin(origin, g.o.PasskeyLoopback) ||
-		passkeygrant.OriginHost(origin) != rpID {
+	// ValidOrigin holds the host to a relying party id (or, in tests, a
+	// loopback host), and the rp id must be exactly that host.
+	if rpID == "" || !passkeygrant.ValidOrigin(origin, g.o.PasskeyLoopback) || passkeygrant.OriginHost(origin) != rpID {
 		return nil, refuse(PasskeyOpName, "that is not a site Talaria can hold a passkey for")
 	}
 	res, err := g.o.Inner.Call(ctx, "passkey_open", map[string]any{"rp_id": rpID, "origin": origin, "window": window})

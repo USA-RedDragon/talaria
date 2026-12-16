@@ -363,9 +363,10 @@ globalThis.talariaPasskey = (() => {
     const view = String(args && args.window || "");
     if (!HUB_WINDOWS.has(view) || !rpId) { return { opened: false }; }
     const show = () => {
+      // Backups opens without a passkey too: a new computer restores there.
       const c = Object.values(state.store.creds).find((x) => x.rpId === rpId && !x.deleted);
-      if (!c) { return false; }
-      openView(view, { rpId, origin, account: c.user && (c.user.name || c.user.displayName) || "" });
+      if (!c && view !== "backups") { return false; }
+      openView(view, { rpId, origin, account: c && c.user && (c.user.name || c.user.displayName) || "" });
       return true;
     };
     if (state.unlocked) { return { opened: show() }; }

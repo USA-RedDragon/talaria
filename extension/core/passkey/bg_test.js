@@ -100,6 +100,16 @@ test('open opens the Backups or Delete window for a held passkey only', async ()
   assert.equal(r.opened.length, n);
 });
 
+test('Backups opens on a computer with no passkey yet, so a backup can be restored', async () => {
+  const r = rig();
+  await r.pk.state.ready;
+  r.pk.state.meta.synced = false;
+  assert.equal((await r.pk.unlock('pw')).ok, true);
+  assert.deepEqual(await r.pk.open({ rp_id: RPID, origin: ORIGIN, window: 'backups' }), { opened: true });
+  assert.match(r.opened.at(-1), /#backups$/);
+  assert.deepEqual(await r.pk.open({ rp_id: RPID, origin: ORIGIN, window: 'delete' }), { opened: false });
+});
+
 test('open while locked asks to unlock first', async () => {
   const r = rig();
   await r.pk.state.ready;
