@@ -33,7 +33,8 @@ async function open(c, w, touch, dark, title, nbuttons) {
   await c.send("Page.navigate", { url: url + "/auth/login?next=/" });
   await until(ev, `[...document.querySelectorAll("#sessions *")].some((x) => x.children.length < 4 && x.textContent.trim().startsWith(${JSON.stringify(title)}))`, tag + ": " + title + " is listed");
   await ev(`(() => { const e = [...document.querySelectorAll("#sessions *")].filter((x) => x.children.length < 4 && x.textContent.trim().startsWith(${JSON.stringify(title)})).pop(); e.click(); })()`);
-  await until(ev, `document.querySelectorAll("#log .approval button").length >= ${nbuttons}`, tag + ": the card is drawn");
+  await until(ev, `document.querySelectorAll("#log .approval button").length >= ${nbuttons} &&
+    document.querySelector("#log .approval").checkVisibility({visibilityProperty: true})`, tag + ": the card is visible");
   return tag;
 }
 

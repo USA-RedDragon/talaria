@@ -1091,7 +1091,9 @@ window.HubChatSession = (() => {
         // A command Hermes stored a row for is drawn from that row: the page's own copy of it (and of its
         // result line, which follows it) is dropped, or the command would show twice.
         const stored = [...this.log.querySelectorAll(".msg.user.command[data-stored]")];
-        const dup = (n) => n.classList.contains("command") && stored.some((b) => b.innerText.trim() === n.innerText.trim()
+        // During placement the stored row is hidden (innerText is empty),
+        // while the detached local command still has its text.
+        const dup = (n) => n.classList.contains("command") && stored.some((b) => b.rawText.trim() === n.rawText.trim()
           && Math.abs(Number(b.dataset.stored) - Number(n.dataset.sentAt)) < 120000);
         let dropped = null;
         // The nodes this pass put back: a command sent after them goes below them, not between the
