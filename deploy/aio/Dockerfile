@@ -9,8 +9,8 @@ ARG HERMES_IMAGE=ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t112@sha256:6c6cd7
 ARG HUB_IMAGE=ghcr.io/usa-reddragon/talaria-hub:v0.26.212@sha256:56ba689b1675aa9ea270db8654253fa7b78b807b630812098f90c4d1757004ac
 ARG DEVICE_IMAGE=ghcr.io/usa-reddragon/talaria:v0.32.66@sha256:1402fd1389b8fe0b6990a4d5541a6b44d62b199632b6cbd2c482ff994bf47974
 # SearXNG, the agent's web search: its code and package versions come from this image
-ARG SEARXNG_IMAGE=docker.io/searxng/searxng:2026.11.13-8a53a6aa5@sha256:82b222dd1854c43241874874fbc985006556230804dc819ef2a639eeb574d0e2
-ARG CADDY_IMAGE=docker.io/library/caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+ARG SEARXNG_IMAGE=mirror.gcr.io/searxng/searxng:2026.11.13-8a53a6aa5@sha256:82b222dd1854c43241874874fbc985006556230804dc819ef2a639eeb574d0e2
+ARG CADDY_IMAGE=mirror.gcr.io/library/caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
 
 FROM ${HUB_IMAGE} AS hub
 FROM ${DEVICE_IMAGE} AS device
