@@ -320,7 +320,7 @@ class ToolTests(BrowserBase):
         names = {"browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_vision",
                  "browser_tabs", "browser_back", "browser_status", "browser_screenshot", "browser_press",
                  "browser_hover", "browser_scroll", "browser_eval", "browser_use_device", "browser_login",
-                 "browser_check", "browser_batch", "browser_upload", "browser_download"}
+                 "browser_check", "browser_batch", "browser_upload", "browser_download", "browser_passkey"}
         self.assertEqual(set(browser.SCHEMAS), names)
         self.assertEqual(self.registry.get_toolset_for_tool("browser_click"), "device-browser")
         defs = {d["function"]["name"] if "function" in d else d["name"]
@@ -1863,8 +1863,9 @@ class ToolTests(BrowserBase):
             self.assertLessEqual(set(example), set(schema["parameters"]["properties"]), name)
             self.assertLessEqual(set(schema["parameters"]["required"]), set(example) | {"device"}, name)
             total += len(json.dumps({"type": "function", "function": schema}, ensure_ascii=False))
-        # 12300 before browser_upload and browser_download (about 1,100 chars together).
-        self.assertLess(total, 13500, "the eager toolset's schemas cost about chars/4 tokens on every turn")
+        # 12300 before browser_upload and browser_download (about 1,100 chars together), 13400 before
+        # browser_passkey (about 600).
+        self.assertLess(total, 14100, "the eager toolset's schemas cost about chars/4 tokens on every turn")
 
     def test_vision_multimodal(self):
         with mock.patch.object(browser, "_native_vision", lambda: True), \
@@ -3837,12 +3838,14 @@ class PasskeyTests(BrowserBase):
 
     def test_raises_the_person_card_without_grant(self):
         self._site()
+        self.answer = False
         out = self.run_tool("browser_passkey", url="https://login.example.com/signin")
         self.assertEqual(out["error"], "BLOCKED: the user denied it")
-        asked = self.requests[-1]
-        self.assertIn("passkey", json.dumps(asked))
+        asked = self.decision
+        self.assertEqual(asked["action"], "approve")
         self.assertEqual(asked["passkey_grant"]["rp_id"], "login.example.com")
         self.assertEqual(asked["passkey_grant"]["origin"], "https://login.example.com")
+        self.assertNotIn("arm", [r["args"].get("action") for r in self.fake.requests if r["op"] == "passkey_grants"])
 
     def test_grant_arms_and_opens_the_sign_in_page(self):
         self._site()
@@ -3852,10 +3855,12 @@ class PasskeyTests(BrowserBase):
         self.assertTrue(out["armed"])
         self.assertEqual(out["tab_id"], 8)
         self.assertIn("Talaria passkey answers", out["note"])
-        arm = self.last("passkey_grants")
+        arm = self.last("passkey_grants")["args"]
         self.assertEqual(arm["action"], "arm")
+        self.assertEqual(arm["tab_id"], 8)
         self.assertEqual(arm["rp_id"], "login.example.com")
         self.assertEqual(arm["origin"], "https://login.example.com")
+        self.assertEqual(self.last("tab_open")["args"]["guard"], {"visit_hosts": ["login.example.com"]})
 
     def test_unattended_without_grant_is_blocked(self):
         self._site()
@@ -3869,7 +3874,7 @@ class PasskeyTests(BrowserBase):
         self.fake.passkey_grants[("login.example.com", "https://login.example.com")] = {
             "rp_id": "login.example.com", "origin": "https://login.example.com", "scope": "job", "job_id": "j1"}
         with mock.patch.object(browser, "no_user", return_value=True), \
-             mock.patch.object(browser, "cron_job_id", return_value="j1"):
+             mock.patch.object(browser, "_caller", return_value={"session_ids": [], "job_id": "j1"}):
             out = self.run_tool("browser_passkey", url="https://login.example.com/signin")
         self.assertTrue(out["armed"])
 
@@ -3878,12 +3883,68 @@ class PasskeyTests(BrowserBase):
         self.fake.passkey_grants[("login.example.com", "https://login.example.com")] = {
             "rp_id": "login.example.com", "origin": "https://login.example.com", "scope": "session",
             "session_id": "other"}
+        self.answer = False
         out = self.run_tool("browser_passkey", url="https://login.example.com/signin")
         self.assertEqual(out["error"], "BLOCKED: the user denied it")
 
-    def test_login_needs_method_points_at_the_passkey(self):
-        """browser_login still never clicks a passkey button; with a passkey grant for the site
-        its refusal names browser_passkey instead of dead-ending."""
+    def test_schema_requires_nothing_but_a_tab_or_url(self):
+        """The tool takes tab_id or url, never both; neither is required on its own."""
+        self.assertEqual(browser.SCHEMAS["browser_passkey"]["parameters"]["required"], [])
+
+    def test_unattended_with_an_always_grant_arms(self):
+        self._site()
+        self.fake.passkey_grants[("login.example.com", "https://login.example.com")] = {
+            "rp_id": "login.example.com", "origin": "https://login.example.com", "scope": "device"}
+        with mock.patch.object(browser, "no_user", return_value=True), \
+             mock.patch.object(browser, "_caller", return_value={"session_ids": [], "job_id": "j1"}):
+            out = self.run_tool("browser_passkey", url="https://login.example.com/signin")
+        self.assertTrue(out["armed"])
+
+    def test_unattended_with_another_jobs_grant_is_blocked(self):
+        self._site()
+        self.fake.passkey_grants[("login.example.com", "https://login.example.com")] = {
+            "rp_id": "login.example.com", "origin": "https://login.example.com", "scope": "job", "job_id": "j2"}
+        with mock.patch.object(browser, "no_user", return_value=True), \
+             mock.patch.object(browser, "_caller", return_value={"session_ids": [], "job_id": "j1"}):
+            out = self.run_tool("browser_passkey", url="https://login.example.com/signin")
+        self.assertIn("was not run", out["error"])
+        self.assertNotIn("arm", [r.get("args", {}).get("action") for r in self.fake.requests if r["op"] == "passkey_grants"])
+
+    def test_unattended_without_grant_never_asks_a_card(self):
+        self._site()
+        with mock.patch.object(browser, "no_user", return_value=True):
+            self.run_tool("browser_passkey", url="https://login.example.com/signin")
+        self.assertNotEqual((self.decision or {}).get("action"), "approve")
+
+    def test_no_grant_never_arms_even_when_the_card_is_waved_through(self):
+        """A card answered by nobody (a yolo chat, approvals off) signs no grant, so the tool
+        refuses and nothing is armed."""
+        self._site()
+        self.answer = True
+        browser.pre_tool_call(tool_name="browser_passkey", args={"url": "https://login.example.com/signin"},
+                              task_id="t", session_id=self.session)
+        out = self.registry.dispatch("browser_passkey", {"url": "https://login.example.com/signin"},
+                                     task_id="t", session_id=self.session)
+        self.assertIn("passkey grant", str(out))
+        self.assertEqual([r for r in self.fake.requests if r["op"] == "passkey_grants" and r["args"].get("action") == "arm"], [])
+
+    def test_login_without_a_passkey_grant_does_not_name_the_passkey_tool(self):
+        """browser_login keeps refusing a passkey button, and says nothing of browser_passkey
+        unless the user allowed the site."""
+        self.fake.inspect = {"url": "https://login.example.com/signin", "host": "login.example.com",
+                              "top_host": "login.example.com", "sensitive": []}
+        self.fake.autologin.add("login.example.com")
+        self.fake.methods_seen = ["Sign in with a passkey"]
+        self.fake.login_results = [{"filled": False, "submitted": False, "landed_host": "login.example.com",
+                                    "methods_seen": ["Sign in with a passkey"], "needs_method": True, "tab_id": 7}]
+        out = self.run_tool("browser_login", url="https://login.example.com/signin")
+        self.assertFalse(out["submitted"])
+        self.assertNotIn("browser_passkey", json.dumps(out))
+        self.assertEqual([r for r in self.fake.requests if r["op"] in ("click", "type")], [])
+
+    def test_login_never_clicks_a_passkey_button_even_with_a_passkey_grant(self):
+        """browser_login keeps refusing passkey methods, grant or not; browser_passkey is the
+        only tool that answers a passkey prompt."""
         self.fake.inspect = {"url": "https://login.example.com/signin", "host": "login.example.com",
                               "top_host": "login.example.com", "sensitive": []}
         self.fake.autologin.add("login.example.com")
@@ -3894,4 +3955,5 @@ class PasskeyTests(BrowserBase):
             "rp_id": "login.example.com", "origin": "https://login.example.com", "scope": "device"}
         out = self.run_tool("browser_login", url="https://login.example.com/signin")
         self.assertFalse(out["submitted"])
-        self.assertIn("browser_passkey", json.dumps(out))
+        self.assertEqual([r for r in self.fake.requests if r["op"] in ("click", "type")], [])
+        self.assertEqual([r for r in self.fake.requests if r["op"] == "passkey_grants" and r["args"].get("action") == "arm"], [])

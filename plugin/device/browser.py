@@ -3700,7 +3700,7 @@ def _passkey(args: dict, conn: Any, sid: str) -> str:
     # Find the tab the sign-in page lands in, to arm it for this chat.
     target_tab = tab
     if target_tab is None:
-        opened = call(conn, "tabs", {"action": "open", "url": url, "guard": {"visit_hosts": [rp_id]}, **_caller()}, 60)
+        opened = call(conn, "tab_open", {"url": url, "guard": {"visit_hosts": [rp_id]}}, 60)
         opened = opened if isinstance(opened, dict) else {}
         target_tab = _tab_id(opened) if "error" not in opened else None
     if target_tab is None:
@@ -4077,14 +4077,12 @@ SCHEMAS = {
          "url": {"type": "string", "description": "Login page to open instead"},
          "wait_seconds": {"type": "number", "description": "Wait for the fill (default 15, max 60)"}}, []),
     "browser_passkey": _schema(
-        "browser_passkey", "Answer a site's own passkey sign-in prompt with the passkey this computer holds in the "
-        "Talaria extension, on a site the user allowed with a passkey card. The user must have enrolled the passkey "
-        "from the site's own settings first. Give url (the sign-in page) or tab_id. No password is ever typed. "
-        "Example: {\"url\": \"https://login.example.com\"}",
-        {"tab_id": {"type": "integer", "description": "Agent tab with the site's sign-in page"},
+        "browser_passkey", "Answer a site's passkey sign-in prompt with the Talaria passkey the user enrolled on this "
+        "computer and allowed for the site. No password is typed. Example: {\"url\": \"https://login.example.com\"}",
+        {"tab_id": {"type": "integer", "description": "Tab showing the sign-in page"},
          "url": {"type": "string", "description": "Sign-in page to open instead"},
-         "rp_id": {"type": "string", "description": "The site's relying party id, when you know it differs from the host"}},
-        ["https", "url"]),
+         "rp_id": {"type": "string", "description": "Site id when it differs from the host"}},
+        []),
     "browser_check": _schema(
         "browser_check", "Diagnose why Firefox does not fill saved logins (tab visibility, window state, screen "
         "lock). Example: {}",
