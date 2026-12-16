@@ -575,11 +575,12 @@ type target struct {
 	subagent string
 	label    string
 	// mode is how to deliver: an input of a chat, the plugin's inbox, or a
-	// steer of a direct child. inboxFirst is a chat the sender's own tree
+	// steer of a subagent. inboxFirst is a chat the sender's own tree
 	// belongs to: while its turn runs, the message rides on its next tool
 	// result, else it is a new input.
 	mode       string
 	inboxFirst bool
+	fromParent bool // A sibling uses the same transport, not the parent's attribution.
 }
 
 func (r *Router) resolve(ctx context.Context, b config.Backend, c device.AgentCaller, to string) (target, error) {
@@ -592,7 +593,7 @@ func (r *Router) resolve(ctx context.Context, b config.Backend, c device.AgentCa
 			for _, s := range c.Tree {
 				if s.SubagentID == c.ParentSubagentID {
 					return target{session: s.SessionID, subagent: s.SubagentID, label: "your parent agent " + s.SubagentID,
-						mode: hub.AgentModeInbox}, nil
+						mode: hub.AgentModeSteer}, nil
 				}
 			}
 			return target{}, refuse("gone", "your parent agent is no longer running")
@@ -606,12 +607,8 @@ func (r *Router) resolve(ctx context.Context, b config.Backend, c device.AgentCa
 		if s.SessionID == c.SessionID {
 			return target{}, refuse("self", "you cannot message yourself")
 		}
-		t := target{session: s.SessionID, subagent: s.SubagentID, label: "subagent " + s.SubagentID,
-			mode: hub.AgentModeInbox}
-		if directChild(c, s) {
-			t.mode = hub.AgentModeSteer
-		}
-		return t, nil
+		return target{session: s.SessionID, subagent: s.SubagentID, label: "subagent " + s.SubagentID,
+			mode: hub.AgentModeSteer, fromParent: directChild(c, s)}, nil
 	}
 	if strings.HasPrefix(strings.ToLower(to), "sa-") {
 		return target{}, refuse("unknown_peer", "%s is not a running subagent of your delegation tree; "+
@@ -794,7 +791,7 @@ func (r *Router) send(ctx context.Context, b config.Backend, p Plugin, c device.
 	m := hub.AgentMessage{ID: newID(), BackendID: b.ID, FromSession: c.SessionID, FromRoot: c.RootSessionID,
 		FromSubagent: c.SubagentID, FromName: fromName, ToSession: t.session, ToSubagent: t.subagent,
 		ToName: t.label, ReplyTo: a.ReplyTo, Hop: hop, InTree: inTreeSession(c, t.session), Mode: t.mode, Status: hub.AgentStatusSending, CreatedAt: now}
-	m.Text = Format(m.ID, from, replyHint(c, t), t.mode == hub.AgentModeSteer, a.Text)
+	m.Text = Format(m.ID, from, replyHint(c, t), t.fromParent, a.Text)
 	if err := r.opts.Store.AddAgentMessage(ctx, m); err != nil {
 		return nil, err
 	}
@@ -956,7 +953,7 @@ func (r *Router) deliver(ctx context.Context, b config.Backend, p Plugin, m hub.
 		}
 		switch st {
 		case device.DeliverySteered:
-			return mode, hub.AgentStatusDelivered, "steered into the subagent: it reads it after its current step", nil
+			return mode, hub.AgentStatusDelivered, "steered into the subagent: wakes a waiter or arrives after its current step", nil
 		case device.DeliveryQueued:
 			return mode, hub.AgentStatusDelivered, "it arrives with the target's next tool result", nil
 		case device.DeliveryNotRunning:

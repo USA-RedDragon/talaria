@@ -5,8 +5,8 @@ The tools never reach another session themselves. A tool call becomes a request 
 bus; the hub takes requests with a long poll on ``GET /agents/requests`` (behind dashboard
 sign-in), checks and records them, and answers. The hub delivers a message to a chat with
 ``prompt.submit``; for a subagent, or for a parent chat whose turn is running, it calls
-``POST /agents/deliver``, which steers the child (from its parent only) or puts the text in an
-inbox that ``transform_tool_result`` adds to the target's next tool result.
+``POST /agents/deliver``, which steers a subagent or puts a running parent chat's message in
+an inbox that ``transform_tool_result`` adds to the chat's next tool result.
 
 The caller is always the session (and subagent) of the running tool call, taken from the
 host-set ``session_id`` keyword and the active agent, never from the model's arguments.
@@ -41,7 +41,7 @@ MAX_PER_SESSION = 4
 MAX_NOTICES = 256
 MAX_TAKE = 16
 # An inbox message that no tool result picked up within this time goes back to the hub, which
-# queues it as a new input of the chat (or records it as not delivered for a subagent).
+# queues it as a new input of the chat.
 INBOX_TTL_S = 90.0
 MAX_INBOX = 20
 MAX_GOAL = 160
@@ -404,7 +404,8 @@ SCHEMAS = {
             "Send a short message to another agent of the same user: another chat, your parent agent, or a "
             "subagent of your tree. It arrives in the target as a message marked as from you, never as the "
             "user's words. An idle chat starts a turn; a busy chat gets it after its current turn; a running "
-            "subagent, or your running parent, gets it with its next tool result. Use it to coordinate work, "
+            "subagent or running parent gets it with its next tool result. A waiting subagent wakes immediately. "
+            "Use it to coordinate work, "
             "not to chat: do not send thanks or acknowledgements, and do not answer a message that needs no "
             "answer. Do not repeat an unchanged message without new information. "
             "Write the message straight into text, not in execute_code, a file or a print first. A reply "
@@ -489,16 +490,18 @@ def deliver(body: dict) -> dict:
         raise ValueError("the body must be {mode: steer or inbox, message_id, session_id, subagent_id?, text}")
     if len(text) > MAX_TEXT * 2:
         raise ValueError("text is too long")
-    live = {r["subagent_id"]: r for r in _registry() if r["accepting"]}
     if sub:
-        r = live.get(sub)
-        if r is None or r["session_id"] != sid:
+        # Older hubs send siblings in inbox mode. A waiting child has no next tool result;
+        # let the runtime decide atomically whether to wake it, buffer a steer or relay it.
+        deliver_active = _lifecycle("deliver_active")
+        if deliver_active is not None:
+            return {"status": "steered" if deliver_active(sub, sid, text) else "gone"}
+        if not any(r["subagent_id"] == sub and r["session_id"] == sid and r["accepting"] for r in _registry()):
             return {"status": "gone"}
-    if mode == "steer":
-        if not sub:
-            raise ValueError("steer needs a subagent_id")
         return {"status": "steered" if _steer(sub, text) else "gone"}
-    return {"status": INBOX.put(sid, mid, text, running_only=not sub)}
+    if mode == "steer":
+        raise ValueError("steer needs a subagent_id")
+    return {"status": INBOX.put(sid, mid, text, running_only=True)}
 
 
 # Hooks that bracket every turn, also one that fails or is stopped (Talaria Hermes patch 0005).

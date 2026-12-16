@@ -53,7 +53,7 @@ const (
 	// AgentModeInbox rides on the target agent's next tool result.
 	AgentModeInbox = "inbox"
 	// AgentModeSteer is Hermes's steer of a running turn: of a subagent,
-	// from its parent, or of a chat, from a peer (the input that the
+	// from its tree, or of a chat, from a peer (the input that the
 	// running turn took, prompt.steer_queued).
 	AgentModeSteer = "steer"
 )

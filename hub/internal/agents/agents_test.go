@@ -342,9 +342,15 @@ func TestSubagentToParentAndSibling(t *testing.T) {
 	if !strings.Contains(e.plugin.delivered[0].Text, "subagent sa-0-aa") || !strings.Contains(e.plugin.delivered[0].Text, `to "sa-0-aa"`) {
 		t.Fatalf("text %q", e.plugin.delivered[0].Text)
 	}
+	e.plugin.outcome = device.DeliverySteered
 	a = e.do("send", subagentCaller(), map[string]string{"to": saB, keyText: "use pytest"})
-	if a.code != "" || e.plugin.delivered[1].Mode != hub.AgentModeInbox || e.plugin.delivered[1].SubagentID != saB {
+	if a.code != "" || e.plugin.delivered[1].Mode != hub.AgentModeSteer || e.plugin.delivered[1].SubagentID != saB ||
+		strings.Contains(e.plugin.delivered[1].Text, "Your parent agent wrote") {
 		t.Fatalf("sibling: %s %+v", a.msg, e.plugin.delivered)
+	}
+	m, ok, err := e.store.AgentMessage(t.Context(), "b1", e.plugin.delivered[1].MessageID)
+	if err != nil || !ok || m.Status != statusDelivered || m.Mode != hub.AgentModeSteer {
+		t.Fatalf("sibling message: %v %v %v", m.Status, ok, err)
 	}
 	// A parent that is not running gets the message as a new input.
 	e.plugin.outcome = device.DeliveryNotRunning
@@ -842,7 +848,7 @@ func TestNestedSubagentMessagesItsParent(t *testing.T) {
 	if a := e.do("send", nestedCaller(), map[string]string{"to": parent, keyText: doneText}); a.code != "" {
 		t.Fatalf("parent subagent: %s %s", a.code, a.msg)
 	}
-	if d := e.plugin.delivered; len(d) != 1 || d[0].SubagentID != saA || d[0].Mode != hub.AgentModeInbox {
+	if d := e.plugin.delivered; len(d) != 1 || d[0].SubagentID != saA || d[0].Mode != hub.AgentModeSteer {
 		t.Fatalf("delivered %+v", d)
 	}
 	e.plugin.outcome = device.DeliveryNotRunning

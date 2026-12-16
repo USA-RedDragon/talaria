@@ -218,8 +218,9 @@ class TreeTest(unittest.TestCase):
             self.assertEqual(agents.deliver({"mode": "steer", "message_id": "am_1", "session_id": "c9",
                                              "subagent_id": "sa-0-a", "text": "x"}), {"status": "gone"})
             self.assertEqual(agents.deliver({"mode": "inbox", "message_id": "am_2", "session_id": "c2",
-                                             "subagent_id": "sa-1-b", "text": "hi"}), {"status": "queued"})
-            self.assertEqual([i["message_id"] for i in inbox.take("c2")], ["am_2"])
+                                             "subagent_id": "sa-1-b", "text": "hi"}), {"status": "steered"})
+            self.assertEqual(self.steered[-1], ("sa-1-b", "hi"))
+            self.assertEqual(inbox.take("c2"), [])
             self.assertEqual(agents.deliver({"mode": "inbox", "message_id": "am_3", "session_id": "s1",
                                              "text": "hi"}), {"status": "not_running"})
             inbox.turn_started("s1")
@@ -289,11 +290,67 @@ class LifecycleTreeTest(unittest.TestCase):
             self.assertEqual(agents.deliver({"mode": "steer", "message_id": "am_2", "session_id": "c4",
                                              "subagent_id": "sa-0-q", "text": "x"}), {"status": "gone"})
             self.assertEqual(agents.deliver({"mode": "inbox", "message_id": "am_3", "session_id": "c2",
-                                             "subagent_id": "sa-1-b", "text": "hi"}), {"status": "queued"})
-        self.assertEqual(self.lifecycle.steered, [("sa-0-a", "stop")])
+                                             "subagent_id": "sa-1-b", "text": "hi"}), {"status": "steered"})
+        self.assertEqual(self.lifecycle.steered, [("sa-0-a", "stop"), ("sa-1-b", "hi")])
 
 
 class LifecycleContractTest(unittest.TestCase):
+    def test_sibling_wakes_live_and_restored_agent_wait(self):
+        try:
+            from agent.subagent_lifecycle import SubagentLifecycleService
+            from tools import delegate_tool_carried as carry, delegate_tool_registry as registry
+            from tools import delegate_tool_wait as wait
+            from tools.process_registry import _handle_process
+        except ImportError:
+            self.skipTest("requires the Talaria Agent delegation runtime")
+
+        sid = "sa-0-waittest"
+        text = "[Agent message am_0123456789abcdef from subagent sa-1-sibling]\nready"
+        for carried, mode in ((False, "steer"), (True, "steer"), (False, "inbox"), (True, "inbox")):
+            with self.subTest(carried=carried, mode=mode), mock.patch.object(agents, "_LIFECYCLE", SubagentLifecycleService), \
+                    mock.patch.object(agents, "INBOX", agents.Inbox(agents.Bus())):
+                child = types.SimpleNamespace(session_id="wait-session")
+                record = dict(subagent_id=sid, agent=child, status="running", owner_agent_session_id="parent")
+                registry._register_subagent(record)
+                stopped = threading.Event()
+                waiting = threading.Event()
+                inputs = []
+                worker = None
+                try:
+                    result = json.loads(_handle_process({"action": "wait_agent", "timeout": 86400}, task_id=sid))
+                    self.assertEqual(result["status"], "waiting_for_agent_message")
+                    if carried:
+                        state = dict(subagent_id=sid, session_id=child.session_id, waits=wait.state_waits(child))
+                        registry._unregister_subagent(sid, agent=child)
+                        unit = types.SimpleNamespace(delegation_id="unit", parent_session_id="parent", dispatched_at=1,
+                                                     task={"handoff": {"children": {"0": state}}}, result=None)
+                        carry.stage([unit], None)
+                        child = types.SimpleNamespace(session_id=state["session_id"], _handoff_unit_id="unit")
+                        wait.restore(child, state["waits"])
+                        registry._register_subagent(dict(record, agent=child))
+
+                    def should_stop():
+                        waiting.set()  # await_exit has published waiting and drained early steers
+                        return stopped.is_set()
+
+                    worker = threading.Thread(target=lambda: inputs.append(wait.await_exit(child, sid, should_stop)))
+                    worker.start()
+                    self.assertTrue(waiting.wait(2))
+                    result = agents.deliver({"mode": mode, "message_id": "am_0123456789abcdef",
+                                             "session_id": child.session_id, "subagent_id": sid, "text": text})
+                    worker.join(2)
+                    self.assertFalse(worker.is_alive(), "sibling message did not wake wait_agent")
+                    self.assertIn(text, inputs[0])
+                    self.assertEqual(wait.waits_of(child), [])
+                    self.assertEqual(agents.INBOX.take(child.session_id), [])
+                    self.assertEqual(result, {"status": "steered"})
+                finally:
+                    stopped.set()
+                    wait.nudge(child)
+                    if worker is not None:
+                        worker.join(2)
+                    registry._unregister_subagent(sid, agent=child)
+
     def test_snapshot_fields_match_hermes(self):
         try:
             from agent.subagent_lifecycle import ActiveSubagent, SubagentLifecycleService
