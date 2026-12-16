@@ -28,7 +28,8 @@ func TestPasskeyVaultGetPut(t *testing.T) {
 		}
 		switch r.Method {
 		case http.MethodGet:
-			_ = json.NewEncoder(w).Encode(map[string]any{"version": version, "vault": vault})
+			_ = json.NewEncoder(w).Encode(map[string]any{"version": version, "vault": vault,
+				"computers": []map[string]any{{"id": "d_1", "name": "Framework laptop", "synced_at": 1800000000, "this": false}}})
 		case http.MethodPut:
 			ifMatch = r.Header.Get("If-Match")
 			var body struct {
@@ -48,21 +49,28 @@ func TestPasskeyVaultGetPut(t *testing.T) {
 			}
 			vault = body.Vault
 			version++
-			_ = json.NewEncoder(w).Encode(map[string]any{"version": version})
+			_ = json.NewEncoder(w).Encode(map[string]any{"version": version,
+				"computers": []map[string]any{{"id": "d_2", "name": "desktop", "synced_at": 1800000100, "this": true}}})
 		}
 	}))
 	defer srv.Close()
 	c := hubapi.New(srv.URL, "tok", "test")
-	got, blob, err := c.PasskeyVaultGet(t.Context())
-	if err != nil || got != 3 || blob != "blob-1" {
-		t.Fatalf("get = %d %q %v", got, blob, err)
+	got, err := c.PasskeyVaultGet(t.Context())
+	if err != nil || got.Version != 3 || got.Vault != "blob-1" {
+		t.Fatalf("get = %+v %v", got, err)
+	}
+	if len(got.Computers) != 1 || got.Computers[0] != (hubapi.VaultComputer{ID: "d_1", Name: "Framework laptop", SyncedAt: 1800000000}) {
+		t.Fatalf("get computers = %+v", got.Computers)
 	}
 	if method != http.MethodGet || path != "/api/device/passkey-vault" {
 		t.Fatalf("get went %s %s", method, path)
 	}
-	newVersion, err := c.PasskeyVaultPut(t.Context(), 3, "blob-2")
-	if err != nil || newVersion != 4 {
-		t.Fatalf("put = %d %v", newVersion, err)
+	put, err := c.PasskeyVaultPut(t.Context(), 3, "blob-2")
+	if err != nil || put.Version != 4 {
+		t.Fatalf("put = %+v %v", put, err)
+	}
+	if len(put.Computers) != 1 || !put.Computers[0].This || put.Computers[0].Name != "desktop" {
+		t.Fatalf("put computers = %+v", put.Computers)
 	}
 	if ifMatch != `"3"` {
 		t.Fatalf("If-Match = %q", ifMatch)
@@ -73,9 +81,9 @@ func TestPasskeyVaultGetPut(t *testing.T) {
 	if !errors.As(staleErr, &he) || he.Code != "version_conflict" {
 		t.Fatalf("stale put err = %v", staleErr)
 	}
-	_, blob, err = c.PasskeyVaultGet(t.Context())
-	if err != nil || blob != "blob-2" {
-		t.Fatalf("get after put = %q %v", blob, err)
+	again, err := c.PasskeyVaultGet(t.Context())
+	if err != nil || again.Vault != "blob-2" {
+		t.Fatalf("get after put = %+v %v", again, err)
 	}
 }
 

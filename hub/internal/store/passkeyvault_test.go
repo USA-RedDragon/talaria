@@ -1,7 +1,11 @@
 package store_test
 
 import (
+	"strings"
+	"time"
+
 	"errors"
+	"github.com/USA-RedDragon/talaria/hub/internal/hub"
 	"testing"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/store"
@@ -44,6 +48,83 @@ func TestPasskeyVault(t *testing.T) {
 			t.Fatal("a second writer with the same version won")
 		} else if !errors.Is(err, store.ErrVaultConflict) {
 			t.Fatalf("second writer = %v", err)
+		}
+	})
+}
+
+// pairDevice approves a device of user under name and returns it.
+func pairDevice(t *testing.T, s *store.Store, user, name string) string {
+	t.Helper()
+	ctx := t.Context()
+	_, code, err := s.StartPairing(ctx, hub.PairingRequest{Name: name, Hostname: name, OS: "linux", Addr: "192.0.2.1"}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.ApprovePairing(ctx, strings.ToLower(code), user, "pc", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d.ID
+}
+
+func TestPasskeyVaultComputers(t *testing.T) {
+	t.Parallel()
+	backends(t, func(t *testing.T, s *store.Store) {
+		ctx := t.Context()
+		now := time.Unix(1_800_000_000, 0)
+		s.SetClock(func() time.Time { return now })
+		laptop := pairDevice(t, s, "jacob", "Framework laptop")
+		desktop := pairDevice(t, s, "jacob", "Living room desktop")
+		work := pairDevice(t, s, "jacob", "Work PC")
+		stranger := pairDevice(t, s, "other", "Their PC")
+
+		// Nobody has synced yet.
+		if got, err := s.PasskeyVaultComputers(ctx, "jacob"); err != nil || len(got) != 0 {
+			t.Fatalf("computers before any sync = %v %v", got, err)
+		}
+		// A stale device synced a day ago, the laptop 12 minutes ago, and
+		// the laptop again just now (one row per device, never two).
+		for _, step := range []struct {
+			dev string
+			at  time.Duration
+		}{{desktop, -24 * time.Hour}, {laptop, -12 * time.Minute}, {laptop, 0}, {work, -time.Hour}} {
+			now = time.Unix(1_800_000_000, 0).Add(step.at)
+			if err := s.RecordPasskeyVaultSync(ctx, "jacob", step.dev); err != nil {
+				t.Fatal(err)
+			}
+		}
+		now = time.Unix(1_800_000_000, 0)
+		if err := s.RecordPasskeyVaultSync(ctx, "other", stranger); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.PasskeyVaultComputers(ctx, "jacob")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []store.PasskeyComputer{
+			{ID: laptop, Name: "Framework laptop", SyncedAt: time.Unix(1_800_000_000, 0)},
+			{ID: work, Name: "Work PC", SyncedAt: time.Unix(1_800_000_000, 0).Add(-time.Hour)},
+			{ID: desktop, Name: "Living room desktop", SyncedAt: time.Unix(1_800_000_000, 0).Add(-24 * time.Hour)},
+		}
+		if len(got) != len(want) {
+			t.Fatalf("computers = %+v, want %+v", got, want)
+		}
+		for i := range want {
+			if got[i].ID != want[i].ID || got[i].Name != want[i].Name || !got[i].SyncedAt.Equal(want[i].SyncedAt) {
+				t.Fatalf("computer %d = %+v, want %+v", i, got[i], want[i])
+			}
+		}
+		// A device the user removed from the hub drops off the list, and a
+		// rename shows at once.
+		if ok, err := s.RevokeDevice(ctx, "jacob", work); err != nil || !ok {
+			t.Fatalf("revoke = %v %v", ok, err)
+		}
+		if err := s.RenameDevice(ctx, "jacob", desktop, "Den desktop"); err != nil {
+			t.Fatal(err)
+		}
+		got, err = s.PasskeyVaultComputers(ctx, "jacob")
+		if err != nil || len(got) != 2 || got[0].ID != laptop || got[1].Name != "Den desktop" {
+			t.Fatalf("computers after a revoke and rename = %+v %v", got, err)
 		}
 	})
 }

@@ -450,6 +450,18 @@ var migrations = []migration{
 			`CREATE TABLE IF NOT EXISTS passkey_vaults ("user" TEXT PRIMARY KEY, version BIGINT NOT NULL,
 				vault TEXT NOT NULL, updated_at BIGINT NOT NULL)`},
 	},
+	{
+		// Which devices last pulled or pushed the vault, and when: a device
+		// id and a time, never key material or vault content.
+		version:  34,
+		additive: true,
+		sqlite: []string{
+			`CREATE TABLE IF NOT EXISTS passkey_vault_syncs ("user" TEXT NOT NULL, device_id TEXT NOT NULL,
+				synced_at INTEGER NOT NULL, PRIMARY KEY ("user", device_id))`},
+		postgres: []string{
+			`CREATE TABLE IF NOT EXISTS passkey_vault_syncs ("user" TEXT NOT NULL, device_id TEXT NOT NULL,
+				synced_at BIGINT NOT NULL, PRIMARY KEY ("user", device_id))`},
+	},
 }
 
 // migrateLockKey is the PostgreSQL advisory lock that keeps two replicas

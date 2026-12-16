@@ -123,30 +123,43 @@ func (c *Client) HubKeys(ctx context.Context) ([]ed25519.PublicKey, error) {
 	return keys, nil
 }
 
-// PasskeyVaultGet returns the user's end-to-end-encrypted passkey vault and
-// its version: 0 and "" when the hub has none. The vault is opaque to the
-// daemon; only the extension can decrypt it.
-func (c *Client) PasskeyVaultGet(ctx context.Context) (int64, string, error) {
-	var out struct {
-		Version int64  `json:"version"`
-		Vault   string `json:"vault"`
-	}
+// VaultComputer is one computer that has the passkey vault: its hub device
+// id and name, when it last pulled or pushed (Unix seconds), and whether it
+// is the computer that asked. No key material and no vault content.
+type VaultComputer struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	SyncedAt int64  `json:"synced_at"`
+	This     bool   `json:"this"`
+}
+
+// VaultReply is the hub's answer to a vault get or put: the version, the
+// opaque vault (a get only) and the computers that have it.
+type VaultReply struct {
+	Version   int64           `json:"version"`
+	Vault     string          `json:"vault,omitempty"`
+	Computers []VaultComputer `json:"computers"`
+}
+
+// PasskeyVaultGet returns the user's end-to-end-encrypted passkey vault, its
+// version (0 and "" when the hub has none) and the computers that have it.
+// The vault is opaque to the daemon; only the extension can decrypt it.
+func (c *Client) PasskeyVaultGet(ctx context.Context) (VaultReply, error) {
+	var out VaultReply
 	if err := c.do(ctx, http.MethodGet, PathPasskeyVault, nil, &out, true); err != nil {
-		return 0, "", err
+		return VaultReply{}, err
 	}
-	return out.Version, out.Vault, nil
+	return out, nil
 }
 
 // PasskeyVaultPut stores the user's vault if the hub still has ifVersion,
-// and returns the new version. A stale ifVersion is an *Error with Code
-// "version_conflict".
-func (c *Client) PasskeyVaultPut(ctx context.Context, ifVersion int64, vault string) (int64, error) {
-	var out struct {
-		Version int64 `json:"version"`
-	}
+// and returns the new version and the computers that have it. A stale
+// ifVersion is an *Error with Code "version_conflict".
+func (c *Client) PasskeyVaultPut(ctx context.Context, ifVersion int64, vault string) (VaultReply, error) {
+	var out VaultReply
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.BaseURL+PathPasskeyVault, strings.NewReader(mustJSONMarshal(map[string]string{"vault": vault})))
 	if err != nil {
-		return 0, err
+		return VaultReply{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -157,12 +170,12 @@ func (c *Client) PasskeyVaultPut(ctx context.Context, ifVersion int64, vault str
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return 0, err
+		return VaultReply{}, err
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody))
 	if resp.StatusCode == http.StatusUnauthorized {
-		return 0, ErrUnauthorized
+		return VaultReply{}, ErrUnauthorized
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		e := &Error{Status: resp.StatusCode}
@@ -170,12 +183,12 @@ func (c *Client) PasskeyVaultPut(ctx context.Context, ifVersion int64, vault str
 		if e.Code == "" {
 			e.Code = http.StatusText(resp.StatusCode)
 		}
-		return 0, e
+		return VaultReply{}, e
 	}
 	if err := json.Unmarshal(data, &out); err != nil {
-		return 0, fmt.Errorf("hub: bad response to PUT %s: %w", PathPasskeyVault, err)
+		return VaultReply{}, fmt.Errorf("hub: bad response to PUT %s: %w", PathPasskeyVault, err)
 	}
-	return out.Version, nil
+	return out, nil
 }
 
 func mustJSONMarshal(v any) string {

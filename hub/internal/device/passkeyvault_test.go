@@ -137,3 +137,82 @@ func callHeader(t *testing.T, method, u, token string, body any, headers map[str
 	}
 	return resp.StatusCode, out
 }
+
+// computers reads the vault answer's list of computers as name -> this.
+func computers(t *testing.T, out map[string]any) []map[string]any {
+	t.Helper()
+	list, ok := out["computers"].([]any)
+	if !ok {
+		t.Fatalf("no computers in %v", out)
+	}
+	res := []map[string]any{}
+	for _, c := range list {
+		m, ok := c.(map[string]any)
+		if !ok {
+			t.Fatalf("computer %v", c)
+		}
+		res = append(res, m)
+	}
+	return res
+}
+
+func TestPasskeyVaultListsComputers(t *testing.T) {
+	t.Parallel()
+	stores(t, func(t *testing.T, st *store.Store) {
+		e := setup(t, st)
+		tok := pairToken(t, e, "desktop")
+		tok2 := pairToken(t, e, "laptop")
+		get := func(tok string) map[string]any {
+			s, out := call(t, http.MethodGet, e.a.url+"/api/device/passkey-vault", tok, nil)
+			if s != http.StatusOK {
+				t.Fatalf("get = %d %v", s, out)
+			}
+			return out
+		}
+		// Pulling an empty vault is not having the passkey.
+		if c := computers(t, get(tok)); len(c) != 0 {
+			t.Fatalf("computers of an empty vault = %v", c)
+		}
+		// A push lists the pusher, as this computer, with a sync time.
+		s, out := put(t, e, tok, "0", "blob-1")
+		if s != http.StatusOK {
+			t.Fatalf("put = %d %v", s, out)
+		}
+		c := computers(t, out)
+		if len(c) != 1 || c[0]["name"] != "desktop" || c[0]["this"] != true || c[0]["synced_at"] == nil || c[0]["id"] == "" {
+			t.Fatalf("computers after a put = %v", c)
+		}
+		// A pull on the second device lists both; only its own is "this".
+		c = computers(t, get(tok2))
+		if len(c) != 2 {
+			t.Fatalf("computers after a pull = %v", c)
+		}
+		this := map[string]any{}
+		for _, m := range c {
+			this[m["name"].(string)] = m["this"]
+		}
+		if this["laptop"] != true || this["desktop"] != false {
+			t.Fatalf("this flags = %v", this)
+		}
+		// The list carries no vault content.
+		if raw, _ := json.Marshal(c); strings.Contains(string(raw), "blob-1") {
+			t.Fatalf("computers leak the vault: %s", raw)
+		}
+		// A device removed from the hub drops off the list.
+		devs, err := st.Devices(t.Context(), userAlice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range devs {
+			if d.Name == "desktop" {
+				if ok, err := st.RevokeDevice(t.Context(), userAlice, d.ID); err != nil || !ok {
+					t.Fatalf("revoke = %v %v", ok, err)
+				}
+			}
+		}
+		c = computers(t, get(tok2))
+		if len(c) != 1 || c[0]["name"] != "laptop" {
+			t.Fatalf("computers after a revoke = %v", c)
+		}
+	})
+}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/USA-RedDragon/talaria/internal/browser/broker"
 	"github.com/USA-RedDragon/talaria/internal/browser/grants"
+	"github.com/USA-RedDragon/talaria/internal/hubapi"
 	"github.com/USA-RedDragon/talaria/passkeygrant"
 )
 
@@ -54,9 +55,11 @@ type pkRig struct {
 	mu    sync.Mutex
 	vault map[string]string // hub vault fixture: version -> blob
 	vq    [][2]string
-	priv  ed25519.PrivateKey
-	pub   ed25519.PublicKey
-	now   time.Time
+	// computers is the hub's list of computers with the vault.
+	computers []hubapi.VaultComputer
+	priv      ed25519.PrivateKey
+	pub       ed25519.PublicKey
+	now       time.Time
 }
 
 func newPkRig(t *testing.T, opts func(*grants.Options)) *pkRig {
@@ -81,21 +84,21 @@ func newPkRig(t *testing.T, opts func(*grants.Options)) *pkRig {
 			r.sites = func() []broker.PasskeySite { return s }
 			r.mu.Unlock()
 		},
-		Vault: func(_ context.Context, action string, version int64, blob string) (int64, string, error) {
+		Vault: func(_ context.Context, action string, version int64, blob string) (hubapi.VaultReply, error) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.vq = append(r.vq, [2]string{action, blob})
 			switch action {
 			case "get":
-				return int64(len(r.vault)), r.vault["v"], nil
+				return hubapi.VaultReply{Version: int64(len(r.vault)), Vault: r.vault["v"], Computers: r.computers}, nil
 			case "put":
 				if version != int64(len(r.vault)) {
-					return 0, "", grants.ErrVaultConflict
+					return hubapi.VaultReply{}, grants.ErrVaultConflict
 				}
 				r.vault["v"] = blob
-				return version + 1, "", nil
+				return hubapi.VaultReply{Version: version + 1, Computers: r.computers}, nil
 			}
-			return 0, "", errors.New("bad action")
+			return hubapi.VaultReply{}, errors.New("bad action")
 		},
 		Now: func() time.Time { return r.now },
 	}
@@ -366,6 +369,39 @@ func TestPasskeyUseAudit(t *testing.T) {
 	}
 	if pre["result"] != "Permission granted" || pre["action"] != "Pre-approval" {
 		t.Fatalf("pre-approval audit = %v", pre)
+	}
+}
+
+func TestVaultProxyPassesTheComputersThrough(t *testing.T) {
+	t.Parallel()
+	r := newPkRig(t, nil)
+	r.computers = []hubapi.VaultComputer{
+		{ID: "d_1", Name: "This <b>laptop</b>", SyncedAt: 1_800_000_000, This: true},
+		{ID: "d_2", Name: "Framework laptop", SyncedAt: 1_799_999_000},
+	}
+	for _, a := range []string{pkGet, pkPut} {
+		raw, err := json.Marshal(map[string]any{kAction: a, kVersion: len(r.vault), pkVault: "x"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := r.gate.HandleVault(t.Context(), raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := json.Marshal(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Computers []map[string]any `json:"computers"`
+		}
+		if err := json.Unmarshal(m, &got); err != nil {
+			t.Fatalf("%s answer %s: %v", a, m, err)
+		}
+		if len(got.Computers) != 2 || got.Computers[0]["name"] != "This <b>laptop</b>" ||
+			got.Computers[0]["this"] != true || got.Computers[1]["synced_at"] != float64(1_799_999_000) {
+			t.Fatalf("%s computers = %s", a, m)
+		}
 	}
 }
 

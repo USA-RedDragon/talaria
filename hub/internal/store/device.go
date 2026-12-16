@@ -331,6 +331,9 @@ func (s *Store) RevokeDevice(ctx context.Context, user, id string) (bool, error)
 	if err != nil || n == 0 {
 		return false, err
 	}
+	if err := s.exec(ctx, `DELETE FROM passkey_vault_syncs WHERE device_id = ?`, id); err != nil {
+		return true, err
+	}
 	return true, s.exec(ctx, `DELETE FROM device_dirs WHERE device_id = ?`, id)
 }
 

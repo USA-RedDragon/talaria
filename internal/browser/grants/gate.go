@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/talaria/internal/browser/broker"
+	"github.com/USA-RedDragon/talaria/internal/hubapi"
 	"github.com/USA-RedDragon/talaria/logingrant"
 )
 
@@ -51,7 +52,7 @@ type Options struct {
 	// Vault proxies the extension's encrypted vault get and put to the hub:
 	// action "get" or "put", with the version for a put. The daemon never
 	// sees plaintext. Optional; without it sync is refused.
-	Vault func(ctx context.Context, action string, version int64, vault string) (int64, string, error)
+	Vault func(ctx context.Context, action string, version int64, vault string) (hubapi.VaultReply, error)
 	// SetPasskey and SetVault register the reverse-RPC handlers with the
 	// broker, if it is passed the broker's setters. The passkey handler
 	// takes the call kind, "request" or "use". Optional.

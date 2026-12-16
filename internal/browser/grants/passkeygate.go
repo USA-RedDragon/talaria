@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/talaria/internal/browser/broker"
+	"github.com/USA-RedDragon/talaria/internal/hubapi"
 	"github.com/USA-RedDragon/talaria/passkeygrant"
 )
 
@@ -419,22 +420,31 @@ func (g *Gate) HandleVault(ctx context.Context, raw json.RawMessage) (any, error
 	}
 	switch a.Action {
 	case "get":
-		version, vault, err := g.o.Vault(ctx, "get", 0, "")
+		rep, err := g.o.Vault(ctx, "get", 0, "")
 		if err != nil {
 			return nil, vaultError(err)
 		}
-		return map[string]any{"version": version, "vault": vault}, nil
+		return map[string]any{"version": rep.Version, "vault": rep.Vault, "computers": computersOf(rep)}, nil
 	case "put":
 		if len(a.Vault) > 256*1024 {
 			return nil, refuse("passkey_vault", "the vault is too large")
 		}
-		version, _, err := g.o.Vault(ctx, "put", a.Version, a.Vault)
+		rep, err := g.o.Vault(ctx, "put", a.Version, a.Vault)
 		if err != nil {
 			return nil, vaultError(err)
 		}
-		return map[string]any{"version": version}, nil
+		return map[string]any{"version": rep.Version, "computers": computersOf(rep)}, nil
 	}
 	return nil, refuse("passkey_vault", "unknown action %q", a.Action)
+}
+
+// computersOf is the hub's list of computers with the vault, never nil so
+// the extension always gets a list.
+func computersOf(rep hubapi.VaultReply) []hubapi.VaultComputer {
+	if rep.Computers == nil {
+		return []hubapi.VaultComputer{}
+	}
+	return rep.Computers
 }
 
 // vaultError maps a hub vault error to its broker answer.

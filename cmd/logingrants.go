@@ -79,24 +79,24 @@ func newGrantGate(cfg *config.Config, br *broker.Broker, hub *hubapi.Client, hea
 		PasskeyStore:      passkeys,
 		SetPasskey:        br.SetPasskeyHandler,
 		SetVault:          br.SetVaultHandler,
-		Vault: func(ctx context.Context, action string, version int64, vault string) (int64, string, error) {
+		Vault: func(ctx context.Context, action string, version int64, vault string) (hubapi.VaultReply, error) {
 			vctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
 			switch action {
 			case "get":
 				return hub.PasskeyVaultGet(vctx)
 			case "put":
-				n, err := hub.PasskeyVaultPut(vctx, version, vault)
+				rep, err := hub.PasskeyVaultPut(vctx, version, vault)
 				if err != nil {
 					var he *hubapi.Error
 					if errors.As(err, &he) && he.Code == "version_conflict" {
-						return 0, "", grants.ErrVaultConflict
+						return hubapi.VaultReply{}, grants.ErrVaultConflict
 					}
-					return 0, "", err
+					return hubapi.VaultReply{}, err
 				}
-				return n, "", nil
+				return rep, nil
 			}
-			return 0, "", fmt.Errorf("unknown vault action %q", action)
+			return hubapi.VaultReply{}, fmt.Errorf("unknown vault action %q", action)
 		},
 	}), nil
 }

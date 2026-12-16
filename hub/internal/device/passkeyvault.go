@@ -25,6 +25,31 @@ const keyError = "error"
 type passkeyVaultStore interface {
 	PasskeyVault(ctx context.Context, user string) (int64, string, error)
 	PutPasskeyVault(ctx context.Context, user string, ifVersion int64, vault string) error
+	RecordPasskeyVaultSync(ctx context.Context, user, deviceID string) error
+	PasskeyVaultComputers(ctx context.Context, user string) ([]store.PasskeyComputer, error)
+}
+
+// vaultComputers records that device d just pulled or pushed the vault
+// (when record is set) and lists the user's computers that have it, newest
+// first, with this device's marked. Only a name, an id and a time travel:
+// the list holds no key material and no vault content. A failure here
+// never fails the vault call itself: the list is a convenience.
+func (s *Server) vaultComputers(ctx context.Context, d hub.Device, record bool) []map[string]any {
+	out := []map[string]any{}
+	if record {
+		if err := s.vault.RecordPasskeyVaultSync(ctx, d.User, d.ID); err != nil {
+			s.log.Warn("record the passkey vault sync", "user", d.User, "error", err.Error())
+		}
+	}
+	list, err := s.vault.PasskeyVaultComputers(ctx, d.User)
+	if err != nil {
+		s.log.Warn("list the computers with the passkey vault", "user", d.User, "error", err.Error())
+		return out
+	}
+	for _, c := range list {
+		out = append(out, map[string]any{"id": c.ID, "name": c.Name, "synced_at": c.SyncedAt.Unix(), "this": c.ID == d.ID})
+	}
+	return out
 }
 
 // vaultOf returns the store's passkey vault, or nil when it keeps none.
@@ -50,7 +75,10 @@ func (s *Server) handlePasskeyVaultGet(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusServiceUnavailable, codeInternal, "the hub could not read the passkey vault")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{keyVersion: version, "vault": vault})
+	// A pull of a vault the hub has is a sync; pulling an empty one is not
+	// having a passkey.
+	writeJSON(w, http.StatusOK, map[string]any{keyVersion: version, "vault": vault,
+		"computers": s.vaultComputers(r.Context(), d, version > 0)})
 }
 
 // handlePasskeyVaultPut stores the device's user's vault when If-Match still
@@ -95,5 +123,5 @@ func (s *Server) handlePasskeyVaultPut(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusServiceUnavailable, codeInternal, "the hub could not read the passkey vault")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{keyVersion: cur})
+	writeJSON(w, http.StatusOK, map[string]any{keyVersion: cur, "computers": s.vaultComputers(r.Context(), d, true)})
 }

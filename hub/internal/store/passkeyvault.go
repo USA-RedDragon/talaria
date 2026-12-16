@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 )
 
 // ErrVaultConflict is returned by PutPasskeyVault when the hub has a newer
@@ -82,4 +83,45 @@ func (s *Store) PutPasskeyVault(ctx context.Context, user string, ifVersion int6
 		return ErrVaultConflict
 	}
 	return tx.Commit()
+}
+
+// PasskeyComputer is one computer that has the user's passkey vault: its
+// hub device id and display name, and when it last pulled or pushed.
+type PasskeyComputer struct {
+	ID       string
+	Name     string
+	SyncedAt time.Time
+}
+
+// RecordPasskeyVaultSync notes that the device just pulled or pushed the
+// user's vault. It keeps one row per device and stores no vault content.
+func (s *Store) RecordPasskeyVaultSync(ctx context.Context, user, deviceID string) error {
+	at := s.now().Unix()
+	return s.exec(ctx, `INSERT INTO passkey_vault_syncs ("user", device_id, synced_at) VALUES (?, ?, ?)
+		ON CONFLICT ("user", device_id) DO UPDATE SET synced_at = excluded.synced_at`, user, deviceID, at)
+}
+
+// PasskeyVaultComputers lists the user's computers that have the vault,
+// newest sync first. A device the user removed from the hub is not listed,
+// and a renamed one shows its current name.
+func (s *Store) PasskeyVaultComputers(ctx context.Context, user string) ([]PasskeyComputer, error) {
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT d.id, d.name, v.synced_at
+		FROM passkey_vault_syncs v JOIN devices d ON d.id = v.device_id
+		WHERE v."user" = ? AND d."user" = v."user" AND d.revoked_at = 0
+		ORDER BY v.synced_at DESC, d.id`), user)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PasskeyComputer{}
+	for rows.Next() {
+		var c PasskeyComputer
+		var at int64
+		if err := rows.Scan(&c.ID, &c.Name, &at); err != nil {
+			return nil, err
+		}
+		c.SyncedAt = time.Unix(at, 0)
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
