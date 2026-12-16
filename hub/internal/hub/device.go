@@ -438,6 +438,9 @@ type PasskeyAudit struct {
 type PasskeyCred struct {
 	RpID   string `json:"rp_id"`
 	Origin string `json:"origin"`
+	// RpName is the relying party name the site sent in the create options
+	// (rp.name, "IBM w3id"); "" when it sent none.
+	RpName string `json:"rp_name,omitempty"`
 	// Account is the user name or display name the site sent at registration.
 	Account string `json:"account"`
 	// Created and LastBackup are unix seconds; LastBackup is 0 when the

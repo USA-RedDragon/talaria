@@ -490,7 +490,7 @@ window.HubSettings = (ctx) => {
     if (!sites.size) sec.append(el("h4", "", "No passkeys on this computer"));
     for (const s of sites.values()) {
       const card = el("div", "set-row set-grant");
-      card.append(el("h4", "", s.rp));
+      card.append(el("h4", "", (s.cred && s.cred.rp_name) || s.rp));
       const perm = el("span", "");
       if (!s.grants.length) perm.append("None");
       s.grants.forEach((x, i) => {
@@ -501,6 +501,7 @@ window.HubSettings = (ctx) => {
       });
       const used = Math.max(0, ...s.grants.map((x) => x.last_used || 0));
       const rows = [["Site", s.origin]];
+      // The friendly name heads the card; the host stays visible on the Site row.
       if (accountOf(s)) rows.push(["Account", accountOf(s)]);
       rows.push(["Permission", perm], ["Last used", used ? ago(used) : "Never"]);
       if (s.cred) {

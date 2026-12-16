@@ -2220,7 +2220,6 @@ pre.diff.tool-box { tab-size: 4; }
 .set-grants.pk .pkperm { display: block; }
 .set-grants.pk strong.warn { color: var(--warn); }
 .set-grants.pk .acts { gap: .5rem; }
-.approval.passkey { border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 6px 22px #10162312; }
 /* The mockup's type scale is fixed at 16px; Settings' own base is smaller. */
 .set-grants.pk { font-size: 16px; line-height: 1.45; }
 .set-grants.pk h4 { font-size: 20px; line-height: 1.25; }

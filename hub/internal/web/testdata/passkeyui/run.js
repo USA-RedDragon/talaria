@@ -157,7 +157,7 @@ const J = JSON.stringify;
   const click = (label, scope = sec) => ev(`[...${scope}.querySelectorAll("button")].find((b) => b.textContent === ${J(label)}).click()`);
   await until(ev, `${sec}.querySelectorAll(".set-grant").length >= 2`, "the passkey rows");
   t = await ev(`${sec}.innerText`);
-  for (const w of ["login.example.com", "Account", "Jacob", "Always for this site", "Scheduled jobs sign in to this site without asking you.",
+  for (const w of ["Example Login", "login.example.com", "Account", "Jacob", "Always for this site", "Scheduled jobs sign in to this site without asking you.",
     "Last used", "Never", "Backup", "Not backed up", "Last backed up:", "id.example.org", "Sam", "This chat"]) has(t, w, "settings list");
   const names = await ev(`[...${sec}.querySelectorAll(".set-grant")].map((r) => [...r.querySelectorAll(".acts button")].map((b) => b.textContent).join("|"))`);
   assert.deepStrictEqual(names, ["Backups|Activity|Revoke|Delete passkey", "Backups|Activity|Revoke|Delete passkey"]);

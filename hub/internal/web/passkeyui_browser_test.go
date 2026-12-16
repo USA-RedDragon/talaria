@@ -48,7 +48,7 @@ func TestPasskeyUIChrome(t *testing.T) {
 				keySession: "k1", keyChatTitle: "Shot passkey k1", keyLastUsed: 0, keyApproval: "n2", keyAuthTime: 0, keyVerified: false},
 		},
 		"creds": []any{
-			map[string]any{keyRpID: pkuiHost, keyOrigin: pkuiOrigin, keyAccount: pkAccount, "created": 5, "last_backup": 0, "sync": "synced", "last_sync": 9},
+			map[string]any{keyRpID: pkuiHost, keyOrigin: pkuiOrigin, "rp_name": "Example Login", keyAccount: pkAccount, "created": 5, "last_backup": 0, "sync": "synced", "last_sync": 9},
 			map[string]any{keyRpID: "id.example.org", keyOrigin: "https://id.example.org", keyAccount: "Sam", "created": 6, "last_backup": 1700000100, "sync": "off", "last_sync": 0},
 		},
 		"audit": []any{map[string]any{keySite: "other.example.net", keyResult: "Permission granted", keyTime: 1700000000001, fieldAction: "Pre-approval"}, map[string]any{keySite: pkuiHost, keyResult: "Permission granted", "time": 1700000000000,

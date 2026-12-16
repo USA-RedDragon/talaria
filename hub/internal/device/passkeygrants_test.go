@@ -14,6 +14,7 @@ import (
 )
 
 const (
+	keyAudit    = "audit"
 	keyRpID     = "rp_id"
 	keyGrants   = "grants"
 	keyOrigin   = "origin"
@@ -121,7 +122,7 @@ func TestPasskeyGrantListAndRevoke(t *testing.T) {
 		id := e.computer(deviceName)
 		e.plugin.SetPasskeyGrants(id, map[string]any{
 			keyGrants: []any{map[string]any{keyRpID: passkeyRp, keyScope: pkDevice}},
-			"audit":   []any{map[string]any{keySite: passkeyRp, keyResult: "ok"}},
+			keyAudit:  []any{map[string]any{keySite: passkeyRp, keyResult: "ok"}},
 		})
 		list, err := e.a.dev.PasskeyGrants(ctx, userAlice, id)
 		if err != nil || list.DeviceID != id || len(list.Grants) != 1 || list.Grants[0].RpID != passkeyRp ||
@@ -161,7 +162,7 @@ func TestPasskeyListCarriesAccountsAndOpensWindows(t *testing.T) {
 		id := e.computer(deviceName)
 		e.plugin.SetPasskeyGrants(id, map[string]any{
 			keyGrants: []any{map[string]any{keyRpID: passkeyRp, keyOrigin: passkeyOrigin, keyScope: pkDevice}},
-			"audit":   []any{map[string]any{keySite: passkeyRp, keyResult: "ok"}, map[string]any{keySite: "other.example.org", keyResult: "ok"}},
+			keyAudit:  []any{map[string]any{keySite: passkeyRp, keyResult: "ok"}, map[string]any{keySite: "other.example.org", keyResult: "ok"}},
 			"creds": []any{map[string]any{keyRpID: passkeyRp, keyOrigin: passkeyOrigin, keyAccount: pkAccount, "created": 5,
 				"last_backup": 0, "sync": "synced", "last_sync": 9}},
 		})
