@@ -440,6 +440,16 @@ var migrations = []migration{
 			`ALTER TABLE chat_marks ADD COLUMN read_hash TEXT NOT NULL DEFAULT ''`,
 			`ALTER TABLE chat_marks ADD COLUMN read_trail TEXT NOT NULL DEFAULT ''`},
 	},
+	{
+		version:  33,
+		additive: true,
+		sqlite: []string{
+			`CREATE TABLE IF NOT EXISTS passkey_vaults ("user" TEXT PRIMARY KEY, version INTEGER NOT NULL,
+				vault TEXT NOT NULL, updated_at INTEGER NOT NULL)`},
+		postgres: []string{
+			`CREATE TABLE IF NOT EXISTS passkey_vaults ("user" TEXT PRIMARY KEY, version BIGINT NOT NULL,
+				vault TEXT NOT NULL, updated_at BIGINT NOT NULL)`},
+	},
 }
 
 // migrateLockKey is the PostgreSQL advisory lock that keeps two replicas

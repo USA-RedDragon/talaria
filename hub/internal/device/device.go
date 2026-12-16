@@ -104,6 +104,9 @@ type Server struct {
 	proxies  []netip.Prefix
 	pairs    *limiter
 	polls    *limiter
+	// vault is the store's passkey vault, when the store keeps one; the
+	// vault endpoints answer 501 without it.
+	vault passkeyVaultStore
 
 	// service maps the SHA-256 of each service device token to its device.
 	service map[[32]byte]hub.Device
@@ -161,7 +164,7 @@ func New(opts Options) (*Server, error) {
 	s := &Server{opts: opts, log: opts.Logger.With("component", "device"), store: opts.Store, backends: map[string]*backend{},
 		proxies: proxies, pairs: newLimiter(20, 10*time.Minute), polls: newLimiter(400, 10*time.Minute),
 		legs: map[string]map[*leg]struct{}{}, disks: map[string]diskEntry{}, binds: map[string]bindEntry{}, created: map[string]time.Time{}, stopped: make(chan struct{}),
-		service: map[[32]byte]hub.Device{}}
+		service: map[[32]byte]hub.Device{}, vault: vaultOf(opts.Store)}
 	for _, b := range opts.Backends {
 		d := opts.Dialers[b.ID]
 		if d == nil {
@@ -189,6 +192,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/device/acp", s.authed(s.exceptService(s.handleACP)))
 	mux.Handle("GET /api/device/gateway", s.authed(s.exceptService(s.handleGateway)))
 	mux.Handle("POST /api/device/usage", s.authed(s.exceptService(s.handleUsage)))
+	mux.Handle("GET /api/device/passkey-vault", s.authed(s.handlePasskeyVaultGet))
+	mux.Handle("PUT /api/device/passkey-vault", s.authed(s.handlePasskeyVaultPut))
 	mux.HandleFunc("/api/device/", func(w http.ResponseWriter, _ *http.Request) {
 		apiError(w, http.StatusNotFound, "not_found", "no such device API")
 	})
