@@ -8,7 +8,7 @@ internal/agentcfg/agentcfgtest/skills.go	482	392
 internal/agentcfg/bundle.go	68	54
 internal/agentcfg/plain.go	28	28
 internal/agentcfg/skills.go	191	161
-internal/agents/agents.go	496	411
+internal/agents/agents.go	493	408
 internal/agents/format.go	29	29
 internal/auth/limit.go	45	40
 internal/auth/names.go	17	16
@@ -43,7 +43,7 @@ internal/device/devicetest/logingrants.go	69	65
 internal/device/files.go	180	140
 internal/device/gateway.go	419	331
 internal/device/leftovers.go	15	15
-internal/device/legs.go	208	186
+internal/device/legs.go	208	188
 internal/device/logingrants.go	68	64
 internal/device/pair.go	52	29
 internal/device/plugin.go	115	99
@@ -118,8 +118,8 @@ internal/scheduled/scheduledtest/scheduledtest.go	183	171
 internal/scheduled/service.go	503	447
 internal/secretbox/secretbox.go	37	31
 internal/server/server.go	40	0
-internal/service/activity.go	225	199
-internal/service/actpush.go	43	42
+internal/service/activity.go	225	201
+internal/service/actpush.go	43	40
 internal/service/agents.go	228	209
 internal/service/attach.go	108	95
 internal/service/claude.go	41	34
@@ -144,7 +144,7 @@ internal/service/pdf.go	74	55
 internal/service/review.go	75	55
 internal/service/rows.go	22	21
 internal/service/seenimages.go	29	21
-internal/service/service.go	1230	1150
+internal/service/service.go	1230	1151
 internal/service/stagecache.go	36	30
 internal/service/stopsend.go	93	77
 internal/service/subagentlog.go	204	172
@@ -155,7 +155,7 @@ internal/service/views.go	152	131
 internal/store/accounts.go	192	161
 internal/store/agents.go	91	78
 internal/store/answers.go	22	20
-internal/store/chats.go	156	127
+internal/store/chats.go	156	126
 internal/store/claudecode.go	97	79
 internal/store/commands.go	53	43
 internal/store/device.go	200	166
@@ -196,13 +196,13 @@ internal/telegram/sendfile.go	74	58
 internal/telegram/sentlog.go	41	34
 internal/telegram/status.go	59	53
 internal/telegram/todo.go	58	51
-internal/telegram/topics.go	521	381
+internal/telegram/topics.go	521	379
 internal/updates/updates.go	113	98
 internal/web/accounts.go	255	192
 internal/web/activity.go	154	104
 internal/web/admin.go	119	81
 internal/web/agent.go	278	197
-internal/web/api.go	375	299
+internal/web/api.go	375	301
 internal/web/assets.go	40	36
 internal/web/auth.go	149	116
 internal/web/authpages.go	44	40
@@ -220,7 +220,7 @@ internal/web/inputs.go	9	5
 internal/web/insights.go	95	70
 internal/web/lastanswer.go	86	83
 internal/web/lastread.go	118	89
-internal/web/leftovers.go	104	85
+internal/web/leftovers.go	104	87
 internal/web/link.go	38	29
 internal/web/listpush.go	104	98
 internal/web/media.go	241	222
@@ -231,7 +231,7 @@ internal/web/modelsettings.go	31	27
 internal/web/notify.go	148	106
 internal/web/page.go	79	72
 internal/web/pagechat.go	50	40
-internal/web/pagestream.go	175	157
+internal/web/pagestream.go	175	158
 internal/web/partners.go	99	80
 internal/web/prompts.go	64	53
 internal/web/pushbus.go	51	51
