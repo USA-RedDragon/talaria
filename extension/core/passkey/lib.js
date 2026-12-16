@@ -62,10 +62,28 @@ var PK = (function () {
     return concat(Uint8Array.of(0x30, r.length + t.length), r, t);
   }
 
-  // ---- scrypt (RFC 7914) over WebCrypto PBKDF2-SHA256 ----
+  // ---- scrypt (RFC 7914) over HMAC-SHA256 ----
+  // Firefox caps crypto.subtle.deriveBits for PBKDF2 (a 1024-byte ask fails),
+  // so PBKDF2 itself is computed here with WebCrypto's HMAC-SHA256, which has
+  // no such cap. Verified against node:crypto in lib_test.js.
+  async function hmacKey(key) {
+    return crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  }
   async function pbkdf2(pw, salt, len) {
-    const k = await crypto.subtle.importKey('raw', pw, 'PBKDF2', false, ['deriveBits']);
-    return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 1 }, k, len * 8));
+    const k = await hmacKey(pw);
+    const out = new Uint8Array(len);
+    const block = new Uint8Array(salt.length + 4);
+    block.set(salt);
+    for (let i = 1, off = 0; off < len; i++, off += 32) {
+      block[salt.length] = (i >>> 24) & 0xff;
+      block[salt.length + 1] = (i >>> 16) & 0xff;
+      block[salt.length + 2] = (i >>> 8) & 0xff;
+      block[salt.length + 3] = i & 0xff;
+      // PBKDF2 with c=1 (RFC 7914 scrypt): T_1 = U_1 = HMAC(pw, salt || INT(i)).
+      const t = new Uint8Array(await crypto.subtle.sign('HMAC', k, block));
+      out.set(t.subarray(0, Math.min(32, len - off)), off);
+    }
+    return out;
   }
   function salsa(B) { // B: Uint32Array(16), in place salsa20/8
     const x = B.slice();

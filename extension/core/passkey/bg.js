@@ -54,23 +54,33 @@ globalThis.talariaPasskey = (() => {
   // ---- unlock / lock ----
   async function unlock(passphrase) {
     const stored = await load();
-    if (stored && stored.ct) {
-      // The stored envelope is the authn backup format.
-      const creds = await AUTHN.Authenticator.decrypt(JSON.stringify(stored), passphrase);
-      state.store = { creds };
-    } else if (!stored) {
-      // First run: the passphrase chosen now wraps the store from now on.
-      state.store = { creds: {} };
-    } else {
-      return false;
+    try {
+      if (stored && stored.ct) {
+        // The stored envelope is the authn backup format.
+        const creds = await AUTHN.Authenticator.decrypt(JSON.stringify(stored), passphrase);
+        state.store = { creds };
+      } else if (!stored) {
+        // First run: the passphrase chosen now wraps the store from now on.
+        state.store = { creds: {} };
+      } else {
+        return { ok: false, stage: "envelope" };
+      }
+      state.passphrase = passphrase;
+      state.unlocked = true;
+      state.authn = new AUTHN.Authenticator(state.store);
+      await persist();
+    } catch (err) {
+      state.lastUnlockErr = String(err);
+      state.unlocked = false;
+      state.passphrase = "";
+      return { ok: false, stage: "crypto", error: String(err) };
     }
-    state.passphrase = passphrase;
-    state.unlocked = true;
-    state.authn = new AUTHN.Authenticator(state.store);
-    await persist();
-    // Pull the vault: other devices' passkeys arrive with the same passphrase.
-    if (state.meta.synced !== false) { syncNow().catch(() => {}); }
-    return true;
+    // Pull the vault: other devices' passkeys arrive with the same
+    // passphrase. The pull is awaited, so a ceremony right after the unlock
+    // sees them; a hub that cannot be reached never blocks the unlock
+    // itself.
+    if (state.meta.synced !== false) { await syncNow().catch(() => {}); }
+    return { ok: true };
   }
 
   function lock() {
@@ -108,7 +118,11 @@ globalThis.talariaPasskey = (() => {
     const p = state.pkPending.get(msg.id);
     if (!p) { return; }
     state.pkPending.delete(msg.id);
-    if (msg.ok) { p.resolve(msg.result ? JSON.parse(msg.result) : {}); } else {
+    if (msg.ok) {
+      // The reply's result arrives parsed when it was JSON on the wire.
+      const res = typeof msg.result === "string" ? JSON.parse(msg.result) : (msg.result || {});
+      p.resolve(res);
+    } else {
       const err = new Error(msg.error || "the daemon refused");
       err.code = msg.code;
       p.reject(err);
@@ -120,8 +134,9 @@ globalThis.talariaPasskey = (() => {
     return new Promise((resolve) => {
       const id = "flow" + (++state.flowSeq);
       state.flows.set(id, resolve);
-      let url = browser.runtime.getURL("passkey.html#" + view) + "?flow=" + encodeURIComponent(id);
+      let url = browser.runtime.getURL("passkey.html") + "?flow=" + encodeURIComponent(id);
       if (data) { url += "&d=" + encodeURIComponent(JSON.stringify(data)); }
+      url += "#" + view;
       browser.windows.create({ type: "popup", url, width: 500, height: 640, allowScriptsToClose: true }).then((w) => {
         state.windows.set(view, w.id);
         // A closed window without an answer ends the flow.
@@ -143,6 +158,14 @@ globalThis.talariaPasskey = (() => {
   }
 
   async function uiCommand(msg, sender) {
+    try {
+      return await uiCommandInner(msg, sender);
+    } catch (err) {
+      return { error: String(err && err.stack || err) };
+    }
+  }
+
+  async function uiCommandInner(msg, sender) {
     switch (msg.cmd) {
     case "state": {
       const stored = await load();

@@ -19,7 +19,11 @@ var AUTHN = (function () {
 
   class Authenticator {
     // store: { creds: {id: {rpId, user, pkcs8, confirmed}}, audit: [] }
-    constructor(store) { this.store = store || { creds: {}, audit: [] }; }
+    constructor(store) {
+      this.store = store || {};
+      this.store.creds = this.store.creds || {};
+      this.store.audit = this.store.audit || [];
+    }
 
     audit(op, rpId, origin, grant, up, uv, result) {
       this.store.audit.push({ time: Date.now(), op, site: rpId, origin, grant: grant ? grant.id : null,

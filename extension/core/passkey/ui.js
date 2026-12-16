@@ -6,7 +6,12 @@
   const $ = () => document.getElementById('app');
   const key = '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="8" cy="8" r="5"/><path d="M12 12l9 9m-3-3 3-3m-6 0 3-3"/></svg>';
   const BRAND = 'Talaria for Firefox';
-  const send = (cmd, extra) => browser.runtime.sendMessage(Object.assign({ type: 'passkey_ui', cmd }, extra || {}));
+  const send = (cmd, extra) => {
+    window.__lastCmd = cmd;
+    return browser.runtime.sendMessage(Object.assign({ type: 'passkey_ui', cmd }, extra || {}));
+  };
+  window.addEventListener('error', (e) => { window.__uiError = String(e.message); });
+  window.addEventListener('unhandledrejection', (e) => { window.__uiReject = String(e.reason); });
   const params = new URLSearchParams(location.search);
   const view = (location.hash || '#unlock').slice(1);
   const data = params.get('d') ? JSON.parse(decodeURIComponent(params.get('d'))) : {};
@@ -24,7 +29,10 @@
     `<button data-act="${act}" class="${cls}">${label}${small ? `<small>${small}</small>` : ''}</button>`;
   const row = (...b) => `<div class="row">${b.filter(Boolean).join('')}</div>`;
   const pass = (label, id) => `<div>${label}</div><input class="field" type="password" id="${id}" aria-label="${label}" autocomplete="new-password">`;
-  const act = (a, answer) => { if (flow) { send('answer', { flow, answer }); } send('close', { view }); };
+  const act = async (a, answer) => {
+    if (flow) { await send('answer', { flow, answer }); }
+    await send('close', { view });
+  };
 
   const views = {
     unlock(st) {
@@ -128,7 +136,7 @@
     case 'cancel': case 'close': act(a, a === 'cancel' ? null : a); window.close(); return;
     case 'unlock': {
       const out = await send('unlock', { passphrase: val('pw') });
-      if (out && out.ok) { window.close(); return; }
+      if (out && out.ok) { act('unlock', 'unlocked'); return; }
       const wrong = document.createElement('p');
       wrong.className = 'warn';
       wrong.textContent = 'That passphrase did not unlock your passkeys.';
