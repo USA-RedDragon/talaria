@@ -14,6 +14,8 @@ import (
 // passkeyStoreRig builds a PasskeyStore on a temp directory with a fixed clock.
 const pkChat = "chat"
 
+const pkGet2 = "get"
+
 const pkVia = "web"
 
 const pkRp = "login.example.com"
@@ -31,7 +33,7 @@ func passkeyStoreRig(t *testing.T) (*grants.PasskeyStore, *time.Time) {
 }
 
 func passkeyClaims(now time.Time, mod func(*passkeygrant.Claims)) *passkeygrant.Claims {
-	c := &passkeygrant.Claims{Sub: "jacob", DeviceID: "d_pk", RpID: pkRp, Origin: pkOrigin,
+	c := &passkeygrant.Claims{Sub: testUser, DeviceID: pkDevice, RpID: pkRp, Origin: pkOrigin,
 		Scope: passkeygrant.ScopeDevice, SessionID: "s1", ChatTitle: pkChat, Via: pkVia, AuthTime: now.Add(-time.Minute).Unix(),
 		IssuedAt: now.Unix(), Expires: now.Add(2 * time.Minute).Unix(), Nonce: "nonce-aaaaaaaaaaaaaaaaaaaaaa"}
 	if mod != nil {
@@ -93,7 +95,7 @@ func TestPasskeyStoreReloadKeepsGrantsAndAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Audit(grants.PasskeyAudit{Op: "get", Site: g.RpID, Result: "ok"})
+	s.Audit(grants.PasskeyAudit{Op: pkGet2, Site: g.RpID, Result: "ok"})
 	again, err := grants.OpenPasskeyStore(path, func() time.Time { return now })
 	if err != nil {
 		t.Fatal(err)
@@ -220,7 +222,7 @@ func TestPasskeyStoreAuditCapsAndHidesNothing(t *testing.T) {
 	t.Parallel()
 	s, _ := passkeyStoreRig(t)
 	for i := 0; i < 250; i++ {
-		s.Audit(grants.PasskeyAudit{Op: "get", Site: "login.example.com", Result: "ok", Action: "Sign-in"})
+		s.Audit(grants.PasskeyAudit{Op: pkGet2, Site: pkRp, Result: "ok", Action: pkSignin})
 	}
 	got := s.AuditLog()
 	if len(got) != 200 {

@@ -20,6 +20,9 @@ import (
 // OpName is the browser operation the gate handles itself.
 const OpName = "login_grants"
 
+// keyGrant is the JSON key a status answer names its grant under.
+const keyGrant = "grant"
+
 // Caller runs a browser operation: the broker.
 type Caller interface {
 	Call(ctx context.Context, op string, args any) (json.RawMessage, error)
@@ -42,6 +45,23 @@ type Options struct {
 	ConfigMethods map[string]string
 	// Apply sends the merged lists to the extension. Optional.
 	Apply func(hosts []string, methods map[string]string)
+	// ApplyPasskeySites sends the per-site passkey list to the extension.
+	// Optional.
+	ApplyPasskeySites func(sites []PasskeySite)
+	// Vault proxies the extension's encrypted vault get and put to the hub:
+	// action "get" or "put", with the version for a put. The daemon never
+	// sees plaintext. Optional; without it sync is refused.
+	Vault func(ctx context.Context, action string, version int64, vault string) (int64, string, error)
+	// SetPasskey and SetVault register the reverse-RPC handlers with the
+	// broker, if it is passed the broker's setters. Optional.
+	SetPasskey func(fn func(ctx context.Context, raw json.RawMessage) (any, error))
+	SetVault   func(fn func(ctx context.Context, raw json.RawMessage) (any, error))
+	// PasskeyStore holds the passkey grants. Optional: without it the
+	// passkey_grants operation is refused.
+	PasskeyStore *PasskeyStore
+	// PasskeyLoopback allows loopback origins, for the local relying party
+	// of tests. Never set it in production.
+	PasskeyLoopback bool
 	// ProfileDirs lists Firefox profile directories to count saved logins
 	// in, first one that exists wins. Called for each status.
 	ProfileDirs func() []string
@@ -58,6 +78,7 @@ type Gate struct {
 	mu    sync.Mutex
 	seen  map[string][]string
 	timer *time.Timer
+	pk    map[int]pkBinding
 }
 
 // NewGate returns a gate and sends the merged lists to the extension.
@@ -65,8 +86,15 @@ func NewGate(o Options) *Gate {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	g := &Gate{o: o, seen: map[string][]string{}}
+	g := &Gate{o: o, seen: map[string][]string{}, pk: map[int]pkBinding{}}
+	if o.SetPasskey != nil {
+		o.SetPasskey(g.HandlePasskey)
+	}
+	if o.SetVault != nil {
+		o.SetVault(g.HandleVault)
+	}
 	g.Sync()
+	g.pushPasskeySites()
 	return g
 }
 
@@ -148,6 +176,8 @@ func (g *Gate) Call(ctx context.Context, op string, args any) (json.RawMessage, 
 	switch op {
 	case OpName:
 		return g.grantsOp(ctx, args)
+	case PasskeyOpName:
+		return g.passkeyGrantsOp(ctx, args)
 	case "login":
 		return g.login(ctx, args)
 	case "check":
@@ -396,7 +426,7 @@ func (g *Gate) status(host string, caller Who) (json.RawMessage, error) {
 	if seen == nil {
 		seen = []string{}
 	}
-	return json.Marshal(map[string]any{"host": host, "config": slices.Contains(g.o.ConfigHosts, host), "grant": grant,
+	return json.Marshal(map[string]any{"host": host, "config": slices.Contains(g.o.ConfigHosts, host), keyGrant: grant,
 		"once": grant != nil && grant.Scope == logingrant.ScopeOnce, "session": grant != nil && grant.Scope == logingrant.ScopeSession,
 		"method": methods[host], "saved_logins": saved, "methods_seen": seen,
 		"post_hosts": nonNil(g.PostHosts([]string{host}, caller)[host])})

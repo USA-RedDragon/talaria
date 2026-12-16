@@ -1,0 +1,430 @@
+package grants_test
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/USA-RedDragon/talaria/internal/browser/broker"
+	"github.com/USA-RedDragon/talaria/internal/browser/grants"
+	"github.com/USA-RedDragon/talaria/passkeygrant"
+)
+
+const (
+	pkDevice    = "d_pk"
+	pkGet       = "get"
+	pkPut       = "put"
+	pkVault     = "vault"
+	pkSignin    = "Sign-in"
+	grantAdd    = "add"
+	grantRevoke = "revoke"
+	kLoopHost   = "localhost"
+	kOrigin     = "origin"
+	kActivity   = "activity"
+	kArm        = "arm"
+	kToken      = "token"
+	kRpID       = "rp_id"
+	kVersion    = "version"
+	pkLoop      = "http://localhost:18731"
+)
+
+// newHubKey returns a fresh Ed25519 pair that plays the hub.
+func newHubKey(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pub, priv
+}
+
+// pkRig is a gate in front of a fake broker with a passkey store, a hub key
+// that signs passkey grants, and the handlers a broker would register.
+type pkRig struct {
+	gate  *grants.Gate
+	inner *fakeInner
+	sites func() []grants.PasskeySite
+	mu    sync.Mutex
+	vault map[string]string // hub vault fixture: version -> blob
+	vq    [][2]string
+	priv  ed25519.PrivateKey
+	pub   ed25519.PublicKey
+	now   time.Time
+}
+
+func newPkRig(t *testing.T, opts func(*grants.Options)) *pkRig {
+	t.Helper()
+	r := &pkRig{inner: &fakeInner{reply: map[string]string{}}, vault: map[string]string{}, now: time.Now()}
+	r.pub, r.priv = newHubKey(t)
+	r.sites = func() []grants.PasskeySite { return nil }
+	dir := t.TempDir()
+	store, err := grants.OpenPasskeyStore(filepath.Join(dir, grants.PasskeyFileName), func() time.Time { return r.now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := grants.Options{
+		Inner: r.inner, Store: mustStore(t), PasskeyStore: store,
+		Keys: &grants.KeyCache{Now: func() time.Time { return r.now }, Fetch: func(context.Context) ([]ed25519.PublicKey, error) {
+			return []ed25519.PublicKey{r.pub}, nil
+		}},
+		Identity: func(context.Context) (string, string, error) { return testUser, pkDevice, nil },
+		Apply:    func(_ []string, _ map[string]string) {},
+		ApplyPasskeySites: func(s []grants.PasskeySite) {
+			r.mu.Lock()
+			r.sites = func() []grants.PasskeySite { return s }
+			r.mu.Unlock()
+		},
+		Vault: func(_ context.Context, action string, version int64, blob string) (int64, string, error) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.vq = append(r.vq, [2]string{action, blob})
+			switch action {
+			case "get":
+				return int64(len(r.vault)), r.vault["v"], nil
+			case "put":
+				if version != int64(len(r.vault)) {
+					return 0, "", grants.ErrVaultConflict
+				}
+				r.vault["v"] = blob
+				return version + 1, "", nil
+			}
+			return 0, "", errors.New("bad action")
+		},
+		Now: func() time.Time { return r.now },
+	}
+	if opts != nil {
+		opts(&o)
+	}
+	r.gate = grants.NewGate(o)
+	return r
+}
+
+func (r *pkRig) token(t *testing.T, mod func(*passkeygrant.Claims)) string {
+	t.Helper()
+	c := passkeygrant.Claims{Sub: testUser, DeviceID: pkDevice, RpID: pkRp, Origin: pkOrigin,
+		Scope: passkeygrant.ScopeDevice, SessionID: "s1", ChatTitle: pkChat, Via: pkVia,
+		AuthTime: r.now.Add(-time.Minute).Unix(), IssuedAt: r.now.Unix(), Expires: r.now.Add(2 * time.Minute).Unix()}
+	if mod != nil {
+		mod(&c)
+	}
+	tok, err := passkeygrant.Sign(r.priv, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok
+}
+
+func (r *pkRig) op(t *testing.T, args map[string]any) (map[string]any, error) {
+	t.Helper()
+	res, err := r.gate.Call(t.Context(), grants.PasskeyOpName, args)
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(res, &out); err != nil {
+		t.Fatalf("result %s: %v", res, err)
+	}
+	return out, nil
+}
+
+func (r *pkRig) add(t *testing.T, mod func(*passkeygrant.Claims)) map[string]any {
+	t.Helper()
+	out, err := r.op(t, map[string]any{kAction: grantAdd, kToken: r.token(t, mod)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func (r *pkRig) request(t *testing.T, args map[string]any) (map[string]any, error) {
+	t.Helper()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.gate.HandlePasskey(t.Context(), raw)
+	if err != nil {
+		return nil, err
+	}
+	out, err := json.Marshal(res)
+	if err != nil {
+		t.Fatalf("marshal the passkey_request result: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(out, &m); err != nil {
+		t.Fatalf("passkey_request result %s: %v", out, err)
+	}
+	return m, nil
+}
+
+func TestPasskeyAddListStatusRevoke(t *testing.T) {
+	t.Parallel()
+	r := newPkRig(t, nil)
+	added := r.add(t, nil)
+	g, ok := added["grant"].(map[string]any)
+	if !ok {
+		t.Fatalf("add = %v", added)
+	}
+	if g[kRpID] != pkRp || g[kOrigin] != pkOrigin || g["scope"] != "device" {
+		t.Fatalf("add = %v", added)
+	}
+	if g["approval_id"] == "" || g["verified"] != true {
+		t.Fatalf("add = %v", added)
+	}
+	list, err := r.op(t, map[string]any{kAction: kList})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gs, ok := list["grants"].([]any)
+	if !ok || len(gs) != 1 {
+		t.Fatalf("list = %v", list)
+	}
+	st, err := r.op(t, map[string]any{kAction: kStatus, kRpID: pkRp, kOrigin: pkOrigin, "session_ids": []string{"s1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st["grant"] == nil {
+		t.Fatalf("status = %v", st)
+	}
+	// The push to the extension carries the site.
+	if s := r.sites(); len(s) != 1 || s[0].RpID != pkRp || s[0].Origin != pkOrigin {
+		t.Fatalf("pushed sites = %+v", s)
+	}
+	out, err := r.op(t, map[string]any{kAction: grantRevoke, kRpID: pkRp, kOrigin: pkOrigin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["revoked"] != true {
+		t.Fatalf("revoke = %v", out)
+	}
+	if s := r.sites(); len(s) != 0 {
+		t.Fatalf("sites after revoke = %+v", s)
+	}
+	if st, _ := r.op(t, map[string]any{kAction: kStatus, kRpID: pkRp, kOrigin: pkOrigin}); st["grant"] != nil {
+		t.Fatalf("status after revoke = %v", st)
+	}
+}
+
+func TestPasskeyAddRefusals(t *testing.T) {
+	t.Parallel()
+	r := newPkRig(t, nil)
+	if _, err := r.op(t, map[string]any{kAction: grantAdd, kToken: "pk1.garbage"}); err == nil {
+		t.Fatal("a malformed token was accepted")
+	}
+	if _, err := r.op(t, map[string]any{kAction: grantAdd, kToken: r.token(t, func(c *passkeygrant.Claims) { c.Sub = "someone-else" })}); err == nil {
+		t.Fatal("another user's grant was accepted")
+	}
+	if _, err := r.op(t, map[string]any{kAction: grantAdd, kToken: r.token(t, func(c *passkeygrant.Claims) { c.DeviceID = "d_other" })}); err == nil {
+		t.Fatal("another computer's grant was accepted")
+	}
+	tok := r.token(t, nil)
+	if _, err := r.op(t, map[string]any{kAction: grantAdd, kToken: tok}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.op(t, map[string]any{kAction: grantAdd, kToken: tok}); err == nil {
+		t.Fatal("a replayed token was accepted")
+	}
+}
+
+func TestPasskeyRequestConsumeAndAudit(t *testing.T) {
+	t.Parallel()
+	r := newPkRig(t, nil)
+	r.add(t, func(c *passkeygrant.Claims) { c.Scope = passkeygrant.ScopeOnce })
+	out, err := r.request(t, map[string]any{kTab: 7, kRpID: pkRp, kOrigin: pkOrigin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["allow"] != true || out["uv"] != true || out["scope"] != "once" || out["approval_id"] == "" {
+		t.Fatalf("request = %v", out)
+	}
+	// The once grant is gone: a second ceremony on the same tab is refused.
+	out, err = r.request(t, map[string]any{kTab: 7, kRpID: pkRp, kOrigin: pkOrigin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["allow"] != false {
+		t.Fatalf("second request = %v", out)
+	}
+	act, err := r.op(t, map[string]any{kAction: kActivity})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recs, ok := act["audit"].([]any)
+	if !ok || len(recs) == 0 {
+		t.Fatalf("no audit records: %v", act)
+	}
+	first, ok := recs[0].(map[string]any)
+	if !ok {
+		t.Fatalf("audit[0] = %v", recs[0])
+	}
+	if first["site"] != pkRp || first["result"] != "refused: no approval" {
+		t.Fatalf("refusal audit = %v", first)
+	}
+}
+
+func TestPasskeyRequestScopesAndBinding(t *testing.T) {
+	t.Parallel()
+	r := newPkRig(t, nil)
+	r.add(t, func(c *passkeygrant.Claims) { c.Scope, c.SessionID = passkeygrant.ScopeSession, "s_chat" })
+	// Unbound tab: a session grant does not hold.
+	out, _ := r.request(t, map[string]any{kTab: 3, kRpID: pkRp, kOrigin: pkOrigin})
+	if out["allow"] != false {
+		t.Fatalf("unbound tab used a session grant: %v", out)
+	}
+	// Arm the tab for the chat and ask again.
+	if _, err := r.op(t, map[string]any{kAction: kArm, "tab_id": 3, kRpID: pkRp, kOrigin: pkOrigin,
+		"session_ids": []string{"s_chat"}}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.request(t, map[string]any{kTab: 3, kRpID: pkRp, kOrigin: pkOrigin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["allow"] != true || out["scope"] != "session" {
+		t.Fatalf("bound tab = %v", out)
+	}
+	// The binding is single-use: the once-equivalent chat grant stays, but a
+	// new tab needs its own arm.
+	out, _ = r.request(t, map[string]any{kTab: 4, kRpID: pkRp, kOrigin: pkOrigin})
+	if out["allow"] != false {
+		t.Fatalf("another tab used the chat's grant: %v", out)
+	}
+}
+
+func TestPasskeyRequestOriginChecks(t *testing.T) {
+	t.Parallel()
+	r := newPkRig(t, nil)
+	r.add(t, nil)
+	if _, err := r.request(t, map[string]any{kTab: 1, kRpID: pkRp, kOrigin: "https://other.example.com"}); err == nil {
+		t.Fatal("an origin that is not the rp's site was allowed")
+	}
+	out, _ := r.request(t, map[string]any{kTab: 1, kRpID: "other.example.com", kOrigin: "https://other.example.com"})
+	if out["allow"] != false {
+		t.Fatalf("a site with no grant was allowed: %v", out)
+	}
+	if _, err := r.request(t, map[string]any{kTab: 1, kRpID: kLoopHost, kOrigin: pkLoop}); err == nil {
+		t.Fatal("a loopback origin was allowed without the test flag")
+	}
+	loop := newPkRig(t, func(o *grants.Options) { o.PasskeyLoopback = true })
+	tok, err := passkeygrant.Sign(loop.priv, passkeygrant.Claims{Sub: testUser, DeviceID: pkDevice, RpID: kLoopHost,
+		Origin: pkLoop, Scope: passkeygrant.ScopeDevice, Via: pkVia,
+		AuthTime: loop.now.Add(-time.Minute).Unix(), IssuedAt: loop.now.Unix(), Expires: loop.now.Add(2 * time.Minute).Unix()},
+		passkeygrant.AllowLoopbackOrigin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loop.op(t, map[string]any{kAction: grantAdd, kToken: tok}); err != nil {
+		t.Fatal(err)
+	}
+	lout, err := loop.request(t, map[string]any{kTab: 1, kRpID: kLoopHost, kOrigin: pkLoop})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lout["allow"] != true {
+		t.Fatalf("loopback request with the test flag = %v", out)
+	}
+}
+
+func TestPasskeyUseAudit(t *testing.T) {
+	t.Parallel()
+	r := newPkRig(t, nil)
+	r.add(t, nil)
+	out, err := r.request(t, map[string]any{kTab: 9, kRpID: pkRp, kOrigin: pkOrigin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.gate.PasskeyUse(t.Context(), map[string]any{kRpID: pkRp, kOrigin: pkOrigin,
+		"approval_id": out["approval_id"], "scope": out["scope"], "auth_time": out["auth_time"],
+		"uv": true, "result": "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	act, _ := r.op(t, map[string]any{kAction: kActivity})
+	recs, ok := act["audit"].([]any)
+	if !ok || len(recs) != 2 {
+		t.Fatalf("audit = %v", act)
+	}
+	rec, ok := recs[0].(map[string]any)
+	if !ok {
+		t.Fatalf("audit[0] = %v", recs[0])
+	}
+	if rec["result"] != "ok" || rec["site"] != pkRp || rec["action"] != pkSignin || rec["mode"] != "pre-approved, unattended" {
+		t.Fatalf("use audit = %v", rec)
+	}
+	if rec["grant"] == "" || rec["scope"] != "device" || rec["uv"] != true || rec["auth_time"] == float64(0) {
+		t.Fatalf("use audit = %v", rec)
+	}
+	pre, ok := recs[1].(map[string]any)
+	if !ok {
+		t.Fatalf("audit[1] = %v", recs[1])
+	}
+	if pre["result"] != "Permission granted" || pre["action"] != "Pre-approval" {
+		t.Fatalf("pre-approval audit = %v", pre)
+	}
+}
+
+func TestVaultProxyGetPutAndConflict(t *testing.T) {
+	t.Parallel()
+	r := newPkRig(t, nil)
+	raw, err := json.Marshal(map[string]any{kAction: pkGet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.gate.HandleVault(t.Context(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := json.Marshal(out)
+	if err != nil {
+		t.Fatalf("marshal the vault answer: %v", err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(m, &got); err != nil {
+		t.Fatalf("vault answer %s: %v", m, err)
+	}
+	if got[kVersion] != float64(0) || got[pkVault] != "" {
+		t.Fatalf("vault get = %v", got)
+	}
+	// A put with the right version goes through; the daemon never sees plaintext.
+	put, err := json.Marshal(map[string]any{kAction: pkPut, kVersion: 0, pkVault: `{"v":1,"ct":"abc"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err = r.gate.HandleVault(t.Context(), put)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err = json.Marshal(out)
+	if err != nil {
+		t.Fatalf("marshal the vault answer: %v", err)
+	}
+	if err := json.Unmarshal(m, &got); err != nil {
+		t.Fatalf("vault answer %s: %v", m, err)
+	}
+	if got[kVersion] != float64(1) {
+		t.Fatalf("vault put = %v", got)
+	}
+	// A stale version is refused with the hub's current version.
+	stale, err := json.Marshal(map[string]any{kAction: pkPut, kVersion: 0, pkVault: `{"v":1,"ct":"xyz"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.gate.HandleVault(t.Context(), stale)
+	var be *broker.Error
+	if !errors.As(err, &be) || be.Code != "version_conflict" {
+		t.Fatalf("stale put: %v", err)
+	}
+	// An oversized blob is refused.
+	big, err := json.Marshal(map[string]any{kAction: pkPut, kVersion: 1, pkVault: `{"v":1,"ct":"` + string(make([]byte, 300*1024)) + `"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.gate.HandleVault(t.Context(), big); err == nil {
+		t.Fatal("an oversized vault blob was accepted")
+	}
+}
