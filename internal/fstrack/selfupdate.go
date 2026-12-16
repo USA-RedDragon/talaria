@@ -43,7 +43,7 @@ func (w *BinaryWatch) Wait(ctx context.Context) error {
 	if maxWait <= 0 {
 		maxWait = 30 * time.Minute
 	}
-	orig, err := os.Stat(w.Path)
+	orig, err := statBinary(w.Path)
 	if err != nil {
 		<-ctx.Done()
 		return ctx.Err()
@@ -58,7 +58,7 @@ func (w *BinaryWatch) Wait(ctx context.Context) error {
 			return ctx.Err()
 		case <-t.C:
 		}
-		cur, err := os.Stat(w.Path)
+		cur, err := statBinary(w.Path)
 		if err != nil || os.SameFile(orig, cur) {
 			continue
 		}
