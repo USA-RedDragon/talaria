@@ -74,12 +74,15 @@ type pushTopic struct {
 	// last is the newest message of each kind, for a stream that joins later.
 	last   []pushMsg
 	cancel context.CancelFunc
+	// done closes when the producer has returned.
+	done chan struct{}
 }
 
 // join puts s on topic key; the first sub starts produce, which runs until
 // the last one leaves (its ctx ends) and sends with pub. A sub that joins
 // a running topic gets the topic's last messages at once. The returned
-// func leaves.
+// func leaves, and returns once the topic's producer, if that sub was the
+// last, has returned: no producer outlives the stream that started it.
 func (b *pushBus) join(key string, s *pushSub, produce func(ctx context.Context, pub func(pushMsg))) func() {
 	b.mu.Lock()
 	if b.topics == nil {
@@ -88,9 +91,12 @@ func (b *pushBus) join(key string, s *pushSub, produce func(ctx context.Context,
 	t := b.topics[key]
 	if t == nil {
 		ctx, cancel := context.WithCancel(context.Background())
-		t = &pushTopic{subs: map[*pushSub]struct{}{}, cancel: cancel}
+		t = &pushTopic{subs: map[*pushSub]struct{}{}, cancel: cancel, done: make(chan struct{})}
 		b.topics[key] = t
-		go produce(ctx, func(m pushMsg) { b.publish(key, t, m) })
+		go func() {
+			defer close(t.done)
+			produce(ctx, func(m pushMsg) { b.publish(key, t, m) })
+		}()
 	}
 	t.subs[s] = struct{}{}
 	for _, m := range t.last {
@@ -101,11 +107,16 @@ func (b *pushBus) join(key string, s *pushSub, produce func(ctx context.Context,
 	return func() {
 		once.Do(func() {
 			b.mu.Lock()
-			defer b.mu.Unlock()
 			delete(t.subs, s)
-			if len(t.subs) == 0 && b.topics[key] == t {
+			last := len(t.subs) == 0 && b.topics[key] == t
+			if last {
 				delete(b.topics, key)
 				t.cancel()
+			}
+			b.mu.Unlock()
+			// Not under b.mu: the producer's publish takes it.
+			if last {
+				<-t.done
 			}
 		})
 	}
