@@ -18,7 +18,7 @@ import (
 // the install and reload of an update cannot run here: the answer is
 // "no_update" or an error, never "update_available". The decision logic (a
 // newer daemon triggers a check, a reload waits for actions in flight, a
-// throttled answer is retried) is covered by extension/firefox/update_test.js
+// throttled answer is retried) is covered by extension/core/update_test.js
 // with a stubbed runtime. This test proves the real API is called with the
 // daemon's version and the state reaches the daemon.
 func TestExtensionRequestsUpdateCheck(t *testing.T) { //nolint:paralleltest // one Firefox at a time

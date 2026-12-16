@@ -1,4 +1,4 @@
-package firefox_test
+package extension_test
 
 import (
 	"bytes"
@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	firefox "github.com/USA-RedDragon/talaria/extension/firefox"
+	firefox "github.com/USA-RedDragon/talaria/extension"
 	"github.com/USA-RedDragon/talaria/internal/config"
 )
 

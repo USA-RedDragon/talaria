@@ -27,7 +27,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/talaria/extension/firefox"
+	firefox "github.com/USA-RedDragon/talaria/extension"
 	"github.com/USA-RedDragon/talaria/internal/browser/bidi"
 	"github.com/USA-RedDragon/talaria/internal/browser/broker"
 	"github.com/USA-RedDragon/talaria/internal/browser/grants"

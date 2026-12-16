@@ -353,7 +353,7 @@ func (m MCP) validate() error {
 var refusedMethodRE = regexp.MustCompile("(?i)" + RefusedMethodPattern)
 
 // RefusedMethodPattern is the pattern of refusedMethodRE without its flags,
-// the one sign-in grants use. extension/firefox/background.js must carry the
+// the one sign-in grants use. extension/core/background.js must carry the
 // same pattern.
 const RefusedMethodPattern = logingrant.RefusedMethodPattern
 

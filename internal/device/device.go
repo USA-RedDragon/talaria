@@ -19,7 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/USA-RedDragon/talaria/extension/firefox"
+	firefox "github.com/USA-RedDragon/talaria/extension"
 	"github.com/USA-RedDragon/talaria/internal/allowlist"
 	"github.com/USA-RedDragon/talaria/internal/browser/broker"
 	"github.com/USA-RedDragon/talaria/internal/browser/transfer"

@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/USA-RedDragon/talaria/extension/firefox"
+	firefox "github.com/USA-RedDragon/talaria/extension"
 	"github.com/USA-RedDragon/talaria/internal/browser/headless"
 	"github.com/USA-RedDragon/talaria/internal/config"
 	"github.com/USA-RedDragon/talaria/internal/tokenstore"

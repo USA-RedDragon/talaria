@@ -1,6 +1,5 @@
-// Package firefox embeds the Talaria Firefox extension's source, so tests
-// and installers can write it out.
-package firefox
+// Package extension builds both browser packages from the same sources.
+package extension
 
 import (
 	"crypto/sha256"
@@ -13,13 +12,55 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 )
 
-// Files holds the extension's files.
-//
-//go:embed manifest.json update.js loginguard.js psl_rules.js psl.js background.js pagechat.html pagechat.js pagechat.css icons
-var Files embed.FS //nolint:gochecknoglobals // go:embed needs a variable
+//go:embed core/manifest.json core/update.js core/loginguard.js core/psl_rules.js core/psl.js core/background.js core/pagechat.html core/pagechat.js core/pagechat.css core/icons platform/*/*.js
+var sources embed.FS
+
+type target string
+
+// Files is the default Firefox package.
+const Files target = "firefox"
+const chromium target = "chromium"
+const manifestName = "manifest.json"
+
+func (t target) ReadFile(name string) ([]byte, error) {
+	if name == "worker.js" || name == "requests.js" {
+		return sources.ReadFile("platform/" + string(t) + "/" + name)
+	}
+	data, err := sources.ReadFile("core/" + name)
+	if err != nil || t != chromium || name != manifestName {
+		return data, err
+	}
+	return diagnosticManifest(data)
+}
+
+// walk visits the same output paths for writing and hashing. Never package
+// tests, or the other target's adapter and browser UI.
+func (t target) walk(visit func(string, []byte) error) error {
+	for _, root := range []string{"core", "platform/" + string(t)} {
+		err := fs.WalkDir(sources, root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			name := strings.TrimPrefix(path, root+"/")
+			if t == chromium && strings.HasPrefix(name, "pagechat.") {
+				return nil
+			}
+			data, err := t.ReadFile(name)
+			if err != nil {
+				return err
+			}
+			return visit(name, data)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // ReleasesURL is where each release publishes the signed extension.
 const ReleasesURL = "https://github.com/USA-RedDragon/talaria/releases"
@@ -42,17 +83,15 @@ const BuildFile = "build.txt"
 // Build as the daemon that ships it.
 func Build() string { return build() }
 
-var build = sync.OnceValue(func() string { //nolint:gochecknoglobals // computed once from the embedded files
+// ChromiumBuild identifies the unpacked diagnostic, independent of Firefox.
+func ChromiumBuild() string { return chromium.digest() }
+
+var build = sync.OnceValue(Files.digest) //nolint:gochecknoglobals // computed once from the embedded files
+
+func (t target) digest() string {
 	h := sha256.New()
-	err := fs.WalkDir(Files, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		data, err := Files.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		if p == "manifest.json" {
+	err := t.walk(func(p string, data []byte) error {
+		if p == manifestName {
 			data = versionFieldRE.ReplaceAll(data, []byte(`${1}""`))
 		}
 		_, _ = fmt.Fprintf(h, "%s\x00%d\x00", p, len(data))
@@ -63,30 +102,33 @@ var build = sync.OnceValue(func() string { //nolint:gochecknoglobals // computed
 		return ""
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16]
-})
+}
 
 // Write writes the extension's files to dir, with the manifest version set
 // to version when that is not empty, and BuildFile.
 func Write(dir, version string) error {
-	manifest, err := Manifest(version)
+	return Files.write(dir, version, Build())
+}
+
+// WriteChromium writes a fixture-only unpacked extension, not a signed CRX.
+func WriteChromium(dir, version string) error {
+	return chromium.write(dir, version, ChromiumBuild())
+}
+
+func (t target) write(dir, version, build string) error {
+	manifest, err := t.manifest(version)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, BuildFile), []byte(Build()+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, BuildFile), []byte(build+"\n"), 0o600); err != nil {
 		return err
 	}
-	return fs.WalkDir(Files, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		data := manifest
-		if p != "manifest.json" {
-			if data, err = Files.ReadFile(p); err != nil {
-				return err
-			}
+	return t.walk(func(p string, data []byte) error {
+		if p == manifestName {
+			data = manifest
 		}
 		dst := filepath.Join(dir, p)
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
@@ -108,7 +150,11 @@ func ValidVersion(v string) bool {
 // Manifest returns manifest.json with its version set to version, or
 // unchanged when version is empty. Only the version line changes.
 func Manifest(version string) ([]byte, error) {
-	data, err := Files.ReadFile("manifest.json")
+	return Files.manifest(version)
+}
+
+func (t target) manifest(version string) ([]byte, error) {
+	data, err := t.ReadFile(manifestName)
 	if err != nil || version == "" {
 		return data, err
 	}

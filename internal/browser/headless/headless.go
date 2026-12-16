@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/USA-RedDragon/talaria/extension/firefox"
+	firefox "github.com/USA-RedDragon/talaria/extension"
 	"github.com/USA-RedDragon/talaria/internal/browser/host"
 )
 

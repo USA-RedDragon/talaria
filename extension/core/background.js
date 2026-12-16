@@ -8,7 +8,8 @@
 // The native messaging host. Before the rename to talaria it was
 // hermes_device; the extension tries that name too, so it works with a
 // computer that has only the old host manifest.
-const HOSTS = ["talaria", "hermes_device"];
+const platform = globalThis.talariaPlatform;
+const HOSTS = platform?.hosts || ["talaria", "hermes_device"];
 let hostIndex = 0;
 const GROUP_TITLE = "Talaria";
 const RETRY_MS = 5000;
@@ -100,6 +101,8 @@ const SESSION_RE = /^[A-Za-z0-9_.:-]{1,200}$/;
 
 // Refused marks an error the extension chose: the device reports it with
 // code "refused" instead of "failed".
+class CapabilityError extends Error {}
+
 class Refused extends Error {
   // allow, when set, names the check that refused ({ kind, host }): the plugin
   // can ask the user and send the action again with "<kind> <host>" in
@@ -124,10 +127,11 @@ const BADGE_ON = "#167a42";
 const BADGE_BUSY = "#2f6fde";
 
 function setStatus(text, badge) {
-  browser.browserAction.setTitle({ title: "Talaria: " + text });
-  browser.browserAction.setBadgeText({ text: badge });
-  browser.browserAction.setBadgeBackgroundColor({ color: badge === "on" ? BADGE_ON : BADGE_BUSY });
-  browser.browserAction.setBadgeTextColor({ color: "#ffffff" });
+  const action = browser.browserAction || browser.action;
+  action.setTitle({ title: "Talaria: " + text });
+  action.setBadgeText({ text: badge });
+  action.setBadgeBackgroundColor({ color: badge === "on" ? BADGE_ON : BADGE_BUSY });
+  action.setBadgeTextColor({ color: "#ffffff" });
 }
 
 function showStatus() {
@@ -167,13 +171,12 @@ async function connect() {
     }
   });
   try {
-    const info = await browser.runtime.getBrowserInfo();
+    const info = platform?.identity ? await platform.identity() : await firefoxIdentity();
     p.postMessage({
       type: "hello",
       version: browser.runtime.getManifest().version,
       build: await ownBuild(),
-      features: FEATURES,
-      browser: info.name + " " + info.version,
+      ...info,
       update: updateState,
       update_version: updateVersion,
     });
@@ -185,13 +188,18 @@ async function connect() {
   }
 }
 
+async function firefoxIdentity() {
+  const info = await browser.runtime.getBrowserInfo();
+  return { browser: info.name + " " + info.version, features: FEATURES };
+}
+
 // FEATURES names what this extension can do. A tool call that needs one the
 // extension lacks stops with the name; keep the plugin's FEATURES_SINCE
 // (plugin/device/browser.py) in step.
 const FEATURES = ["script_ref_own_hosts", "upload", "download", "trusted_contenteditable_type"];
 
 // ownBuild is the digest of this extension's files that the daemon's build
-// wrote to build.txt (extension/firefox/embed.go), or "" without one. The
+// wrote to build.txt (extension/embed.go), or "" without one. The
 // daemon compares it with the extension it ships.
 let buildRead = null;
 function ownBuild() {
@@ -229,7 +237,6 @@ async function onMessage(msg) {
   if (!msg || msg.type !== "request") {
     return;
   }
-  const handler = OPS[msg.op];
   if (msg.args && typeof msg.args === "object" && typeof msg.args.tab_id === "number") {
     msg.args.tab_id = resolveAlias(msg.args.tab_id);
   }
@@ -237,6 +244,7 @@ async function onMessage(msg) {
   inflight++;
   setStatus("working: " + msg.op, "...");
   try {
+    const handler = platform.handler(msg.op, msg.args || {});
     if (!handler) {
       throw new Refused("unknown op " + msg.op);
     }
@@ -252,7 +260,7 @@ async function onMessage(msg) {
     }
   } catch (e) {
     reply = {
-      type: "response", id: msg.id, ok: false, code: e instanceof Refused ? "refused" : "failed",
+      type: "response", id: msg.id, ok: false, code: e instanceof CapabilityError ? "capability_missing" : e instanceof Refused ? "refused" : "failed",
       error: String(e && e.message ? e.message : e),
     };
   }
@@ -280,7 +288,7 @@ function reportUpdate(state, version) {
 // daily check, and reloads for an update only while no agent action, batch,
 // script or login is in flight.
 const updater = createUpdater({
-  runtime: browser.runtime,
+  runtime: platform?.manual ? {} : browser.runtime,
   ownVersion: browser.runtime.getManifest().version,
   busy: () => inflight > 0 || loginBusy,
   report: reportUpdate,
@@ -1028,117 +1036,6 @@ function carriesSecret(raw, secrets) {
   return false;
 }
 
-// Every request from an agent tab, including redirects, links, forms and
-// subresources, is checked: a page or an injected instruction must not
-// reach loopback or LAN services through the user's browser. Host names
-// are resolved with the browser's own resolver, so a public name that
-// points at a private address is caught too. A tab that ran a script is
-// also held to the limits of its taint, even after it left the group.
-browser.webRequest.onBeforeRequest.addListener(
-  async (details) => {
-    if (details.tabId < 0 && downloading > 0 && String(details.originUrl || "").startsWith(browser.runtime.getURL(""))) {
-      // browser_download's own fetch and its redirects: the same private
-      // network and hub block as in agent tabs.
-      return downloadBlocked(details);
-    }
-    if (details.tabId < 0) {
-      // Requests a content script makes with the extension's own fetch or
-      // XMLHttpRequest have no tab and no origin (measured on Firefox
-      // 157), and so do those of other extensions' content scripts, which
-      // look the same. They are refused only while an agent script may be
-      // running in a tab: from its start until it returned and sealed the
-      // extension world's network calls, plus a short grace. At any other
-      // time they are not ours to judge.
-      return taints.size && (unsealed.size > 0 || Date.now() < scriptGraceUntil) && !details.originUrl && !details.documentUrl &&
-        Date.now() >= tablessLiftedUntil ? cancelled(details, "tabless") : {};
-    }
-    const lg = loginGuards.get(details.tabId);
-    if (loginRequestCancels(lg, details.method, details.url)) {
-      return { cancel: true };
-    }
-    if (lg && lg.secrets.length && carriesSecret(details.url, lg.secrets)) {
-      // A page that puts the filled password into an address (a plain GET
-      // form, or a script) gets no request. Nothing of the value is kept.
-      lg.leaked = true;
-      return { cancel: true };
-    }
-    const lifted = taintLifted.has(details.tabId);
-    const own = taints.get(details.tabId);
-    if (own && !lifted && taintBlocks(own, details)) {
-      return cancelled(details, "taint");
-    }
-    let tab;
-    try {
-      tab = await browser.tabs.get(details.tabId);
-    } catch (e) {
-      return {};
-    }
-    if (!own) {
-      const inherited = inheritTaint(tab);
-      if (inherited && !lifted && taintBlocks(inherited, details)) {
-        return cancelled(details, "taint");
-      }
-    }
-    if (!inGroup(tab)) {
-      return {};
-    }
-    const target = new URL(details.url);
-    const permits = tabPermits.get(details.tabId);
-    if (hermesHost(target.host)) {
-      return permits && permits.has(target.host.toLowerCase()) ? {} : cancelled(details, "hub");
-    }
-    const host = target.hostname.toLowerCase();
-    if (allowHosts.has(host) || (permits && permits.has(host))) {
-      return {};
-    }
-    if (privateHost(host)) {
-      return cancelled(details, "private");
-    }
-    if (parseIPv4(host) || host.startsWith("[")) {
-      return {};
-    }
-    try {
-      const rec = await browser.dns.resolve(host);
-      if (rec.addresses.length && rec.addresses.every(unspecifiedAddress)) {
-        // A DNS blocker's answer (0.0.0.0 or ::): Firefox does not connect
-        // there either, and there is nothing for the user to allow.
-        return { cancel: true };
-      }
-      return rec.addresses.some(privateAddress) ? cancelled(details, "private") : {};
-    } catch (e) {
-      // A name the browser cannot resolve here is not loaded either; failing
-      // closed keeps a resolver error from skipping the check.
-      return cancelled(details, "dns");
-    }
-  },
-  { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] },
-  ["blocking"],
-);
-
-// While browser_login waits for its submit, a POST that a 307 or 308
-// redirect would send again to a host outside the login guard's hosts is
-// cancelled, so the login form's body never goes to another host. The
-// first other answer from an autologin host ends the submitting phase, so
-// later posts (a SAML response to the application) go through.
-browser.webRequest.onHeadersReceived.addListener(
-  (details) => {
-    const lg = loginGuards.get(details.tabId);
-    if (!lg || details.method === "GET" || details.method === "HEAD") {
-      return {};
-    }
-    if (details.statusCode === 307 || details.statusCode === 308) {
-      const loc = (details.responseHeaders || []).find((h) => h.name.toLowerCase() === "location");
-      return loginRedirectCancels(lg, loc ? loc.value : "", details.url) ? { cancel: true } : {};
-    }
-    if (details.type === "main_frame" && lg.hosts.has(hostOf(details.url))) {
-      lg.submitting = false;
-    }
-    return {};
-  },
-  { urls: ["https://*/*"] },
-  ["blocking", "responseHeaders"],
-);
-
 // downloadBlocked cancels a request of browser_download's fetch to the
 // hub or to a loopback or private host, other than the one the user let
 // the download reach.
@@ -1294,16 +1191,6 @@ function downloadResponse(details) {
   if (!/^\s*attachment\b/i.test(disposition) && !binary && mime !== "text/csv") return null;
   return { url: details.url, method: details.method };
 }
-browser.webRequest.onHeadersReceived.addListener(async (d) => {
-  if (!redeemDownloads || !agentTabs.has(d.tabId)) return {};
-  const file = downloadResponse(d);
-  if (!file) return {};
-  const tab = await browser.tabs.get(d.tabId).catch(() => null);
-  if (!redeemDownloads || !tab || !inGroup(tab)) return {};
-  intercept(d.tabId, file);
-  return { cancel: true };
-}, { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "sub_frame"] }, ["blocking", "responseHeaders"]);
-
 async function downloadDocument(tabId) {
   const tab = await agentTab(tabId, true);
   if (tab.url === "about:blank") return "blank:" + tabId;
@@ -1496,7 +1383,7 @@ function noteActivity(d) {
     lastActivity.set(d.tabId, Date.now());
   }
 }
-browser.webRequest.onBeforeRequest.addListener((d) => {
+browser.webRequest?.onBeforeRequest.addListener((d) => {
   noteActivity(d);
   if (d.tabId >= 0 && d.type === "xmlhttprequest") {
     const pending = pendingFetches.get(d.tabId) || new Set();
@@ -1508,17 +1395,17 @@ browser.webRequest.onBeforeRequest.addListener((d) => {
     pageHosts.set(d.tabId, new Set());
   }
 }, { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] });
-browser.webRequest.onCompleted.addListener(finishRequest, { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] });
-browser.webRequest.onErrorOccurred.addListener(finishRequest, { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] });
+browser.webRequest?.onCompleted.addListener(finishRequest, { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] });
+browser.webRequest?.onErrorOccurred.addListener(finishRequest, { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] });
 browser.tabs.onUpdated.addListener((tabId, info) => {
   if (info.status === "complete") {
     noteActivity({ tabId });
   }
-}, { properties: ["status"] });
+}, ...(browser.browserAction ? [{ properties: ["status"] }] : []));
 // pageHosts holds, per tab, the hosts that answered the tab's current page
 // while no script limited it: the page's own hosts (a CDN, a static host).
 const pageHosts = new Map();
-browser.webRequest.onResponseStarted.addListener((d) => {
+browser.webRequest?.onResponseStarted.addListener((d) => {
   if (d.tabId < 0 || (taints.has(d.tabId) && !taintLifted.has(d.tabId))) {
     return;
   }
@@ -2197,7 +2084,7 @@ async function composeSnapshot(tabId, interactiveOnly, selector, ref, frame) {
   return out;
 }
 
-async function composeSnapshotIn(tabId, interactiveOnly, selector, ref, rootFrame) {
+async function composeSnapshotIn(tabId, interactiveOnly, selector, ref, rootFrame, exactURL) {
   const tab = await browser.tabs.get(tabId);
   let scope = null;
   if (ref) {
@@ -2206,8 +2093,12 @@ async function composeSnapshotIn(tabId, interactiveOnly, selector, ref, rootFram
   } else if (selector) {
     scope = { selector: String(selector).slice(0, 500) };
   }
-  const res = await inAllFrames(tabId, pageSnapshot, [Boolean(interactiveOnly), autologinHost(hostOf(tab.url)),
-    [...autologinHosts], scope], true);
+  // A fixture-only grant covers the top document, never a child frame.
+  // Check the URL in the injected function as well as before dispatch.
+  const res = exactURL ? [{ frameId: 0, result: await inPage(tabId, pageSnapshot,
+    [Boolean(interactiveOnly), true, [], null, exactURL], true) }] :
+    await inAllFrames(tabId, pageSnapshot, [Boolean(interactiveOnly), autologinHost(hostOf(tab.url)),
+      [...autologinHosts], scope], true);
   const byFrame = new Map(res.map((r) => [r.frameId, r.result]));
   const top = byFrame.get(0);
   if (!top) {
@@ -2381,7 +2272,8 @@ function pageText() {
   return { title: document.title, url: location.href, text: globalThis.__hermesHelpers.textOf(), frames };
 }
 
-function pageSnapshot(interactiveOnly, hideValues, hideHosts, scope) {
+function pageSnapshot(interactiveOnly, hideValues, hideHosts, scope, exactURL) {
+  if (exactURL && location.href !== exactURL) return null;
   if (!/^https?:$/.test(location.protocol)) {
     return null;
   }
@@ -4516,4 +4408,5 @@ const OPS = {
 };
 
 connect();
-updater.start();
+if (platform?.manual) updater.check();
+else updater.start();

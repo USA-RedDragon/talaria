@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	firefox "github.com/USA-RedDragon/talaria/extension/firefox"
+	"github.com/USA-RedDragon/talaria/extension"
 	"github.com/USA-RedDragon/talaria/internal/browser/broker"
 	"github.com/USA-RedDragon/talaria/internal/browser/host"
 	"github.com/USA-RedDragon/talaria/internal/config"
@@ -71,20 +71,31 @@ func newBrowserCommand(b *base) *cobra.Command {
 			return err
 		},
 	})
-	var out, extVersion string
+	var out, extVersion, target string
 	ext := &cobra.Command{
 		Use:   "extension",
-		Short: "Write the Talaria Firefox extension's files to a directory, to load as a temporary add-on",
-		Long: "Write the Talaria Firefox extension's files to a directory, to load as a temporary add-on. " +
+		Short: "Write a temporary Firefox add-on or unpacked Chromium fixture diagnostic",
+		Long: "Write a temporary Firefox add-on or unpacked Chromium fixture diagnostic. " +
 			"Each release also publishes the extension signed by Mozilla, which installs for good and updates itself " +
 			"(docs/browser.md section 6.1).",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			v := extVersion
-			if !cmd.Flags().Changed("ext-version") && firefox.ValidVersion(b.version) {
+			if !cmd.Flags().Changed("ext-version") && extension.ValidVersion(b.version) {
 				v = b.version
 			}
-			if err := firefox.Write(out, v); err != nil {
+			switch target {
+			case "chromium":
+				if err := extension.WriteChromium(out, v); err != nil {
+					return err
+				}
+				_, err := fmt.Fprintf(cmd.OutOrStdout(), "Wrote the unpacked Chromium fixture diagnostic to %s (no general browsing).\n", out)
+				return err
+			case "firefox":
+			default:
+				return fmt.Errorf("unknown extension target %q", target)
+			}
+			if err := extension.Write(out, v); err != nil {
 				return err
 			}
 			_, err := fmt.Fprintf(cmd.OutOrStdout(),
@@ -92,10 +103,11 @@ func newBrowserCommand(b *base) *cobra.Command {
 					"\"Load Temporary Add-on\" and pick %s.\n"+
 					"To install it for good, with updates, install talaria-firefox-<version>.xpi from %s "+
 					"(docs/browser.md section 6.1).\n",
-				out, filepath.Join(out, "manifest.json"), firefox.ReleasesURL)
+				out, filepath.Join(out, "manifest.json"), extension.ReleasesURL)
 			return err
 		},
 	}
+	ext.Flags().StringVar(&target, "target", "firefox", "Browser target: firefox or chromium (fixture diagnostic only)")
 	ext.Flags().StringVarP(&out, "out", "o", "hermes-browser-extension", "Directory to write the extension to")
 	ext.Flags().StringVar(&extVersion, "ext-version", "",
 		"Version to put in manifest.json (default: this binary's release version, else the embedded one)")

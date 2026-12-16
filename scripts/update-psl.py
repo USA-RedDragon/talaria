@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write extension/firefox/psl_rules.js from a copy of the Public Suffix List.
+"""Write extension/core/psl_rules.js from a copy of the Public Suffix List.
 
 Usage: curl -fsSL -o <dir>/public_suffix_list.dat https://publicsuffix.org/list/public_suffix_list.dat
        python3 -I scripts/update-psl.py <dir>/public_suffix_list.dat
@@ -13,7 +13,7 @@ import re
 import sys
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parent.parent / "extension" / "firefox" / "psl_rules.js"
+OUT = Path(__file__).resolve().parent.parent / "extension" / "core" / "psl_rules.js"
 RULE = re.compile(r"^!?(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)*$")
 
 

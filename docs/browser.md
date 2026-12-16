@@ -385,7 +385,7 @@ Updates: the manifest's `browser_specific_settings.gecko.update_url` is `https:/
 
 What the Release workflow does (`.github/workflows/release.yaml`, job `firefox-extension`, after GoReleaser published the release):
 
-1. It builds the extension with `talaria browser extension --out DIR --ext-version X`, where X is the tag without its leading `v`. Only the `version` line differs from the files in `extension/firefox`.
+1. It builds the extension with `talaria browser extension --out DIR --ext-version X`, where X is the tag without its leading `v`. Firefox is the default target. The build copies the shared sources and Firefox request adapter and sets the `version` line of `extension/core/manifest.json`.
 2. It runs `web-ext lint`, the same validator AMO runs, so problems show in the job log. The Tests workflow runs the same lint on every push.
 3. It compares the extension with the one signed for the newest earlier release that has an `updates.json`. When only the `version` differs, it uploads that release's `updates.json` and its signed `.xpi` (under the name it was signed as) to this release and skips AMO: Firefox stays on the signed file of the earlier release, and AMO, which limits how many versions an account can submit per day, is not asked again. `talaria setup` follows `updates.json` to that file.
 4. Otherwise it uploads the version with `web-ext sign --channel unlisted --approval-timeout=0`, with the repository secrets `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`, then `scripts/amo-signed-xpi.py` polls AMO for that version for up to 3 hours and downloads the signed file once it is public (web-ext's own 15-minute wait timed out on v0.32.35 while AMO still processed the version). A re-run finds the version already on AMO and only polls and downloads.
@@ -717,11 +717,15 @@ Prompt injection: page text reaches the model. The confirmation rules in section
 
 ## 10. Code and tests
 
+`talaria browser extension --target chromium --out DIR` writes an unpacked MV3 **test diagnostic**, not a production install. The end-to-end workflow loads it in a disposable Chrome for Testing profile. It needs a private native host and an explicitly enabled broker endpoint; `browser install` still registers only Firefox. An ordinary device cannot route browser tools to the diagnostic.
+
+The worker reports `fixture_snapshot` and `no_webRequestBlocking`. It only opens a grouped blank tab or the exact `http://127.0.0.1:38471/stage-one` test document, reads its top-level snapshot, lists its own tabs and closes them. Tab-scoped session rules restrict the test document's network access. They do **not** provide Firefox's DNS or blocking-request controls. Other operations and destinations fail with `capability_missing` even when given a Firefox approval. There is no Chrome signing, update feed or install policy.
+
 - `internal/browser/nativemsg`: native messaging framing.
 - `internal/browser/broker`: the daemon's socket server and request calls.
 - `internal/browser/host`: the native host relay and its manifest.
 - `internal/browser/launch`: starting Firefox in the user's graphical session (section 5.1).
-- `extension/firefox`: the extension (`manifest.json`, `background.js`), embedded in the binary. The `firefox-extension` job in `.github/workflows/release.yaml` signs and publishes it.
+- `extension/core`: shared source, including the dispatcher, snapshot code, icons and manifest template. `extension/platform` holds the Firefox blocking request adapter and the Chromium service worker. `extension/embed.go` packages them in the binary. The `firefox-extension` job in `.github/workflows/release.yaml` signs and publishes it.
 - `internal/device`: the `browser` capability, `browser`, `browser_result` and `browser_status` on the exec leg; `cmd/run.go` starts the broker when `browser.enabled` is on; `cmd/browser.go` is `talaria browser`.
 - `plugin/device/browser.py`: the `device-browser` toolset and its `pre_tool_call` hook. `plugin/device/core.py` and `dashboard/plugin_api.py`: capability negotiation and browser calls on the exec leg.
 - Unit tests: `internal/device/browser_test.go` (also `browser_start`), `internal/browser/*/..._test.go` (also the launch environment and command line), and `plugin/device/tests/test_browser.py` (the tools, the approvals, Salesforce, unattended runs, starting Firefox, hiding `browser_vault` and the negotiation with a fake device and browser, through a fresh Hermes `ToolRegistry`).
