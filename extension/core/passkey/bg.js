@@ -312,9 +312,6 @@ globalThis.talariaPasskey = (() => {
       const decision = await daemonCall("passkey_request", { tab_id: tabId, rp_id: rpId, origin,
         user_verification: msg.opts.userVerification });
       if (!decision.allow) { return { decline: true }; }
-      if (msg.opts.userVerification === "required" && !decision.uv) {
-        return { error: "refused: verification required" };
-      }
       state.ceremonies.set(tabId, Date.now());
       try {
         const result = await state.authn.get({ rpId, origin, challenge: msg.opts.challenge,

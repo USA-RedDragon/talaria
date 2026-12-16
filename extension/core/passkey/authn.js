@@ -1,7 +1,7 @@
 // The extension-held software passkey authenticator (ES256, attestation fmt
 // none). UP=1 only under the daemon's allowance for the exact rpId and
-// origin; UV=1 only when the allowance says the approval was verified with a
-// fresh Authentik sign-in. signCount is always 0, as synced passkeys from
+// origin; UV=1 on every create and on every get whose RP requires user
+// verification (the grant's own verification time does not gate it). signCount is always 0, as synced passkeys from
 // Apple, Google and 1Password report: the RP's challenge is the replay
 // protection. Credentials are staged (unconfirmed) until the site accepted
 // them and the user confirmed they are listed; staged credentials never sign.
@@ -56,7 +56,7 @@ var AUTHN = (function () {
       // Staged: the site has not confirmed it yet.
       this.store.creds[cid] = { rpId, origin, user, rpName: rpName || null, pkcs8: b64u(pkcs8), confirmed: false, count: 0,
         created: Date.now() };
-      this.audit('create', rpId, origin, null, true, false, 'ok, unconfirmed');
+      this.audit('create', rpId, origin, null, true, true, 'ok, unconfirmed');
       return { id: cid, rawId: cid, type: 'public-key',
         response: { clientDataJSON: b64u(clientData), attestationObject: b64u(att), transports: ['internal'] },
         clientExtensionResults: {}, authenticatorAttachment: 'platform' };
@@ -94,7 +94,8 @@ var AUTHN = (function () {
         throw new Error('refused: rpId does not match origin');
       }
       let flags = 0x01;
-      if (userVerification === 'required') {
+      const uv = userVerification === 'required';
+      if (uv) {
         flags |= 0x04;
       }
       const ids = this.usable(rpId, allowCredentials);

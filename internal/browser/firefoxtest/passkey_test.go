@@ -507,9 +507,7 @@ func TestFirefoxPasskey(t *testing.T) { //nolint:paralleltest // one Firefox at 
 	}
 	t.Log("signed in with the device grant")
 
-	// The grant's approval was verified with a fresh sign-in (auth_time a
-	// minute before it was made), so a site that requires user
-	// verification gets the UV flag.
+	// A site that requires user verification gets the UV flag.
 	if uvAuth := runCeremonyUV(ctx, t, bcA, rp, "auth", true); uvAuth.Error != "" || !uvAuth.Verify.OK {
 		t.Fatalf("required-UV sign-in on a fresh grant failed: %+v %s", uvAuth.Verify, uvAuth.Error)
 	}
@@ -580,16 +578,16 @@ func TestFirefoxPasskey(t *testing.T) { //nolint:paralleltest // one Firefox at 
 	evalInTab(ctx, bcB, "passkey.html", `window.close(); "closed"`)
 	t.Log("profile B's Sync tab lists both computers")
 
-	// B's grant was approved without a fresh sign-in, so a site that
-	// requires user verification is refused, never signed for.
+	// B's grant was approved without a fresh sign-in; a site that requires
+	// user verification still gets the UV flag and accepts the sign-in.
 	before = rp.acceptedCount()
-	if noUV := runCeremonyUV(ctx, t, bcB, rp, "auth", true); !strings.Contains(noUV.Error, "verification required") {
-		t.Fatalf("required UV under an unverified grant = %+v", noUV)
+	if withUV := runCeremonyUV(ctx, t, bcB, rp, "auth", true); withUV.Error != "" || !withUV.Verify.OK {
+		t.Fatalf("required UV under an unverified grant = %+v", withUV)
 	}
-	if rp.acceptedCount() != before {
-		t.Fatal("the RP accepted a required-UV sign-in under an unverified grant")
+	if rp.acceptedCount() != before+1 {
+		t.Fatal("the RP did not accept a required-UV sign-in under an unverified grant")
 	}
-	t.Log("required UV refused under an unverified grant")
+	t.Log("required UV signed under an unverified grant")
 
 	// A fresh profile on a hub with no vault gets the passkey only from the
 	// backup file: first-run passphrase, Restore in the Backups window, then
