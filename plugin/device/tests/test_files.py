@@ -9,7 +9,6 @@ import json
 import os
 import stat
 import sys
-import tempfile
 import threading
 import time
 import unittest

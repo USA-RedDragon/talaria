@@ -273,5 +273,5 @@ class LateTraceTests(CreatedTests):
 
     def test_a_foreground_command_has_no_recorder_and_no_flag(self):
         self.attach({core.CAPABILITY_LATE_TRACE})
-        proc = self.hub.start("d_pc", cmd="make", cwd="/home/alice/src", login=False, timeout=60, stdin=None)
+        self.hub.start("d_pc", cmd="make", cwd="/home/alice/src", login=False, timeout=60, stdin=None)
         self.assertNotIn("late_trace", self.dev.execs()[-1])
