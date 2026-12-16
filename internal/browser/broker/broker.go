@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sync"
 	"time"
@@ -27,6 +28,9 @@ const SocketName = "browser.sock"
 
 // SocketEnv overrides the socket path for the native host.
 const SocketEnv = "TALARIA_BROWSER_SOCKET"
+
+// DiagnosticChromiumID belongs only to the unpacked test extension.
+const DiagnosticChromiumID = "ehdkilnabplbcibeojaohdgaohanpgdf"
 
 // maxSocketPath is the longest Unix socket path Linux and macOS accept.
 const maxSocketPath = 103
@@ -78,10 +82,12 @@ type Message struct {
 	// method picker instead of a password form (section 7.4).
 	AutologinMethods map[string]string `json:"autologin_methods,omitempty"`
 	ExtensionID      string            `json:"extension_id,omitempty"`
+	Engine           string            `json:"engine,omitempty"`
+	InstallationID   string            `json:"installation_id,omitempty"`
 	HostPID          int               `json:"host_pid,omitempty"`
 	Version          string            `json:"version,omitempty"`
 	Browser          string            `json:"browser,omitempty"`
-	// Build is the digest of the extension's files (extension/firefox
+	// Build is the digest of the extension's files (extension
 	// Build), in the hello. Empty from an extension older than 0.32.11.
 	Build string `json:"build,omitempty"`
 	// Features are the named capabilities the extension has (extension
@@ -117,10 +123,12 @@ var legacyAuth = Message{Type: "auth_status", State: "signed_in"} //nolint:goche
 
 // Hello describes the connected extension.
 type Hello struct {
-	ExtensionID string
-	Version     string
-	Browser     string
-	HostPID     int
+	Engine         string
+	InstallationID string
+	ExtensionID    string
+	Version        string
+	Browser        string
+	HostPID        int
 	// Update and UpdateVersion are the extension's own update state, as in
 	// Message. Empty from an extension that does not report it.
 	Update        string
@@ -182,7 +190,10 @@ type Broker struct {
 	cur      *conn
 	changed  chan struct{}
 	closed   bool
-	deviceID string
+	chromium *Broker
+	// Pin the diagnostic endpoint to its first installation across reconnects.
+	installation string
+	deviceID     string
 	// pluginVersion is the plugin's version, from its welcome.
 	pluginVersion string
 }
@@ -200,6 +211,9 @@ type conn struct {
 func Listen(opts Options) (*Broker, error) {
 	if opts.Path == "" || opts.ExtensionID == "" {
 		return nil, errors.New("broker: Path and ExtensionID are required")
+	}
+	if opts.ExtensionID == DiagnosticChromiumID {
+		return nil, errors.New("broker: the diagnostic extension cannot be the default")
 	}
 	if len(opts.Path) > maxSocketPath {
 		return nil, fmt.Errorf("broker: socket path %s is longer than %d bytes", opts.Path, maxSocketPath)
@@ -227,8 +241,35 @@ func Listen(opts Options) (*Broker, error) {
 	return &Broker{opts: opts, ln: ln, changed: make(chan struct{})}, nil
 }
 
+// ForChromium opts a test listener into the unpacked diagnostic extension.
+// Call it before launching Chromium. Only the socket is shared; the default
+// endpoint's settings, grants and calls stay on Firefox.
+func (b *Broker) ForChromium() *Broker {
+	if b.ln == nil {
+		return b
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.chromium == nil {
+		b.chromium = &Broker{opts: Options{ExtensionID: DiagnosticChromiumID}, changed: make(chan struct{}), closed: b.closed}
+	}
+	return b.chromium
+}
+
 // Serve accepts host connections until ctx ends.
 func (b *Broker) Serve(ctx context.Context) error {
+	if b.ln == nil {
+		return errors.New("broker: serve the parent listener instead")
+	}
+	defer func() {
+		b.drop(nil)
+		b.mu.Lock()
+		diagnostic := b.chromium
+		b.mu.Unlock()
+		if diagnostic != nil {
+			diagnostic.drop(nil)
+		}
+	}()
 	go func() {
 		<-ctx.Done()
 		_ = b.ln.Close()
@@ -237,7 +278,6 @@ func (b *Broker) Serve(ctx context.Context) error {
 		c, err := b.ln.AcceptUnix()
 		if err != nil {
 			if ctx.Err() != nil {
-				b.drop(nil)
 				return nil //nolint:nilerr // shutdown is not an error
 			}
 			return err
@@ -281,13 +321,41 @@ func (b *Broker) handshake(c net.Conn) {
 		_ = c.Close()
 		return
 	}
+	if hh.ExtensionID == DiagnosticChromiumID {
+		b.mu.Lock()
+		diagnostic := b.chromium
+		b.mu.Unlock()
+		if diagnostic != nil {
+			diagnostic.connect(c, hh)
+			return
+		}
+	}
 	if hh.ExtensionID != b.opts.ExtensionID {
 		slog.Warn("Refusing browser host for another extension", "extension_id", hh.ExtensionID)
 		_ = c.Close()
 		return
 	}
+	b.connect(c, hh)
+}
+
+// crypto.randomUUID() returns canonical lowercase UUIDv4. It identifies
+// an installation, not permission to connect.
+var installationID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+func (b *Broker) validHello(m Message) bool {
+	if m.ExtensionID != "" && m.ExtensionID != b.opts.ExtensionID {
+		return false
+	}
+	if b.opts.ExtensionID != DiagnosticChromiumID {
+		return m.Engine == "" || m.Engine == "firefox"
+	}
+	return m.Engine == "chromium" && installationID.MatchString(m.InstallationID) &&
+		len(m.Features) == 2 && slices.Contains(m.Features, "fixture_snapshot") && slices.Contains(m.Features, "no_webRequestBlocking")
+}
+
+func (b *Broker) connect(c net.Conn, hh Message) {
 	eh, ok := readExtensionHello(c)
-	if !ok {
+	if !ok || !b.validHello(eh) {
 		_ = c.Close()
 		return
 	}
@@ -299,8 +367,11 @@ func (b *Broker) handshake(c net.Conn) {
 		pending: map[string]chan Message{},
 		done:    make(chan struct{}),
 	}
+	if hh.ExtensionID == DiagnosticChromiumID {
+		cn.hello.Engine, cn.hello.InstallationID = eh.Engine, eh.InstallationID
+	}
 	b.mu.Lock()
-	if b.closed {
+	if b.closed || (b.installation != "" && b.installation != cn.hello.InstallationID) {
 		b.mu.Unlock()
 		_ = c.Close()
 		return
@@ -311,7 +382,10 @@ func (b *Broker) handshake(c net.Conn) {
 		_ = c.Close()
 		return
 	}
-	_ = cn.write(legacyAuth)
+	if hh.ExtensionID != DiagnosticChromiumID {
+		_ = cn.write(legacyAuth)
+	}
+	b.installation = cn.hello.InstallationID
 	old := b.cur
 	b.cur = cn
 	b.notifyLocked()

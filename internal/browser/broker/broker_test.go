@@ -62,6 +62,12 @@ func fakeExtension(t *testing.T, fromHost io.Reader, toHost io.Writer) {
 
 func start(t *testing.T) (*broker.Broker, string) {
 	t.Helper()
+	b, sock, _ := startWithStop(t)
+	return b, sock
+}
+
+func startWithStop(t *testing.T) (*broker.Broker, string, func()) {
+	t.Helper()
 	var b *broker.Broker
 	// t.TempDir paths can pass the 108 byte limit of a socket path.
 	dir, err := os.MkdirTemp("", "hb")
@@ -81,11 +87,9 @@ func start(t *testing.T) (*broker.Broker, string) {
 		_ = b.Serve(ctx)
 		close(done)
 	}()
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
-	return b, sock
+	stop := func() { cancel(); <-done }
+	t.Cleanup(stop)
+	return b, sock, stop
 }
 
 func connectHost(t *testing.T, sock, extensionID string) <-chan error {
