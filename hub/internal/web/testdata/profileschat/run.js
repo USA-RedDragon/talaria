@@ -18,7 +18,7 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
   const c = await open.connect();
   const { ev } = c;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const until = async (expr, what, ms = 20000) => {
+  const until = async (expr, what, ms = require("../cdp.js").TIMEOUT) => {
     const end = Date.now() + ms;
     let last;
     for (;;) {
@@ -217,7 +217,7 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
     await pick("#profile", "default");
     await ev(`(() => { const i = document.getElementById("input"); i.value = "Hello."; i.form.requestSubmit(); return 1; })()`);
     try {
-      await until(`/^#\\/s\\/pc\\//.test(location.hash)`, "the new chat", 30000);
+      await until(`/^#\\/s\\/pc\\//.test(location.hash)`, "the new chat");
     } catch (e) {
       console.log("page:", await ev(`JSON.stringify({ banner: document.getElementById("banner").textContent, hash: location.hash, input: document.getElementById("input").value })`));
       throw e;

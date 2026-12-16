@@ -94,7 +94,7 @@ const { proc, connect } = driver();
 (async () => {
   const c = await connect();
   const { ev } = c;
-  const until = async (expr, what, ms = 30000) => {
+  const until = async (expr, what, ms = require("../cdp.js").TIMEOUT) => {
     const end = Date.now() + ms;
     for (;;) {
       const v = await ev(`(() => { try { return ${expr}; } catch (e) { return false; } })()`);

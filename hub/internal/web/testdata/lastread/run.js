@@ -17,7 +17,7 @@ const LAST = 240;
 const make = async (sub, w = 1280, h = 800) => {
   const b = await launch(bin, dir + "/" + sub, { noFocus: name === "unfocusedVisible" });
   const ev = b.ev;
-  const until = async (expr, what, ms = 15000) => {
+  const until = async (expr, what, ms = require("../cdp.js").TIMEOUT) => {
     const end = Date.now() + ms;
     let v;
     for (;;) {

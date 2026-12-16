@@ -46,6 +46,9 @@ const until = async (ev, expr, what) => {
   }
 };
 exports.until = until;
+// TIMEOUT is the drivers' bound on a wait (CDP_TIMEOUT_MS), for a script
+// whose own wait needs more than a page expression.
+exports.TIMEOUT = TIMEOUT;
 
 // steady waits until the element that the page expression gives has been
 // drawn, an image in it has loaded, and its box has not moved for three
