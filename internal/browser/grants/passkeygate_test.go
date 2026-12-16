@@ -439,7 +439,7 @@ func TestPasskeyCredsForwardsToExtension(t *testing.T) {
 	t.Parallel()
 	r := newPkRig(t, nil)
 	r.inner.reply["passkey_creds"] = `{"creds":[{"rp_id":"login.example.com","origin":"https://login.example.com",` +
-		`"account":"jacob","created":1,"last_backup":0,"sync":"synced","last_sync":2,"staged":false}]}`
+		`"account":"jacob","rp_name":"Example","created":1,"last_backup":0,"sync":"synced","last_sync":2,"staged":false}]}`
 	out, err := r.op(t, map[string]any{kAction: "creds"})
 	if err != nil {
 		t.Fatal(err)
@@ -449,7 +449,7 @@ func TestPasskeyCredsForwardsToExtension(t *testing.T) {
 		t.Fatalf("creds = %v", out)
 	}
 	c, _ := creds[0].(map[string]any)
-	if c["account"] != testUser || c["sync"] != "synced" {
+	if c["account"] != testUser || c["sync"] != "synced" || c["rp_name"] != "Example" {
 		t.Fatalf("cred = %v", c)
 	}
 	// Only the listed metadata passes: a stray key field from the

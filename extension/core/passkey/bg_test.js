@@ -46,7 +46,7 @@ async function enrolled(r) {
   r.pk.state.meta.synced = false;
   const out = await r.pk.unlock('pw');
   assert.equal(out.ok, true, JSON.stringify(out));
-  await r.pk.state.authn.create({ rpId: RPID, origin: ORIGIN, challenge: 'c0',
+  await r.pk.state.authn.create({ rpId: RPID, origin: ORIGIN, challenge: 'c0', rpName: 'Example Login',
     user: { id: 'dXNlci0x', name: 'jacob@example.com', displayName: 'Jacob' } });
 }
 
@@ -58,7 +58,8 @@ test('creds reports metadata only, never keys, ids or user handles', async () =>
   assert.equal(out.creds.length, 1);
   const c = out.creds[0];
   assert.deepEqual(Object.keys(c).sort(),
-    ['account', 'created', 'last_backup', 'last_sync', 'origin', 'rp_id', 'staged', 'sync'].sort());
+    ['account', 'created', 'last_backup', 'last_sync', 'origin', 'rp_id', 'rp_name', 'staged', 'sync'].sort());
+  assert.equal(c.rp_name, 'Example Login');
   assert.equal(c.rp_id, RPID);
   assert.equal(c.origin, ORIGIN);
   assert.equal(c.account, 'jacob@example.com');

@@ -149,7 +149,10 @@ func (g *Gate) passkeyGrantsOp(ctx context.Context, args any) (json.RawMessage, 
 // metadata only. The daemon decodes into this shape, so key material,
 // credential ids and user handles never pass even if an extension sent them.
 type PasskeyCred struct {
-	RpID       string `json:"rp_id"`
+	RpID string `json:"rp_id"`
+	// RpName is the site's own name for itself (rp.name at registration),
+	// "" when it sent none.
+	RpName     string `json:"rp_name"`
 	Origin     string `json:"origin"`
 	Account    string `json:"account"`
 	Created    int64  `json:"created"`     // unix seconds

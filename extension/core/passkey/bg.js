@@ -346,7 +346,7 @@ globalThis.talariaPasskey = (() => {
       const created = c.created || 0;
       let sync = "none";
       if (m.synced === false) { sync = "off"; } else if (m.last_sync && m.last_sync >= created) { sync = "synced"; } else if (m.vault_version || m.last_sync) { sync = "pending"; }
-      return { rp_id: String(c.rpId), origin: String(c.origin || "https://" + c.rpId),
+      return { rp_id: String(c.rpId), rp_name: String(c.rpName || ""), origin: String(c.origin || "https://" + c.rpId),
         account: String(c.user && (c.user.name || c.user.displayName) || ""), created: sec(created),
         last_backup: m.last_backup && m.last_backup >= created ? sec(m.last_backup) : 0,
         sync, last_sync: sec(m.last_sync), staged: c.confirmed === false };
