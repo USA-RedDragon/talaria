@@ -755,7 +755,7 @@ window.HubChatSession = (() => {
       mainCtx() {
         if (!this.mctx) {
           this.mctx = Object.assign({}, this.cardCtx(), {
-            more: (call, node) => this.loadOutput(node || [...this.tools.values()].find((c) => c.call === call)),
+            more: (call, node, auto) => this.loadOutput(node || [...this.tools.values()].find((c) => c.call === call), auto),
             background: (key) => (this.canBackground ? this.backgroundActs(key) : null),
             question: () => this.cards.retire(),
           });
@@ -765,7 +765,7 @@ window.HubChatSession = (() => {
 
       // loadOutput fetches the rest of a tool output that the snapshot cut, and
       // draws the card again with it.
-      loadOutput(card) { return loadOutput(card, this.transport, toast); }
+      loadOutput(card, auto) { return loadOutput(card, this.transport, toast, auto); }
 
       // publishedPage is the card of a page the agent published. The reply
       // that names the same file shows no second card.
@@ -2188,7 +2188,7 @@ window.HubChatSession = (() => {
 
   // loadOutput fetches the rest of a tool output that a row cut, through
   // transport.output, and draws the card again with it.
-  async function loadOutput(card, transport, toast) {
+  async function loadOutput(card, transport, toast, auto) {
     const cut = card && card.call.partial;
     if (!cut) return;
     // Both names, when the row has both: a subagent's rows are found by call.
@@ -2204,7 +2204,16 @@ window.HubChatSession = (() => {
       card.call.out = o.out;
       card.view.update(card.call);
     } catch (e) {
-      toast("Could not load the output: " + e.message, { bad: true });
+      if (e && e.status === 404 && card.call.partial) {
+        // The chat no longer has this row (its transcript was replaced): say so
+        // in the card, and stop asking for it.
+        card.call.partial = null;
+        card.call.out = (card.call.out || "") + "\n… This output is no longer available";
+        card.view.update(card.call);
+        return;
+      }
+      // A card the page opened again by itself (a redraw) must not raise a toast.
+      if (!auto) toast("Could not load the output: " + e.message, { bad: true });
     }
   }
 

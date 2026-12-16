@@ -632,7 +632,7 @@ window.HubToolCard = (() => {
       else if (!head.getAttribute("aria-expanded")) head.setAttribute("aria-expanded", "false");
       if (f) wrap.hidden = true;
     }
-    function toggle() {
+    function toggle(auto) {
       if (flat()) return;
       const open = !isOpen();
       head.setAttribute("aria-expanded", open ? "true" : "false");
@@ -646,7 +646,7 @@ window.HubToolCard = (() => {
       // the card opens.
       if (open && view.cur && view.cur.partial && ctx.more && !pending) {
         pending = true;
-        Promise.resolve(ctx.more(view.cur, box)).catch(() => {}).finally(() => { pending = false; });
+        Promise.resolve(ctx.more(view.cur, box, auto === true)).catch(() => {}).finally(() => { pending = false; });
       }
     }
     const vis = el("div", "vis");
@@ -1012,7 +1012,7 @@ window.HubToolCard = (() => {
       }
       const head = t.closest(".notice-head");
       const card = head && head.parentNode && cards.get(head.parentNode);
-      if (card) card.toggle();
+      if (card) card.toggle(head.hubRestore === true);
     });
   }
 

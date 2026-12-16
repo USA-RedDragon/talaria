@@ -54,7 +54,12 @@ window.HubUIState = (log) => {
   const write = (c, v) => {
     if (read(c) === v) return;
     if (c.tagName === "SUMMARY") c.parentNode.open = v;
-    else c.click();
+    else {
+      // The page opens it again, the reader did not: a card that fetches on
+      // open must know, so a failed fetch raises no toast.
+      c.hubRestore = true;
+      try { c.click(); } finally { c.hubRestore = false; }
+    }
   };
 
   // record is for a click in the log: it keeps what the click left.
