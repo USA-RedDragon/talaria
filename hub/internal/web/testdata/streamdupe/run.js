@@ -56,6 +56,8 @@ const cutEvents = () => { for (const s of streams) s.socket.destroy(); streams.c
   await until(`document.getElementById("composer")`, "the hub page");
   await nav(purl + "/#/s/pc/" + id);
   await until(`!document.getElementById("composer").hidden && !document.getElementById("log").hidden && document.querySelector("#log .msg.user")`, "the chat");
+  // The log stays hidden while the chat is placed, and innerText of hidden rows is empty.
+  await c.target.ready("#log .msg.user");
 
   // What the log shows: each reply bubble's text and its list items.
   const replies = () => ev(`Array.from(document.querySelectorAll("#log .msg.assistant")).map((n) => ({ text: n.innerText.replace(/\\s+/g, " ").trim(), items: n.querySelectorAll("li").length, raw: n.raw }))`);

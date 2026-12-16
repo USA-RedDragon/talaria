@@ -34,6 +34,8 @@ const open = require("../cdp.js").launch(bin, dir);
     await until(`document.querySelectorAll('#sessions a.go[href="#/s/pc/injected"]').length === 1`, "the chat list");
     await ev(`location.hash = "#/s/pc/injected"`);
     await until(`document.querySelectorAll("#log .msg.user:not(.pending)").length >= 3 && document.querySelectorAll("#log .notice").length >= 4`, tag + ": the rows drawn");
+    // The log stays hidden while the chat is placed, and innerText of hidden rows is empty.
+    await c.target.ready("#log .msg.user:not(.pending)");
     const got = await ev(`(() => ({
       bubbles: Array.from(document.querySelectorAll("#log .msg.user:not(.pending)")).map((n) => n.innerText.trim()),
       queued: Array.from(document.querySelectorAll("#log .msg.user.pending")).map((n) => n.innerText.trim()),

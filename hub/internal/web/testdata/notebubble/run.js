@@ -19,6 +19,8 @@ const { proc, connect } = require("../cdp.js").launch(bin, dir);
   await c.load(url + "/auth/login?next=/", `document.getElementById("sessions").children.length > 0`, "the chat list");
   await ev(`location.hash = "#/s/pc/s9"; 1`);
   await c.until(`document.querySelectorAll("#log .msg.user").length >= 2 && document.querySelectorAll("#log .notice").length >= 1`, "the chat to be drawn");
+  // The log stays hidden while the chat is placed, and innerText of hidden rows is empty.
+  await c.target.ready("#log .msg.user");
   for (const [name, w, h, mobile] of [["412", 412, 915, true], ["desktop", 1280, 800, false]]) {
     for (const scheme of ["light", "dark"]) {
       await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: mobile ? 2.625 : 1, mobile });
