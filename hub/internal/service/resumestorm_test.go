@@ -84,9 +84,18 @@ func TestUnansweredCommandDoesNotSayRestarting(t *testing.T) {
 // A slash command Hermes answers slowly, within the long bound, is answered
 // once, not failed and not run again.
 func TestSlowCommandIsSentAndAnswered(t *testing.T) {
-	t.Parallel()
 	e := setup(t, service.Options{StallAfter: 100 * time.Millisecond, CallTimeout: 150 * time.Millisecond,
 		LongCallTimeout: 10 * time.Second})
+	// Open the chat before the parallel phase. A cold websocket handshake
+	// contending with the whole suite can hit the short call deadline before
+	// slash.exec even starts; only the command should be slow here.
+	ch, stop, err := e.svc.Attach(t.Context(), userAlice, backendPC, sLive, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	until(t, ch, hub.KindSnapshot)
+	t.Parallel()
 	e.gw.SlowCommand(600 * time.Millisecond)
 	res, err := e.svc.Prompt(context.Background(), userAlice, backendPC, sLive, cmdUsage)
 	if err != nil || !res.Command || res.Output != tokensAnswer {
