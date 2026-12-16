@@ -19,7 +19,7 @@ const preload = `() => {
   window.__kinds = [];
   window.EventSource = function (u, o) {
     const s = new E(u, o);
-    s.addEventListener("message", (m) => { try { const e = JSON.parse(m.data); window.__kinds.push({ k: e.kind, u: String(u).split("/").slice(-2, -1)[0] }); } catch (_) { /* not ours */ } });
+    s.addEventListener("message", (m) => { try { const e = JSON.parse(m.data); if (!e.provisional) window.__kinds.push({ k: e.kind, u: String(u).split("/").slice(-2, -1)[0] }); } catch (_) { /* not ours */ } });
     return s;
   };
   window.EventSource.prototype = E.prototype;
@@ -76,8 +76,10 @@ const { proc, connect } = driver();
   // The page's clock runs ahead by skew ms from here on, as ten minutes passing would.
   const skew = (ms) => ev(`(() => { const n = window.__now0 || (window.__now0 = Date.now.bind(Date)); window.__skew = ${ms}; Date.now = () => n() + window.__skew; return 1; })()`);
   // pending lists the bubbles that read as sending: dimmed, without a time.
-  const pending = () => ev(`Array.from(document.querySelectorAll("#log .msg.user.pending")).map((b) => b.innerText.trim())`);
-  const bubbles = (text) => ev(`Array.from(document.querySelectorAll("#log .msg.user")).filter((b) => b.innerText.includes(${JSON.stringify(text)})).length`);
+  const target = require("../target.js")(ev);
+  // An empty result is valid, but only once the transcript itself is visible.
+  const pending = async () => (await target.texts("#log", {within:".msg.user.pending"})).map(s => s.trim());
+  const bubbles = async text => (await target.texts("#log", {within:".msg.user"})).filter(s => s.includes(text)).length;
   // A chat is drawn when its title shows and its rows are there, not a loading state.
   // The hub's word on the chat came: a snapshot, or snapshot.same for a
   // chat the page shows as it is.

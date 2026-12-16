@@ -2,15 +2,17 @@
 // Shared by CDP and BiDi. Resolve the selector again on every frame: a
 // snapshot can replace the node between two attempts. Do not replay actions.
 module.exports = (ev) => {
-  async function run(selector, action, {timeout = Number(process.env.CDP_TIMEOUT_MS) || 30000, min = 1, enabled} = {}) {
+  async function run(selector, action, {timeout = Number(process.env.CDP_TIMEOUT_MS) || 30000, min = 1, enabled, within, label} = {}) {
     const end = Date.now() + timeout;
     for (;;) {
       const result = await ev(`(() => {
-        const nodes = [...document.querySelectorAll(${JSON.stringify(selector)})];
+        const nodes = [...document.querySelectorAll(${JSON.stringify(selector)})]
+          .filter(n => ${label ? `n.textContent.trim() === ${JSON.stringify(label)}` : 'true'});
         const all = ${action === "texts"};
         if (nodes.length < ${min}) return {state: 'detached (' + nodes.length + ' found)'};
-        const first = nodes[0];
-        const checks = all ? nodes : [first];
+        const first = nodes.find(n => n.checkVisibility({visibilityProperty:true, opacityProperty:true})) || nodes[0];
+        const children = ${within ? `Array.from(first.querySelectorAll(${JSON.stringify(within)}))` : 'nodes'};
+        const checks = all ? children : [first];
         const control = ${enabled ? `document.querySelector(${JSON.stringify(enabled)})` : 'first'};
         for (const n of checks.concat(control)) {
           if (!n?.isConnected) return {state: 'detached'};
@@ -19,7 +21,8 @@ module.exports = (ev) => {
         }
         switch (${JSON.stringify(action)}) {
           case 'text': return {value:first.textContent};
-          case 'texts': return {value:nodes.map(n => n.innerText)};
+          case 'innerText': return {value:first.innerText};
+          case 'texts': return {value:children.map(n => n.innerText)};
           case 'click': first.click(); return {value:true};
           case 'point': {
             if (first.closest('#log') && window.HubLogSettled && !window.HubLogSettled()) return {state:'moving'};
@@ -35,5 +38,5 @@ module.exports = (ev) => {
       await ev('new Promise(done => { const timer = setTimeout(() => done(true), 100); requestAnimationFrame(() => { clearTimeout(timer); done(true); }); })');
     }
   }
-  return Object.fromEntries(['ready','text','texts','click','point'].map(action => [action, (sel, opts) => run(sel, action, opts)]));
+  return Object.fromEntries(['ready','text','innerText','texts','click','point'].map(action => [action, (sel, opts) => run(sel, action, opts)]));
 };

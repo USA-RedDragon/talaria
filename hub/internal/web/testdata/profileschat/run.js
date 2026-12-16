@@ -136,8 +136,10 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
   }
   if (mode === "two" || mode === "nonadmin") {
     await ev(`document.querySelector("#qpanel .qdesc").open = true`);
-    await ev(`(() => { const t = document.querySelector('#qpanel textarea[aria-label="Description of haiku"]'); t.focus(); t.value = ${JSON.stringify(REWORD)}; t.dispatchEvent(new Event("input", { bubbles: true })); t.dispatchEvent(new Event("change", { bubbles: true })); t.blur(); return 1; })()`);
-    await until(`document.querySelector("#qpanel .qdesc > summary").textContent === "haiku (changed for this chat)"`, "the reworded route");
+    await ev(`(() => { const t = document.querySelector('#qpanel textarea[aria-label="Description of haiku"]'); window.editedRoute = t; t.focus(); t.value = ${JSON.stringify(REWORD)}; t.dispatchEvent(new Event("input", { bubbles: true })); t.dispatchEvent(new Event("change", { bubbles: true })); t.blur(); return 1; })()`);
+    // Input changes the summary immediately. Only the PUT response redraws
+    // the textarea, so do not race another settings write against that one.
+    await until(`!window.editedRoute.isConnected && document.querySelector("#qpanel .qdesc > summary").textContent === "haiku (changed for this chat)"`, "the saved route wording");
   }
   await shot("5c", async (w) => {
     await ev(`document.getElementById("qpanel").scrollTop = 0`);

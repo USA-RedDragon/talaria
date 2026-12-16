@@ -24,7 +24,7 @@ const preload = `() => {
   window.__kinds = [];
   window.EventSource = function (u, o) {
     const s = new E(u, o);
-    s.addEventListener("message", (m) => { try { const e = JSON.parse(m.data); window.__kinds.push({ k: e.kind, u: String(u).split("/").slice(-2, -1)[0] }); } catch (_) { /* not ours */ } });
+    s.addEventListener("message", (m) => { try { const e = JSON.parse(m.data); if (!e.provisional) window.__kinds.push({ k: e.kind, u: String(u).split("/").slice(-2, -1)[0] }); } catch (_) { /* not ours */ } });
     return s;
   };
   window.EventSource.prototype = E.prototype;
