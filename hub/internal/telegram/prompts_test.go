@@ -684,3 +684,35 @@ func TestLoginGrantMethodPicker(t *testing.T) {
 		t.Fatalf("answer = %+v", got)
 	}
 }
+
+func passkeyCard() map[string]any {
+	return map[string]any{kPromptID: "pk", kKind: kindApproval, kChoices: []string{hub.ChoiceOnce, hub.ChoiceSession, hub.ChoiceDevice, hub.ChoiceDeny},
+		"passkey_grant": map[string]any{"device_id": "d1", "device_name": pcLabel, "rp_id": "login.example.com",
+			"origin": "https://login.example.com", "account": "Jacob"}}
+}
+
+// A passkey card in Telegram carries the mockup's choices, and says plainly
+// that an answer here is unverified: it never claims the sign-ins tell the
+// site the person verified.
+func TestPasskeyGrantCardIsUnverifiedInTelegram(t *testing.T) {
+	t.Parallel()
+	h := startBot(t, nil)
+	sid := h.startTurn(t)
+	h.hub.emit(t, sid, hub.KindApprovalRequest, passkeyCard())
+	req := h.tg.wait(mSend, "Let Talaria sign in to login.example.com")
+	for _, want := range []string{pcLabel, "Jacob", "Sites that use login.example.com may then be able to sign you in.",
+		"Without a fresh sign-in, the approval is unverified. Sites that require verification may refuse to sign you in."} {
+		if !strings.Contains(req.text(), want) {
+			t.Fatalf("card %q lacks %q", req.text(), want)
+		}
+	}
+	if strings.Contains(req.text(), "tell the site you verified it") {
+		t.Fatalf("an unverified card claims verification: %q", req.text())
+	}
+	if got := labels(req); !slices.Equal(got, []string{"Once", "This chat", "Always for this site", lblDeny}) {
+		t.Fatalf("labels = %v", got)
+	}
+}
+
+const pcLabel = "upstairs-pc"
+const kindApproval = "approval"
