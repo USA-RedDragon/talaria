@@ -1,4 +1,4 @@
-assertion/assertion.go	106	89
+assertion/assertion.go	106	88
 cmd/acp.go	29	1
 cmd/acphost.go	57	23
 cmd/autoupdate.go	75	58
@@ -46,7 +46,7 @@ internal/autoupdate/daemon.go	71	63
 internal/autoupdate/notice.go	24	23
 internal/autoupdate/release.go	109	86
 internal/browser/bidi/bidi.go	51	0
-internal/browser/broker/broker.go	323	278
+internal/browser/broker/broker.go	324	279
 internal/browser/broker/peercred_linux.go	13	9
 internal/browser/grants/gate.go	204	182
 internal/browser/grants/keys.go	19	17
@@ -85,7 +85,7 @@ internal/device/trace_unix.go	3	2
 internal/device/transfer.go	42	32
 internal/diskfree/diskfree_linux.go	21	16
 internal/executor/executor.go	141	127
-internal/executor/holder_unix.go	106	88
+internal/executor/holder_unix.go	106	80
 internal/executor/owner_unix.go	103	82
 internal/executor/punch_linux.go	8	7
 internal/executor/reserve_linux.go	4	3
@@ -110,7 +110,7 @@ internal/hermesbuild/launch.go	65	62
 internal/hermesbuild/relocate.go	38	31
 internal/hubapi/hubapi.go	92	83
 internal/legacy/legacy.go	8	8
-internal/mcp/mcp.go	519	451
+internal/mcp/mcp.go	519	453
 internal/mcp/mcptest/fake.go	136	113
 internal/oci/extract.go	130	106
 internal/oci/ocitest/ocitest.go	127	118
