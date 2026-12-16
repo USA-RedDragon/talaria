@@ -123,6 +123,27 @@ const page = (rows, more) => ({ rows, has_before: !!(more && more.before), has_a
     assert.strictEqual(c.dividerKey(), "k6");
   }
 
+  // A parked turn finished while we were away. History has its reply before
+  // the fresh snapshot, but no stored row for the steer the page handed off.
+  for (const after of [false, true]) {
+    const { c, log } = make(async () => page(rowsOf(1, 6), {after}));
+    c.event("snapshot", {messages: rowsOf(1, 4), running: true, pending: []});
+    const opening = c.openAt({next_key: "k6"});
+    const bubble = c.userText("steer stored out of sight", true);
+    const p = c.pending.find(x => x.bubble === bubble);
+    Object.assign(p, {id: "steer-local", at: Date.now(), steered: true});
+    await opening;
+    assert.equal(c.pending.length, 1, "history dropped the unconfirmed steer");
+    if (after) c.latest();
+    c.event("snapshot", {messages: rowsOf(1, 6), running: false, pending: []});
+    assert.deepStrictEqual(Array.from(c.pending, x => x.text), [p.text]);
+    assert.ok(log.contains(c.pending[0].bubble));
+    const messages = rowsOf(1, 6);
+    messages[4].submission_id = p.id;
+    c.event("snapshot", {messages, running: false, pending: []});
+    assert.equal(c.pending.length, 0, "confirmed steer still pending");
+  }
+
   // A late /history result must not overwrite the next chat's shared log.
   {
     let finish;

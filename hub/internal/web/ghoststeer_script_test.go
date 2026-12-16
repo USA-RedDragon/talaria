@@ -68,6 +68,9 @@ func ghostSteer(t *testing.T, bin string) {
 			if a.verb == pokeStart {
 				e.gw.StartElsewhere(a.chat, "tui-"+a.chat, "long job in "+a.chat, false, true)
 			} else {
+				if a.chat == "hidden" {
+					e.gw.StoreReply(a.chat, "Reply before snapshot")
+				}
 				e.gw.FinishTurn(a.chat)
 			}
 			close(a.done)

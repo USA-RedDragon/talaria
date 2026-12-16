@@ -25,6 +25,13 @@ const preload = `() => {
   window.__kinds = [];
   window.EventSource = function (u, o) {
     const s = new E(u, o);
+    // Hold delivery, not the connection. Replay the original events in order
+    // only after /history has drawn the reply absent from the parked log.
+    if (String(u).includes("/hidden/")) s.addEventListener("message", m => {
+      if (!window.__held) return;
+      m.stopImmediatePropagation();
+      window.__held.push(() => s.dispatchEvent(new MessageEvent("message", { data: m.data, lastEventId: m.lastEventId })));
+    });
     s.addEventListener("message", (m) => { try { const e = JSON.parse(m.data); window.__kinds.push({ k: e.kind, u: String(u).split("/").slice(-2, -1)[0] }); } catch (_) { /* not ours */ } });
     return s;
   };
@@ -149,8 +156,16 @@ const { proc, connect } = driver();
   await send("steer stored out of sight");
   await sentToTurn(1);
   await open("elsewhere", "Other");
+  // Pin the pre-finish tail instead of depending on the phone's dwell timer.
+  assert.ok(await ev(`(async () => {
+    const {csrf} = await (await fetch("/api/me")).json();
+    return (await fetch("/api/sessions/pc/hidden/read", {method: "PUT", headers: {"X-CSRF-Token": csrf, "Content-Type": "application/json"}, body: JSON.stringify({unread:false})})).ok;
+  })()`));
   await hit("/finish/hidden");
-  await open("hidden", "Hidden", `!(${steered})`);
+  const from = await ev(`(() => { window.__held = []; location.hash = "#/s/pc/hidden"; return window.__kinds.length; })()`);
+  await until(`window.__held.length && document.querySelector("#log").innerText.includes("Reply before snapshot")`, "history reply before snapshot");
+  await ev(`(() => { const held = window.__held; window.__held = null; held.forEach(deliver => deliver()); return true; })()`);
+  await until(`${heard("hidden", from)} && !(${steered})`, "hidden snapshot after history");
   assert.deepStrictEqual(await pending(), ["steer stored out of sight"], kind + ": a steer sent a moment ago and not stored yet is kept");
   await skew(6 * 60 * 1000);
   await open("elsewhere", "Other");

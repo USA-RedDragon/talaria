@@ -194,10 +194,17 @@ window.HubChatSession = (() => {
       // loadWindow draws a page of rows in place of the log: the chat as it is around a row, with what
       // lies before and after it still to come.
       loadWindow(data, divider) {
+        // A history page has no pending list. Keep the local submissions it
+        // doesn't confirm, including their send callbacks and preview URLs.
+        const rows = data.rows || [];
+        const pending = this.unconfirmed(rows);
+        this.keep = new Set(pending.flatMap(p => (p.atts || []).map(a => a.url)).filter(Boolean));
         this.reset();
+        this.urls.push(...this.keep);
+        this.keep = null;
+        this.pending = pending;
         this.loaded = true;
         this.calls = new Map();
-        const rows = data.rows || [];
         this.filling = true;
         try {
           for (const m of rows) this.row(m);
@@ -207,12 +214,25 @@ window.HubChatSession = (() => {
         }
         this.turn = null;
         this.groupTools(null);
-        if (!data.has_after) this.placeKept();
+        if (!data.has_after) this.placeTail();
         this.win = { before: !!data.has_before, after: !!data.has_after, first: rows.length ? rows[0].key : "", last: rows.length ? rows[rows.length - 1].key : "" };
         if (data.has_before) this.earlier = { win: true, cursor: "", busy: false, done: false };
         this.attachScroll();
         this.setDivider(divider === undefined ? this.divKey : divider);
         if (this.shown()) this.scroll.refresh();
+      }
+
+      unconfirmed(rows) {
+        return window.HubReconcile.carry(this.pending, { messages: rows })
+          .filter(c => c.act === "again").map(c => c.p);
+      }
+
+      placeTail() {
+        for (const p of this.pending) {
+          this.add(p.bubble);
+          if (p.label) p.bubble.after(p.label);
+        }
+        this.placeKept();
       }
 
       // A gateway with an unnumbered snapshot still supplies history keys.
@@ -296,6 +316,8 @@ window.HubChatSession = (() => {
           this.turn = null;
           if (r.rows.length) w.last = r.rows[r.rows.length - 1].key;
           w.after = !!r.has_after && r.rows.length > 0;
+          this.pending = this.unconfirmed(r.rows);
+          if (!w.after) this.placeTail();
           if (this.divKey && !this.log.querySelector(".new")) this.setDivider(this.divKey);
           if (this.shown()) this.scroll.refresh();
           this.marker?.check();
