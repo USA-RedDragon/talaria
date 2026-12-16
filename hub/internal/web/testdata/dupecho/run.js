@@ -91,7 +91,7 @@ const { proc, connect } = driver();
   const heard = (id, from) => `window.__kinds.slice(${from}).some((k) => k.u === "${id}" && (k.k === "snapshot" || k.k === "snapshot.same"))`;
   const open = async (id, title, ready) => {
     const from = await ev(`(() => { const n = window.__kinds.length; location.hash = "#/s/pc/${id}"; return n; })()`);
-    await until(`location.hash === "#/s/pc/${id}" && document.getElementById("title").textContent === ${JSON.stringify(title)} && !document.querySelector("#log .loading") && document.querySelectorAll("#log .msg").length > 0 && ${heard(id, from)}${ready ? " && (" + ready + ")" : ""}`, `${id} to be drawn`);
+    await until(`location.hash === "#/s/pc/${id}" && document.getElementById("title").textContent === ${JSON.stringify(title)} && !document.querySelector("#log .loading") && document.querySelector("#log .msg")?.checkVisibility({visibilityProperty:true}) && ${heard(id, from)}${ready ? " && (" + ready + ")" : ""}`, `${id} to be drawn`);
     await frames(4);
   };
   const send = async (text) => {
@@ -140,7 +140,7 @@ const { proc, connect } = driver();
   const reload = async (what, ready) => {
     await ev(`(window.__old = true)`);
     await c.reload();
-    await until(`!window.__old && document.getElementById("title").textContent === "Dup chat" && !document.querySelector("#log .loading") && ${heard("dup", 0)}${ready ? " && (" + ready + ")" : ""}`, "the chat after a reload: " + what);
+    await until(`!window.__old && document.getElementById("title").textContent === "Dup chat" && !document.querySelector("#log .loading") && document.querySelector("#log .msg")?.checkVisibility({visibilityProperty:true}) && ${heard("dup", 0)}${ready ? " && (" + ready + ")" : ""}`, "the chat after a reload: " + what);
     await settled(what);
   };
   // Reload while the turn runs, at each step of it: A only in the open turn, after a tool round, with B sent and

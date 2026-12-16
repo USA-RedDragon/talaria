@@ -218,6 +218,9 @@ const cases = {
   async olderAbove() {
     const a = await make("a"); await a.seed(SEED); await a.reopen();
     await gated(a, ["history?before="]);
+    // The tail can be stationary while the around page is still in flight.
+    // Do not send the wheel to hidden rows or the previous scroll range.
+    await a.until(`${ready} && document.querySelector('#log .new') && window.HubLogSettled()`, "visible divider before paging");
     const p = await a.centre(); await a.b.wheel(p.x, p.y, -10000);
     await a.until(`!!gates['history?before='] && ${a.log()}.scrollTop === 0`, "older response held");
     const at = `window.firstRow.getBoundingClientRect().top`;
