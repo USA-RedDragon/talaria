@@ -137,6 +137,9 @@ type Options struct {
 	HelloTimeout   time.Duration
 	SilenceTimeout time.Duration
 	StableAfter    time.Duration
+	// Now is the clock the silence check reads; nil means time.Now. Tests
+	// inject a virtual one so CPU load cannot make a live leg look silent.
+	Now func() time.Time
 	// ResumeBuffer is the most output bytes per command that the device
 	// keeps for a resume (version 3) until the plugin confirms them.
 	ResumeBuffer int
@@ -272,6 +275,9 @@ func New(opts Options) (*Client, error) {
 	setDefault(&opts.HelloTimeout, protocol.HelloTimeout)
 	setDefault(&opts.SilenceTimeout, SilenceTimeout)
 	setDefault(&opts.StableAfter, StableAfter)
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
 	setDefault(&opts.MaxGrace, DefaultMaxGrace)
 	if opts.ResumeBuffer <= 0 {
 		opts.ResumeBuffer = DefaultResumeBuffer
@@ -537,7 +543,7 @@ func (s *session) pong(n int64) {
 	}
 }
 
-func (s *session) touch() { s.lastSeen.Store(time.Now().UnixNano()) }
+func (s *session) touch() { s.lastSeen.Store(s.c.opts.Now().UnixNano()) }
 
 // serveOnce runs one connection. It returns how long the connection was
 // up after the welcome, and why it ended.
@@ -821,8 +827,8 @@ func (s *session) appPings(ctx context.Context) {
 			return
 		case <-pingT.C:
 			s.ping(ctx)
-		case now := <-checkT.C:
-			if silent := now.Sub(time.Unix(0, s.lastSeen.Load())); silent >= s.c.opts.SilenceTimeout {
+		case <-checkT.C:
+			if silent := s.c.opts.Now().Sub(time.Unix(0, s.lastSeen.Load())); silent >= s.c.opts.SilenceTimeout {
 				slog.Warn("No message from the device plugin; dropping the exec leg", "silent", silent.Round(time.Millisecond))
 				s.drop("no message")
 				return

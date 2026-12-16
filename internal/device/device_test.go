@@ -495,6 +495,7 @@ func TestAnswersPing(t *testing.T) {
 func TestSendsPingsAndStaysUpWithPongs(t *testing.T) {
 	t.Parallel()
 	var pings atomic.Int32
+	var advance func()
 	f := &fakeHub{handler: func(ctx context.Context, conn *websocket.Conn, _ protocol.Hello) {
 		var last int64
 		for {
@@ -510,6 +511,7 @@ func TestSendsPingsAndStaysUpWithPongs(t *testing.T) {
 				}
 				last = p.Seq
 				pings.Add(1)
+				advance()
 				writeJSON(ctx, conn, protocol.Ping{Type: protocol.TypePong, Seq: p.Seq})
 			}
 		}
@@ -517,12 +519,14 @@ func TestSendsPingsAndStaysUpWithPongs(t *testing.T) {
 	srv := serve(t, f)
 	opts := options(t, srv.URL, t.TempDir())
 	opts.PingInterval = 20 * time.Millisecond
-	// The silence timeout is a wall-clock bound on a real socket round
-	// trip. At 10x the ping interval a loaded -race run (GOMAXPROCS=2,
-	// parallel packages) stalled past it and dropped a healthy connection.
-	// The test never waits for it: it ends at the 20th ping. TestDropsSilentPlugin
-	// covers the drop itself.
-	opts.SilenceTimeout = time.Minute
+	// The 200ms silence bound is real but runs on virtual time: the clock
+	// moves one ping interval per ping the hub receives, so the silence a
+	// pong must beat is at most one interval however slow the machine is.
+	opts.SilenceTimeout = 200 * time.Millisecond
+	var virtual atomic.Int64
+	origin := time.Now()
+	opts.Now = func() time.Time { return origin.Add(time.Duration(virtual.Load())) }
+	advance = func() { virtual.Add(int64(opts.PingInterval)) }
 	start(t, opts)
 	waitFor(t, "20 pings", func() bool { return pings.Load() >= 20 })
 	if n := f.conns.Load(); n != 1 {
@@ -559,6 +563,44 @@ func TestDropsSilentPlugin(t *testing.T) {
 		t.Fatal("silent plugin not dropped")
 	}
 	waitFor(t, "a reconnect", func() bool { return f.conns.Load() >= 2 })
+}
+
+// The silence bound reads the injected clock, not the wall clock: a hub
+// that stays quiet while virtual time passes SilenceTimeout is dropped.
+func TestSilenceBoundFollowsTheInjectedClock(t *testing.T) {
+	t.Parallel()
+	closed := make(chan websocket.StatusCode, 4)
+	f := &fakeHub{handler: func(ctx context.Context, conn *websocket.Conn, _ protocol.Hello) {
+		for {
+			if _, _, err := conn.Read(ctx); err != nil {
+				closed <- websocket.CloseStatus(err)
+				return
+			}
+		}
+	}}
+	srv := serve(t, f)
+	opts := options(t, srv.URL, t.TempDir())
+	opts.PingInterval = time.Hour
+	opts.SilenceTimeout = 200 * time.Millisecond
+	var virtual atomic.Int64
+	origin := time.Now()
+	opts.Now = func() time.Time { return origin.Add(time.Duration(virtual.Load())) }
+	start(t, opts)
+	waitFor(t, "a connection", func() bool { return f.conns.Load() >= 1 })
+	select {
+	case code := <-closed:
+		t.Fatalf("dropped (%d) with no virtual time passed", code)
+	case <-time.After(300 * time.Millisecond): // real time alone must not drop it
+	}
+	virtual.Add(int64(200 * time.Millisecond))
+	select {
+	case code := <-closed:
+		if code != protocol.ClosePingTimeout {
+			t.Errorf("close code = %d, want %d", code, protocol.ClosePingTimeout)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("silent plugin not dropped after virtual time passed")
+	}
 }
 
 func TestControlPingTimeout(t *testing.T) {
