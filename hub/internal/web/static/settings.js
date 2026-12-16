@@ -48,6 +48,8 @@ window.HubSettings = (ctx) => {
   let note = "";
   // grants are the sign-in grants of each open computer by device id: {state, data, msg}.
   const grants = {};
+  // passkeys are each open computer's passkey grants and activity: {state, data, msg}.
+  const passkeys = {};
   // inPane is true on a phone while a section shows instead of the list.
   let inPane = false;
 
@@ -257,6 +259,7 @@ window.HubSettings = (ctx) => {
     box.append(dl);
     if (d.last_close) box.append(el("p", "hint", closeText(d.last_close)));
     if (d.paired) box.append(grantsSection(d));
+    if (d.paired) box.append(passkeySection(d));
     box.append(editing === d.id ? renameForm(d) : confirming === d.id ? removeConfirm(d) : rowActs(d));
     return box;
   }
@@ -266,6 +269,7 @@ window.HubSettings = (ctx) => {
   async function loadGrants(d) {
     if (d.kind === "sandbox" || !d.paired) return;
     grants[d.id] = { state: "loading" };
+    loadPasskeys(d.id);
     try {
       grants[d.id] = { state: "ok", data: await api("GET", "/api/computers/" + encodeURIComponent(d.id) + "/login-grants") };
     } catch (e) {
@@ -361,6 +365,78 @@ window.HubSettings = (ctx) => {
       rows.append(row);
     }
     sec.append(rows);
+    return sec;
+  }
+
+  // passkeySection lists the sites whose WebAuthn prompts this computer's
+  // Talaria passkey may answer, and its passkey activity, as the approved
+  // mockup shows them.
+  function passkeySection(d) {
+    const sec = el("div", "set-grants");
+    sec.append(el("h3", "", "Passkeys on this computer"));
+    const g = passkeys[d.id];
+    if (!g || g.state === "loading") {
+      sec.append(el("p", "hint", "Loading..."));
+      return sec;
+    }
+    if (g.state === "offline") {
+      sec.append(el("p", "hint", "Computer is offline"));
+      return sec;
+    }
+    if (g.state === "old") {
+      sec.append(el("p", "hint", "This computer's talaria is too old to keep passkey grants. Update talaria on it."));
+      return sec;
+    }
+    if (g.state === "error") {
+      sec.append(el("p", "err", "Could not load the passkey list" + (g.msg ? ": " + g.msg : "")));
+      return sec;
+    }
+    const items = g.data.grants || [];
+    if (!items.length) {
+      sec.append(el("p", "hint", "No site is allowed. When the agent asks to sign in with the Talaria passkey, the card in the chat lets you allow it."));
+    }
+    const rows = el("div", "set-rows");
+    for (const x of items) {
+      const row = el("div", "set-row set-grant");
+      const top = el("span", "set-top");
+      top.append(el("span", "nm", x.rp_id), el("span", "pill", { once: "Once", session: "This chat", job: "This scheduled job" }[x.scope] || "Always for this site"));
+      const meta = el("span", "meta");
+      meta.append(el("span", "", "Approval ID: " + (x.approval_id || "None")));
+      meta.append(el("span", "", x.verified
+        ? "Verification time: " + new Date((x.auth_time || 0) * 1000).toLocaleString()
+        : "Verification time: Not verified"));
+      meta.append(el("span", "", x.last_used ? "last used " + ago(x.last_used) : "never used"));
+      const acts = el("div", "acts");
+      acts.append(button("danger-text", "Revoke", () => revokePasskey(d, x.rp_id, x.origin)));
+      row.append(top, meta, acts);
+      rows.append(row);
+    }
+    if (rows.childElementCount) sec.append(rows);
+    const activity = g.data.audit || [];
+    const h = el("h3", "", "Passkey activity");
+    sec.append(h);
+    if (!activity.length) {
+      sec.append(el("p", "hint", "No activity yet."));
+      return sec;
+    }
+    const list = el("div", "set-rows");
+    for (const a of activity.slice(0, 50)) {
+      const row = el("div", "set-row set-grant");
+      const top = el("span", "set-top");
+      top.append(el("span", "nm", a.result || ""));
+      const meta = el("span", "meta");
+      meta.append(el("span", "", new Date(a.time || 0).toLocaleString()));
+      meta.append(el("span", "", String(a.site || "")));
+      meta.append(el("span", "", [a.scope, "This computer", a.action || "Sign-in"].filter(Boolean).join(" · ")));
+      meta.append(el("span", "", "Approval ID: " + (a.grant || "None")));
+      meta.append(el("span", "", a.auth_time
+        ? "Verification time: " + new Date(a.auth_time * 1000).toLocaleString()
+        : "Verification time: Not verified"));
+      if (a.mode) meta.append(el("span", "", a.mode));
+      row.append(top, meta);
+      list.append(row);
+    }
+    sec.append(list);
     return sec;
   }
 

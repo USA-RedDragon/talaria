@@ -24,6 +24,7 @@ window.HubApprovals = (() => {
   function model(rec) {
     const p = rec.prompt || {};
     const lg = p.login_grant && typeof p.login_grant === "object" ? p.login_grant : null;
+    const pkg = p.passkey_grant && typeof p.passkey_grant === "object" ? p.passkey_grant : null;
     const out = { icon: "lock", title: "Approval:", blocks: [], lines: [], idle: !rec.closed && rec.allowed === null };
     out.status = rec.head;
     if (rec.allowed === true) out.tone = "ok";
@@ -49,6 +50,7 @@ window.HubApprovals = (() => {
         else head.push({ code: command });
       } else if (words) head.push(words);
       else if (lg && lg.host) head.push("Sign in with the saved login on ", { code: String(lg.host) });
+      else if (pkg && pkg.rp_id) head.push("Sign in with the Talaria passkey on ", { code: String(pkg.rp_id) });
       if (p.subagent) head.push(" ", { chip: "Subagent" }, " " + p.subagent);
       if (head.length) out.lines.push({ parts: head, closed: true });
       const why = p.rule ? p.rule + (p.reason ? ": " + line(p.reason) : "") : command ? words : "";
@@ -64,6 +66,10 @@ window.HubApprovals = (() => {
     if (p.rule) rows.push({ k: "Rule", v: p.rule });
     if (lg && lg.host) rows.push({ k: "Site", v: [{ code: String(lg.host) }] });
     if (lg && lg.device_name) rows.push({ k: "Computer", v: String(lg.device_name) });
+    if (pkg) {
+      rows.push({ k: "Site", v: [{ code: String(pkg.rp_id) }] });
+      if (pkg.device_name) rows.push({ k: "Computer", v: String(pkg.device_name) });
+    }
     const reason = String(p.reason || "").split("\n").map((t) => t.trim()).filter(Boolean).join(" ");
     if (reason) rows.push({ k: "Why", v: reason });
     else if (words && !p.rule) rows.push({ k: "Action", v: words });
@@ -78,6 +84,17 @@ window.HubApprovals = (() => {
   // a code source says the chat and always grants cover that source.
   function approvalButtons(choices, p, button) {
     const src = p.grant_source ? String(p.grant_source) : "";
+    if (p.passkey_grant && typeof p.passkey_grant === "object" && !src) {
+      const jobs = "Scheduled jobs on this computer sign in to this site without asking you until you revoke access.";
+      const names = { once: "Once", session: "This chat", device: "Always for this site", deny: "Deny" };
+      const smalls = { once: "One sign-in only.", session: "Only for requests from this chat.", device: jobs, deny: "" };
+      const ordered = [...choices.filter((x) => x !== "deny"), ...choices.filter((x) => x === "deny")];
+      return ordered.map((c) => {
+        const b = button(c === "deny" ? "danger" : c === "once" ? "primary" : "", names[c] || c, { choice: c });
+        if (smalls[c]) b.title = smalls[c];
+        return b;
+      });
+    }
     const names = {
       once: "Allow once",
       session: src ? "Allow code from " + src + " in this chat" : "Allow in this chat",
@@ -222,14 +239,16 @@ window.HubApprovals = (() => {
       // A sign-in card (the agent asks to sign in with the saved login on a site) is drawn from the fields the hub
       // checked, never from the agent's text.
       const lg = !clarify && p.login_grant && typeof p.login_grant === "object" ? p.login_grant : null;
-      const computer = lg ? lg.device_name || "" : "";
+      const pkg = !clarify && p.passkey_grant && typeof p.passkey_grant === "object" ? p.passkey_grant : null;
+      const computer = lg ? lg.device_name || "" : pkg ? pkg.device_name || "" : "";
       let method = "";
-      box.append(el("b", "", clarify ? "Question" : lg ? "Sign in with the saved login on " + String(lg.host || "") + "?" : words("approval")));
+      box.append(el("b", "", clarify ? "Question" : lg ? "Sign in with the saved login on " + String(lg.host || "") + "?" :
+        pkg ? "Let Talaria sign in to " + String(pkg.rp_id || "") + "?" : words("approval")));
       // A smart approval card comes in parts (Hermes sends rule, reason, the subagent's goal and the source as
       // fields of their own): who asks, then Rule, Why and Source as a list, then the command. A Hermes that
       // sends only the description gets the one-sentence card below.
       const buttons = [];
-      const parted = !lg && !clarify && (p.rule || p.reason);
+      const parted = !lg && !pkg && !clarify && (p.rule || p.reason);
       if (lg) {
         const list = el("dl", "parts");
         list.append(el("dt", "", "Site"), el("dd", "", String(lg.host || "")));
@@ -260,6 +279,40 @@ window.HubApprovals = (() => {
           }
           box.append(pick);
         }
+      } else if (pkg) {
+        // The passkey card, drawn as the approved mockup shows it: the site,
+        // the account, the computer, the shared-sign-in warning, and the
+        // fresh-Authentik step that makes the approval verified.
+        const list = el("dl", "parts");
+        list.append(el("dt", "", "Site"), el("dd", "", String(pkg.origin || "")));
+        list.append(el("dt", "", "Account"), el("dd", "", String(pkg.account || "—")));
+        list.append(el("dt", "", "Computer"), el("dd", "", computer || "A computer this hub does not know"));
+        box.append(list);
+        box.append(el("div", "", "Sites that use " + String(pkg.rp_id || "") + " may then be able to sign you in."));
+        const step = el("div", "fillnote");
+        step.textContent = "Checking how fresh your sign-in is…";
+        box.append(step);
+        const jobs = "Scheduled jobs on this computer sign in to this site without asking you until you revoke access.";
+        if (deps.api) {
+          deps.api("GET", "/api/passkey-verification").then((v) => {
+            step.replaceChildren();
+            if (v && v.fresh) {
+              step.append(el("p", "", "Signed in with Authentik at " + new Date((v.signed_in_at || 0) * 1000).toLocaleString() + "."));
+              step.append(el("p", "", ""));
+              const strong = el("strong", "", "Sign-ins on this approval tell the site you verified it.");
+              step.append(strong);
+            } else {
+              step.append(el("p", "", "Sign in with Authentik again, then approve within five minutes."));
+              step.append(el("p", "", "Without a fresh sign-in, the approval is unverified. Sites that require " +
+                "verification may refuse to sign you in."));
+              const again = el("button", "primary", "Sign in with Authentik");
+              again.type = "button";
+              again.onclick = () => { location.href = "/auth/login?next=" + encodeURIComponent(location.pathname + location.search); };
+              step.append(again);
+            }
+          }).catch(() => { step.replaceChildren(el("p", "", "The site will ask for verification only if it needs it.")); });
+        }
+        void jobs;
       } else if (parted) {
         if (p.subagent) {
           const by = el("div", "by");

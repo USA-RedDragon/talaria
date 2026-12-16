@@ -86,6 +86,29 @@ func loginGrantBody(g *hub.LoginGrantCard) string {
 	return strings.Join(lines, "\n")
 }
 
+// passkeyGrantBody is the card that asks to answer a site's WebAuthn prompts
+// with the passkey this computer holds. A Telegram answer cannot verify the
+// approval with a fresh Authentik sign-in, so it says that plainly.
+func passkeyGrantBody(g *hub.PasskeyGrantCard) string {
+	computer := g.DeviceName
+	if computer == "" {
+		computer = "a computer this hub does not know"
+	}
+	lines := []string{
+		"<b>Let Talaria sign in to " + escapeHTML(truncate(g.RpID, 120)) + " with its own passkey?</b>",
+		"<b>Site:</b> " + escapeHTML(truncate(g.Origin, 300)),
+		"<b>Computer:</b> " + escapeHTML(truncate(computer, 80)),
+	}
+	if g.Account != "" {
+		lines = append(lines, "<b>Account:</b> "+escapeHTML(truncate(g.Account, 120)))
+	}
+	lines = append(lines,
+		"Sites that use "+escapeHTML(truncate(g.RpID, 120))+" may then be able to sign you in.",
+		"Sign-ins on this approval tell the site you verified it. Approving here is unverified: it carries no fresh "+
+			"Authentik sign-in, so sites that require verification may refuse to sign you in.")
+	return strings.Join(lines, "\n")
+}
+
 // loginGrantSaved says how many logins Firefox keeps for a site.
 func loginGrantSaved(n int) string {
 	switch {
@@ -215,6 +238,9 @@ func promptBody(p *hub.PromptInfo) string {
 	}
 	if p.LoginGrant != nil && p.Kind != hub.PromptClarify {
 		return loginGrantBody(p.LoginGrant)
+	}
+	if p.PasskeyGrant != nil && p.Kind != hub.PromptClarify {
+		return passkeyGrantBody(p.PasskeyGrant)
 	}
 	var parts []string
 	parted := p.Kind != hub.PromptClarify && (p.Rule != "" || p.Reason != "")
@@ -468,6 +494,9 @@ func promptKeyboard(prefix, key string, p hub.PromptInfo, picks []bool) *InlineK
 	if p.Kind != hub.PromptClarify && p.LoginGrant != nil {
 		return loginGrantKeyboard(cb, p)
 	}
+	if p.Kind != hub.PromptClarify && p.PasskeyGrant != nil {
+		return passkeyGrantKeyboard(cb, p)
+	}
 	if p.Kind != hub.PromptClarify {
 		choices := approvalChoices(p)
 		row := make([]InlineButton, 0, len(choices))
@@ -523,6 +552,41 @@ func promptKeyboard(prefix, key string, p hub.PromptInfo, picks []bool) *InlineK
 	}
 	last = append(last, InlineButton{Text: other, CallbackData: cb(tokOther)}, InlineButton{Text: "Skip", CallbackData: cb(tokSkip)})
 	return &InlineKeyboard{InlineKeyboard: append(rows, last)}
+}
+
+// passkeyGrantLabel names a choice of a passkey card.
+func passkeyGrantLabel(g *hub.PasskeyGrantCard, choice string) string {
+	switch choice {
+	case hub.ChoiceOnce:
+		return "Once"
+	case hub.ChoiceSession:
+		if g.JobID != "" {
+			return "This scheduled job"
+		}
+		return "This chat"
+	case hub.ChoiceDevice:
+		return "Always for this site"
+	}
+	return approvalLabel(hub.PromptInfo{}, choice)
+}
+
+// passkeyGrantKeyboard is the buttons of a passkey card: the allowing choices
+// only for a computer the hub knows, and Deny always.
+func passkeyGrantKeyboard(cb func(string) string, p hub.PromptInfo) *InlineKeyboard {
+	var rows [][]InlineButton
+	for i, c := range approvalChoices(p) {
+		if c == hub.ChoiceDeny || p.PasskeyGrant.DeviceName == "" {
+			continue
+		}
+		rows = append(rows, []InlineButton{{Text: passkeyGrantLabel(p.PasskeyGrant, c), CallbackData: cb(strconv.Itoa(i))}})
+	}
+	// Deny is the choice the hub records when the computer is unknown.
+	for i, c := range approvalChoices(p) {
+		if c == hub.ChoiceDeny {
+			rows = append(rows, []InlineButton{{Text: "Deny", CallbackData: cb(strconv.Itoa(i))}})
+		}
+	}
+	return &InlineKeyboard{InlineKeyboard: rows}
 }
 
 // loginGrantLabel names a choice of a sign-in card.
