@@ -61,6 +61,8 @@ class FakeBrowser:
         self.passkey_grants: dict[tuple[str, str], dict] = {}
         self.passkey_grants_unsupported = False
         self.passkey_creds: dict[str, bool] = {}
+        self.passkey_audit: list[dict] = []
+        self.passkey_cred_list: list[dict] = []
         self.passkey_account = ""
         self.grants_in_check = True
         self.saved_logins = 1
@@ -127,6 +129,14 @@ class FakeBrowser:
             if key not in self.passkey_grants and not args.get("session_ids") and not args.get("job_id"):
                 return {"ok": True, "result": {"armed": False}}
             return {"ok": True, "result": {"armed": True}}
+        if action == "list":
+            return {"ok": True, "result": {"grants": list(self.passkey_grants.values())}}
+        if action == "activity":
+            return {"ok": True, "result": {"audit": list(self.passkey_audit)}}
+        if action == "creds":
+            return {"ok": True, "result": {"creds": list(self.passkey_cred_list)}}
+        if action == "open":
+            return {"ok": True, "result": {"opened": args.get("window") in ("backups", "delete") and rp in self.passkey_creds}}
         if action == "add":
             grant = {"rp_id": rp, "origin": origin, "scope": str(args.get("scope") or "device"), "granted_at": 1,
                      "approval_id": "n1", "verified": True}
@@ -3957,3 +3967,48 @@ class PasskeyTests(BrowserBase):
         self.assertFalse(out["submitted"])
         self.assertEqual([r for r in self.fake.requests if r["op"] in ("click", "type")], [])
         self.assertEqual([r for r in self.fake.requests if r["op"] == "passkey_grants" and r["args"].get("action") == "arm"], [])
+
+
+class PasskeyGrantRoutes(BrowserBase):
+    """The hub's routes for a computer's passkey grants: one list answers grants, activity and the
+    extension's credential metadata (no key material); opening a window only asks the extension."""
+
+    def setUp(self):
+        super().setUp()
+        app = FastAPI()
+        app.include_router(plugin_api.router, prefix="/api/plugins/device")
+        self.client = TestClient(app)
+        self.url = f"/api/plugins/device/devices/{self.device.conn.device_id}/passkey-grants"
+
+    def test_list_answers_grants_activity_and_creds(self):
+        self.fake.passkey_audit = [{"time": 1, "site": "login.example.com", "result": "Permission granted"}]
+        self.fake.passkey_cred_list = [{"rp_id": "login.example.com", "origin": "https://login.example.com",
+                                        "account": "Jacob", "created": 5, "last_backup": 0, "sync": "synced", "last_sync": 9}]
+        got = self.client.get(self.url).json()
+        self.assertEqual(got["device_id"], self.device.conn.device_id)
+        self.assertEqual(got["grants"], [])
+        self.assertEqual(got["audit"][0]["result"], "Permission granted")
+        self.assertEqual(got["creds"][0]["account"], "Jacob")
+
+    def test_list_without_creds_support_still_lists_grants(self):
+        orig = self.fake.passkey_grants_op
+        self.fake.passkey_grants_op = lambda args: (
+            {"ok": False, "code": "refused", "error": "device pc refused: unknown passkey action 'creds'"}
+            if args.get("action") == "creds" else orig(args))
+        got = self.client.get(self.url).json()
+        self.assertEqual(got["creds"], [])
+        self.assertEqual(got["grants"], [])
+
+    def test_open_asks_the_extension_for_its_own_window(self):
+        self.fake.passkey_creds["login.example.com"] = True
+        r = self.client.post(self.url + "/login.example.com/open",
+                             json={"origin": "https://login.example.com", "window": "backups"})
+        self.assertEqual((r.status_code, r.json()), (200, {"opened": True}))
+        self.assertEqual(self.last("passkey_grants")["args"], {"action": "open", "rp_id": "login.example.com",
+                                                                "origin": "https://login.example.com", "window": "backups"})
+
+    def test_open_refuses_another_window(self):
+        r = self.client.post(self.url + "/login.example.com/open",
+                             json={"origin": "https://login.example.com", "window": "export-keys"})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual([x for x in self.fake.requests if x["op"] == "passkey_grants"], [])

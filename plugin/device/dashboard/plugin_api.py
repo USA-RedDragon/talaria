@@ -124,7 +124,32 @@ async def _passkey_grants_call(device_id: str, req: dict, key: str, extra: Optio
 
 @router.get("/devices/{device_id}/passkey-grants")
 async def passkey_grants_list(device_id: str):
-    return await _passkey_grants_call(device_id, {"action": "list"}, "grants", {"device_id": device_id})
+    """Grants, recent activity and the extension's credential metadata (account, created, last
+    backup, sync state; never key material). A daemon without the activity or creds action
+    answers an empty list for it."""
+    out = await _passkey_grants_call(device_id, {"action": "list"}, "grants", {"device_id": device_id})
+    if not isinstance(out, dict) or "grants" not in out:
+        return out
+    for action, key in (("activity", "audit"), ("creds", "creds")):
+        more = await _passkey_grants_call(device_id, {"action": action}, key)
+        out[key] = more.get(key) or [] if isinstance(more, dict) else []
+    return out
+
+
+PASSKEY_WINDOWS = ("backups", "delete")
+
+
+@router.post("/devices/{device_id}/passkey-grants/{rp_id}/open")
+async def passkey_open(device_id: str, rp_id: str, request: Request):
+    """Ask the computer's extension to open its own Backups or Delete window for a site's passkey.
+    Only the window names are taken; the extension does the work and the hub never sees a key."""
+    body = await _json_body(request)
+    body = body if isinstance(body, dict) else {}
+    window, origin = body.get("window"), body.get("origin")
+    if window not in PASSKEY_WINDOWS or not isinstance(origin, str) or not origin:
+        return _error(400, "bad_request", 'the body must be {"origin": <string>, "window": "backups" or "delete"}')
+    return await _passkey_grants_call(device_id, {"action": "open", "rp_id": rp_id.lower(), "origin": origin,
+                                                  "window": window}, "opened")
 
 
 @router.post("/devices/{device_id}/passkey-grants")
