@@ -19,7 +19,8 @@ const { proc, connect } = require("../cdp.js").launch(bin, dir);
   await send("Page.enable");
   await c.load(url + "/auth/login?next=/", `document.getElementById("sessions").children.length > 0`, "the chat list");
   await ev(`location.hash = "#/s/pc/s9"; 1`);
-  await c.until(`document.querySelectorAll("#log .msg.user").length >= 3 && document.querySelectorAll("#log .notice").length >= 3`, "the stored chat to be drawn");
+  await c.until(`document.querySelectorAll("#log .msg.user").length >= 3 && document.querySelectorAll("#log .notice").length >= 3 &&
+    document.querySelector("#log .msg.user").checkVisibility({visibilityProperty: true})`, "the stored chat to be visible");
 
   const bubbles = `Array.from(document.querySelectorAll("#log .msg.user")).map((n) => n.innerText.trim())`;
   const titles = `Array.from(document.querySelectorAll("#log .notice .notice-title")).map((n) => n.textContent.trim())`;
