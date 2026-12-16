@@ -137,7 +137,8 @@ const { connect } = open;
   // The line comes back after a reload, with its time.
   await goto(url + "/?again=1#/s/pc/s1", `!document.getElementById("composer").hidden && !document.getElementById("log").hidden && document.querySelector("#log .msg")`);
   await until(`document.querySelector("#log .rewound")`, "the line after a reload");
-  assert.match(await ev(`document.querySelector("#log .rewound .rewound-line").innerText`), /^4 messages rewound at \d{1,2}:\d\d [AP]M \S+ · Show$/);
+  // The log stays hidden while the reloaded chat is placed, and innerText of hidden text is empty.
+  assert.match(await c.target.innerText("#log .rewound .rewound-line"), /^4 messages rewound at \d{1,2}:\d\d [AP]M \S+ · Show$/);
   assert.strictEqual(await bubbleCount(), 2);
 
   // The hub refuses while the chat has a message waiting; nothing changes.
