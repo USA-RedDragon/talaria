@@ -95,6 +95,7 @@ internal/executor/spool_unix.go	402	327
 internal/filelock/filelock_unix.go	12	12
 internal/fstrack/adopt.go	69	53
 internal/fstrack/adopt_linux.go	239	148
+internal/fstrack/binarystat_other.go	1	1
 internal/fstrack/bpfobj/fstrack_bpfel.go	16	0
 internal/fstrack/client.go	71	58
 internal/fstrack/event.go	54	49
