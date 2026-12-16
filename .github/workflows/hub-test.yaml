@@ -67,7 +67,11 @@ jobs:
       - run: go generate ./...
 
       - name: Install PDF tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils qpdf
+        run: |
+          # Both tools are in Ubuntu. Ignore unrelated vendor feeds on the runner.
+          ubuntu=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${ubuntu[@]}" update
+          sudo apt-get "${ubuntu[@]}" install -y --no-install-recommends poppler-utils qpdf
 
       - name: Race tests
         run: |
@@ -96,7 +100,11 @@ jobs:
       - run: go generate ./...
 
       - name: Install PDF tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils qpdf
+        run: |
+          # Both tools are in Ubuntu. Ignore unrelated vendor feeds on the runner.
+          ubuntu=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${ubuntu[@]}" update
+          sudo apt-get "${ubuntu[@]}" install -y --no-install-recommends poppler-utils qpdf
 
       - name: Unit tests
         run: |
@@ -176,7 +184,11 @@ jobs:
       - run: go generate ./...
 
       - name: Install PDF tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils qpdf
+        run: |
+          # Both tools are in Ubuntu. Ignore unrelated vendor feeds on the runner.
+          ubuntu=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${ubuntu[@]}" update
+          sudo apt-get "${ubuntu[@]}" install -y --no-install-recommends poppler-utils qpdf
 
       - name: Unit tests
         run: |
