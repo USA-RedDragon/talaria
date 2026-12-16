@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -125,12 +126,20 @@ func replace(env []string, prefix, with string) []string {
 // so the root cannot be t.TempDir(): that embeds the test name and the
 // whole TMPDIR, which on CI or a long cache path already overflows. It is
 // an mkdtemp with a fixed-length name under the first of TMPDIR,
-// XDG_RUNTIME_DIR and /dev/shm that leaves room for the socket.
+// XDG_RUNTIME_DIR and /dev/shm that leaves room for the socket. Where
+// those are absent (macOS has no XDG_RUNTIME_DIR or /dev/shm) it falls
+// back to the OS's own temp directory as it was when the test binary
+// started, before any test overrode TMPDIR. That is short on macOS
+// (/var/folders/..). Linux never takes it: /tmp is RAM there.
 func fixtureRoot(t *testing.T) string {
 	t.Helper()
 	tail := filepath.Join("state", broker.SocketName)
 	var tried []string
-	for _, base := range []string{os.TempDir(), os.Getenv("XDG_RUNTIME_DIR"), "/dev/shm"} {
+	bases := []string{os.TempDir(), os.Getenv("XDG_RUNTIME_DIR"), "/dev/shm"}
+	if runtime.GOOS != "linux" {
+		bases = append(bases, startupTempDir)
+	}
+	for _, base := range bases {
 		if !filepath.IsAbs(base) {
 			continue
 		}
@@ -150,6 +159,9 @@ func fixtureRoot(t *testing.T) string {
 	t.Fatalf("no private directory short enough for a %s socket: tried %v", broker.SocketName, tried)
 	return ""
 }
+
+// startupTempDir is the temp directory before any test sets TMPDIR.
+var startupTempDir = os.TempDir() //nolint:gochecknoglobals // read once, before any test sets TMPDIR
 
 // maxSocketPath is the longest Unix socket path Linux and macOS accept.
 const maxSocketPath = 103
