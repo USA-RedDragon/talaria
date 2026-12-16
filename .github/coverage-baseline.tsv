@@ -2,7 +2,7 @@ assertion/assertion.go	106	89
 cmd/acp.go	29	1
 cmd/acphost.go	57	23
 cmd/autoupdate.go	75	58
-cmd/browser.go	86	21
+cmd/browser.go	93	26
 cmd/browserlock.go	12	7
 cmd/browserstatus.go	7	2
 cmd/chat.go	36	7
@@ -26,7 +26,8 @@ cmd/status.go	38	31
 cmd/supervise.go	74	0
 cmd/update.go	77	19
 cmd/winshell_other.go	2	2
-extension/firefox/embed.go	63	54
+extension/chromium.go	6	5
+extension/embed.go	78	69
 internal/acpbridge/acpbridge.go	489	427
 internal/acpbridge/inline.go	38	35
 internal/acpbridge/place.go	160	146
@@ -45,7 +46,7 @@ internal/autoupdate/daemon.go	71	63
 internal/autoupdate/notice.go	24	23
 internal/autoupdate/release.go	109	86
 internal/browser/bidi/bidi.go	51	0
-internal/browser/broker/broker.go	220	172
+internal/browser/broker/broker.go	253	208
 internal/browser/broker/peercred_linux.go	13	9
 internal/browser/grants/gate.go	204	182
 internal/browser/grants/keys.go	19	17
@@ -53,7 +54,7 @@ internal/browser/grants/logins.go	62	51
 internal/browser/grants/store.go	218	196
 internal/browser/headless/group_unix.go	6	5
 internal/browser/headless/headless.go	72	57
-internal/browser/host/host.go	47	30
+internal/browser/host/host.go	50	33
 internal/browser/launch/detach_unix.go	1	0
 internal/browser/launch/launch.go	132	98
 internal/browser/nativemsg/nativemsg.go	19	18
@@ -71,7 +72,7 @@ internal/claudeusage/timeline.go	96	86
 internal/config/config.go	113	100
 internal/config/load.go	18	17
 internal/daemonstate/daemonstate.go	17	13
-internal/device/device.go	839	738
+internal/device/device.go	839	739
 internal/device/disk.go	44	42
 internal/device/files.go	202	147
 internal/device/files_unix.go	5	4
