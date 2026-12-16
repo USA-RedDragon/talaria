@@ -126,9 +126,15 @@ func tidyUI(t *testing.T, bin string) {
 				e.gw.FinishReply(chat, qDone)
 			case "review":
 				// The review turn ends only after the hub has sent its prompt;
-				// the page shows "Reviewing" before that.
-				for end := time.Now().Add(20 * time.Second); time.Now().Before(end) && !reviewSent(e.gw, chat); {
+				// the page shows "Reviewing" before that. Ending the turn
+				// before the review went out would leave the review running
+				// for ever: wait for it as long as the test runs, and let the
+				// page's wait (CDP_TIMEOUT_MS) report one that never comes.
+				for t.Context().Err() == nil && !reviewSent(e.gw, chat) {
 					time.Sleep(25 * time.Millisecond)
+				}
+				if t.Context().Err() != nil {
+					return
 				}
 				plugin.SetLeftovers(tidyEffect(plugin.Leftovers(), chat))
 				e.gw.FinishTurn(chat)

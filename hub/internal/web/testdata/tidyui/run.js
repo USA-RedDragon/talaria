@@ -19,16 +19,12 @@ const q = (s) => JSON.stringify(s);
 (async () => {
   const c = await open.connect();
   const { ev } = c;
-  const until = async (expr, what, ms = 25000) => {
-    const end = Date.now() + ms;
-    let last;
-    for (;;) {
-      last = await ev(`(() => { try { return ${expr}; } catch (e) { return false; } })()`);
-      if (last) return last;
-      if (Date.now() > end) throw new Error(`timed out waiting for ${what}; page ${await ev(`(document.getElementById("leftovers") || {}).innerText`)}`);
-      await sleep(40);
-    }
-  };
+  // The drivers' until and poll, with their bound (CDP_TIMEOUT_MS); a
+  // timeout also says what the Leftovers page showed.
+  const drv = require("../cdp.js");
+  const until = (expr, what) => drv.until(ev, expr, what).catch(async (e) => {
+    throw new Error(`${e.message}; page ${await ev(`(document.getElementById("leftovers") || {}).innerText`).catch(() => "")}`);
+  });
   if (firefox) await c.send("browsingContext.setViewport", { context: c.context, viewport: { width: 1280, height: 900 } });
   else {
     await c.send("Page.enable");
@@ -53,11 +49,7 @@ const q = (s) => JSON.stringify(s);
   const cmd = async (text) => {
     n++;
     fs.writeFileSync(path.join(dir, `cmd-${n}`), text);
-    const end = Date.now() + 25000;
-    while (!fs.existsSync(path.join(dir, `ack-${n}`))) {
-      if (Date.now() > end) throw new Error("the test never answered " + text);
-      await sleep(25);
-    }
+    await drv.poll(async () => fs.existsSync(path.join(dir, `ack-${n}`)), "the test to answer " + text);
   };
   const click = async (title) => { await ev(`(${btn(title)}.click(), 1)`); };
 
