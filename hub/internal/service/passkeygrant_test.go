@@ -215,3 +215,23 @@ func TestPasskeyGrantAnswerValidation(t *testing.T) {
 		t.Fatalf("the card did not stay open: %v", err)
 	}
 }
+
+// "Approve without verification" signs no auth time, even when the web
+// session is fresh: the person chose an unverified approval.
+func TestPasskeyGrantUnverifiedChoiceSignsNoAuthTime(t *testing.T) {
+	t.Parallel()
+	e, g := passkeyEnv(t)
+	ctx := context.Background()
+	ch, cancel, _ := e.svc.Attach(ctx, userAlice, backendPC, sLive, 0)
+	defer cancel()
+	next(t, ch)
+	e.gw.Ask(sLive, passkeyGrantPrompt())
+	_ = untilApproval(t, ch)
+	fresh := hub.WithAnsweredAt(ctx, time.Now().Add(-time.Minute).Unix())
+	if err := e.svc.AnswerPrompt(fresh, userAlice, backendPC, sLive, passkeyPromptID, hub.Answer{Choice: hub.ChoiceDevice, Unverified: true}); err != nil {
+		t.Fatal(err)
+	}
+	if calls := g.calls(); len(calls) != 1 || calls[0].AuthTime != 0 {
+		t.Fatalf("calls = %+v", calls)
+	}
+}

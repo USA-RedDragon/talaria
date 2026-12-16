@@ -106,7 +106,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setCookie(w, loginCookie, v, loginTTL)
-	http.Redirect(w, r, oc.AuthCodeURL(l.State, oidc.Nonce(l.Nonce), oauth2.S256ChallengeOption(l.Verifier)), http.StatusFound)
+	opts := []oauth2.AuthCodeOption{oidc.Nonce(l.Nonce), oauth2.S256ChallengeOption(l.Verifier)}
+	if r.URL.Query().Get("fresh") == "1" {
+		// A passkey card's re-sign-in: the provider must ask for the credentials again.
+		opts = append(opts, oauth2.SetAuthURLParam("prompt", "login"))
+	}
+	http.Redirect(w, r, oc.AuthCodeURL(l.State, opts...), http.StatusFound)
 }
 
 type claims map[string]any

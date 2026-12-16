@@ -581,6 +581,9 @@ type Answer struct {
 	// Method is the sign-in method picked on a sign-in grant card: "" or
 	// one of the card's methods. No other prompt takes it.
 	Method string `json:"method,omitempty"`
+	// Unverified is set on a passkey card the person approved without a fresh
+	// Authentik sign-in: the grant carries no auth time, whatever the session.
+	Unverified bool `json:"unverified,omitempty"`
 }
 
 // Prompter is the optional part of a Service that answers approvals and

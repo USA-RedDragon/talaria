@@ -96,6 +96,15 @@ func freshAuthTime(ctx context.Context, now time.Time) int64 {
 	return at
 }
 
+// authTimeOf is the auth time a card's answer signs: none when the person
+// chose to approve without verification.
+func authTimeOf(ctx context.Context, a hub.Answer, now time.Time) int64 {
+	if a.Unverified {
+		return 0
+	}
+	return freshAuthTime(ctx, now)
+}
+
 // answerPasskeyGrant checks an answer to a passkey grant card and, for a
 // choice that allows, signs the grant and has the computer take it. It
 // returns before anything reaches Hermes, so a card whose grant failed
@@ -123,7 +132,7 @@ func (s *Service) answerPasskeyGrant(ctx context.Context, user, backendID, sessi
 	}
 	req := hub.PasskeyGrantRequest{User: user, BackendID: backendID, DeviceID: g.DeviceID, RpID: g.RpID,
 		Origin: g.Origin, Scope: grantScope(a.Choice, g.JobID), SessionID: sessionID,
-		ChatTitle: strings.TrimSpace(title), Via: via, AuthTime: freshAuthTime(ctx, time.Now())}
+		ChatTitle: strings.TrimSpace(title), Via: via, AuthTime: authTimeOf(ctx, a, time.Now())}
 	if req.Scope == passkeygrant.ScopeJob {
 		req.JobID = g.JobID
 	}
