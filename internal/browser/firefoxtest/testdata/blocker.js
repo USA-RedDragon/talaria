@@ -27,14 +27,19 @@
   if (!platform || typeof platform.handler !== "function") {
     throw new Error("blocker.js must load after background.js and the platform script");
   }
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  // A timer may fire early; measure on the same clock as the probe and
+  // keep the answer pending until the whole requested interval has elapsed.
+  const sleep = async (ms) => {
+    const due = Date.now() + ms;
+    do { await new Promise(resolve => setTimeout(resolve, due - Date.now())); } while (Date.now() < due);
+  };
   const state = { answers: new Map(), lookups: [], unexpected: [], headers: [], errors: [], starts: new Map(), delayMS: 0, prefix: "/slow" };
   const filter = { urls: ["http://*/*"] };
   browser.webRequest.onBeforeRequest.addListener((d) => {
-    state.starts.set(d.requestId, Date.now());
+    state.starts.set(d.requestId, Math.floor(d.timeStamp));
   }, filter);
   browser.webRequest.onErrorOccurred.addListener((d) => {
-    state.errors.push({ url: d.url, error: String(d.error), type: d.type, method: d.method, start: state.starts.get(d.requestId) || 0, end: Date.now() });
+    state.errors.push({ url: d.url, error: String(d.error), type: d.type, method: d.method, start: state.starts.get(d.requestId) || 0, end: Math.floor(d.timeStamp) });
   }, filter);
 
   function synthetic() {

@@ -52,6 +52,19 @@ globalThis.talariaPlatform = {
     return { engine: "chromium", installation_id, browser: navigator.userAgent,
       features: [self.installType, "webRequestBlocking", "daemon_dns"] };
   },
+  // A cancelled Chrome navigation commits an unscriptable error document
+  // after the header listener returns. Bind the ticket to its actual frame
+  // document ID, not the transient blank page or a URL that can be reused.
+  async downloadDocument(tab, cancelledURL) {
+    const end = Date.now() + 3000;
+    do {
+      const frame = await browser.webNavigation.getFrame({ tabId: tab.id, frameId: 0 });
+      if (frame?.documentId && (!cancelledURL || (frame.url === cancelledURL && frame.errorOccurred))) return frame.documentId;
+      if (!cancelledURL) break;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    } while (Date.now() < end);
+    throw new Refused("the download's document is gone");
+  },
   async saveTabs() {
     await browser.storage.session.set({ owned: { group: groupId, tabs: [...agentTabs] } });
   },

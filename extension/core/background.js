@@ -1193,8 +1193,9 @@ function downloadResponse(details) {
   if (!/^\s*attachment\b/i.test(disposition) && !binary && mime !== "text/csv") return null;
   return { url: details.url, method: details.method };
 }
-async function downloadDocument(tabId) {
+async function downloadDocument(tabId, cancelledURL) {
   const tab = await agentTab(tabId, true);
+  if (platform?.downloadDocument) return platform.downloadDocument(tab, cancelledURL);
   if (tab.url === "about:blank") return "blank:" + tabId;
   const state = await documentState(tabId);
   if (!state) throw new Refused("the download's document is gone");
@@ -1206,7 +1207,7 @@ async function attachDownload(result) {
   if (!file) return;
   intercepted.delete(id);
   if (file.method !== "GET") throw new Refused("stopped a download rather than replay a " + file.method + " request");
-  result.pending_download = issueDownload(id, await downloadDocument(id), file);
+  result.pending_download = issueDownload(id, await downloadDocument(id, file.url), file);
 }
 
 // waitComplete resolves when the tab finishes loading an http(s) page.

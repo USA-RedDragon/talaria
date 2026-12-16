@@ -41,6 +41,19 @@ async function worker(installType = "admin") {
 }
 const req = { tabId: 5, method: "GET", url: "https://mixed.talaria.test/", type: "main_frame" };
 
+test("managed tickets bind to the browser document even for an unscriptable error page", async () => {
+  const {ctx} = await worker();
+  const tab = await ctx.browser.tabs.get(5);
+  tab.status = "complete";
+  let frame = { url: tab.url, documentId: "cancelled", errorOccurred: true };
+  ctx.browser.webNavigation = { getFrame: async () => frame };
+  assert.equal(await ctx.downloadDocument(5, tab.url), "cancelled");
+  frame = { ...frame, documentId: "replacement" };
+  assert.equal(await ctx.downloadDocument(5), "replacement");
+  frame = null;
+  await assert.rejects(ctx.downloadDocument(5), /document is gone/);
+});
+
 test("only a policy installation can send a managed hello", async () => {
   assert.equal((await worker("development")).messages.length, 0);
   assert.ok((await worker()).messages[0].features.includes("admin"));

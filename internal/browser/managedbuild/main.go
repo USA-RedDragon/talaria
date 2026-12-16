@@ -59,7 +59,7 @@ func build(dir, version, update string) error {
 	m["description"] = "Talaria managed CI fixture"
 	m["update_url"] = update
 	m["minimum_chrome_version"] = "159"
-	m["permissions"] = []string{"nativeMessaging", "tabs", "tabGroups", "scripting", "storage", "alarms", "webRequest", "webRequestBlocking"}
+	m["permissions"] = []string{"nativeMessaging", "tabs", "tabGroups", "scripting", "storage", "alarms", "webNavigation", "webRequest", "webRequestBlocking"}
 	m["host_permissions"] = []string{"<all_urls>"}
 	data, err = json.MarshalIndent(m, "", "  ")
 	if err != nil {
