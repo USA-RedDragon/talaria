@@ -86,7 +86,7 @@ func setupComputersWith(t *testing.T, wrap func(hub.Computers) hub.Computers, cf
 			t.Fatal(err)
 		}
 		t.Cleanup(d.Drain)
-		opts.Devices, opts.DeviceAPI, opts.Computers, opts.LoginGrants = st, d.Handler(), wrap(d), d
+		opts.Devices, opts.DeviceAPI, opts.Computers, opts.LoginGrants, opts.PasskeyGrants = st, d.Handler(), wrap(d), d, d
 	})
 	plugin := devicetest.NewPlugin(e.gw, "pc", pub)
 	ctx := context.Background()

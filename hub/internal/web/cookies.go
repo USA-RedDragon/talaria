@@ -69,6 +69,9 @@ type session struct {
 	Groups  []string `json:"g"`
 	CSRF    string   `json:"c"`
 	Expires int64    `json:"e"`
+	// At is when the user signed in (unix seconds), so a passkey card can
+	// tell a fresh Authentik sign-in from an old session.
+	At int64 `json:"t,omitempty"`
 	// Account is set for a user with an account in the hub's database,
 	// whose sessions end when it is disabled or its Epoch goes up.
 	Account bool  `json:"a,omitempty"`

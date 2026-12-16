@@ -131,8 +131,9 @@ func run(cmd *cobra.Command, cfg *config.Config) error {
 	if devices != nil {
 		svc.SetFiles(devices)
 		svc.SetLoginGrants(devices)
+		svc.SetPasskeyGrants(devices)
 		webOpts.Devices, webOpts.DeviceAPI, webOpts.OnRevoke = st, devices.Handler(), devices.CloseDevice
-		webOpts.Sandboxes, webOpts.Computers, webOpts.Files, webOpts.LoginGrants = devices.Sandboxes, devices, devices, devices
+		webOpts.Sandboxes, webOpts.Computers, webOpts.Files, webOpts.LoginGrants, webOpts.PasskeyGrants = devices.Sandboxes, devices, devices, devices, devices
 		router := agents.New(agents.Options{Backends: cfg.Backends, Sessions: svc, Places: devices, Store: st, Marks: st,
 			Plugin: func(id string) agents.Plugin {
 				if p := devices.Plugin(id); p != nil {

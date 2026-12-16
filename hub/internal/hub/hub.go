@@ -519,6 +519,26 @@ type PromptInfo struct {
 	// LoginGrant is set on the card that asks to sign in with a saved
 	// login on a site: the card is drawn from it, not from the text.
 	LoginGrant *LoginGrantCard `json:"login_grant,omitempty"`
+	// PasskeyGrant is set on the card that asks to answer a site's WebAuthn
+	// ceremonies with Talaria's own passkey: the card is drawn from it, not
+	// from the text.
+	PasskeyGrant *PasskeyGrantCard `json:"passkey_grant,omitempty"`
+}
+
+// PasskeyGrantCard is the part of a passkey card. Hermes and the device
+// plugin made it, so only DeviceID, RpID and Origin are signed, and only
+// after the hub checked them; the rest is shown as it came.
+type PasskeyGrantCard struct {
+	DeviceID string `json:"device_id"`
+	// DeviceName is the hub's own name for the computer, "" when DeviceID
+	// is not a computer the hub knows.
+	DeviceName string `json:"device_name,omitempty"`
+	RpID       string `json:"rp_id"`
+	Origin     string `json:"origin"`
+	// Account is the site account the passkey signs in as.
+	Account string `json:"account,omitempty"`
+	// JobID is the scheduled job whose run asked, "" for a chat.
+	JobID string `json:"job_id,omitempty"`
 }
 
 // LoginGrantCard is the part of a sign-in grant card. Hermes and the device

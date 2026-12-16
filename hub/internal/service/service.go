@@ -178,6 +178,8 @@ type Service struct {
 	notify atomic.Pointer[func(hub.Notice)]
 	// loginGrants signs sign-in grants (see SetLoginGrants).
 	loginGrants atomic.Pointer[hub.LoginGrants]
+	// passkeyGrants signs passkey grants (see SetPasskeyGrants).
+	passkeyGrants atomic.Pointer[hub.PasskeyGrants]
 	// turnErrors takes the failed turns of every subscribed session.
 	turnErrors atomic.Pointer[func(TurnError)]
 	// subagentLocks orders the reads of each subagent's transcript.
@@ -975,6 +977,11 @@ func (s *Service) AnswerPrompt(ctx context.Context, user, backendID, sessionID, 
 		}
 		if p.LoginGrant != nil {
 			if err := s.answerLoginGrant(ctx, user, backendID, sessionID, title, p, a); err != nil {
+				return err
+			}
+		}
+		if p.PasskeyGrant != nil {
+			if err := s.answerPasskeyGrant(ctx, user, backendID, sessionID, title, p, a); err != nil {
 				return err
 			}
 		}

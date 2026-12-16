@@ -447,4 +447,7 @@ type PasskeyGrants interface {
 	PasskeyGrants(ctx context.Context, user, deviceID string) (PasskeyGrantList, error)
 	// RevokePasskeyGrant takes back every grant of the site.
 	RevokePasskeyGrant(ctx context.Context, user, deviceID, rpID, origin string) (bool, error)
+	// ComputerName is the hub's name for the computer deviceID on
+	// backendID, "" when the hub has no such computer.
+	ComputerName(backendID, deviceID string) string
 }

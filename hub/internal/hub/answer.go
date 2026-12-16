@@ -89,3 +89,21 @@ func AnsweredVia(ctx context.Context) string {
 	}
 	return AnsweredInHub
 }
+
+type answerAtKey struct{}
+
+// WithAnsweredAt marks answers given with ctx as coming from a session the
+// user signed into at at (unix seconds). The hub's web pages use it to tell
+// a fresh Authentik sign-in from an old session.
+func WithAnsweredAt(ctx context.Context, at int64) context.Context {
+	return context.WithValue(ctx, answerAtKey{}, at)
+}
+
+// AnsweredAt is when the user signed in to answer with ctx (unix seconds),
+// 0 when that is not known.
+func AnsweredAt(ctx context.Context) int64 {
+	if v, ok := ctx.Value(answerAtKey{}).(int64); ok && v > 0 {
+		return v
+	}
+	return 0
+}

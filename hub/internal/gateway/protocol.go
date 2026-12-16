@@ -290,6 +290,27 @@ type Prompt struct {
 	// LoginGrant is set on a card that asks to sign in with a saved login
 	// on a site: its choices are once, device and deny.
 	LoginGrant *LoginGrant `json:"login_grant,omitempty"`
+	// PasskeyGrant is set on a card that asks to answer the site's WebAuthn
+	// ceremonies with Talaria's own passkey: its choices are once, session,
+	// device and deny.
+	PasskeyGrant *PasskeyGrant `json:"passkey_grant,omitempty"`
+}
+
+// PasskeyGrant is the device plugin's description of a passkey request, as
+// Hermes passes it in a prompt. Everything but DeviceID, RpID and Origin is
+// a hint to show.
+type PasskeyGrant struct {
+	DeviceID   string `json:"device_id"`
+	DeviceName string `json:"device_name,omitempty"`
+	// RpID and Origin name the exact site whose WebAuthn ceremonies the
+	// grant would answer.
+	RpID   string `json:"rp_id"`
+	Origin string `json:"origin"`
+	// Account is the site account the passkey signs in as, as the extension
+	// knows it.
+	Account string `json:"account,omitempty"`
+	// JobID is the scheduled job whose run asked, "" for a chat.
+	JobID string `json:"job_id,omitempty"`
 }
 
 // LoginGrant is the device plugin's description of a sign-in request, as

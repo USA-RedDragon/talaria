@@ -288,6 +288,7 @@ func (ls *live) addPrompts(ps []gateway.Prompt) {
 			continue
 		}
 		ls.b.svc.vetLoginGrant(ls.b.cfg.ID, &p)
+		ls.b.svc.vetPasskeyGrant(ls.b.cfg.ID, &p)
 		ls.prompts[p.PromptID] = p
 		ls.promptNotice(p)
 		ls.announcePrompt(p)

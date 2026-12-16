@@ -434,6 +434,7 @@ func (ls *live) setPrompts(ps []gateway.Prompt, announce bool, from listing) {
 	for _, p := range ps {
 		if p.Kind == gateway.PromptApproval || p.Kind == gateway.PromptClarify {
 			ls.b.svc.vetLoginGrant(ls.b.cfg.ID, &p)
+			ls.b.svc.vetPasskeyGrant(ls.b.cfg.ID, &p)
 			ls.prompts[p.PromptID] = p
 			ls.promptNotice(p)
 			if _, known := old[p.PromptID]; announce && !known {
@@ -514,6 +515,18 @@ func approvalChoices(p *gateway.Prompt) {
 	}
 }
 
+// vetGrantCards vets both grant cards of a prompt and rewrites the event
+// payload with what survived. ls.mu may be held.
+func (s *Service) vetGrantCards(backendID string, p *gateway.Prompt, payload json.RawMessage) json.RawMessage {
+	if s.vetLoginGrant(backendID, p) {
+		payload = withLoginGrant(payload, p.LoginGrant)
+	}
+	if s.vetPasskeyGrant(backendID, p) {
+		payload = withPasskeyGrant(payload, p.PasskeyGrant)
+	}
+	return payload
+}
+
 func promptInfo(p gateway.Prompt) hub.PromptInfo {
 	str := func(s *string) string {
 		if s == nil {
@@ -523,7 +536,7 @@ func promptInfo(p gateway.Prompt) hub.PromptInfo {
 	}
 	return hub.PromptInfo{ID: p.PromptID, Kind: p.Kind, Choices: append([]string(nil), p.Choices...), Multi: p.MultiSelect,
 		Command: str(p.Command), Description: str(p.Description), Subagent: str(p.Subagent), GrantSource: str(p.GrantSource), AlwaysExempt: str(p.AlwaysExempt), Scope: str(p.Scope), Rule: str(p.Rule), Reason: str(p.Reason), Question: str(p.Question), Timeout: p.Timeout,
-		LoginGrant: loginGrantCard(p.LoginGrant)}
+		LoginGrant: loginGrantCard(p.LoginGrant), PasskeyGrant: passkeyGrantCard(p.PasskeyGrant)}
 }
 
 // promptNotice announces a pending prompt. ls.mu is held.
@@ -682,9 +695,7 @@ func (ls *live) apply(ev gateway.Event) {
 			case p.Kind == "":
 				p.Kind = gateway.PromptApproval
 			}
-			if ls.b.svc.vetLoginGrant(ls.b.cfg.ID, &p) {
-				ev.Payload = withLoginGrant(ev.Payload, p.LoginGrant)
-			}
+			ev.Payload = ls.b.svc.vetGrantCards(ls.b.cfg.ID, &p, ev.Payload)
 			ls.prompts[p.PromptID] = p
 			ls.promptNotice(p)
 			ls.gateApproval(p)

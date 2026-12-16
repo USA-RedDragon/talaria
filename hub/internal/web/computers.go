@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
+	"github.com/USA-RedDragon/talaria/passkeygrant"
 )
 
 // maxPlaces is how many sessions one places request may ask about.
@@ -240,4 +241,45 @@ func (s *Server) handleRevokeLoginGrant(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"revoked": revoked})
+}
+
+// handlePasskeyGrants lists what one of the user's computers allows with
+// passkeys, and its recent activity.
+func (s *Server) handlePasskeyGrants(w http.ResponseWriter, r *http.Request) {
+	if s.passkeyGrants == nil {
+		errorJSON(w, http.StatusNotFound, msgNoComputers)
+		return
+	}
+	l, err := s.passkeyGrants.PasskeyGrants(r.Context(), userFrom(r), r.PathValue("device"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, l)
+}
+
+// handleRevokePasskeyGrant takes back the passkey grants of a site on one of
+// the user's computers.
+func (s *Server) handleRevokePasskeyGrant(w http.ResponseWriter, r *http.Request) {
+	if s.passkeyGrants == nil {
+		errorJSON(w, http.StatusNotFound, msgNoComputers)
+		return
+	}
+	revoked, err := s.passkeyGrants.RevokePasskeyGrant(r.Context(), userFrom(r), r.PathValue("device"),
+		r.PathValue("rp"), r.URL.Query().Get("origin"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"revoked": revoked})
+}
+
+// handlePasskeyVerification tells the passkey card how fresh the user's
+// Authentik sign-in is: the sign-in time, and whether a sign-in now would
+// verify an approval.
+func (s *Server) handlePasskeyVerification(w http.ResponseWriter, r *http.Request) {
+	at := hub.AnsweredAt(r.Context())
+	fresh := at != 0 && at <= time.Now().Unix() &&
+		time.Now().Unix()-at <= int64(passkeygrant.AuthFreshWindow/time.Second)
+	writeJSON(w, http.StatusOK, map[string]any{"signed_in_at": at, "fresh": fresh})
 }

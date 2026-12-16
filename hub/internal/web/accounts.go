@@ -112,6 +112,9 @@ func (s *Server) accountOK(ctx context.Context, name string, epoch int64) bool {
 // startSession sets the session cookie of a login.
 func (s *Server) startSession(w http.ResponseWriter, sess session) error {
 	sess.CSRF = randomToken()
+	if sess.At == 0 {
+		sess.At = time.Now().Unix()
+	}
 	sess.Expires = time.Now().Add(s.ttl).Unix()
 	v, err := s.sessions.seal(sess)
 	if err != nil {

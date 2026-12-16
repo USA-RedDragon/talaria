@@ -74,6 +74,9 @@ type Options struct {
 	Computers hub.Computers
 	// LoginGrants lists and revokes the sign-in grants of computers. Nil: none.
 	LoginGrants hub.LoginGrants
+	// PasskeyGrants lists and revokes the passkey grants of computers. Nil:
+	// none.
+	PasskeyGrants hub.PasskeyGrants
 	// Memory serves the Memory page. Nil: the hub has no Memory page.
 	Memory hub.Memory
 	// Models connects model providers to Hermes from Settings > Models.
@@ -162,47 +165,48 @@ type Server struct {
 	// /media/stop.
 	transfers transfers
 	// latest keeps each user's newest Companion note (see handleCompanionState).
-	latest       latestCache
-	svc          hub.Service
-	links        hub.Links
-	tokens       hub.TokenStore
-	groups       GroupStore
-	log          *slog.Logger
-	oidc         *oidcClient
-	sessions     *sealer
-	logins       *sealer
-	ttl          time.Duration
-	origin       string
-	secure       bool
-	displayClaim string
-	users        map[string]string
-	groupsClaim  string
-	keepAlive    time.Duration
-	linkPage     *template.Template
-	pairPage     *template.Template
-	refusedPage  *template.Template
-	proxyPage    *template.Template
-	defaults     map[string]string
-	devices      hub.DeviceStore
-	deviceAPI    http.Handler
-	onRevoke     func(string)
-	sandboxes    func(context.Context, string) []hub.Sandbox
-	computers    hub.Computers
-	loginGrants  hub.LoginGrants
-	memory       hub.Memory
-	models       hub.ModelSetup
-	insights     hub.Insights
-	files        hub.ChatFiles
-	notices      hub.NotifyStore
-	notifier     Notifier
-	claude       hub.Claude
-	scheduled    hub.Scheduled
-	claudeCode   hub.ClaudeCode
-	subagents    hub.SubagentRoutes
-	modelSet     hub.ModelSettings
-	modelCaps    modelCaps
-	chats        hub.ChatStore
-	pruneMu      sync.Mutex
+	latest        latestCache
+	svc           hub.Service
+	links         hub.Links
+	tokens        hub.TokenStore
+	groups        GroupStore
+	log           *slog.Logger
+	oidc          *oidcClient
+	sessions      *sealer
+	logins        *sealer
+	ttl           time.Duration
+	origin        string
+	secure        bool
+	displayClaim  string
+	users         map[string]string
+	groupsClaim   string
+	keepAlive     time.Duration
+	linkPage      *template.Template
+	pairPage      *template.Template
+	refusedPage   *template.Template
+	proxyPage     *template.Template
+	defaults      map[string]string
+	devices       hub.DeviceStore
+	deviceAPI     http.Handler
+	onRevoke      func(string)
+	sandboxes     func(context.Context, string) []hub.Sandbox
+	computers     hub.Computers
+	loginGrants   hub.LoginGrants
+	passkeyGrants hub.PasskeyGrants
+	memory        hub.Memory
+	models        hub.ModelSetup
+	insights      hub.Insights
+	files         hub.ChatFiles
+	notices       hub.NotifyStore
+	notifier      Notifier
+	claude        hub.Claude
+	scheduled     hub.Scheduled
+	claudeCode    hub.ClaudeCode
+	subagents     hub.SubagentRoutes
+	modelSet      hub.ModelSettings
+	modelCaps     modelCaps
+	chats         hub.ChatStore
+	pruneMu       sync.Mutex
 	// checked is when each marked chat the list lacked may be asked about again.
 	checked  map[hub.SessionRef]time.Time
 	prompts  hub.PromptLibrary
@@ -285,7 +289,7 @@ func New(cfg *config.Config, opts Options) (*Server, error) {
 		agent: opts.Agent, agentAdmins: agentAdmins, skillShares: opts.SkillShares, telegram: opts.Telegram, updates: opts.Updates,
 		snapshot: opts.Snapshot, scratch: opts.Scratch, hubKeys: hubKeys(cfg), started: opts.Started,
 		authState: st,
-		devices:   opts.Devices, deviceAPI: opts.DeviceAPI, onRevoke: opts.OnRevoke, sandboxes: opts.Sandboxes, computers: opts.Computers, loginGrants: opts.LoginGrants, memory: opts.Memory, models: opts.Models,
+		devices:   opts.Devices, deviceAPI: opts.DeviceAPI, onRevoke: opts.OnRevoke, sandboxes: opts.Sandboxes, computers: opts.Computers, loginGrants: opts.LoginGrants, passkeyGrants: opts.PasskeyGrants, memory: opts.Memory, models: opts.Models,
 		insights: opts.Insights, files: opts.Files,
 		notices: opts.Notices, notifier: opts.Notifier, claude: opts.Claude, scheduled: opts.Scheduled,
 		claudeCode: opts.ClaudeCode, subagents: opts.Subagents, modelSet: opts.ModelSettings, chats: opts.Chats, prompts: opts.Prompts,
@@ -533,6 +537,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/computers/{device}/folders", s.api(s.handleFolders))
 	mux.Handle("GET /api/computers/{device}/login-grants", s.api(s.handleLoginGrants))
 	mux.Handle("DELETE /api/computers/{device}/login-grants/{host}", s.api(s.handleRevokeLoginGrant))
+	mux.Handle("GET /api/computers/{device}/passkey-grants", s.api(s.handlePasskeyGrants))
+	mux.Handle("DELETE /api/computers/{device}/passkey-grants/{rp}", s.api(s.handleRevokePasskeyGrant))
+	mux.Handle("GET /api/passkey-verification", s.api(s.handlePasskeyVerification))
 	s.memoryRoutes(mux)
 	s.modelRoutes(mux)
 	s.insightRoutes(mux)
@@ -711,7 +718,7 @@ func (s *Server) api(h http.HandlerFunc) http.Handler {
 		if r.Method != http.MethodGet || r.Header.Get("Accept") != "text/event-stream" {
 			s.builds.note(sess.User, r.Header.Get("X-Hub-Build"), r.Method+" "+routeOf(r))
 		}
-		h(w, r.WithContext(context.WithValue(r.Context(), userKey{}, sess.User)))
+		h(w, r.WithContext(hub.WithAnsweredAt(context.WithValue(r.Context(), userKey{}, sess.User), sess.At)))
 	})
 }
 
