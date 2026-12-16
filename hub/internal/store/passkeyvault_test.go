@@ -1,13 +1,12 @@
 package store_test
 
 import (
+	"errors"
 	"strings"
+	"testing"
 	"time"
 
-	"errors"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
-	"testing"
-
 	"github.com/USA-RedDragon/talaria/hub/internal/store"
 )
 
@@ -52,11 +51,14 @@ func TestPasskeyVault(t *testing.T) {
 	})
 }
 
+// pairAddr is the documentation address the test devices pair from.
+const pairAddr = "192.0.2.1"
+
 // pairDevice approves a device of user under name and returns it.
 func pairDevice(t *testing.T, s *store.Store, user, name string) string {
 	t.Helper()
 	ctx := t.Context()
-	_, code, err := s.StartPairing(ctx, hub.PairingRequest{Name: name, Hostname: name, OS: "linux", Addr: "192.0.2.1"}, time.Minute)
+	_, code, err := s.StartPairing(ctx, hub.PairingRequest{Name: name, Hostname: name, OS: "linux", Addr: pairAddr}, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

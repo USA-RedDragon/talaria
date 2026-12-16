@@ -75,7 +75,7 @@ func (h *pkHub) vaultProxy(id, name string) func(context.Context, string, int64,
 			h.synced[id] = pkComputer{name: name, at: time.Now()}
 		}
 		list := func() []hubapi.VaultComputer {
-			out := []hubapi.VaultComputer{}
+			out := make([]hubapi.VaultComputer, 0, len(h.synced))
 			for cid, c := range h.synced {
 				out = append(out, hubapi.VaultComputer{ID: cid, Name: c.name, SyncedAt: c.at.Unix(), This: cid == id})
 			}

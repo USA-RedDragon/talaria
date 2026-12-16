@@ -145,7 +145,7 @@ func computers(t *testing.T, out map[string]any) []map[string]any {
 	if !ok {
 		t.Fatalf("no computers in %v", out)
 	}
-	res := []map[string]any{}
+	res := make([]map[string]any, 0, len(list))
 	for _, c := range list {
 		m, ok := c.(map[string]any)
 		if !ok {
@@ -189,7 +189,8 @@ func TestPasskeyVaultListsComputers(t *testing.T) {
 		}
 		this := map[string]any{}
 		for _, m := range c {
-			this[m["name"].(string)] = m["this"]
+			name, _ := m["name"].(string)
+			this[name] = m["this"]
 		}
 		if this["laptop"] != true || this["desktop"] != false {
 			t.Fatalf("this flags = %v", this)
