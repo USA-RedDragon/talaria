@@ -47,11 +47,18 @@ window.HubCompanion = (() => {
     S.loading = true;
     try {
       const q = (S.backend ? "?backend=" + encodeURIComponent(S.backend) : "") + (version ? (S.backend ? "&" : "?") + "v=" + encodeURIComponent(version) : "");
+      const previous = S.st;
       const st = await ctx.api("GET", "/api/companion/state" + q);
-      S.supported = true;
-      S.backend = st.backend || S.backend;
-      S.st = st;
-      S.latest = st.latest || null;
+      // Opening the menu refreshes it. A settings write may already have
+      // replaced its state while that older GET was in flight.
+      if (S.st !== previous) {
+        S.again = true;
+      } else {
+        S.supported = true;
+        S.backend = st.backend || S.backend;
+        S.st = st;
+        S.latest = st.latest || null;
+      }
     } catch (e) {
       if (e && (e.status === 404 || /no Companion/.test(e.message || ""))) { S.supported = false; S.dead = true; }
     } finally {

@@ -27,12 +27,9 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
       await sleep(40);
     }
   };
-  const click = async (sel, text) => {
-    const find = `[...document.querySelectorAll(${q(sel)})].find((b) => ${text ? `b.textContent.trim() === ${q(text)}` : "true"} && b.offsetParent !== null)`;
-    await until(find, "to click " + sel + " " + (text || ""));
-    await ev(`${find}.click(); 1`);
-  };
-  const text = (sel) => ev(`(document.querySelector(${q(sel)}) || {}).innerText || ""`);
+  const target = require("../target.js")(ev);
+  const click = (sel, label) => target.click(sel, {label, timeout:20000});
+  const text = sel => target.innerText(sel, {timeout:20000});
   const size = async (w, h, scheme) => {
     if (firefox) {
       await c.send("browsingContext.setViewport", { context: c.context, viewport: { width: w, height: h } });
@@ -105,13 +102,12 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
   // ---- open the chat
   await ev(`(location.hash = "#/s/pc/companion", 1)`);
   await until(`document.getElementById("title").textContent === "Companion" && !document.getElementById("composer").hidden`, "the Companion chat");
-  assert.ok((await text("#cmpsub")).length > 0 || mode === "empty", "sub line");
+  assert.ok(mode === "empty" || (await text("#cmpsub")).length > 0, "sub line");
   assert.ok(await ev(`!document.getElementById("cmpbtn").hidden`), "the header menu button");
   assert.strictEqual(await ev(`document.getElementById("input").placeholder`), "Reply (new chat)");
   assert.ok(/This feed holds only notes/.test(await text("#composer .hint")), "composer hint");
 
   if (mode === "empty") {
-    await until(`document.querySelector("#log .welcome")`, "the empty state");
     const w = await text("#log .welcome");
     assert.ok(/No notes yet/.test(w), w);
     const sugg = await ev(`[...document.querySelectorAll("#log .welcome .sugg button")].map((b) => b.textContent)`);
@@ -126,7 +122,7 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
   }
 
   // ---- notes with their Why footer and actions
-  await until(`document.querySelectorAll("#log .msg.assistant").length === 2`, "two notes");
+  await target.ready("#log .msg.assistant .why", {min:2, timeout:20000});
   const notes = await ev(`[...document.querySelectorAll("#log .msg.assistant")].map((n) => ({ why: (n.querySelector(".why") || {}).innerText || "", acts: [...n.querySelectorAll(".nacts button")].map((b) => b.textContent.trim()), link: (n.querySelector(".why a") || {}).getAttribute ? n.querySelector(".why a").getAttribute("href") : "" }))`);
   for (const n of notes) {
     assert.ok(/^Why: you asked about it · from “/.test(n.why), "why footer: " + n.why);
@@ -177,6 +173,19 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
   await until(`/No note/.test(document.querySelector("#composer .replyto").innerText)`, "cleared chip");
 
   // ---- header menu
+  // Open starts a refresh. Force its response to arrive after Mute.
+  if (mode !== "legacy") await ev(`(() => {
+    const fetch0 = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await fetch0(...args);
+      if (response.url.includes('/api/companion/state')) {
+        window.fetch = fetch0;
+        await new Promise(resolve => window.releaseState = resolve);
+      }
+      return response;
+    };
+    return true;
+  })()`);
   await click("#cmpbtn");
   await until(`!document.getElementById("cmppanel").hidden`, "the header menu");
   const menu = await text("#cmppanel");
@@ -199,8 +208,11 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
   for (const gone of ["Interests", "Notes per day", "Quiet topics", "Active hours"]) {
     assert.ok(!menu.includes(gone), "the header menu no longer holds " + gone + ": " + menu);
   }
+  await until(`!!window.releaseState`, "the menu refresh in flight");
   await click("#cmppanel .qrow button", "Mute");
   await until(`[...document.querySelectorAll("#cmppanel .qrow button")].some((b) => b.textContent === "Unmute")`, "muted thread");
+  await ev(`new Promise(resolve => { window.releaseState(); requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))); })`);
+  assert.ok(await ev(`[...document.querySelectorAll("#cmppanel .qrow button")].some(b => b.textContent === "Unmute")`), "stale refresh undid mute");
   await click("#cmppanel .qrow button", "Unmute");
   await until(`[...document.querySelectorAll("#cmppanel .qrow button")].some((b) => b.textContent === "Mute")`, "unmuted thread");
   await shot("menu");
