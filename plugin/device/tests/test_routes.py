@@ -692,8 +692,8 @@ class RouteTests(unittest.TestCase):
         with mock.patch.object(core, "MAX_LIST_ENTRIES", 2):
             self.assertTrue(self.tree().json()["truncated"])
 
-    def git(self, *args):
-        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+    def git(self, *args, cwd=None):
+        subprocess.run(["git", "-C", str(cwd or self.root), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
                        check=True, capture_output=True)
 
     def test_diff_shows_changes_in_the_chat_folder(self):
@@ -739,12 +739,10 @@ class RouteTests(unittest.TestCase):
         self.hub.bind("s1", "d_8f2c", str(self.root / "sub"))
         outside = self.outside / "repo"
         outside.mkdir()
-        run = lambda *a, cwd: subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@example.com", *a],
-                                             check=True, capture_output=True)
-        run("init", "-q", cwd=outside)
+        self.git("init", "-q", cwd=outside)
         (outside / "notes.txt").write_text("TOPSECRET\n")
-        run("add", "-A", cwd=outside)
-        run("commit", "-q", "-m", "x", cwd=outside)
+        self.git("add", "-A", cwd=outside)
+        self.git("commit", "-q", "-m", "x", cwd=outside)
         (self.root / "sub" / ".git").write_text(f"gitdir: {outside / '.git'}\n")
         r = self.client.get("/api/plugins/device/sessions/s1/diff")
         self.assertEqual(r.status_code, 200, r.text)
@@ -767,19 +765,17 @@ class RouteTests(unittest.TestCase):
         self.hub.bind("s1", "d_8f2c", str(self.root))
         sub = self.root / "vend"
         sub.mkdir()
-        run = lambda *a, cwd: subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@example.com",
-                                              "-c", "protocol.file.allow=always", *a], check=True, capture_output=True)
-        run("init", "-q", cwd=sub)
+        self.git("init", "-q", cwd=sub)
         (sub / ".env").write_text("SECRETKEY=TOPSECRET1\n")
-        run("add", "-A", cwd=sub)
-        run("commit", "-q", "-m", "x", cwd=sub)
+        self.git("add", "-A", cwd=sub)
+        self.git("commit", "-q", "-m", "x", cwd=sub)
         self.git("init", "-q")
         (self.root / "linked.txt").write_text("plain\n")
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "init")
         self.git("config", "diff.submodule", "diff")
         (sub / ".env").write_text("SECRETKEY=TOPSECRET2\n")
-        run("commit", "-q", "-am", "y", cwd=sub)
+        self.git("commit", "-q", "-am", "y", cwd=sub)
         secret = self.root.parent / "token.txt"
         secret.write_text("TOPSECRET3\n")
         (self.root / "linked.txt").unlink()
