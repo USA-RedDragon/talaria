@@ -1,0 +1,184 @@
+// The passkey windows: unlock, enrollment, the check-listed step, backups and
+// sync, drawn exactly as the approved mockup. Each window answers its flow
+// through the background (runtime.sendMessage); nothing here holds keys.
+'use strict';
+(() => {
+  const $ = () => document.getElementById('app');
+  const key = '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="8" cy="8" r="5"/><path d="M12 12l9 9m-3-3 3-3m-6 0 3-3"/></svg>';
+  const BRAND = 'Talaria for Firefox';
+  const send = (cmd, extra) => browser.runtime.sendMessage(Object.assign({ type: 'passkey_ui', cmd }, extra || {}));
+  const params = new URLSearchParams(location.search);
+  const view = (location.hash || '#unlock').slice(1);
+  const data = params.get('d') ? JSON.parse(decodeURIComponent(params.get('d'))) : {};
+  // The flow id lets the background match this window's answer to its waiter.
+  const flow = params.get('flow') || null;
+
+  const el = (html) => {
+    const root = document.createElement('div');
+    root.className = 'window';
+    root.innerHTML = `<div class="brand">${key}${BRAND}</div>${html}`;
+    return root;
+  };
+  const fields = (rows) => `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+  const btn = (label, act, cls = '', small = '') =>
+    `<button data-act="${act}" class="${cls}">${label}${small ? `<small>${small}</small>` : ''}</button>`;
+  const row = (...b) => `<div class="row">${b.filter(Boolean).join('')}</div>`;
+  const pass = (label, id) => `<div>${label}</div><input class="field" type="password" id="${id}" aria-label="${label}" autocomplete="new-password">`;
+  const act = (a, answer) => { if (flow) { send('answer', { flow, answer }); } send('close', { view }); };
+
+  const views = {
+    unlock(st) {
+      if (st && st.has_store) {
+        return el(`<h2>Unlock your passkeys</h2><p>Enter your Talaria passphrase on this computer. Closing Firefox locks your passkeys again.</p>
+          ${pass('Passphrase', 'pw')}
+          <p class="sub">Scheduled jobs can’t use locked passkeys.</p>
+          ${row(btn('Keep locked', 'cancel', ''), btn('Unlock for this Firefox session', 'unlock', 'primary'))}`);
+      }
+      return el(`<h2>Set a passphrase for your passkeys</h2><p>Talaria stores your passkeys encrypted on this computer and syncs them through your hub. Choose the passphrase that unlocks them on every computer.</p>
+        ${pass('New passphrase', 'pw')}${pass('Repeat passphrase', 'pw2')}
+        <p class="note">Talaria can’t recover this passphrase. Keep a backup of your passkeys on the sites.</p>
+        ${row(btn('Cancel', 'cancel', ''), btn('Set passphrase', 'unlock', 'primary'))}`);
+    },
+
+    enroll(st) {
+      const account = data.account ? `${data.account} <small>Unverified · supplied by the site</small>` : '—';
+      return el(`<h2>Save a passkey for ${data.rpName || data.rpId}?</h2>
+        ${fields([['Site', data.origin], ['Relying party', `${data.rpId}<small>${data.rpName || ''}</small>`],
+          ['Account', account], ['Save in', 'Encrypted on this computer · unlock each Firefox session']])}
+        <p>This doesn’t give chats or scheduled jobs permission to sign in.</p>
+        ${row(btn('Cancel', 'cancel', ''), btn('Save passkey', 'save', 'primary'))}`);
+    },
+
+    confirm(st) {
+      return el(`<h2>Check your passkey list on ${data.rpId}</h2>
+        <p>Talaria hasn’t received confirmation yet. This passkey can’t be used until you confirm it appears on the site.</p>
+        ${row(btn('Check later', 'cancel', ''), btn('It’s listed', 'listed', 'primary'))}`);
+    },
+
+    backups(st) {
+      const last = st && st.meta && st.meta.last_backup ? 'Last backed up: ' + new Date(st.meta.last_backup).toLocaleString() :
+        '<strong class="warn">Not backed up</strong>';
+      return el(`<h2>Passkey backups</h2>
+        ${fields([['Backup', last]])}
+        <p>Save an encrypted file somewhere safe. You’ll need both the file and its passphrase to restore your passkey.</p>
+        ${row(btn('Export to file', 'export', 'primary'), btn('Restore from file', 'import'))}
+        <p class="note">Sync through your hub is end to end encrypted: the hub stores the vault, never a key or a passphrase.</p>`);
+    },
+
+    export(st) {
+      return el(`<h2>Export encrypted backup</h2><p>${data.rpId || 'All passkeys'}${data.account ? ' · ' + data.account : ''}</p>
+        ${pass('New backup passphrase', 'pw')}${pass('Repeat backup passphrase', 'pw2')}
+        <p>Talaria can’t recover this passphrase. Store it separately from the file.</p>
+        ${row(btn('Cancel', 'cancel', ''), btn('Choose where to save', 'saved', 'primary'))}`);
+    },
+
+    import(st, wrong) {
+      return el(`<h2>Restore a passkey</h2><p>Restoring a key won’t restore permission to use it.</p>
+        ${btn('Choose encrypted file', 'picked')}
+        ${wrong ? '<p class="warn">Couldn’t unlock the file. Check your passphrase and file. Nothing was restored.</p>' : ''}
+        ${pass('Backup passphrase', 'pw')}
+        ${row(btn('Cancel', 'cancel', ''), btn('Restore', 'restore', 'primary'))}`);
+    },
+
+    sync(st) {
+      const meta = (st && st.meta) || {};
+      if (meta.synced === false) {
+        return el(`<h2>Sync passkeys through your hub?</h2>
+          <p>Every Talaria extension on your computers gets your passkeys when you unlock it there. The hub stores the vault encrypted; it never sees your passphrase.</p>
+          ${row(btn('Cancel', 'close', ''), btn('Turn on sync', 'syncon', 'primary'))}`);
+      }
+      const last = meta.last_sync ? new Date(meta.last_sync).toLocaleString() : 'never';
+      const creds = (st && st.creds) || [];
+      return el(`<h2>Passkey sync</h2>
+        ${fields([['Sync', 'Synced through your hub'], ['Last sync', last]])}
+        <p>Which computers have it:</p>
+        <div class="event"><strong>This computer</strong><small>${meta.last_sync ? 'Synced ' + new Date(meta.last_sync).toLocaleString() : 'Not synced yet'}</small></div>
+        ${creds.length ? `<p class="note">${creds.length} passkey${creds.length === 1 ? '' : 's'} sync to every Talaria extension of yours.</p>` : '<p class="note">No passkeys yet.</p>'}
+        ${row(btn('Sync now', 'syncnow', 'primary'), btn('Turn off sync', 'syncoff', 'danger'))}`);
+    },
+  };
+
+  async function draw(inner, st) {
+    document.title = 'Talaria · ' + view;
+    const app = $();
+    app.replaceChildren(inner(st));
+    return st;
+  }
+
+  function read(file) {
+    return new Promise((resolve) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result));
+      r.readAsText(file);
+    });
+  }
+
+  async function download(name, text) {
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    await browser.downloads.download({ url, filename: name, saveAs: true });
+    URL.revokeObjectURL(url);
+  }
+
+  document.addEventListener('click', async (e) => {
+    const a = e.target.closest('button') && e.target.closest('button').dataset.act;
+    if (!a) { return; }
+    const app = $();
+    const val = (id) => (document.getElementById(id) || {}).value || '';
+    switch (a) {
+    case 'cancel': case 'close': act(a, a === 'cancel' ? null : a); window.close(); return;
+    case 'unlock': {
+      const out = await send('unlock', { passphrase: val('pw') });
+      if (out && out.ok) { window.close(); return; }
+      const wrong = document.createElement('p');
+      wrong.className = 'warn';
+      wrong.textContent = 'That passphrase did not unlock your passkeys.';
+      app.appendChild(wrong);
+      return;
+    }
+    case 'save': act('save', 'save'); return;
+    case 'listed': await send('confirm', { credential: data.credential }); act('listed', 'listed'); return;
+    case 'export': await send('state').then(async (st) => draw(views.export, st)); return;
+    case 'import': await send('state').then(async (st) => draw(views.import, st)); return;
+    case 'picked': {
+      const picker = document.createElement('input');
+      picker.type = 'file';
+      picker.accept = 'application/json,.json';
+      picker.onchange = async () => {
+        if (picker.files[0]) { window.__passkeyBlob = await read(picker.files[0]); }
+      };
+      picker.click();
+      return;
+    }
+    case 'saved': {
+      if (val('pw') !== val('pw2')) { return; }
+      const out = await send('export', { passphrase: val('pw') });
+      if (out && out.blob) { await download('talaria-passkeys.json', JSON.stringify(out.blob, null, 2)); }
+      send('state').then((st) => draw(views.backups, st));
+      return;
+    }
+    case 'restore': {
+      const blob = window.__passkeyBlob;
+      if (!blob) { return; }
+      const out = await send('restore', { blob, passphrase: val('pw') });
+      if (out && out.ok) { send('state').then((st) => draw(views.backups, st)); return; }
+      send('state').then((st) => draw((s) => views.import(s, true), st));
+      return;
+    }
+    case 'syncnow': {
+      const out = await send('sync');
+      const st = await send('state');
+      if (out && !out.ok) { draw(views.sync, st); return; }
+      draw(views.sync, st);
+      return;
+    }
+    case 'syncon': case 'syncoff': {
+      await send(a === 'syncon' ? 'syncon' : 'syncoff');
+      send('state').then((st) => draw(views.sync, st));
+      return;
+    }
+    default:
+    }
+  });
+
+  send('state').then((st) => draw(views[view] || views.unlock, st)).catch(() => draw(views[view] || views.unlock, null));
+})();

@@ -1,0 +1,34 @@
+/* The passkey windows, styled exactly as the approved mockup's stage: the
+   same colors, components and dark mode. */
+:root{color-scheme:light dark;--paper:#fff;--bg:#f6f7f9;--side:#eef0f3;--line:#dfe3e8;--ink:#15181c;--quiet:#59616d;--link:#215dbd;--warn:#8c5000;--bad:#b31d28;--blue:#2864c8}
+@media(prefers-color-scheme:dark){:root:not(.light){color-scheme:dark;--paper:#1a1f25;--bg:#111418;--side:#222932;--line:#38414c;--ink:#e7eaee;--quiet:#aab4bf;--link:#8eb9ff;--warn:#ffca78;--bad:#ffa2a2}}
+:root.dark{color-scheme:dark;--paper:#1a1f25;--bg:#111418;--side:#222932;--line:#38414c;--ink:#e7eaee;--quiet:#aab4bf;--link:#8eb9ff;--warn:#ffca78;--bad:#ffa2a2}:root.light{color-scheme:light}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;overflow-wrap:anywhere}
+main{max-width:500px;margin:20px auto;padding:0 16px}
+h2,h3,p,dl{margin:0 0 12px}
+h2{font-size:1.25rem;line-height:1.25}
+small,.sub,dt{color:var(--quiet);font-size:.9rem}
+button,.field{font:inherit;background:var(--paper);color:inherit;border:1px solid var(--line);border-radius:8px;min-height:44px;padding:9px 13px;max-width:100%}
+button{cursor:pointer;white-space:normal}
+button:hover{border-color:var(--link)}
+:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+.primary{background:var(--blue);border-color:var(--blue);color:white}
+.danger{color:var(--bad)}
+.warn{color:var(--warn)}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+dl{display:grid;grid-template-columns:minmax(90px,30%) 1fr;gap:10px;padding:14px 0;border-block:1px solid var(--line);margin:16px 0}
+dd{margin:0}
+dd small,button small{display:block}
+button small{font-weight:400}
+.choices{display:grid;gap:8px;margin-top:16px}
+.choices button{text-align:left;font-weight:600}
+.field{margin:6px 0 12px;background:var(--bg);width:100%}
+.event{padding:14px 0;border-top:1px solid var(--line)}
+.event strong{display:block}
+.event p{margin:4px 0}
+.note{color:var(--quiet)}
+.window{background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 6px 22px #10162312;padding:22px}
+.brand{display:flex;align-items:center;gap:8px;color:var(--link);font-size:.91rem;font-weight:650;margin-bottom:16px}
+.brand svg{width:21px;fill:none;stroke:currentColor;stroke-width:1.7}
+@media(max-width:490px){.window{padding:16px}dl{grid-template-columns:1fr;gap:2px}dd+dt{margin-top:7px}.row button{flex:1 1 auto}}

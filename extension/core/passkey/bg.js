@@ -1,0 +1,309 @@
+// The passkey background: the only place keys live. The locked store sits in
+// browser.storage.local as an AES-GCM envelope under a key derived (scrypt)
+// from the unlock passphrase; the plaintext lives in this page's memory only
+// and is gone when Firefox exits, so passkeys unlock once per Firefox start.
+// The daemon decides every get() ceremony (the reverse RPC passkey_request)
+// and the extension only signs what it allowed; a create() is the user's own
+// enrollment prompt in this extension's window. While a ceremony runs on a
+// tab, the generic eval, capture and DOM tools are refused there.
+'use strict';
+globalThis.talariaPasskey = (() => {
+  const AUTHN = self.AUTHN;
+  const PK = self.PK;
+  const SYNC = self.PKSYNC;
+  const UNLOCK_WAIT_MS = 2 * 60 * 1000;
+  const CEREMONY_OP = "passkey_ceremony";
+  const genericOps = new Set(["eval", "screenshot", "snapshot", "read_text", "read_refs", "click", "type",
+    "press", "scroll", "hover", "wait_for", "settle", "frames", "inspect", "fill"]);
+
+  const state = {
+    sites: new Map(),      // "rp_id\x00origin" -> {rp_id, origin}
+    loopback: false,
+    unlocked: false,
+    passphrase: "",        // memory only, wiped on lock
+    store: { creds: {} },  // plaintext while unlocked
+    meta: { last_backup: 0, vault_version: 0, last_sync: 0, synced: true },
+    authn: null,
+    pkSeq: 0,
+    pkPending: new Map(),
+    ceremonies: new Map(), // tab id -> start time
+    flows: new Map(),      // window flow id -> resolve
+    flowSeq: 0,
+    windows: new Map(),    // view -> window id
+    ready: null,
+  };
+
+  // ---- storage ----
+  async function load() {
+    const s = await browser.storage.local.get(["passkey_store", "passkey_meta"]);
+    if (s && s.passkey_meta) { Object.assign(state.meta, s.passkey_meta); }
+    return s && s.passkey_store || null;
+  }
+  state.ready = load();
+
+  async function persist() {
+    // Re-encrypt the store under the same passphrase with a fresh envelope.
+    const blob = await state.authn.backup(state.passphrase);
+    await browser.storage.local.set({ passkey_store: JSON.parse(blob), passkey_meta: state.meta });
+  }
+
+  function hasStore() {
+    return load().then((s) => !!(s && s.ct));
+  }
+
+  // ---- unlock / lock ----
+  async function unlock(passphrase) {
+    const stored = await load();
+    if (stored && stored.ct) {
+      // The stored envelope is the authn backup format.
+      const creds = await AUTHN.Authenticator.decrypt(JSON.stringify(stored), passphrase);
+      state.store = { creds };
+    } else if (!stored) {
+      // First run: the passphrase chosen now wraps the store from now on.
+      state.store = { creds: {} };
+    } else {
+      return false;
+    }
+    state.passphrase = passphrase;
+    state.unlocked = true;
+    state.authn = new AUTHN.Authenticator(state.store);
+    await persist();
+    // Pull the vault: other devices' passkeys arrive with the same passphrase.
+    if (state.meta.synced !== false) { syncNow().catch(() => {}); }
+    return true;
+  }
+
+  function lock() {
+    state.unlocked = false;
+    state.passphrase = "";
+    state.store = { creds: {} };
+    state.authn = null;
+  }
+
+  // ---- vault sync ----
+  async function syncNow() {
+    if (!state.unlocked) { return false; }
+    const transport = (call) => daemonCall("passkey_vault", call);
+    const version = await SYNC.sync(state.store, state.passphrase, transport);
+    state.meta.vault_version = version;
+    state.meta.last_sync = Date.now();
+    state.meta.synced = true;
+    await persist();
+    return true;
+  }
+
+  // ---- daemon reverse RPC ----
+  function daemonCall(type, args) {
+    return new Promise((resolve, reject) => {
+      const id = "pk" + (++state.pkSeq);
+      state.pkPending.set(id, { resolve, reject });
+      self.talariaPasskeySend({ type, id, args });
+      setTimeout(() => {
+        if (state.pkPending.delete(id)) { reject(new Error("the daemon did not answer")); }
+      }, 30000);
+    });
+  }
+
+  function daemonAnswer(msg) {
+    const p = state.pkPending.get(msg.id);
+    if (!p) { return; }
+    state.pkPending.delete(msg.id);
+    if (msg.ok) { p.resolve(msg.result ? JSON.parse(msg.result) : {}); } else {
+      const err = new Error(msg.error || "the daemon refused");
+      err.code = msg.code;
+      p.reject(err);
+    }
+  }
+
+  // ---- extension windows (device prompts, never chat inputs) ----
+  function openView(view, data) {
+    return new Promise((resolve) => {
+      const id = "flow" + (++state.flowSeq);
+      state.flows.set(id, resolve);
+      let url = browser.runtime.getURL("passkey.html#" + view) + "?flow=" + encodeURIComponent(id);
+      if (data) { url += "&d=" + encodeURIComponent(JSON.stringify(data)); }
+      browser.windows.create({ type: "popup", url, width: 500, height: 640, allowScriptsToClose: true }).then((w) => {
+        state.windows.set(view, w.id);
+        // A closed window without an answer ends the flow.
+        const cleanup = (wid) => {
+          if (wid === w.id && state.flows.has(id)) {
+            state.flows.delete(id);
+            resolve(null);
+          }
+        };
+        browser.windows.onRemoved.addListener(cleanup);
+        setTimeout(() => {
+          if (state.flows.has(id)) {
+            state.flows.delete(id);
+            resolve(null);
+          }
+        }, UNLOCK_WAIT_MS);
+      });
+    });
+  }
+
+  async function uiCommand(msg, sender) {
+    switch (msg.cmd) {
+    case "state": {
+      const stored = await load();
+      return { unlocked: state.unlocked, has_store: !!(stored && stored.ct), meta: state.meta,
+        sites: [...state.sites.values()],
+        creds: Object.entries(state.store.creds).map(([id, c]) => ({ id, rpId: c.rpId, user: c.user && c.user.name,
+          confirmed: c.confirmed !== false })) };
+    }
+    case "unlock": {
+      const ok = await unlock(String(msg.passphrase || ""));
+      return { ok };
+    }
+    case "lock": { lock(); return { ok: true }; }
+    case "sync": { const ok = await syncNow(); return { ok, meta: state.meta }; }
+    case "syncon": { state.meta.synced = true; await persist(); return { ok: true, meta: state.meta }; }
+    case "syncoff": { state.meta.synced = false; await persist(); return { ok: true, meta: state.meta }; }
+    case "export": {
+      const blob = await state.authn.backup(state.passphrase);
+      state.meta.last_backup = Date.now();
+      await persist();
+      return { blob: JSON.parse(blob), meta: state.meta };
+    }
+    case "restore": {
+      const creds = await AUTHN.Authenticator.decrypt(typeof msg.blob === "string" ? msg.blob : JSON.stringify(msg.blob),
+        String(msg.passphrase || ""));
+      state.store.creds = Object.assign({}, creds, state.store.creds);
+      state.authn = new AUTHN.Authenticator(state.store);
+      await persist();
+      syncNow().catch(() => {});
+      return { ok: true, count: Object.keys(creds).length };
+    }
+    case "confirm": {
+      state.authn.confirm(String(msg.credential || ""));
+      await persist();
+      syncNow().catch(() => {});
+      return { ok: true };
+    }
+    case "answer": {
+      const done = state.flows.get(String(msg.flow || ""));
+      if (done) { state.flows.delete(String(msg.flow || "")); done(msg.answer === undefined ? null : msg.answer); }
+      return { ok: true };
+    }
+    case "close": {
+      const wid = state.windows.get(String(msg.view || ""));
+      if (wid != null) { browser.windows.remove(wid).catch(() => {}); state.windows.delete(String(msg.view || "")); }
+      return { ok: true };
+    }
+    default:
+      return { error: "unknown passkey command" };
+    }
+  }
+
+  // ---- the page's ceremony (from the relay) ----
+  function originOk(sender) {
+    if (sender.frameId !== 0 || !sender.url) { return null; }
+    let u;
+    try { u = new URL(sender.url); } catch (e) { return null; }
+    const loop = state.loopback && (u.hostname === "localhost" || u.hostname === "127.0.0.1");
+    if (u.protocol !== "https:" && !loop) { return null; }
+    return u;
+  }
+
+  async function ensureUnlocked() {
+    if (state.unlocked) { return true; }
+    const stored = await load();
+    const answer = await openView(stored && stored.ct ? "unlock" : "unlock", null);
+    return answer !== null && state.unlocked;
+  }
+
+  async function ceremony(msg, sender) {
+    await state.ready;
+    const u = originOk(sender);
+    if (!u) { return { error: "refused: only a top frame on an https page can ask" }; }
+    const origin = u.origin;
+    const rpId = String(msg.opts && msg.opts.rpId || u.hostname);
+    if (u.hostname !== rpId) { return { error: "refused: rpId does not match origin" }; }
+    const tabId = sender.tab && sender.tab.id;
+    if (msg.op === "create") {
+      if (!tabId) { return { error: "refused: no tab" }; }
+      if (!(await ensureUnlocked())) { return { error: "refused: locked" }; }
+      state.ceremonies.set(tabId, Date.now());
+      try {
+        const answer = await openView("enroll", { rpId, origin, rpName: msg.opts.rpName || rpId,
+          account: msg.opts.user && (msg.opts.user.displayName || msg.opts.user.name) || "" });
+        if (answer !== "save") { return { error: "NotAllowedError: canceled" }; }
+        const created = await state.authn.create({ rpId, origin, challenge: msg.opts.challenge,
+          user: msg.opts.user, rpName: msg.opts.rpName, excludeCredentials: msg.opts.excludeCredentials });
+        await persist();
+        syncNow().catch(() => {});
+        // Ask the user to confirm the key is listed on the site before it
+        // can sign; until then it stays staged.
+        const confirmFlow = async () => {
+          const ok = await openView("confirm", { rpId, origin, credential: created.id,
+            account: msg.opts.user && (msg.opts.user.displayName || msg.opts.user.name) || "" });
+          if (ok === "listed") {
+            state.authn.confirm(created.id);
+            await persist();
+            syncNow().catch(() => {});
+          }
+        };
+        confirmFlow().catch(() => {});
+        return { result: created };
+      } finally {
+        state.ceremonies.delete(tabId);
+      }
+    }
+    if (msg.op === "get") {
+      if (!tabId) { return { error: "refused: no tab" }; }
+      // The store must be unlocked before the daemon is asked, so a once
+      // grant is never consumed for a ceremony that cannot sign.
+      if (!(await ensureUnlocked())) {
+        return { decline: true };
+      }
+      const decision = await daemonCall("passkey_request", { tab_id: tabId, rp_id: rpId, origin,
+        user_verification: msg.opts.userVerification });
+      if (!decision.allow) { return { decline: true }; }
+      if (msg.opts.userVerification === "required" && !decision.uv) {
+        return { error: "refused: verification required" };
+      }
+      state.ceremonies.set(tabId, Date.now());
+      try {
+        const result = await state.authn.get({ rpId, origin, challenge: msg.opts.challenge,
+          allowCredentials: msg.opts.allowCredentials, userVerification: msg.opts.userVerification,
+          allow: true, grant: { id: decision.approval_id, scope: decision.scope,
+            authTime: decision.auth_time, uv: decision.uv } });
+        await persist();
+        daemonCall("passkey_use", { rp_id: rpId, origin, approval_id: decision.approval_id,
+          scope: decision.scope, auth_time: decision.auth_time, uv: decision.uv, result: "ok" }).catch(() => {});
+        return { result };
+      } catch (err) {
+        daemonCall("passkey_use", { rp_id: rpId, origin, approval_id: decision.approval_id,
+          scope: decision.scope, auth_time: decision.auth_time, uv: decision.uv, result: err.message }).catch(() => {});
+        return { error: err.message };
+      } finally {
+        state.ceremonies.delete(tabId);
+      }
+    }
+    return { error: "refused: unknown ceremony" };
+  }
+
+  // The plugin's passkey_status op: whether this site has an active passkey.
+  async function status(args) {
+    await state.ready;
+    const rpId = String(args.rp_id || "");
+    const creds = Object.values(state.store.creds).filter((c) => c.rpId === rpId && c.confirmed !== false);
+    return { enrolled: creds.length > 0, locked: !state.unlocked, account: creds[0] && creds[0].user && creds[0].user.name || "" };
+  }
+
+  function config(msg) {
+    state.sites = new Map((msg.passkey_sites || []).map((s) => [String(s.rp_id) + "\0" + String(s.origin),
+      { rp_id: String(s.rp_id), origin: String(s.origin) }]));
+    state.loopback = !!msg.passkey_loopback;
+  }
+
+  // Refuse the generic tools while a ceremony runs on the tab.
+  function guardOp(op, args) {
+    if (!genericOps.has(op)) { return null; }
+    const tabId = args && typeof args.tab_id === "number" ? args.tab_id : null;
+    if (tabId == null || !state.ceremonies.has(tabId)) { return null; }
+    return "a passkey ceremony is running on this tab, so its page cannot be read or driven while the sign-in happens";
+  }
+
+  return { state, config, daemonAnswer, ceremony, uiCommand, status, guardOp, syncNow, unlock, lock, hasStore };
+})();

@@ -211,9 +211,20 @@ function ownBuild() {
   return buildRead;
 }
 
+// talariaPasskeySend carries the passkey module's reverse-RPC calls to the
+// daemon over the native port; background.js owns the port.
+self.talariaPasskeySend = (m) => {
+  if (port) port.postMessage(m);
+};
+
 async function onMessage(msg) {
   if (msg) platform?.message?.(msg);
+  if (msg && msg.type === "passkey_result") {
+    globalThis.talariaPasskey?.daemonAnswer(msg);
+    return;
+  }
   if (msg && msg.type === "config") {
+    globalThis.talariaPasskey?.config(msg);
     allowHosts = new Set((msg.allow_hosts || []).map((h) => h.toLowerCase()));
     confirmHosts = (msg.confirm_hosts || []).map((h) => String(h).toLowerCase().replace(/\.$/, "")).filter(Boolean);
     autologinHosts = new Set((msg.autologin_hosts || []).map((h) => String(h).toLowerCase().replace(/\.$/, "")).filter(Boolean));
@@ -249,6 +260,10 @@ async function onMessage(msg) {
     const handler = platform.handler(msg.op, msg.args || {});
     if (!handler) {
       throw new Refused("unknown op " + msg.op);
+    }
+    const passkeyWhy = globalThis.talariaPasskey?.guardOp(msg.op, msg.args || {});
+    if (passkeyWhy) {
+      throw new Refused(passkeyWhy);
     }
     if (downloadActions.has(msg.op)) intercepted.delete(msg.args?.tab_id);
     reply = { type: "response", id: msg.id, ok: true, result: await handler(msg.args || {}) };
@@ -864,7 +879,18 @@ function pageState() {
 // for the hub and this device, and grants its chat the tabs a message
 // covers. Only this extension's own pages may.
 browser.runtime.onMessage.addListener((msg, sender) => {
-  if (sender.id !== browser.runtime.id || !String(sender.url || "").startsWith(browser.runtime.getURL("pagechat.html"))) {
+  if (sender.id !== browser.runtime.id) {
+    return undefined;
+  }
+  // The passkey relay (the isolated content script) and the extension's own
+  // passkey windows both talk to the background here.
+  if (msg && msg.type === "passkey_ceremony") {
+    return globalThis.talariaPasskey.ceremony(msg, sender);
+  }
+  if (msg && msg.type === "passkey_ui") {
+    return globalThis.talariaPasskey.uiCommand(msg, sender);
+  }
+  if (!String(sender.url || "").startsWith(browser.runtime.getURL("pagechat.html"))) {
     return undefined;
   }
   if (msg && msg.type === "page_open") {
@@ -3623,6 +3649,9 @@ async function closeAgentTab(tabId, reason) {
 }
 
 const OPS = {
+  async passkey_status(args) {
+    return globalThis.talariaPasskey.status(args || {});
+  },
   async tabs_list() {
     const tabs = await browser.tabs.query({});
     return { tabs: tabs.filter(inGroup).map(tabInfo) };
