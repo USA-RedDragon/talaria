@@ -101,6 +101,49 @@ async def _grants_call(device_id: str, req: dict, key: str, extra: Optional[dict
     return out
 
 
+async def _passkey_grants_call(device_id: str, req: dict, key: str, extra: Optional[dict] = None):
+    """The passkey_grants operation, answered like the sign-in grant one."""
+    core, browser = _core(), _browser()
+    conn = core.hub().device(device_id)
+    if conn is None or core.CAPABILITY_BROWSER not in conn.capabilities:
+        return _error(409, "not_connected", f"device {device_id} is not connected with browser control")
+    try:
+        res = await asyncio.to_thread(browser.passkey_grants_op, device_id, req)
+    except browser.PasskeyGrantsUnsupported:
+        return _error(501, "unsupported", "this device's talaria is too old for passkey grants; update it")
+    except core.BrowserError as exc:
+        if exc.code == core.BROWSER_NOT_CONNECTED:
+            return _error(409, "not_connected", str(exc))
+        if exc.code == core.BROWSER_REFUSED:
+            return _error(400, "refused", str(exc))
+        return _error(502, exc.code or "failed", str(exc))
+    out = dict(extra or {})
+    out[key] = res.get(key)
+    return out
+
+
+@router.get("/devices/{device_id}/passkey-grants")
+async def passkey_grants_list(device_id: str):
+    return await _passkey_grants_call(device_id, {"action": "list"}, "grants", {"device_id": device_id})
+
+
+@router.post("/devices/{device_id}/passkey-grants")
+async def passkey_grants_add(device_id: str, request: Request):
+    body = await _json_body(request)
+    token = body.get("token") if isinstance(body, dict) else None
+    if not isinstance(token, str) or not token:
+        return _error(400, "bad_request", 'the body must be {"token": <string>}')
+    return await _passkey_grants_call(device_id, {"action": "add", "token": token}, "grant")
+
+
+@router.delete("/devices/{device_id}/passkey-grants/{rp_id}")
+async def passkey_grants_revoke(device_id: str, rp_id: str, origin: str = ""):
+    req = {"action": "revoke", "rp_id": rp_id.lower()}
+    if origin:
+        req["origin"] = origin
+    return await _passkey_grants_call(device_id, req, "revoked")
+
+
 @router.get("/devices/{device_id}/login-grants")
 async def login_grants_list(device_id: str):
     return await _grants_call(device_id, {"action": "list"}, "", {"device_id": device_id})

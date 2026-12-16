@@ -58,6 +58,10 @@ class FakeBrowser:
         self.grants: dict[str, dict] = {}
         self.config_hosts: set[str] = set()
         self.grants_unsupported = False
+        self.passkey_grants: dict[tuple[str, str], dict] = {}
+        self.passkey_grants_unsupported = False
+        self.passkey_creds: dict[str, bool] = {}
+        self.passkey_account = ""
         self.grants_in_check = True
         self.saved_logins = 1
         self.methods_seen: list[str] = []
@@ -103,6 +107,35 @@ class FakeBrowser:
             return {"ok": True, "result": {"revoked": self.grants.pop(host, None) is not None}}
         return {"ok": False, "code": "refused", "error": "unknown action"}
 
+    def passkey_grants_op(self, args: dict) -> dict:
+        """The daemon's passkey_grants operation, faked like login_grants."""
+        if self.passkey_grants_unsupported:
+            return {"ok": False, "code": "refused",
+                    "error": "device pc refused: unknown browser operation 'passkey_grants'"}
+        action = args.get("action")
+        rp, origin = str(args.get("rp_id") or ""), str(args.get("origin") or "")
+        key = (rp, origin)
+        if action == "status":
+            grant = self.passkey_grants.get(key)
+            if grant and grant["scope"] == "session" and grant.get("session_id") not in (args.get("session_ids") or []):
+                grant = None
+            if grant and grant["scope"] == "job" and grant.get("job_id") != args.get("job_id"):
+                grant = None
+            return {"ok": True, "result": {"rp_id": rp, "origin": origin, "grant": grant,
+                                           "once": bool(grant and grant["scope"] == "once")}}
+        if action == "arm":
+            if key not in self.passkey_grants and not args.get("session_ids") and not args.get("job_id"):
+                return {"ok": True, "result": {"armed": False}}
+            return {"ok": True, "result": {"armed": True}}
+        if action == "add":
+            grant = {"rp_id": rp, "origin": origin, "scope": str(args.get("scope") or "device"), "granted_at": 1,
+                     "approval_id": "n1", "verified": True}
+            self.passkey_grants[key] = grant
+            return {"ok": True, "result": {"grant": grant}}
+        if action == "revoke":
+            return {"ok": True, "result": {"revoked": self.passkey_grants.pop(key, None) is not None}}
+        return {"ok": False, "code": "refused", "error": "unknown action"}
+
     def answer(self, msg: dict) -> dict | None:
         self.requests.append(msg)
         op, args = msg["op"], msg.get("args") or {}
@@ -146,6 +179,12 @@ class FakeBrowser:
             return {"ok": True, "result": dict(result, tab_id=args.get("tab_id", 8))}
         if op == "login_grants":
             return self.login_grants(args)
+        if op == "passkey_grants":
+            return self.passkey_grants_op(args)
+        if op == "passkey_status":
+            rp = str(args.get("rp_id") or "")
+            return {"ok": True, "result": {"enrolled": self.passkey_creds.get(rp, False), "locked": False,
+                                           "account": self.passkey_account}}
         if op == "check":
             res = {"tab_id": 7, "after_activate": {"visibility": "visible"}, "screen_lock": {"known": True, "locked": True}}
             if self.grants_in_check:
@@ -3778,3 +3817,81 @@ class PersonOnlyCards(BrowserBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PasskeyTests(BrowserBase):
+    def _site(self, rp: str = "login.example.com", origin: str = "https://login.example.com"):
+        self.fake.inspect = {"url": origin + "/signin", "host": rp, "top_host": rp, "sensitive": []}
+        self.fake.passkey_creds[rp] = True
+
+    def test_needs_tab_or_url(self):
+        out = self.run_tool("browser_passkey")
+        self.assertIn("give tab_id", out["error"])
+
+    def test_refuses_without_enrolled_passkey(self):
+        self._site()
+        self.fake.passkey_creds.clear()
+        out = self.run_tool("browser_passkey", url="https://login.example.com/signin")
+        self.assertIn("holds no Talaria passkey", out["error"])
+        self.assertIn("enroll", out["error"])
+
+    def test_raises_the_person_card_without_grant(self):
+        self._site()
+        out = self.run_tool("browser_passkey", url="https://login.example.com/signin")
+        self.assertEqual(out["error"], "BLOCKED: the user denied it")
+        asked = self.requests[-1]
+        self.assertIn("passkey", json.dumps(asked))
+        self.assertEqual(asked["passkey_grant"]["rp_id"], "login.example.com")
+        self.assertEqual(asked["passkey_grant"]["origin"], "https://login.example.com")
+
+    def test_grant_arms_and_opens_the_sign_in_page(self):
+        self._site()
+        self.fake.passkey_grants[("login.example.com", "https://login.example.com")] = {
+            "rp_id": "login.example.com", "origin": "https://login.example.com", "scope": "device"}
+        out = self.run_tool("browser_passkey", url="https://login.example.com/signin")
+        self.assertTrue(out["armed"])
+        self.assertEqual(out["tab_id"], 8)
+        self.assertIn("Talaria passkey answers", out["note"])
+        arm = self.last("passkey_grants")
+        self.assertEqual(arm["action"], "arm")
+        self.assertEqual(arm["rp_id"], "login.example.com")
+        self.assertEqual(arm["origin"], "https://login.example.com")
+
+    def test_unattended_without_grant_is_blocked(self):
+        self._site()
+        with mock.patch.object(browser, "no_user", return_value=True):
+            out = self.run_tool("browser_passkey", url="https://login.example.com/signin")
+        self.assertIn("was not run", out["error"])
+        self.assertIn("only the user can allow it", out["error"])
+
+    def test_unattended_with_job_grant_arms(self):
+        self._site()
+        self.fake.passkey_grants[("login.example.com", "https://login.example.com")] = {
+            "rp_id": "login.example.com", "origin": "https://login.example.com", "scope": "job", "job_id": "j1"}
+        with mock.patch.object(browser, "no_user", return_value=True), \
+             mock.patch.object(browser, "cron_job_id", return_value="j1"):
+            out = self.run_tool("browser_passkey", url="https://login.example.com/signin")
+        self.assertTrue(out["armed"])
+
+    def test_session_grant_of_another_chat_does_not_hold(self):
+        self._site()
+        self.fake.passkey_grants[("login.example.com", "https://login.example.com")] = {
+            "rp_id": "login.example.com", "origin": "https://login.example.com", "scope": "session",
+            "session_id": "other"}
+        out = self.run_tool("browser_passkey", url="https://login.example.com/signin")
+        self.assertEqual(out["error"], "BLOCKED: the user denied it")
+
+    def test_login_needs_method_points_at_the_passkey(self):
+        """browser_login still never clicks a passkey button; with a passkey grant for the site
+        its refusal names browser_passkey instead of dead-ending."""
+        self.fake.inspect = {"url": "https://login.example.com/signin", "host": "login.example.com",
+                              "top_host": "login.example.com", "sensitive": []}
+        self.fake.autologin.add("login.example.com")
+        self.fake.methods_seen = ["Sign in with a passkey"]
+        self.fake.login_results = [{"filled": False, "submitted": False, "landed_host": "login.example.com",
+                                    "methods_seen": ["Sign in with a passkey"], "needs_method": True, "tab_id": 7}]
+        self.fake.passkey_grants[("login.example.com", "https://login.example.com")] = {
+            "rp_id": "login.example.com", "origin": "https://login.example.com", "scope": "device"}
+        out = self.run_tool("browser_login", url="https://login.example.com/signin")
+        self.assertFalse(out["submitted"])
+        self.assertIn("browser_passkey", json.dumps(out))

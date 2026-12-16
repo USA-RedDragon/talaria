@@ -1078,6 +1078,7 @@ def inspect_in_hook(conn: Any, req: dict) -> Any:
 # creates a grant, and a grant is never given to the device by anything but the hub's token.
 
 LOGIN_GRANTS_OP = "login_grants"
+PASSKEY_GRANTS_OP = "passkey_grants"
 GRANT_TIMEOUT_S = 15
 MAX_GRANT_METHODS = 12
 MAX_METHOD_LEN = 80
@@ -1090,6 +1091,49 @@ REFUSED_METHOD = re.compile(
 
 class GrantsUnsupported(Exception):
     """The device runs a daemon that does not know the login_grants operation."""
+
+
+class PasskeyGrantsUnsupported(Exception):
+    """The device runs a daemon that does not know the passkey_grants operation."""
+
+
+def passkey_grants_op(device_id: str, req: dict, in_hook: bool = False) -> dict:
+    """Run a passkey_grants request on the device, exactly like grants_op."""
+    core = _core()
+    try:
+        res = (_hook_call(device_id, PASSKEY_GRANTS_OP, req) if in_hook
+               else core.hub().browser_call(device_id, PASSKEY_GRANTS_OP, req, GRANT_TIMEOUT_S))
+    except core.BrowserError as exc:
+        if exc.code == core.BROWSER_REFUSED and "unknown browser operation" in str(exc):
+            raise PasskeyGrantsUnsupported(str(exc)) from None
+        raise
+    return res if isinstance(res, dict) else {}
+
+
+def _passkey_status(conn: Any, rp_id: str, origin: str, in_hook: bool = True, job_id: str = "") -> Optional[dict]:
+    """The device's passkey grant status of a site for this chat or job; None when the device
+    cannot tell (an older daemon, not connected, failed)."""
+    try:
+        return passkey_grants_op(conn.device_id, {"action": "status", "rp_id": rp_id, "origin": origin, **_caller(job_id)},
+                                 in_hook=in_hook)
+    except PasskeyGrantsUnsupported:
+        return None
+    except _core().BrowserError as exc:
+        _core().logger.info("device-browser: passkey_grants status for %s failed: %s", rp_id, exc)
+        return None
+
+
+def passkey_grant_card(conn: Any, rp_id: str, origin: str, account: str = "") -> dict:
+    """The person-only card that asks to let Talaria's own passkey answer this site's sign-in
+    prompt: the hub signs the grant only from its answer."""
+    name = str(conn.name or conn.device_id)
+    return {
+        "action": "approve", "rule_key": _rule("passkey-grant", f"{conn.device_id}:{rp_id}"),
+        "message": (f"Let Talaria sign in on {rp_id} with its own passkey? Computer: {name}. The site's sign-in "
+                    f"prompt is answered with the passkey this computer holds, with no password and no user present."),
+        "passkey_grant": {"device_id": conn.device_id, "device_name": name, "rp_id": rp_id,
+                          "origin": origin, "account": str(account or "")[:120]},
+    }
 
 
 def grants_op(device_id: str, req: dict, in_hook: bool = False) -> dict:
@@ -1492,6 +1536,58 @@ def eval_script(args: dict) -> tuple[str, str]:
     return prefix + script, ""
 
 
+def _decide_passkey(args: dict, conn: Any, where: str) -> tuple[dict, Optional[dict]]:
+    """browser_passkey: answer a site's WebAuthn sign-in prompt with the passkey the extension
+    holds. The site must be one the extension holds a passkey for; the chat needs the user's
+    passkey grant for it (a person-only card raises when there is none), and a scheduled run
+    needs an always or job grant it already has."""
+    tab = _tab_id(args)
+    url = str(args.get("url") or "").strip()
+    if (tab is None) == (not url):
+        return {}, {"action": "block", "message": (
+            "browser_passkey: give tab_id (a tab that shows the site's sign-in page) or url (the sign-in page to "
+            "open), not both.")}
+    info = inspect_in_hook(conn, {"tab_id": tab} if tab is not None else {"url": url})
+    info = info if isinstance(info, dict) else {}
+    shown = str((info.get("url") if tab is not None else url) or "")
+    top = str(info.get("top_host") or "") if tab is not None else str(info.get("url_host") or "")
+    u = urlsplit(shown or "")
+    origin = f"{u.scheme}://{u.netloc}" if u.scheme == "https" else ""
+    rp_id = str(args.get("rp_id") or "").strip() or top or (u.hostname or "")
+    if not origin or not rp_id or urlsplit(origin).hostname != rp_id:
+        return {}, {"action": "block", "message": (
+            f"browser_passkey: {shown or 'this page'} is not an https page whose site can be named, so no passkey "
+            f"applies there. Report that this sign-in needs the user.")}
+    enrolled = call(conn, "passkey_status", {"rp_id": rp_id}, 15)
+    enrolled = enrolled if isinstance(enrolled, dict) else {}
+    if not enrolled.get("enrolled"):
+        return {}, {"action": "block", "message": (
+            f"browser_passkey: this computer holds no Talaria passkey for {rp_id}. The user must enroll one from the "
+            f"site's own passkey settings in the Talaria extension first; report that this step needs the user.")}
+    status = _passkey_status(conn, rp_id, origin, in_hook=True) or {}
+    grant = status.get("grant") if isinstance(status.get("grant"), dict) else None
+    if grant:
+        # The user allowed this site before, from a hub card: no second question.
+        return {"passkey_site": rp_id, "passkey_origin": origin}, None
+    if no_user():
+        return {}, {"action": "block", "message": _passkey_grant_unattended(args, conn, rp_id)}
+    card = passkey_grant_card(conn, rp_id, origin, str(enrolled.get("account") or ""))
+    return {}, card
+
+
+def _passkey_grant_unattended(args: dict, conn: Any, rp_id: str) -> Optional[str]:
+    """No user can answer the passkey card in this run. A scheduled run whose chat was told now
+    waits for the grant in the handler (job_wait), like a sign-in grant."""
+    try:
+        told = _jobs().ask_chat(_session(""), _rule("passkey-grant", f"{conn.device_id}:{rp_id}"), "browser_passkey")
+    except Exception:
+        _core().logger.warning("device-browser: could not tell the job's chat", exc_info=True)
+        told = ""
+    return (f"browser_passkey was not run: signing in on {rp_id} with the Talaria passkey has not been allowed by "
+            f"the user, only the user can allow it, and no user is present in this run (a scheduled job or a "
+            f"one-shot query). Do not retry it; report that the user can allow it from the job's chat.{told}")
+
+
 def _decide_eval(args: dict, conn: Any, where: str) -> tuple[dict, Optional[dict]]:
     tab = _tab_id(args)
     try:
@@ -1572,6 +1668,8 @@ def decide(tool_name: str, args: dict, conn: Any, inspected: Optional[dict] = No
         return _decide_eval(args, conn, where)
     if tool_name == "browser_login":
         return _decide_login(args, conn, where)
+    if tool_name == "browser_passkey":
+        return _decide_passkey(args, conn, where)
     if tool_name == "browser_upload":
         return _decide_upload(args, conn, where, inspected)
     if tool_name == "browser_download":
@@ -1707,7 +1805,7 @@ def decide(tool_name: str, args: dict, conn: Any, inspected: Optional[dict] = No
 
 
 GATED = frozenset({"browser_batch", "browser_navigate", "browser_tabs", "browser_click", "browser_type", "browser_press",
-                   "browser_eval", "browser_login", "browser_upload", "browser_download"})
+                   "browser_eval", "browser_login", "browser_passkey", "browser_upload", "browser_download"})
 
 MAX_UPLOAD_PATHS = 10
 
@@ -3583,6 +3681,44 @@ def _eval(args: dict, conn: Any, sid: str) -> Any:
 LOGIN_TIMEOUT_S = 200
 
 
+def _passkey(args: dict, conn: Any, sid: str) -> str:
+    """browser_passkey: arm the tab for the chat (or job), open the site's sign-in page and wait
+    for the site's own passkey prompt; the extension answers it under the user's grant. The
+    agent then reads the page to see whether the sign-in landed."""
+    tab = _tab_id(args)
+    url = str(args.get("url") or "").strip()
+    grant = _take_grant(_grant_key(_session(sid), "browser_passkey", args)) or {}
+    rp_id = str(grant.get("passkey_site") or args.get("rp_id") or "").strip()
+    origin = str(grant.get("passkey_origin") or "").strip()
+    if not rp_id or not origin:
+        raise _Refused("browser_passkey needs the user's passkey grant for this site; run it again from a chat")
+    req: dict = {**_caller()}
+    if tab is not None:
+        req["tab_id"] = tab
+    else:
+        req["url"] = url
+    # Find the tab the sign-in page lands in, to arm it for this chat.
+    target_tab = tab
+    if target_tab is None:
+        opened = call(conn, "tabs", {"action": "open", "url": url, "guard": {"visit_hosts": [rp_id]}, **_caller()}, 60)
+        opened = opened if isinstance(opened, dict) else {}
+        target_tab = _tab_id(opened) if "error" not in opened else None
+    if target_tab is None:
+        raise _Refused("browser_passkey could not open the sign-in page; report that this step needs the user")
+    armed = passkey_grants_op(conn.device_id, {"action": "arm", "tab_id": target_tab, "rp_id": rp_id,
+                                              "origin": origin, **_caller()}, in_hook=False)
+    armed = armed if isinstance(armed, dict) else {}
+    out = {"tab_id": target_tab, "armed": bool(armed.get("armed")), "rp_id": rp_id, "origin": origin}
+    if not out["armed"]:
+        out["note"] = ("The sign-in page is open but its passkey prompt is not answered yet, because the user's "
+                       "passkey grant for this site did not arrive. Report that this step needs the user.")
+    else:
+        out["note"] = ("The Talaria passkey answers this site's passkey prompt in this tab. Click the site's own "
+                       "sign-in button if the page asks how to sign in, then read the page to see whether the "
+                       "sign-in landed. No password is ever typed.")
+    return _ok(out)
+
+
 def _login(args: dict, conn: Any, sid: str) -> str:
     tab = _tab_id(args)
     url = str(args.get("url") or "").strip()
@@ -3940,6 +4076,15 @@ SCHEMAS = {
         {"tab_id": {"type": "integer", "description": "Agent tab with the login page"},
          "url": {"type": "string", "description": "Login page to open instead"},
          "wait_seconds": {"type": "number", "description": "Wait for the fill (default 15, max 60)"}}, []),
+    "browser_passkey": _schema(
+        "browser_passkey", "Answer a site's own passkey sign-in prompt with the passkey this computer holds in the "
+        "Talaria extension, on a site the user allowed with a passkey card. The user must have enrolled the passkey "
+        "from the site's own settings first. Give url (the sign-in page) or tab_id. No password is ever typed. "
+        "Example: {\"url\": \"https://login.example.com\"}",
+        {"tab_id": {"type": "integer", "description": "Agent tab with the site's sign-in page"},
+         "url": {"type": "string", "description": "Sign-in page to open instead"},
+         "rp_id": {"type": "string", "description": "The site's relying party id, when you know it differs from the host"}},
+        ["https", "url"]),
     "browser_check": _schema(
         "browser_check", "Diagnose why Firefox does not fill saved logins (tab visibility, window state, screen "
         "lock). Example: {}",
@@ -3979,6 +4124,7 @@ HANDLERS = {
     "browser_vision": _tool(_vision, "browser_vision"),
     "browser_screenshot": _tool(_screenshot, "browser_screenshot"),
     "browser_login": _tool(_login, "browser_login"),
+    "browser_passkey": _tool(_passkey, "browser_passkey"),
     "browser_check": _tool(_check, "browser_check"),
     "browser_upload": _tool(_upload, "browser_upload"),
     "browser_download": _tool(_download, "browser_download"),
