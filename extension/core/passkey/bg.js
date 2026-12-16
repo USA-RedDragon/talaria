@@ -379,7 +379,8 @@ globalThis.talariaPasskey = (() => {
     await state.ready;
     const rpId = String(args.rp_id || "");
     const creds = Object.values(state.store.creds).filter((c) => c.rpId === rpId && c.confirmed !== false && !c.deleted);
-    return { enrolled: creds.length > 0, locked: !state.unlocked, account: creds[0] && creds[0].user && creds[0].user.name || "" };
+    return { enrolled: creds.length > 0, locked: !state.unlocked, account: creds[0] && creds[0].user && creds[0].user.name || "",
+      rp_name: creds[0] && creds[0].rpName || "" };
   }
 
   function config(msg) {

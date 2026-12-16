@@ -130,6 +130,7 @@ test('the delete window removes the passkey of that site and pushes the change',
   assert.equal(left.length, 1);
   assert.ok(left[0].deleted && !left[0].pkcs8);
   assert.equal((await r.pk.status({ rp_id: RPID })).enrolled, false);
+  assert.equal((await r.pk.status({ rp_id: RPID })).rp_name, '');
   const pushed = r.storage.passkey_store;
   assert.ok(pushed && pushed.ct, 'the deletion was persisted');
 });
@@ -149,5 +150,8 @@ test('a backup restores into a fresh profile with its own backup passphrase', as
   assert.ok(wrong.error, 'the unlock passphrase of A must not open a backup made with its own passphrase');
   const res = await b.pk.uiCommand({ cmd: 'restore', blob: out.blob, passphrase: 'backup words' }, {});
   assert.equal(res.ok, true, JSON.stringify(res));
-  assert.equal((await b.pk.status({ rp_id: RPID })).enrolled, true);
+  const st = await b.pk.status({ rp_id: RPID });
+  assert.equal(st.enrolled, true);
+  assert.equal(st.rp_name, 'Example Login');
+  assert.equal(st.account, 'jacob@example.com');
 });
