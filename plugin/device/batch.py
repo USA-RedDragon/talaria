@@ -25,7 +25,7 @@ import json
 import re
 import threading
 import time
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 from urllib.parse import urlsplit
 
 ACTIONS = ("click", "type", "press", "select", "hover", "scroll", "wait_for", "navigate")
@@ -787,7 +787,6 @@ class Runner:
                                 f"browser_snapshot and use its refs", "gone")
             self.refresh()
             ref = self.locate(step)
-        b = self.b
         self.who = self._who(step, ref)
         if action in ("hover", "scroll"):
             return self.plain(step, ref)
