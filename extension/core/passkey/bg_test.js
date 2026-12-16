@@ -177,3 +177,69 @@ test('a sync keeps the hub\'s list of computers for the Sync tab', async () => {
   assert.deepEqual(st.meta.computers, list);
   assert.equal(Object.keys(JSON.parse(JSON.stringify(st))).includes('vault'), false);
 });
+
+const POPUP = { url: 'moz-extension://x/pagechat.html' };
+
+test('list gives the popup metadata only, and whether a store exists', async () => {
+  const r = rig();
+  await enrolled(r);
+  const out = await r.pk.uiCommand({ cmd: 'list' }, POPUP);
+  assert.equal(out.has_store, true);
+  assert.equal(out.creds.length, 1);
+  assert.equal(out.creds[0].rp_name, 'Example Login');
+  const id = Object.keys(r.pk.state.store.creds)[0];
+  for (const secret of [id, 'dXNlci0x', r.pk.state.store.creds[id].pkcs8]) {
+    assert.ok(!JSON.stringify(out).includes(secret), 'list leaked ' + secret);
+  }
+});
+
+test('list while locked says locked and carries no passkeys', async () => {
+  const r = rig();
+  await r.pk.state.ready;
+  assert.deepEqual(await r.pk.uiCommand({ cmd: 'list' }, POPUP), { creds: [], locked: true, has_store: false });
+});
+
+test('the popup opens Backups, Sync and Delete for one passkey, with the stored name and account', async () => {
+  const r = rig();
+  await enrolled(r);
+  for (const view of ['backups', 'sync', 'delete']) {
+    const out = await r.pk.uiCommand({ cmd: 'window', view, rp_id: RPID, account: 'jacob@example.com' }, POPUP);
+    assert.equal(out.ok, true, JSON.stringify(out));
+    assert.match(r.opened.at(-1), new RegExp('passkey\\.html\\?.*#' + view + '$'));
+    const d = JSON.parse(decodeURIComponent(r.opened.at(-1).match(/&d=([^#]+)/)[1]));
+    assert.deepEqual(d, { rpId: RPID, origin: ORIGIN, rpName: 'Example Login', account: 'jacob@example.com' });
+  }
+});
+
+test('the popup window command refuses unknown views, unknown sites and callers outside the extension pages', async () => {
+  const r = rig();
+  await enrolled(r);
+  const n = r.opened.length;
+  assert.ok((await r.pk.uiCommand({ cmd: 'window', view: 'export', rp_id: RPID }, POPUP)).error);
+  assert.ok((await r.pk.uiCommand({ cmd: 'window', view: 'delete', rp_id: 'other.example' }, POPUP)).error);
+  assert.ok((await r.pk.uiCommand({ cmd: 'window', view: 'backups', rp_id: RPID }, { url: 'https://evil.example/' })).error);
+  assert.ok((await r.pk.uiCommand({ cmd: 'list' }, { url: 'https://evil.example/' })).error);
+  assert.equal(r.opened.length, n);
+});
+
+test('the popup restores from a file even with no passkey, but not while locked', async () => {
+  const r = rig();
+  await r.pk.state.ready;
+  const locked = await r.pk.uiCommand({ cmd: 'window', view: 'import' }, POPUP);
+  assert.equal(locked.error, 'locked');
+  r.pk.state.meta.synced = false;
+  assert.equal((await r.pk.unlock('pw')).ok, true);
+  assert.equal((await r.pk.uiCommand({ cmd: 'window', view: 'import' }, POPUP)).ok, true);
+  assert.match(r.opened.at(-1), /#import$/);
+});
+
+test('the popup Unlock opens the extension\'s unlock window and says whether it unlocked', async () => {
+  const r = rig();
+  await r.pk.state.ready;
+  const pending = r.pk.uiCommand({ cmd: 'window', view: 'unlock' }, POPUP);
+  await new Promise((res) => setImmediate(res));
+  assert.match(r.opened.at(-1), /#unlock$/);
+  assert.ok(!r.opened.at(-1).includes('&d='), 'no passphrase or data goes in the window url');
+  await r.pk.uiCommand({ cmd: 'answer', flow: 'flow1', answer: null }, {});
+  assert.deepEqual(await pending, { ok: true, unlocked: false });
+});

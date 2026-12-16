@@ -26,6 +26,7 @@ window.HubPageChat = (ctx) => {
   let scope = store.get("scope") === "tab" ? "tab" : "window";
   let tabs = { count: 0, selection: false, text: "" };
   let listOpen = false;
+  let passkeys = false;
   let seq = 0;
   const waiting = new Map();
 
@@ -54,6 +55,8 @@ window.HubPageChat = (ctx) => {
       tabs = { count: +d.count || 0, selection: !!d.selection, text: typeof d.selection_text === "string" ? d.selection_text : "" };
       chips();
       empty();
+    } else if (d.type === "passkeys" && !d.on) {
+      setPasskeys(false, true);
     } else if (d.type === "hover") {
       const b = document.querySelector('#phead [data-key="' + d.name + '"]');
       if (b) b.classList.toggle("hover", !!d.on);
@@ -83,8 +86,8 @@ window.HubPageChat = (ctx) => {
   }
 
   // The header: the mark, the chat's title (it opens the page chat list),
-  // new page chat, move between the popup and the sidebar, open in the
-  // hub, and in the sidebar close.
+  // new page chat, passkeys, move between the popup and the sidebar, open
+  // in the hub, and in the sidebar close.
   const bar = el("header", "phead");
   bar.id = "phead";
   const ttl = el("button", "pttl");
@@ -107,7 +110,31 @@ window.HubPageChat = (ctx) => {
     return b;
   }
 
+  // The Passkeys view replaces the chat body. The passkey data lives in the
+  // extension, so the extension page draws the list below this header; the
+  // hub only swaps the header and says where the list starts.
+  function setPasskeys(on, fromExtension) {
+    if (passkeys === on) return;
+    passkeys = on;
+    showList(false);
+    document.documentElement.classList.toggle("pc-passkeys", on);
+    head();
+    if (!fromExtension) tellPasskeys();
+    const back = bar.querySelector(on ? "[data-key=closepk]" : "[data-key=passkeys]");
+    if (back && !fromExtension) back.focus();
+  }
+
+  function tellPasskeys() {
+    if (port) port.postMessage({ type: "passkeys", on: passkeys, top: Math.ceil(bar.getBoundingClientRect().bottom) });
+  }
+
   function head() {
+    if (passkeys) {
+      const t = el("div", "ttl-plain", "Passkeys");
+      bar.replaceChildren(I.logo(), t, key("closepk", "close", "Back to the page chat", () => setPasskeys(false)));
+      placeKeys();
+      return;
+    }
     const keys = [];
     if (mode === "popup") keys.push(key("sidebar", "side", "Move to the sidebar"));
     if (mode === "sidebar") keys.push(key("popup", "popup", "Move back to the toolbar popup"));
@@ -117,7 +144,7 @@ window.HubPageChat = (ctx) => {
     });
     const close = mode === "sidebar" ? [key("close", "close", "Close the sidebar")] : [];
     bar.replaceChildren(I.logo(), ttl, key("new", "plus", "New page chat", () => { showList(false); ctx.fresh(); }),
-      ...keys, hubBtn, ...close);
+      key("passkeys", "passkey", "Passkeys", () => setPasskeys(true)), ...keys, hubBtn, ...close);
     title();
     placeKeys();
   }
@@ -135,7 +162,7 @@ window.HubPageChat = (ctx) => {
     }
     port.postMessage({ type: "keys", keys });
   }
-  new ResizeObserver(placeKeys).observe(bar);
+  new ResizeObserver(() => { placeKeys(); if (passkeys) tellPasskeys(); }).observe(bar);
 
   function title() {
     const t = $("title").textContent;
@@ -166,7 +193,8 @@ window.HubPageChat = (ctx) => {
   }
   document.addEventListener("click", (e) => { if (listOpen && !e.composedPath().includes(bar) && !e.composedPath().includes(list)) showList(false); });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && listOpen) { e.stopPropagation(); showList(false); ttl.focus(); }
+    if (e.key === "Escape" && passkeys) { e.stopPropagation(); setPasskeys(false); }
+    else if (e.key === "Escape" && listOpen) { e.stopPropagation(); showList(false); ttl.focus(); }
   }, true);
 
   // The empty state: what to ask, until the chat has a message.

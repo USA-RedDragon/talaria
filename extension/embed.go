@@ -16,7 +16,7 @@ import (
 	"sync"
 )
 
-//go:embed core/manifest.json core/update.js core/loginguard.js core/psl_rules.js core/psl.js core/background.js core/pagechat.html core/pagechat.js core/pagechat.css core/passkey.html core/passkey.css core/passkey/lib.js core/passkey/authn.js core/passkey/sync.js core/passkey/bg.js core/passkey/shim.js core/passkey/relay.js core/passkey/ui.js core/icons platform/*/*.js
+//go:embed core/manifest.json core/update.js core/loginguard.js core/psl_rules.js core/psl.js core/background.js core/pagechat.html core/pagechat.js core/pagechat.css core/passkey.html core/passkey.css core/passkey/lib.js core/passkey/authn.js core/passkey/sync.js core/passkey/bg.js core/passkey/shim.js core/passkey/relay.js core/passkey/ui.js core/passkey/popup.js core/icons platform/*/*.js
 var sources embed.FS
 
 type target string

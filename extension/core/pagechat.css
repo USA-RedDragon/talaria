@@ -7,3 +7,32 @@ iframe { display: block; border: 0; width: 100%; height: 100%; }
 .status { margin: 0; padding: 2rem 1.5rem; text-align: center; color: var(--muted); }
 .keys button { position: absolute; margin: 0; padding: 0; border: 0; border-radius: 8px; background: transparent; cursor: pointer; }
 .keys button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* The Passkeys view: the approved passkey windows' own tokens and components
+   (passkey.css), scoped to #pk so they never meet the page's --bg, --line,
+   --warn and --bad. It covers the chat body below the hub's header. */
+#pk { --paper: #fff; --pbg: #f6f7f9; --pline: #dfe3e8; --ink: #15181c; --quiet: #59616d; --link: #215dbd; --pwarn: #8c5000; --pbad: #b31d28; --blue: #2864c8;
+  position: absolute; left: 0; right: 0; bottom: 0; top: 0; z-index: 2; display: flex; flex-direction: column; background: var(--pbg); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; overflow-wrap: anywhere; }
+#pk[hidden] { display: none; }
+@media (prefers-color-scheme: dark) { #pk { --paper: #1a1f25; --pbg: #111418; --pline: #38414c; --ink: #e7eaee; --quiet: #aab4bf; --link: #8eb9ff; --pwarn: #ffca78; --pbad: #ffa2a2; } }
+#pk * { box-sizing: border-box; min-width: 0; }
+#pk .scroll { scrollbar-color: var(--pline) var(--pbg); flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+#pk h2, #pk h3, #pk p, #pk dl { margin: 0 0 10px; }
+#pk h2 { font-size: 1.25rem; line-height: 1.25; }
+#pk h3 { font-size: 1rem; }
+#pk small, #pk .sub, #pk dt { color: var(--quiet); font-size: .9rem; }
+#pk button { font: inherit; background: var(--paper); color: inherit; border: 1px solid var(--pline); border-radius: 8px; min-height: 44px; padding: 9px 13px; max-width: 100%; white-space: normal; cursor: pointer; }
+#pk button:hover { border-color: var(--link); }
+#pk button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+#pk .primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+#pk .danger { color: var(--pbad); }
+#pk .warn { color: var(--pwarn); }
+#pk .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#pk .row button { flex: 1 1 auto; }
+#pk .window { background: var(--paper); border: 1px solid var(--pline); border-radius: 12px; box-shadow: 0 6px 22px #10162312; padding: 16px; flex: none; }
+#pk .site strong { display: block; }
+#pk dd small { display: block; }
+#pk dl { display: grid; grid-template-columns: 5.4rem 1fr; gap: 8px 10px; padding: 12px 0; border-block: 1px solid var(--pline); margin: 12px 0; }
+#pk dd { margin: 0; }
+#pk .foot { flex: none; padding: 10px 12px; border-top: 1px solid var(--pline); background: var(--paper); }

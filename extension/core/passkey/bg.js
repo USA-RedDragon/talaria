@@ -176,6 +176,16 @@ globalThis.talariaPasskey = (() => {
         creds: Object.entries(state.store.creds).filter(([, c]) => !c.deleted).map(([id, c]) => ({ id, rpId: c.rpId, user: c.user && c.user.name,
           confirmed: c.confirmed !== false })) };
     }
+    case "list": {
+      // The toolbar popup's list: the same metadata the hub may read, never a
+      // key, a credential id or a user handle.
+      if (!ownPage(sender)) { return { error: "refused" }; }
+      const stored = await load();
+      return Object.assign({ has_store: !!(stored && stored.ct) }, await creds());
+    }
+    case "window":
+      if (!ownPage(sender)) { return { error: "refused" }; }
+      return popupWindow(msg);
     case "unlock": {
       const ok = await unlock(String(msg.passphrase || ""));
       return { ok };
@@ -240,6 +250,40 @@ globalThis.talariaPasskey = (() => {
     default:
       return { error: "unknown passkey command" };
     }
+  }
+
+  // ownPage reports whether the message came from one of this extension's
+  // own pages, not from a content script.
+  function ownPage(sender) {
+    return String(sender && sender.url || "").startsWith(browser.runtime.getURL(""));
+  }
+
+  // popupWindow is the toolbar popup's button: it opens one of the
+  // extension's own windows, which is where every decision and every
+  // passphrase stays. The name, origin and account in the window come from
+  // the stored passkey, not from the popup. Firefox closes the popup when the
+  // window takes focus, so only the Unlock waits for its window.
+  const POPUP_WINDOWS = new Set(["backups", "sync", "delete", "import", "unlock"]);
+  async function popupWindow(msg) {
+    await state.ready;
+    const view = String(msg.view || "");
+    if (!POPUP_WINDOWS.has(view)) { return { error: "unknown window" }; }
+    if (view === "unlock") {
+      if (!state.unlocked) { await openView("unlock", null); }
+      return { ok: true, unlocked: state.unlocked };
+    }
+    if (!state.unlocked) { return { error: "locked" }; }
+    if (view === "import") {
+      openView("import", null);
+      return { ok: true };
+    }
+    const rpId = String(msg.rp_id || ""), account = String(msg.account || "");
+    const live = Object.values(state.store.creds).filter((x) => x.rpId === rpId && !x.deleted);
+    const c = live.find((x) => account && x.user && (x.user.name || x.user.displayName) === account) || live[0];
+    if (!c) { return { error: "no such passkey" }; }
+    openView(view, { rpId, origin: String(c.origin || "https://" + rpId), rpName: String(c.rpName || ""),
+      account: String(c.user && (c.user.name || c.user.displayName) || "") });
+    return { ok: true };
   }
 
   // accountOf names the site account of rpId's passkey, for audit records.

@@ -21,6 +21,7 @@ const popup = browser.extension.getViews({ type: "popup" }).includes(window);
 const frame = document.getElementById("frame");
 const statusLine = document.getElementById("status");
 const keysBox = document.getElementById("keys");
+const pkBox = document.getElementById("pk");
 let hubOrigin = "";
 let port = null;
 let windowId = null;
@@ -141,6 +142,38 @@ function placeKeys(keys) {
   }
 }
 
+// The Passkeys view. The hub's page chat swaps its header and says where it
+// ends; this page draws the list below it, because the passkey data lives in
+// this extension and never goes to the hub's page.
+const passkeys = globalThis.PKPopup.create({ root: pkBox,
+  send: (cmd, extra) => browser.runtime.sendMessage(Object.assign({ type: "passkey_ui", cmd }, extra || {})) });
+
+function showPasskeys(on, top) {
+  pkBox.hidden = !on;
+  if (!on) {
+    pkBox.replaceChildren();
+    return;
+  }
+  pkBox.style.top = (Number(top) || 0) + "px";
+  passkeys.load();
+}
+
+// A window opened from the view saved something (a restore, a delete, a
+// sync, an unlock): the stored passkeys changed, so the list is read again.
+browser.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && (changes.passkey_store || changes.passkey_meta) && !pkBox.hidden) {
+    passkeys.load();
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !pkBox.hidden) {
+    showPasskeys(false);
+    if (port) {
+      port.postMessage({ type: "passkeys", on: false });
+    }
+  }
+});
+
 async function onPort(msg) {
   if (!msg || typeof msg !== "object") {
     return;
@@ -158,6 +191,9 @@ async function onPort(msg) {
       break;
     case "keys":
       placeKeys(msg.keys);
+      break;
+    case "passkeys":
+      showPasskeys(Boolean(msg.on), msg.top);
       break;
     case "open":
       if (typeof msg.url === "string" && new URL(msg.url, hubOrigin).origin === hubOrigin) {

@@ -435,6 +435,8 @@ Before each message, the view asks `pagechat.html` for the context of the chat's
 - lives only in the background page's memory, so it ends when Firefox or the extension restarts;
 - is accepted only from the extension's own `pagechat.html` (the sender check in `runtime.onMessage`).
 
+The header's key button (Passkeys) swaps the view's header for a Passkeys header with an x and tells `pagechat.html` over the port (`passkeys`, with where the header ends). `pagechat.html` then draws the list of passkeys below it with `passkey/popup.js`, so passkey data never reaches the hub's page. The list shows metadata only (the site name marked as supplied by the site, the account marked unverified, the last backup, the sync state), from the background's `passkey_ui` `list` command, which refuses any sender that is not an extension page. Backups, Sync, Delete passkey, Restore from file and Unlock passkeys ask the background (`window`) to open the extension's own passkey windows, where every passphrase and decision stays; Lock now locks. A locked store shows only Unlock passkeys. Measured in `internal/browser/firefoxtest/passkeypopup_test.go`: the list, the Backups window, Lock now, Unlock, and Restore from file from the empty state in a fresh profile.
+
 Measured in the end-to-end test (`internal/browser/firefoxtest/pagechat_test.go`): a granted tab outside the group is readable with its session (also as an ancestor in `sessions`) and refused with another session or none, a click on it is refused, and a "This tab only" grant leaves out the other tabs.
 
 ## 7. Permission and confirmation model

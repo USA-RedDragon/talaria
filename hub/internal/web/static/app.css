@@ -1261,6 +1261,7 @@ html.pagechat, .pagechat body { font-size: 14px; }
   font-weight: 600; font-size: .88rem; text-align: left; }
 .phead .pttl span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .phead .pttl .ico { width: .85rem; height: .85rem; color: var(--muted); flex: none; }
+.phead .ttl-plain { flex: 1; font-weight: 600; font-size: .88rem; padding: .2rem .35rem; }
 .phead .ib { width: 1.85rem; height: 1.85rem; }
 .phead .ib svg { width: 1.05rem; height: 1.05rem; }
 .phead button.ghost.ib.hover { background: var(--hover); color: var(--fg); }

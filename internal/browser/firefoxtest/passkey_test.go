@@ -499,7 +499,7 @@ func TestFirefoxPasskey(t *testing.T) { //nolint:paralleltest // one Firefox at 
 	t.Log("registered the passkey against the RP")
 
 	// A grant the fake hub signed lets the sign-in run unattended.
-	addPasskeyGrant(ctx, t, gateA, hub, rp, passkeygrant.ScopeDevice, time.Now().Add(-time.Minute).Unix())
+	addPasskeyGrant(ctx, t, gateA, hub, rp, time.Now().Add(-time.Minute).Unix())
 	rp.nextChallenge()
 	auth := runCeremony(ctx, t, bcA, bA, rp, "auth")
 	if auth.Error != "" || !auth.Verify.OK {
@@ -548,7 +548,7 @@ func TestFirefoxPasskey(t *testing.T) { //nolint:paralleltest // one Firefox at 
 	}
 	bB, bcB, rigB := startFirefoxGrants(ctx, t)
 	gateB := newPasskeyGate(t, hub, bB, rigB, t.TempDir(), "Living room desktop")
-	addPasskeyGrant(ctx, t, gateB, hub, rp, passkeygrant.ScopeDevice, 0)
+	addPasskeyGrant(ctx, t, gateB, hub, rp, 0)
 	openRP(ctx, t, bB, rp)
 	rp.nextChallenge()
 	evalInTab(ctx, bcB, rp.addr, `window.ceremony("auth", false); "started"`)
@@ -598,7 +598,7 @@ func TestFirefoxPasskey(t *testing.T) { //nolint:paralleltest // one Firefox at 
 	gateC := newPasskeyGate(t, lone, bC, rigC, t.TempDir(), "Restored computer")
 	openRP(ctx, t, bC, rp)
 	restoreBackup(ctx, t, gateC, bcC, rp, blob)
-	addPasskeyGrant(ctx, t, gateC, lone, rp, passkeygrant.ScopeDevice, 0)
+	addPasskeyGrant(ctx, t, gateC, lone, rp, 0)
 	if res := runCeremony(ctx, t, bcC, bC, rp, "auth"); res.Error != "" || !res.Verify.OK {
 		t.Fatalf("the restored passkey did not sign in: %+v %s", res.Verify, res.Error)
 	}
@@ -842,14 +842,14 @@ func newPasskeyGate(t *testing.T, hub *pkHub, b *broker.Broker, rig *grantRig, d
 	})
 }
 
-func addPasskeyGrant(ctx context.Context, t *testing.T, gate *grants.Gate, hub *pkHub, rp *pkRP, scope string, authTime int64) {
+func addPasskeyGrant(ctx context.Context, t *testing.T, gate *grants.Gate, hub *pkHub, rp *pkRP, authTime int64) {
 	t.Helper()
 	hub.mu.Lock()
 	key := hub.key
 	hub.mu.Unlock()
 	now := time.Now()
 	tok, err := passkeygrant.Sign(key, passkeygrant.Claims{Sub: grantUser, DeviceID: grantDevice,
-		RpID: rp.rpID(), Origin: rp.urlOrigin(), Scope: scope, Via: "web",
+		RpID: rp.rpID(), Origin: rp.urlOrigin(), Scope: passkeygrant.ScopeDevice, Via: "web",
 		AuthTime: authTime, IssuedAt: now.Unix(), Expires: now.Add(2 * time.Minute).Unix()},
 		passkeygrant.AllowLoopbackOrigin())
 	if err != nil {
