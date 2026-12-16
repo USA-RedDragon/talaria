@@ -165,6 +165,7 @@ async function connect() {
     connecting = false;
     redeemDownloads = false;
     port = null;
+    platform?.disconnected?.();
     showStatus();
     if (!replaced) {
       setTimeout(connect, RETRY_MS);
@@ -211,6 +212,7 @@ function ownBuild() {
 }
 
 async function onMessage(msg) {
+  if (msg) platform?.message?.(msg);
   if (msg && msg.type === "config") {
     allowHosts = new Set((msg.allow_hosts || []).map((h) => h.toLowerCase()));
     confirmHosts = (msg.confirm_hosts || []).map((h) => String(h).toLowerCase().replace(/\.$/, "")).filter(Boolean);
@@ -288,7 +290,7 @@ function reportUpdate(state, version) {
 // daily check, and reloads for an update only while no agent action, batch,
 // script or login is in flight.
 const updater = createUpdater({
-  runtime: platform?.manual ? {} : browser.runtime,
+  runtime: platform?.manual ? { reload: () => browser.runtime.reload() } : browser.runtime,
   ownVersion: browser.runtime.getManifest().version,
   busy: () => inflight > 0 || loginBusy,
   report: reportUpdate,
@@ -786,6 +788,7 @@ async function addToGroup(tabId) {
 // Talaria tab group, so a tab the user drags out of the group is no longer
 // the agent's. Without the tab groups API, the tabs the agent opened.
 function inGroup(tab) {
+  if (platform?.protect && !agentTabs.has(tab.id)) return false;
   return groupId !== null ? tab.groupId === groupId : agentTabs.has(tab.id);
 }
 
@@ -1058,8 +1061,7 @@ async function downloadBlocked(details) {
     return {};
   }
   try {
-    const rec = await browser.dns.resolve(host);
-    return rec.addresses.some(privateAddress) ? { cancel: true } : {};
+    return (await resolveAddresses(host)).some(privateAddress) ? { cancel: true } : {};
   } catch (e) {
     return { cancel: true };
   }
@@ -1292,6 +1294,11 @@ function waitComplete(tabId, fresh, origin) {
 // differs between two documents), or null where no script can run.
 async function documentState(tabId) {
   try {
+    if (!browser.tabs.executeScript) {
+      const [r] = await browser.scripting.executeScript({ target: { tabId, frameIds: [0] },
+        func: () => ({ ready: document.readyState, origin: performance.timeOrigin }) });
+      return r?.result || null;
+    }
     const [r] = await browser.tabs.executeScript(tabId, {
       code: "({ ready: document.readyState, origin: performance.timeOrigin })", frameId: 0, runAt: "document_start",
     });
@@ -3619,6 +3626,7 @@ const OPS = {
     try {
       permitTab(tab.id, target, guard);
       await addToGroup(tab.id);
+      await globalThis.talariaPlatform?.saveTabs?.();
       const [loaded] = await Promise.all([
         waitComplete(tab.id, true), browser.tabs.update(tab.id, { url: target }),
       ]);

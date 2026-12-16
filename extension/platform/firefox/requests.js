@@ -1,7 +1,26 @@
 "use strict";
 
-// Firefox MV2: register the blocking hooks synchronously, before the shared
-// dispatcher can accept a call. The listener bodies use the core's state.
+// Both Firefox and managed Chromium register these hooks before dispatch.
+// Policy MV3 may release requests on rejected Promises. Always return an
+// explicit cancellation on failure, including a cold start or a lost RPC.
+function blocking(decide) {
+  return async details => {
+    try {
+      if (platform.protect && !await platform.protect(details)) return {};
+      return await decide(details);
+    } catch {
+      return { cancel: true };
+    }
+  };
+}
+
+async function resolveAddresses(host) {
+  const lookup = platform.resolve ? platform.resolve(host) : browser.dns.resolve(host);
+  const result = platform.resolve ? await scriptDeadline(lookup, 2200) : await lookup;
+  if (!result?.addresses?.length) throw new Error("missing address list");
+  return result.addresses;
+}
+
 // Every request from an agent tab, including redirects, links, forms and
 // subresources, is checked: a page or an injected instruction must not
 // reach loopback or LAN services through the user's browser. Host names
@@ -9,8 +28,9 @@
 // points at a private address is caught too. A tab that ran a script is
 // also held to the limits of its taint, even after it left the group.
 browser.webRequest.onBeforeRequest.addListener(
-  async (details) => {
-    if (details.tabId < 0 && downloading > 0 && String(details.originUrl || "").startsWith(browser.runtime.getURL(""))) {
+  blocking(async (details) => {
+    if (details.tabId < 0 && downloading > 0 && (String(details.originUrl || "").startsWith(browser.runtime.getURL("")) ||
+        details.initiator === browser.runtime.getURL("").replace(/\/$/, ""))) {
       // browser_download's own fetch and its redirects: the same private
       // network and hub block as in agent tabs.
       return downloadBlocked(details);
@@ -45,7 +65,7 @@ browser.webRequest.onBeforeRequest.addListener(
     try {
       tab = await browser.tabs.get(details.tabId);
     } catch (e) {
-      return {};
+      return agentTabs.has(details.tabId) ? { cancel: true } : {};
     }
     if (!own) {
       const inherited = inheritTaint(tab);
@@ -72,19 +92,19 @@ browser.webRequest.onBeforeRequest.addListener(
       return {};
     }
     try {
-      const rec = await browser.dns.resolve(host);
-      if (rec.addresses.length && rec.addresses.every(unspecifiedAddress)) {
+      const addresses = await resolveAddresses(host);
+      if (addresses.every(unspecifiedAddress)) {
         // A DNS blocker's answer (0.0.0.0 or ::): Firefox does not connect
         // there either, and there is nothing for the user to allow.
         return { cancel: true };
       }
-      return rec.addresses.some(privateAddress) ? cancelled(details, "private") : {};
+      return addresses.some(privateAddress) ? cancelled(details, "private") : {};
     } catch (e) {
       // A name the browser cannot resolve here is not loaded either; failing
       // closed keeps a resolver error from skipping the check.
       return cancelled(details, "dns");
     }
-  },
+  }),
   { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] },
   ["blocking"],
 );
@@ -95,12 +115,13 @@ browser.webRequest.onBeforeRequest.addListener(
 // first other answer from an autologin host ends the submitting phase, so
 // later posts (a SAML response to the application) go through.
 browser.webRequest.onHeadersReceived.addListener(
-  (details) => {
+  blocking(async (details) => {
     const lg = loginGuards.get(details.tabId);
     if (!lg || details.method === "GET" || details.method === "HEAD") {
       return {};
     }
     if (details.statusCode === 307 || details.statusCode === 308) {
+      await platform.beforeHeaders?.(details);
       const loc = (details.responseHeaders || []).find((h) => h.name.toLowerCase() === "location");
       return loginRedirectCancels(lg, loc ? loc.value : "", details.url) ? { cancel: true } : {};
     }
@@ -108,22 +129,23 @@ browser.webRequest.onHeadersReceived.addListener(
       lg.submitting = false;
     }
     return {};
-  },
-  { urls: ["https://*/*"] },
+  }),
+  { urls: ["http://*/*", "https://*/*"] },
   ["blocking", "responseHeaders"],
 );
 
-browser.webRequest.onHeadersReceived.addListener(async (d) => {
+browser.webRequest.onHeadersReceived.addListener(blocking(async (d) => {
   if (!redeemDownloads || !agentTabs.has(d.tabId)) return {};
+  await platform.beforeHeaders?.(d);
   const file = downloadResponse(d);
   if (!file) return {};
-  const tab = await browser.tabs.get(d.tabId).catch(() => null);
+  const tab = await browser.tabs.get(d.tabId);
   if (!redeemDownloads || !tab || !inGroup(tab)) return {};
   intercept(d.tabId, file);
   return { cancel: true };
-}, { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "sub_frame"] }, ["blocking", "responseHeaders"]);
+}), { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "sub_frame"] }, ["blocking", "responseHeaders"]);
 
 // Publish the operation resolver only after all guards registered.
-globalThis.talariaPlatform = {
+globalThis.talariaPlatform ??= {
   handler(op) { return OPS[op]; },
 };
