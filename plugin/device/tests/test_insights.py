@@ -274,7 +274,6 @@ class InsightsTests(unittest.TestCase):
     @unittest.skipUnless(STORAGE_INTERFACE, "the storage interface reads rows by handoff")
     def test_rewound_reads_no_row_before_the_newest_handoff(self):
         """A chat of Jacob's holds 44,000 archived rows; the view needs only the rows after the last handoff."""
-        from persistence.conversation.messages import NewMessage
         self.chat("s1", "Big")
         if not hasattr(self.db.messages, "latest_compression_handoff_id"):
             self.skipTest("this Hermes has no latest_compression_handoff_id")

@@ -3,7 +3,6 @@ its own snapshot file, even though a chat and all its subagents share one bindin
 Hermes runtime with scripts/test-plugin.sh."""
 from __future__ import annotations
 
-import os
 import sys
 import threading
 import time

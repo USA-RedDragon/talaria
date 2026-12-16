@@ -103,7 +103,10 @@ class RestartEndToEnd(unittest.TestCase):
         self.wait(lambda: self.hub.device(DEVICE) is not None, "the device to connect")
         conn = self.hub.device(DEVICE)
         self.note("connected-0", conn.client_version)
-        start = lambda cmd, stdin=None: self.hub.start(DEVICE, cmd=cmd, cwd=ROOT, login=False, timeout=600, stdin=stdin)
+
+        def start(cmd, stdin=None):
+            return self.hub.start(DEVICE, cmd=cmd, cwd=ROOT, login=False, timeout=600, stdin=stdin)
+
         # A: prints a numbered line every 0.25s through both restarts, then exits 7.
         printer = Reader(start(f'for i in $(seq 1 {LINES}); do echo "line $i"; sleep 0.25; done; exit 7'))
         # B: waits for a gate made after the update, then reads its stdin.
