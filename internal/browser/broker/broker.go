@@ -55,7 +55,25 @@ const (
 	// host name; TypeDNSResult is the answer.
 	TypeDNSResolve = "dns_resolve"
 	TypeDNSResult  = "dns_result"
+	// TypePasskeyRequest, TypePasskeyUse and TypePasskeyVault are the
+	// extension asking the daemon before a passkey ceremony, reporting its
+	// outcome and reading or writing the encrypted passkey vault on the
+	// hub; TypePasskeyResult is the answer to each.
+	TypePasskeyRequest = "passkey_request"
+	TypePasskeyUse     = "passkey_use"
+	TypePasskeyVault   = "passkey_vault"
+	TypePasskeyResult  = "passkey_result"
 )
+
+// Kinds of passkey calls the daemon hands its passkey handler.
+const (
+	KindPasskeyRequest = "request"
+	KindPasskeyUse     = "use"
+)
+
+// MaxPasskeyConcurrent is how many passkey calls one connection may have
+// running.
+const MaxPasskeyConcurrent = 4
 
 // CodeRefused is the code of an answer the extension refused on purpose.
 const CodeRefused = "refused"
@@ -145,7 +163,28 @@ type Message struct {
 	Host       string   `json:"host,omitempty"`
 	DeadlineMS int      `json:"deadline_ms,omitempty"`
 	Addrs      []string `json:"addrs,omitempty"`
+	// PasskeySites are the sites that have a passkey grant, pushed in the
+	// config message: the exact rp_id and origin pairs the extension may
+	// answer ceremonies for.
+	PasskeySites []PasskeySite `json:"passkey_sites,omitempty"`
+	// PasskeyLoopback says the daemon was built to allow loopback origins
+	// (a test against a local relying party). Never true in production.
+	PasskeyLoopback bool `json:"passkey_loopback,omitempty"`
 }
+
+// PasskeySite is one site the extension may answer passkey ceremonies on.
+type PasskeySite struct {
+	RpID   string `json:"rp_id"`
+	Origin string `json:"origin"`
+}
+
+// PasskeyHandler answers the extension's passkey_request and passkey_use
+// calls. kind is one of the KindPasskey constants.
+type PasskeyHandler func(ctx context.Context, kind string, args json.RawMessage) (any, error)
+
+// VaultHandler answers the extension's passkey_vault calls. The blob is
+// end-to-end encrypted; the daemon never sees plaintext.
+type VaultHandler func(ctx context.Context, args json.RawMessage) (any, error)
 
 // legacyAuth lets an extension from releases 0.7.0 to 0.15.0, which ran
 // requests only after the daemon reported a hub sign-in, keep working
@@ -247,6 +286,17 @@ type Broker struct {
 	deviceID     string
 	// pluginVersion is the plugin's version, from its welcome.
 	pluginVersion string
+	// passkey answers the extension's passkey_request and passkey_use
+	// calls (the grant gate); nil until SetPasskeyHandler.
+	passkey PasskeyHandler
+	// vault answers the extension's passkey_vault calls; nil until
+	// SetVaultHandler.
+	vault VaultHandler
+	// passkeySlots bounds passkey calls still running, across connections.
+	passkeySlots chan struct{}
+	// passkeySites and passkeyLoopback are the config push state.
+	passkeySites    []PasskeySite
+	passkeyLoopback bool
 }
 
 type conn struct {
@@ -294,7 +344,8 @@ func Listen(opts Options) (*Broker, error) {
 		_ = ln.Close()
 		return nil, err
 	}
-	return &Broker{opts: opts, ln: ln, changed: make(chan struct{}), dnsSlots: make(chan struct{}, MaxDNSConcurrent)}, nil
+	return &Broker{opts: opts, ln: ln, changed: make(chan struct{}), dnsSlots: make(chan struct{}, MaxDNSConcurrent),
+		passkeySlots: make(chan struct{}, MaxPasskeyConcurrent)}, nil
 }
 
 // ForChromium opts a test listener into the unpacked diagnostic extension.
@@ -478,7 +529,8 @@ func (b *Broker) drop(cn *conn) {
 func (b *Broker) configLocked() Message {
 	return Message{Type: TypeConfig, AllowHosts: b.opts.AllowHosts, ConfirmHosts: b.opts.ConfirmHosts,
 		AutologinHosts: b.opts.AutologinHosts, AutologinMethods: b.opts.AutologinMethods, HubURL: b.opts.HubURL, DeviceID: b.deviceID,
-		DaemonVersion: b.opts.DaemonVersion, PluginVersion: b.pluginVersion}
+		DaemonVersion: b.opts.DaemonVersion, PluginVersion: b.pluginVersion,
+		PasskeySites: b.passkeySites, PasskeyLoopback: b.passkeyLoopback}
 }
 
 // SetPluginVersion records the plugin's version and sends the config again
@@ -528,6 +580,58 @@ func (b *Broker) SetAutologin(hosts []string, methods map[string]string) {
 		return
 	}
 	b.opts.AutologinHosts, b.opts.AutologinMethods = slices.Clone(hosts), maps.Clone(methods)
+	cn, m := b.cur, b.configLocked()
+	b.mu.Unlock()
+	if cn != nil {
+		if err := cn.write(m); err != nil {
+			slog.Warn("Could not configure the browser extension", "error", err)
+		}
+	}
+}
+
+// SetPasskeyHandler registers the answer to the extension's passkey_request
+// and passkey_use calls: the grant gate in front of this broker.
+func (b *Broker) SetPasskeyHandler(h PasskeyHandler) {
+	b.mu.Lock()
+	b.passkey = h
+	b.mu.Unlock()
+}
+
+// SetVaultHandler registers the answer to the extension's passkey_vault
+// calls: the proxy to the hub's vault API.
+func (b *Broker) SetVaultHandler(h VaultHandler) {
+	b.mu.Lock()
+	b.vault = h
+	b.mu.Unlock()
+}
+
+// SetPasskeySites replaces the sites that have a passkey grant and sends the
+// config again to the connected extension when they changed.
+func (b *Broker) SetPasskeySites(sites []PasskeySite) {
+	b.mu.Lock()
+	if slices.Equal(b.passkeySites, sites) {
+		b.mu.Unlock()
+		return
+	}
+	b.passkeySites = slices.Clone(sites)
+	cn, m := b.cur, b.configLocked()
+	b.mu.Unlock()
+	if cn != nil {
+		if err := cn.write(m); err != nil {
+			slog.Warn("Could not configure the browser extension", "error", err)
+		}
+	}
+}
+
+// SetPasskeyLoopback records whether the daemon was built to allow loopback
+// origins (a test) and sends the config again when it changed.
+func (b *Broker) SetPasskeyLoopback(on bool) {
+	b.mu.Lock()
+	if b.passkeyLoopback == on {
+		b.mu.Unlock()
+		return
+	}
+	b.passkeyLoopback = on
 	cn, m := b.cur, b.configLocked()
 	b.mu.Unlock()
 	if cn != nil {
@@ -648,6 +752,12 @@ func (b *Broker) readLoop(ctx context.Context, cn *conn) {
 			}
 		case TypeDNSResolve:
 			b.startDNS(ctx, cn, m)
+		case TypePasskeyRequest:
+			b.startPasskey(ctx, cn, m, KindPasskeyRequest)
+		case TypePasskeyUse:
+			b.startPasskey(ctx, cn, m, KindPasskeyUse)
+		case TypePasskeyVault:
+			b.startPasskey(ctx, cn, m, "")
 		case TypeUpdateStatus:
 			b.mu.Lock()
 			cn.hello.Update, cn.hello.UpdateVersion = m.Update, m.UpdateVersion
@@ -819,4 +929,88 @@ func validDNSHost(h string) bool {
 		}
 	}
 	return true
+}
+
+// passkeyFail answers a passkey call without a result.
+func passkeyFail(cn *conn, id, code, msg string) {
+	_ = cn.write(Message{Type: TypePasskeyResult, ID: id, Code: code, Error: msg})
+}
+
+// startPasskey serves one passkey_request, passkey_use or passkey_vault from
+// cn, never blocking the read loop. A kind of "" means a vault call. The
+// answer goes only to the connection that asked.
+func (b *Broker) startPasskey(parent context.Context, cn *conn, m Message, kind string) {
+	if !requestID.MatchString(m.ID) {
+		passkeyFail(cn, "", CodeBadRequest, "bad request id")
+		return
+	}
+	b.mu.Lock()
+	handler, vault := b.passkey, b.vault
+	b.mu.Unlock()
+	switch {
+	case kind != "" && handler == nil:
+		passkeyFail(cn, m.ID, CodeRefused, "passkeys are not enabled on this daemon")
+		return
+	case kind == "" && vault == nil:
+		passkeyFail(cn, m.ID, CodeRefused, "passkey sync is not enabled on this daemon")
+		return
+	}
+	cn.mu.Lock()
+	_, dup := cn.dns[m.ID]
+	if !dup {
+		cn.dns[m.ID] = struct{}{}
+	}
+	cn.mu.Unlock()
+	if dup {
+		passkeyFail(cn, m.ID, CodeBadRequest, "duplicate request id")
+		return
+	}
+	release := func() {
+		cn.mu.Lock()
+		delete(cn.dns, m.ID)
+		cn.mu.Unlock()
+	}
+	select {
+	case b.passkeySlots <- struct{}{}:
+	default:
+		release()
+		passkeyFail(cn, m.ID, CodeBusy, "too many passkey calls in flight")
+		return
+	}
+	go func() {
+		defer release()
+		defer func() { <-b.passkeySlots }()
+		ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+		defer cancel()
+		var (
+			res any
+			err error
+		)
+		if kind == "" {
+			res, err = vault(ctx, m.Args)
+		} else {
+			res, err = handler(ctx, kind, m.Args)
+		}
+		out := Message{Type: TypePasskeyResult, ID: m.ID}
+		var berr *Error
+		switch {
+		case err == nil:
+			out.OK = true
+			if res != nil {
+				raw, merr := json.Marshal(res)
+				if merr != nil {
+					out.OK = false
+					out.Code, out.Error = "error", "the passkey answer could not be encoded"
+				} else {
+					out.Result = raw
+				}
+			}
+		case errors.As(err, &berr):
+			out.Code, out.Error = berr.Code, berr.Message
+		default:
+			out.Code, out.Error = "error", "the passkey call failed"
+			slog.Warn("Passkey call failed", "kind", kind, "error", err)
+		}
+		_ = cn.write(out)
+	}()
 }

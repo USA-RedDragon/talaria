@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +32,7 @@ const (
 	PathGatewayLeg   = "/api/device/gateway"
 	PathUsage        = "/api/device/usage"
 	PathHubKeys      = "/api/device/hub-keys"
+	PathPasskeyVault = "/api/device/passkey-vault"
 	maxResponseBody  = 1 << 20
 )
 
@@ -119,6 +121,69 @@ func (c *Client) HubKeys(ctx context.Context) ([]ed25519.PublicKey, error) {
 		keys = append(keys, ed25519.PublicKey(raw))
 	}
 	return keys, nil
+}
+
+// PasskeyVaultGet returns the user's end-to-end-encrypted passkey vault and
+// its version: 0 and "" when the hub has none. The vault is opaque to the
+// daemon; only the extension can decrypt it.
+func (c *Client) PasskeyVaultGet(ctx context.Context) (int64, string, error) {
+	var out struct {
+		Version int64  `json:"version"`
+		Vault   string `json:"vault"`
+	}
+	if err := c.do(ctx, http.MethodGet, PathPasskeyVault, nil, &out, true); err != nil {
+		return 0, "", err
+	}
+	return out.Version, out.Vault, nil
+}
+
+// PasskeyVaultPut stores the user's vault if the hub still has ifVersion,
+// and returns the new version. A stale ifVersion is an *Error with Code
+// "version_conflict".
+func (c *Client) PasskeyVaultPut(ctx context.Context, ifVersion int64, vault string) (int64, error) {
+	var out struct {
+		Version int64 `json:"version"`
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.BaseURL+PathPasskeyVault, strings.NewReader(mustJSONMarshal(map[string]string{"vault": vault})))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("If-Match", `"`+strconv.FormatInt(ifVersion, 10)+`"`)
+	if c.UserAgent != "" {
+		req.Header.Set("User-Agent", c.UserAgent)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody))
+	if resp.StatusCode == http.StatusUnauthorized {
+		return 0, ErrUnauthorized
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		e := &Error{Status: resp.StatusCode}
+		_ = json.Unmarshal(data, e)
+		if e.Code == "" {
+			e.Code = http.StatusText(resp.StatusCode)
+		}
+		return 0, e
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		return 0, fmt.Errorf("hub: bad response to PUT %s: %w", PathPasskeyVault, err)
+	}
+	return out.Version, nil
+}
+
+func mustJSONMarshal(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "{}"
+	}
+	return string(b)
 }
 
 // Binding is a session's device binding.

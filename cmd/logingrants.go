@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"crypto/ed25519"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -28,6 +29,10 @@ func newGrantGate(cfg *config.Config, br *broker.Broker, hub *hubapi.Client, hea
 		dir = d
 	}
 	store, err := grants.OpenStore(dir+string(os.PathSeparator)+grants.FileName, nil)
+	if err != nil {
+		return nil, err
+	}
+	passkeys, err := grants.OpenPasskeyStore(dir+string(os.PathSeparator)+grants.PasskeyFileName, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -70,5 +75,28 @@ func newGrantGate(cfg *config.Config, br *broker.Broker, hub *hubapi.Client, hea
 		Identity:    identity,
 		ConfigHosts: cfg.Browser.AutologinHosts, ConfigMethods: cfg.Browser.AutologinMethods,
 		Apply: br.SetAutologin, ProfileDirs: profiles,
+		ApplyPasskeySites: br.SetPasskeySites,
+		PasskeyStore:      passkeys,
+		SetPasskey:        br.SetPasskeyHandler,
+		SetVault:          br.SetVaultHandler,
+		Vault: func(ctx context.Context, action string, version int64, vault string) (int64, string, error) {
+			vctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			switch action {
+			case "get":
+				return hub.PasskeyVaultGet(vctx)
+			case "put":
+				n, err := hub.PasskeyVaultPut(vctx, version, vault)
+				if err != nil {
+					var he *hubapi.Error
+					if errors.As(err, &he) && he.Code == "version_conflict" {
+						return 0, "", grants.ErrVaultConflict
+					}
+					return 0, "", err
+				}
+				return n, "", nil
+			}
+			return 0, "", fmt.Errorf("unknown vault action %q", action)
+		},
 	}), nil
 }
