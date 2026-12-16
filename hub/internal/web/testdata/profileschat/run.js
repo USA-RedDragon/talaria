@@ -191,7 +191,9 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
   if (mode === "two") {
     // Model and thinking back to the profile's.
     await pick("#model", "deepinfra\nDeepSeek V4.1 Flash");
-    await until(`!document.getElementById("model-chg").hidden`, "the model change line");
+    // A stream update can draw the line before the switch request returns.
+    // pickModel cannot accept another pick until the selector is enabled.
+    await until(`!document.getElementById("model-chg").hidden && !document.getElementById("model").disabled`, "the completed model switch");
     assert.strictEqual(await text("#model-chg"), "Changed for this chat Profile: Kimi K3 Use profile setting");
     await click("#model-chg button");
     await until(`document.getElementById("model-chg").hidden && document.getElementById("model").value === "deepinfra\\nKimi K3"`, "the model back");

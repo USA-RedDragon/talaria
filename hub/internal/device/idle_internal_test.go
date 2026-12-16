@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -12,6 +13,13 @@ import (
 // request; one whose bytes keep coming runs as long as it takes.
 func TestIdleBody(t *testing.T) {
 	t.Parallel()
+	// The writer's 20 ms cadence and the 50 ms idle timer must run on
+	// the same virtual clock, regardless of race runner scheduling delays.
+	synctest.Test(t, checkIdleBody)
+}
+
+func checkIdleBody(t *testing.T) {
+	t.Helper()
 	pr, pw := io.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	context.AfterFunc(ctx, func() { _ = pr.CloseWithError(ctx.Err()) })
