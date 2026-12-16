@@ -81,6 +81,7 @@ const { proc, connect } = driver();
   // order lists the chat's user bubbles and tool cards in the order they
   // show: "u:<text>" with "(dim)" for a bubble that reads as sending and
   // the line under it, "t:<tool id>" for a card.
+  const target = require("../target.js")(ev);
   const order = () => ev(`Array.from(document.querySelectorAll("#log .msg.user, #log [data-ukey^='t:']")).map((n) => {
     if (n.matches("[data-ukey^='t:']")) return n.dataset.ukey;
     let next = n.nextElementSibling;
@@ -91,13 +92,13 @@ const { proc, connect } = driver();
   const heard = (id, from) => `window.__kinds.slice(${from}).some((k) => k.u === "${id}" && (k.k === "snapshot" || k.k === "snapshot.same"))`;
   const open = async (id, title, ready) => {
     const from = await ev(`(() => { const n = window.__kinds.length; location.hash = "#/s/pc/${id}"; return n; })()`);
-    await until(`location.hash === "#/s/pc/${id}" && document.getElementById("title").textContent === ${JSON.stringify(title)} && !document.querySelector("#log .loading") && document.querySelector("#log .msg")?.checkVisibility({visibilityProperty:true}) && ${heard(id, from)}${ready ? " && (" + ready + ")" : ""}`, `${id} to be drawn`);
+    await until(`location.hash === "#/s/pc/${id}" && document.getElementById("title").textContent === ${JSON.stringify(title)} && !document.querySelector("#log .loading") && ${heard(id, from)}${ready ? " && (" + ready + ")" : ""}`, `${id} to be drawn`);
+    await target.ready("#log .msg");
     await frames(4);
   };
   const send = async (text) => {
     await ev(`(() => { const i = document.getElementById("input"); i.focus(); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event("input", { bubbles: true })); return 1; })()`);
-    await until(`!document.getElementById("send").disabled`, "the send button");
-    const b = await ev(`(() => { const r = document.getElementById("send").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    const b = await target.point("#send");
     await c.tap(b.x, b.y);
     await until(`document.getElementById("input").value === ""`, "the message box to empty after " + JSON.stringify(text));
   };
@@ -127,7 +128,7 @@ const { proc, connect } = driver();
   await until(`innerWidth === ${W}`, "the phone size");
 
   const FIRST = "run slow";
-  const count = () => ev(`Array.from(document.querySelectorAll("#log .msg.user")).filter((n) => n.innerText.trim().split("\\n")[0] === ${JSON.stringify(FIRST)}).length`);
+  const count = async () => (await target.texts("#log .msg.user")).filter(s => s.trim().split("\n")[0] === FIRST).length;
   const users = () => ev(`Array.from(document.querySelectorAll("#log .msg.user")).map((n) => n.innerText.trim().split("\\n")[0] + (n.classList.contains("pending") ? " (dim)" : ""))`);
   const settled = async (what) => {
     await frames(6);
@@ -140,7 +141,7 @@ const { proc, connect } = driver();
   const reload = async (what, ready) => {
     await ev(`(window.__old = true)`);
     await c.reload();
-    await until(`!window.__old && document.getElementById("title").textContent === "Dup chat" && !document.querySelector("#log .loading") && document.querySelector("#log .msg")?.checkVisibility({visibilityProperty:true}) && ${heard("dup", 0)}${ready ? " && (" + ready + ")" : ""}`, "the chat after a reload: " + what);
+    await until(`!window.__old && document.getElementById("title").textContent === "Dup chat" && !document.querySelector("#log .loading") && ${heard("dup", 0)}${ready ? " && (" + ready + ")" : ""}`, "the chat after a reload: " + what);
     await settled(what);
   };
   // Reload while the turn runs, at each step of it: A only in the open turn, after a tool round, with B sent and

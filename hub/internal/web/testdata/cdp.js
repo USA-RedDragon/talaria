@@ -178,7 +178,7 @@ exports.launch = (bin, dir) => {
     };
     // on calls fn with the params of each protocol event of that method.
     const on = (method, fn) => { if (!listeners.has(method)) listeners.set(method, []); listeners.get(method).push(fn); };
-    return { send, on, ev, load, steady: (el, what) => steady(ev, el, what), poll: (fn, what) => poll(fn, what), until: (expr, what) => until(ev, expr, what), frames: (n) => frames(ev, n), close: () => { sock.close(); proc.kill(); } };
+    return { send, on, ev, load, target: require("./target.js")(ev), steady: (el, what) => steady(ev, el, what), poll: (fn, what) => poll(fn, what), until: (expr, what) => until(ev, expr, what), frames: (n) => frames(ev, n), close: () => { sock.close(); proc.kill(); } };
   }
   return { proc, connect };
 };

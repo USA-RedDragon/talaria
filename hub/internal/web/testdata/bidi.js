@@ -75,6 +75,7 @@ exports.launch = (bin, dir, opts = {}) => {
     };
     return {
       ev,
+      target: require("./target.js")(ev),
       send,
       context,
       goto: (url) => send("browsingContext.navigate", { context, url, wait: "complete" }),

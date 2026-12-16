@@ -21,6 +21,14 @@ const poke = () => new Promise((res, rej) => http.get(breakURL, (r) => { r.resum
   await c.load(url + "/auth/login?next=/", `document.getElementById("sessions").children.length > 0`, "the chat list");
   await ev(`location.hash = "#/s/pc/s9"; 1`);
   await c.until(`document.querySelectorAll("#log details.toolgroup").length === 2 && document.querySelectorAll("#log details.reasoning").length >= 1`, "the chat rows to be drawn");
+  // Check the shared driver against an attached but unusable target.
+  await ev(`(() => { const b = document.createElement('button'); b.id = 'probe'; b.hidden = true;
+    b.textContent = 'probe'; document.body.append(b); return true; })()`);
+  await assert.rejects(c.target.text('#probe', {timeout: 0}), /#probe.*hidden/);
+  await ev(`(document.querySelector('#probe').hidden = false, document.querySelector('#probe').disabled = true)`);
+  await assert.rejects(c.target.click('#probe', {timeout: 0}), /#probe.*disabled/);
+  await ev(`(document.querySelector('#probe').remove(), true)`);
+  await assert.rejects(c.target.text('#probe', {timeout: 0}), /#probe.*detached/);
   const state = () => ev(`(() => {
     const log = document.getElementById("log");
     return {
@@ -34,7 +42,7 @@ const poke = () => new Promise((res, rej) => http.get(breakURL, (r) => { r.resum
   // The reader opens the first group, its first card, and the thinking block.
   // done is a page expression for what the click changes.
   const click = async (sel, done) => {
-    const p = await ev(`(() => { const n = document.querySelector(${JSON.stringify(sel)}); if (!n) throw new Error("no " + ${JSON.stringify(sel)}); n.scrollIntoView({ block: "center" }); const r = n.getBoundingClientRect(); return { x: r.x + Math.min(30, r.width / 2), y: r.y + r.height / 2 }; })()`);
+    const p = await c.target.point(sel);
     await send("Input.dispatchMouseEvent", { type: "mousePressed", x: p.x, y: p.y, button: "left", clickCount: 1 });
     await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: p.x, y: p.y, button: "left", clickCount: 1 });
     await c.until(done, "the click on " + sel + " to take effect");

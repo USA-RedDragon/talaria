@@ -30,8 +30,7 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
   };
   const q = (sel) => `document.querySelector(${JSON.stringify(sel)})`;
   const shown = (sel) => ev(`(() => { const n = ${q(sel)}; return !!n && !n.hidden && n.getClientRects().length > 0; })()`);
-  const text = (sel) => ev(`(${q(sel)} || {}).textContent || ""`);
-  const click = (sel) => ev(`(${q(sel)}.click(), 1)`);
+  const {text, click} = c.target;
   const pick = (sel, v) => ev(`(() => { const s = ${q(sel)}; s.focus(); s.value = ${JSON.stringify(v)}; s.dispatchEvent(new Event("change", { bubbles: true })); s.blur(); return s.value; })()`);
   const width = async (w, dark) => {
     await c.send("Emulation.setDeviceMetricsOverride", { width: w, height: w < 500 ? 844 : 900, deviceScaleFactor: w < 500 ? 2 : 1, mobile: w < 500 });
@@ -191,11 +190,8 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
   if (mode === "two") {
     // Model and thinking back to the profile's.
     await pick("#model", "deepinfra\nDeepSeek V4.1 Flash");
-    // A stream update can draw the line before the switch request returns.
-    // pickModel cannot accept another pick until the selector is enabled.
-    await until(`!document.getElementById("model-chg").hidden && !document.getElementById("model").disabled`, "the completed model switch");
     assert.strictEqual(await text("#model-chg"), "Changed for this chat Profile: Kimi K3 Use profile setting");
-    await click("#model-chg button");
+    await click("#model-chg button", {enabled:"#model"});
     await until(`document.getElementById("model-chg").hidden && document.getElementById("model").value === "deepinfra\\nKimi K3"`, "the model back");
     await click("#effort-chg button");
     await until(`document.getElementById("effort-chg").hidden && document.getElementById("effort").value === "high"`, "the thinking back");
@@ -211,8 +207,7 @@ const REWORD = "Claude Haiku 5.5. Bulk reading and searches only; hand anything 
 
     // ---- the new chat: the page chat before its first message.
     await c.load(url + "/pagechat", `document.getElementById("info")`, "the page chat");
-    await until(`!document.getElementById("info").hidden`, "the page chat's strip");
-    await click("#infoline");
+    await click(".pmodel");
     await until(`!document.getElementById("profile-row").hidden && document.getElementById("profile").options.length === 2`, "the new chat's Profile picker");
     assert.strictEqual(await ev(`document.getElementById("profile").value`), "default", "new chats start on Default");
     await pick("#profile", "p_5ec0de0f1ce5");

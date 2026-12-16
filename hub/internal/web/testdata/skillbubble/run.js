@@ -19,13 +19,11 @@ const { proc, connect } = require("../cdp.js").launch(bin, dir);
   await send("Page.enable");
   await c.load(url + "/auth/login?next=/", `document.getElementById("sessions").children.length > 0`, "the chat list");
   await ev(`location.hash = "#/s/pc/s9"; 1`);
-  await c.until(`document.querySelectorAll("#log .msg.user").length >= 3 && document.querySelectorAll("#log .notice").length >= 3 &&
-    document.querySelector("#log .msg.user").checkVisibility({visibilityProperty: true})`, "the stored chat to be visible");
-
-  const bubbles = `Array.from(document.querySelectorAll("#log .msg.user")).map((n) => n.innerText.trim())`;
+  await c.until(`document.querySelectorAll("#log .notice").length >= 3`, "the stored cards");
+  const bubbles = async () => (await c.target.texts("#log .msg.user", {min:3})).map(s => s.trim());
   const titles = `Array.from(document.querySelectorAll("#log .notice .notice-title")).map((n) => n.textContent.trim())`;
   const stored = ["/askswsupport-stats", "/askswsupport-stats last 7 days, only TFE", "/askswsupport-stats /ticket-notes compare them"];
-  assert.deepStrictEqual(await ev(bubbles), stored, "stored bubbles");
+  assert.deepStrictEqual(await bubbles(), stored, "stored bubbles");
   assert.deepStrictEqual(await ev(titles), ["Skill loaded: askswsupport-stats", "Skill loaded: askswsupport-stats", "Skills loaded: askswsupport-stats, ticket-notes"], "stored cards");
   assert.strictEqual(await ev(`Array.from(document.querySelectorAll("#log .msg.user")).some((n) => /Skill directory|\\[IMPORTANT|Subagents in this chat|supporting files/.test(n.innerText))`), false, "no skill text or note in a bubble");
   assert.strictEqual(await ev(`Array.from(document.querySelectorAll("#log .notice .notice-body-wrap")).every((n) => n.hidden)`), true, "every card is collapsed");
@@ -53,10 +51,9 @@ const { proc, connect } = require("../cdp.js").launch(bin, dir);
 
   const typed = "/askswsupport-stats last week, only TFE";
   await ev(`(() => { const i = document.getElementById("input"); i.focus(); i.value = ${JSON.stringify(typed)}; i.dispatchEvent(new Event("input", { bubbles: true })); return 1; })()`);
-  await c.until(`!document.getElementById("send").disabled`, "the send button");
-  await ev(`document.getElementById("send").click(); 1`);
+  await c.target.click("#send");
   await c.until(`document.querySelectorAll("#log .msg.user").length === 4 && document.querySelectorAll("#log .notice:not(.tool)").length === 4 && !document.querySelector("#log .msg.user.command") && document.querySelectorAll("#log .msg.user").length === document.querySelectorAll("#log .msg.user:not(.pending)").length`, "the sent command to start");
-  const live = await ev(bubbles);
+  const live = await bubbles();
   assert.strictEqual(live.length, 4, "one bubble per command: " + JSON.stringify(live));
   assert.ok(/^\/(my-skill|askswsupport-stats) last week, only TFE$/.test(live[3]), "the sent command shows as typed: " + live[3]);
   assert.strictEqual(await ev(`Array.from(document.querySelectorAll("#log .msg.user")).some((n) => /Skill directory|\\[IMPORTANT|supporting files/.test(n.innerText))`), false, "no skill text in the sent bubble");
