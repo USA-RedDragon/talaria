@@ -40,15 +40,24 @@ func missingToolOutput(t *testing.T, bin string) {
 		{kRole: stepTool, kCallID: "g1", fieldName: toolTerminal, kText: `{"output": ` + mustJSON(t, whole) + `, "exit_code": 0}`},
 	}})
 	dir := t.TempDir()
-	// The script asks for a dropped stream by writing a file.
+	// The script asks for a redraw by writing a file. A gateway restart makes
+	// the hub send a new snapshot, but when the hub notices the drop depends on
+	// load, so the restart repeats until the script is done.
+	done := make(chan struct{})
+	defer close(done)
 	go func() {
-		for t.Context().Err() == nil {
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.Context().Done():
+				return
+			case <-time.After(500 * time.Millisecond):
+			}
 			if _, err := os.Stat(filepath.Join(dir, "drop")); err == nil {
 				e.gw.DropConnections()
 				e.gw.FinishRestart()
-				return
 			}
-			time.Sleep(50 * time.Millisecond)
 		}
 	}()
 	out, err := browserCmd(t.Context(), t, node, filepath.Join("testdata", "toolgone", "run.js"), bin, e.url, dir).CombinedOutput()
