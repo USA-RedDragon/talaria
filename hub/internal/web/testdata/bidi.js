@@ -9,6 +9,10 @@ const pageErrors = require("./pageerrors.js");
 const TIMEOUT = Number(process.env.CDP_TIMEOUT_MS) || 30000;
 
 exports.launch = (bin, dir, opts = {}) => {
+  // Host veth churn makes Gecko prune idle HTTP sockets after five seconds,
+  // even on loopback. Exercise real stream cuts explicitly in streamgap.
+  require("node:fs").appendFileSync(require("node:path").join(dir, "user.js"),
+    '\nuser_pref("network.notify.changed", false);\n');
   // opts.headed runs a real window (a caller-owned X display in opts.env).
   const proc = spawn(bin, [...(opts.headed ? [] : ["--headless"]), "--no-remote", "--profile", dir, "--remote-debugging-port=0", "about:blank"], { stdio: ["ignore", "ignore", "pipe"], env: opts.env || process.env });
   // Never outlive this script: kill the browser on exit and on SIGTERM
