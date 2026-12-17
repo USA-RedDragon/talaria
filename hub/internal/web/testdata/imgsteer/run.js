@@ -161,6 +161,8 @@ const { proc, connect } = driver();
   // stored batch itself before counting its files and checking duplicates.
   await open("batch", "Batch", `!(${steered}) && document.querySelector('#log').textContent.includes('and some words')`);
   assert.deepStrictEqual(await pending(), [], kind + ": a batched picture steer reads as sending");
+  // Missing thumbnails become file cards asynchronously, after the text is visible.
+  await until(`document.querySelector('#log .msg.user .filecard') && !document.querySelector('#log .msg.user .atts img')`, "the batch thumbnails to settle");
   assert.strictEqual(await ev(`document.querySelectorAll("#log .msg.user .filecard").length`), 2, kind + ": the batch shows each picture once");
   assert.strictEqual(await bubbles("and some words"), 1, kind + ": the words show once");
 
