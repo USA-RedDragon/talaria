@@ -962,6 +962,11 @@ func (ls *live) canReplayParked(seq int64) bool {
 	if ls.seq-seq > maxEvents {
 		return false
 	}
+	// Without a missed turn end, normal attach already streams live events
+	// and reconciles stored commands that may have no matching event.
+	if ls.turnStartSeq() <= seq {
+		return false
+	}
 	remaining := hub.HeadBytes
 	want := ls.seq
 	for i := len(ls.ring) - 1; i >= 0 && want > seq; i-- {

@@ -44,7 +44,7 @@ func TestReturningReaderNeedsAnIntactSmallSuffix(t *testing.T) {
 	t.Parallel()
 	ls := &live{snapshot: hub.Event{Kind: hub.KindSnapshot, Seq: 7}, seq: 9,
 		ring: []hub.Event{{Seq: 8, Kind: hub.KindMessageStart}, {Seq: 9, Kind: hub.KindMessageComplete}}}
-	if !ls.canReplayParked(7) || !ls.canReplayParked(8) || ls.canReplayParked(6) || ls.canReplayParked(10) {
+	if !ls.canReplayParked(7) || !ls.canReplayParked(8) || ls.canReplayParked(6) || ls.canReplayParked(9) || ls.canReplayParked(10) {
 		t.Fatal("accepted an unrelated cursor or refused a covered one")
 	}
 	ls.ring = ls.ring[1:]
