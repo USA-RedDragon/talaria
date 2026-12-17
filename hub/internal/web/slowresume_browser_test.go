@@ -33,6 +33,8 @@ func TestSlowResumeStormDrawsNothingTwiceFirefox(t *testing.T) {
 	slowResumeStorm(t, firefoxPath(t))
 }
 
+const chatReturning = "returning"
+
 func slowResumeStorm(t *testing.T, bin string) {
 	t.Helper()
 	node, err := exec.LookPath("node")
@@ -55,9 +57,10 @@ func slowResumeStorm(t *testing.T, bin string) {
 	}
 	e.gw.AddSession(&gatewaytest.Session{ID: chatWork, Title: "Storm", Live: true, StartedAt: 900, Messages: turns(chatWork)})
 	e.gw.AddSession(&gatewaytest.Session{ID: chatElsewhere, Title: titleOther, Live: true, StartedAt: 700, Messages: turns(chatElsewhere)})
+	e.gw.AddSession(&gatewaytest.Session{ID: chatReturning, Title: "Returning", Live: true, StartedAt: 600, Messages: turns(chatReturning)})
 	var slow atomic.Bool
 	e.gw.SlowResume(func(id string) time.Duration {
-		if id == chatWork && slow.Load() {
+		if (id == chatWork || id == chatReturning) && slow.Load() {
 			return 2500 * time.Millisecond
 		}
 		return 0
@@ -91,9 +94,12 @@ func slowResumeStorm(t *testing.T, bin string) {
 	asks := make(chan ask)
 	go func() {
 		for a := range asks {
-			if a.verb == pokeStart {
+			switch {
+			case a.verb == pokeStart:
 				e.gw.StartElsewhere(a.chat, "tui-"+a.chat, "long job in "+a.chat, false, true)
-			} else {
+			case a.chat == chatReturning:
+				e.gw.FinishReply(a.chat, "reply while away")
+			default:
 				e.gw.FinishTurn(a.chat)
 			}
 			close(a.done)
@@ -125,6 +131,20 @@ func slowResumeStorm(t *testing.T, bin string) {
 	}
 	// Nothing already sent is sent again: each submission is one call, each carries its id,
 	// and no text goes to Hermes under two ids.
+	checkStormCalls(t, e)
+}
+
+func checkStormCalls(t *testing.T, e *hubEnv) {
+	t.Helper()
+	resumes := 0
+	for _, call := range e.gw.Calls() {
+		if call.Method == gateway.MethodSessionResume && call.Params["session_id"] == chatReturning {
+			resumes++
+		}
+	}
+	if resumes != 1 {
+		t.Errorf("returning to a buffered reply took %d resumes, want only the original open", resumes)
+	}
 	byText := map[string]map[string]bool{}
 	ids := map[string]int{}
 	for _, c := range e.gw.Calls() {

@@ -602,6 +602,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if since == "" {
 		ctx = hub.WithCached(ctx)
+		if parked, _ := s.sinceSeq(r.URL.Query().Get("parked")); parked > 0 {
+			ctx = hub.WithParked(ctx, parked)
+		}
 	}
 	if sinceSeq == 0 && !from.IsZero() {
 		// An id of another replica, or of this one before a restart: go on

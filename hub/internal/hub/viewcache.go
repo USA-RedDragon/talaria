@@ -54,6 +54,19 @@ func WithCached(ctx context.Context) context.Context {
 	return context.WithValue(ctx, cachedKey{}, true)
 }
 
+type parkedKey struct{}
+
+// WithParked identifies the last event drawn by a returning viewer on this replica.
+func WithParked(ctx context.Context, seq int64) context.Context {
+	return context.WithValue(ctx, parkedKey{}, seq)
+}
+
+// Parked returns zero when the page has no retained transcript.
+func Parked(ctx context.Context) int64 {
+	seq, _ := ctx.Value(parkedKey{}).(int64)
+	return seq
+}
+
 type listAfterKey struct{}
 
 // WithListAfter asks for a chat list taken after t: the user changed

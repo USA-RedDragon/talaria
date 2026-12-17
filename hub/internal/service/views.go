@@ -304,7 +304,7 @@ func (s *Service) attachLater(ctx context.Context, b *backend, sinceSeq int64, c
 			}
 			return
 		}
-		ch, cancel := r.ls.attach(sinceSeq)
+		ch, cancel := r.ls.attach(sinceSeq, 0)
 		defer cancel()
 		if r.offline {
 			if b.noticeAway() {

@@ -669,7 +669,7 @@ func (s *Service) Attach(ctx context.Context, user, backendID, sessionID string,
 		ch, cancel, resumed = ls.attachAfter(from)
 	}
 	if !resumed {
-		ch, cancel = ls.attach(sinceSeq)
+		ch, cancel = ls.attach(sinceSeq, hub.Parked(ctx))
 	}
 	if offline {
 		// Tell the viewer only once the backend has been away a while; a

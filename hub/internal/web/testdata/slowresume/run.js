@@ -135,8 +135,17 @@ const { proc, connect } = driver();
 
   // Hermes answers session.resume of "work" slowly from here on, past the hub's call timeout,
   // while two more viewers hold the chat open.
+  await open("returning", "Returning");
+  await hit("/start/returning");
+  await until(`window.__kinds.some(k => k.u === "returning" && k.k === "message.start")`, "the start before switching");
   await open("work", "Storm");
   await hit("/slow/on");
+  await hit("/finish/returning");
+  const backAt = Date.now();
+  await open("returning", "Returning", `document.getElementById("log").innerText.includes("reply while away")`);
+  console.log(kind + ": caught up after " + (Date.now() - backAt) + " ms");
+  assert.strictEqual((await target.texts("#log", {within:".msg.assistant"})).filter(s => s.includes("reply while away")).length, 1);
+  await open("work", "Storm");
   await hit("/start/work");
   await until(`document.getElementById("subtitle").textContent !== ""`, "the turn to run");
   await sendPic("shot.png");

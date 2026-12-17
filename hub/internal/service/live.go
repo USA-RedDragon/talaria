@@ -904,7 +904,7 @@ func (ls *live) status(connected bool) {
 // A fresh snapshot it starts outlives the request.
 //
 //nolint:contextcheck // see above
-func (ls *live) attach(sinceSeq int64) (<-chan hub.Event, func()) {
+func (ls *live) attach(sinceSeq, parked int64) (<-chan hub.Event, func()) {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
 	v := &viewer{ch: make(chan hub.Event, ls.b.svc.opts.ViewerBuffer+len(ls.ring)+1)}
@@ -916,6 +916,9 @@ func (ls *live) attach(sinceSeq int64) (<-chan hub.Event, func()) {
 		ls.send(v, ls.turnStartSeq())
 	case covered:
 		ls.send(v, sinceSeq)
+	case ls.canReplayParked(parked):
+		v.ch <- hub.Event{Seq: parked, Kind: "snapshot.same", Data: json.RawMessage(`{}`)}
+		ls.send(v, parked)
 	case ls.truncated, ls.turnStartSeq() > 0, ls.steeringLocked():
 		// The held snapshot is older than finished turns in the buffer. A
 		// viewer that opens fresh would draw the old transcript and then
@@ -947,6 +950,29 @@ func (ls *live) attach(sinceSeq int64) (<-chan hub.Event, func()) {
 		ls.idleTimer = nil
 	}
 	return v.ch, func() { ls.detach(v) }
+}
+
+// A parked page already drew the stream through seq. Replay only a small,
+// contiguous suffix; a gap, a steer or a large backlog needs a fresh snapshot.
+func (ls *live) canReplayParked(seq int64) bool {
+	if seq <= 0 || seq < ls.snapshot.Seq || seq > ls.seq || ls.stale || ls.pending || ls.steeringLocked() {
+		return false
+	}
+	const maxEvents = 128
+	if ls.seq-seq > maxEvents {
+		return false
+	}
+	remaining := hub.HeadBytes
+	want := ls.seq
+	for i := len(ls.ring) - 1; i >= 0 && want > seq; i-- {
+		e := ls.ring[i]
+		remaining -= len(e.Data)
+		if e.Seq != want || remaining < 0 || e.Kind == hub.KindInputRead || e.Kind == gateway.UpdatedEvent {
+			return false
+		}
+		want--
+	}
+	return want == seq
 }
 
 // steeringLocked says whether Hermes holds messages handed to the running

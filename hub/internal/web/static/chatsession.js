@@ -1672,6 +1672,7 @@ window.HubChatSession = (() => {
         const H = this.host;
         let first = true;
         let fp = this.fp || "";
+        let parked = this.parked && !this.win && !this.pending.length && !this.olderWait ? this.lastDrawnId : "";
         const s = this.transport.stream({
           message: (m) => {
             if (first) H.mark("event");
@@ -1682,7 +1683,11 @@ window.HubChatSession = (() => {
             // the chat already would swap it for an older one.
             // Its prompts are current, though: the fresh copy may never come.
             if (e.provisional && this.loaded) { this.prompts((e.data && e.data.prompts) || []); return; }
-            if (e.kind === "snapshot.same") return;
+            parked = "";
+            if (e.kind === "snapshot.same") {
+              this.lastDrawnId = m.lastEventId;
+              return;
+            }
             if (e.kind === "sessions.changed") { H.listChanged(); return; }
             if (e.kind === "activity.state") { if (H.activity && H.activity.pushed) H.activity.pushed(this, e.data); return; }
             if (e.kind === "sessions.list") { if (H.listPushed) H.listPushed(e.data); else H.listChanged(); return; }
@@ -1692,7 +1697,9 @@ window.HubChatSession = (() => {
             if (first) H.mark("parsed");
             (this.kinds = this.kinds || []).push(Math.round(Date.now() - this.openedAt) + ":" + e.kind + (e.provisional ? "*" : ""));
             if (this.kinds.length > 40) this.kinds.shift();
+            this.lastDrawnId = "";
             this.event(e.kind, e.data, e.at);
+            if (!e.provisional) this.lastDrawnId = m.lastEventId;
             if (e.kind === "snapshot" && this.shown()) H.painted();
             if (first) {
               first = false;
@@ -1705,7 +1712,10 @@ window.HubChatSession = (() => {
           healthy: () => { H.streamHealthy(); this.checkPending(); },
           failed: () => H.streamFailed(),
         // The quiet note waits 10 s, the grace of netgate.js, so a short drop shows nothing.
-        }, { showAfter: 10000, query: () => (fp && !this.pending.length ? "fp=" + encodeURIComponent(fp) : "") });
+        }, { showAfter: 10000, query: () => [
+          parked ? "parked=" + encodeURIComponent(parked) : "",
+          fp && !this.pending.length ? "fp=" + encodeURIComponent(fp) : "",
+        ].filter(Boolean).join("&") });
         this.attachScroll();
         const seeking = this.host.jumpFor(this) || this.host.restoring();
         if (!seeking) this.markerStart(!this.returningToTail);
