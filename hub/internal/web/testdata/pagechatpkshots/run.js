@@ -6,10 +6,12 @@
 // /pagechat. Only the `browser` API is stubbed (the tabs and the background's
 // passkey_ui answers), and the hub frame is told the message came from a
 // moz-extension page, which a plain Chrome page cannot be.
-// usage: node run.js CHROME HUB_URL PROFILE_DIR EXTENSION_CORE_DIR MOCKUP_HTML
+// usage: PKPOPUP_MOCKUP=path PKPOPUP_SHOTS=dir node run.js CHROME HUB_URL PROFILE_DIR EXTENSION_CORE_DIR
 const fs = require("fs");
 const path = require("path");
-const [bin, url, dir, core, mockup] = process.argv.slice(2);
+const [bin, url, dir, core] = process.argv.slice(2);
+const mockup = process.env.PKPOPUP_MOCKUP;
+if (!mockup) throw new Error("PKPOPUP_MOCKUP must point to the mockup HTML file");
 const shots = process.env.PKPOPUP_SHOTS;
 fs.mkdirSync(shots, { recursive: true });
 const { connect } = require("../cdp.js").launch(bin, dir);

@@ -28,8 +28,7 @@ func TestPageChatPasskeyShots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "pagechatpkshots", "run.js"), bin, e.url, t.TempDir(), core, os.Getenv("PKPOPUP_MOCKUP"))
-	cmd.Env = append(os.Environ(), "PKPOPUP_SHOTS="+shots)
+	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "pagechatpkshots", "run.js"), bin, e.url, t.TempDir(), core)
 	if out, err := cmd.CombinedOutput(); err != nil || os.Getenv("PKPOPUP_MEASURE") != "" {
 		t.Logf("%s", out)
 		if err == nil {
