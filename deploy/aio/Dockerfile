@@ -6,7 +6,7 @@
 # Built on Hermes Agent by Nous Research (MIT). Not affiliated with or endorsed by Nous Research.
 
 ARG HERMES_IMAGE=ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t113@sha256:a6d5f8326d52c16e791cbec82e1bbc7bcc6748b41f3ffb07d5f8b7bdf4ab9501
-ARG HUB_IMAGE=ghcr.io/usa-reddragon/talaria-hub:v0.26.212@sha256:56ba689b1675aa9ea270db8654253fa7b78b807b630812098f90c4d1757004ac
+ARG HUB_IMAGE=ghcr.io/usa-reddragon/talaria-hub:v0.26.213@sha256:c33f576597eee4886864b694b4f1e5cc4de31fbb79746a504bd4810aa11b9d0c
 ARG DEVICE_IMAGE=ghcr.io/usa-reddragon/talaria:v0.32.69@sha256:248281ad72aa74c0673ebc2c2372fb5b9a431bc5fb325bff4a61c626dfb552ff
 # SearXNG, the agent's web search: its code and package versions come from this image
 ARG SEARXNG_IMAGE=docker.io/searxng/searxng:2026.11.13-8a53a6aa5@sha256:82b222dd1854c43241874874fbc985006556230804dc819ef2a639eeb574d0e2
