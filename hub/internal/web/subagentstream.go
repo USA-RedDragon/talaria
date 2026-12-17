@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,18 +58,17 @@ func (s *Server) handleSubagentStream(w http.ResponseWriter, r *http.Request) {
 	}
 	epoch, after := parseStepID(since)
 	user, backend, session, sub := userFrom(r), r.PathValue("backend"), r.PathValue("session"), r.PathValue("subagent")
-	first, err := a.SubagentEvents(r.Context(), user, backend, session, sub, after)
+	read := func(ctx context.Context, epoch, after int64) (hub.SubagentEvents, error) {
+		if pages, ok := s.svc.(hub.SubagentStreamPages); ok {
+			k := hub.SubagentKey{User: user, BackendID: backend, SessionID: session, SubagentID: sub}
+			return pages.SubagentStreamPage(ctx, k, epoch, after)
+		}
+		return a.SubagentEvents(ctx, user, backend, session, sub, after)
+	}
+	first, err := read(r.Context(), epoch, after)
 	if err != nil {
 		s.activityFail(w, err)
 		return
-	}
-	var wake <-chan struct{}
-	if ws, ok := s.svc.(hub.SubagentStreams); ok {
-		ch, stop, err := ws.WatchSubagent(r.Context(), user, backend, session, sub)
-		if err == nil {
-			defer stop()
-			wake = ch
-		}
 	}
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Time{})
@@ -84,53 +84,68 @@ func (s *Server) handleSubagentStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := &subagentStream{w: out, epoch: epoch, after: after, known: epoch != 0 || after != 0}
-	if !st.take(first) {
-		return
+	// A stored replay can end with a running call. Flush each stored page,
+	// then fetch its live continuation before a slow parent subscription can
+	// delay the matching result. Do not announce a state until that read.
+	for {
+		if !st.take(first) {
+			return
+		}
+		out.Flush()
+		if first.Live || !first.More {
+			break
+		}
+		first, err = read(r.Context(), st.epoch, st.after)
+		if err != nil {
+			return
+		}
 	}
-	out.Flush()
+	// Subscribing to the parent can require a slow resume. Do not hold
+	// the child's first page behind it. A continuation also catches changes
+	// between this page and attaching the watch.
+	var wake <-chan struct{}
+	if ws, ok := s.svc.(hub.SubagentStreams); ok {
+		ch, stop, err := ws.WatchSubagent(r.Context(), user, backend, session, sub)
+		if err == nil {
+			defer stop()
+			wake = ch
+		}
+	}
+	// A keepalive says nothing about the transcript. It must not postpone
+	// polling: the default 15s heartbeat is shorter than the ended poll.
 	keep := time.NewTicker(s.keepAlive)
 	defer keep.Stop()
+	poll := time.NewTimer(st.nextPoll(first.More))
+	defer poll.Stop()
 	for {
-		wait := subagentStreamEnded
-		if st.state.Running {
-			wait = subagentStreamRunning
-		}
-		poll := time.NewTimer(wait)
 		select {
 		case <-r.Context().Done():
-			poll.Stop()
 			return
 		case <-s.draining:
-			poll.Stop()
 			_, _ = fmt.Fprintf(out, "retry: %d\ndata: {\"kind\":%q}\n\n", reconnectRetry.Milliseconds(), kindReconnect)
 			out.Flush()
 			return
 		case <-keep.C:
-			poll.Stop()
 			if _, err := fmt.Fprint(out, ": keepalive\n\n"); err != nil {
 				return
 			}
 			out.Flush()
 			continue
 		case <-wake:
-			poll.Stop()
 		case <-poll.C:
 		}
-		for {
-			got, err := a.SubagentEvents(r.Context(), user, backend, session, sub, st.after)
-			if err != nil {
-				if errors.Is(err, hub.ErrForbidden) || errors.Is(err, hub.ErrUnknownBackend) {
-					return
-				}
-				break
-			}
-			if !st.take(got) {
+		got, err := read(r.Context(), st.epoch, st.after)
+		if err != nil {
+			if errors.Is(err, hub.ErrForbidden) || errors.Is(err, hub.ErrUnknownBackend) {
 				return
 			}
-			if !got.More {
-				break
-			}
+			poll.Reset(subagentStreamRunning)
+			continue
 		}
+		if !st.take(got) {
+			return
+		}
+		poll.Reset(st.nextPoll(got.More))
 		out.Flush()
 	}
 }
@@ -143,6 +158,17 @@ type subagentStream struct {
 	known  bool
 	state  subagentState
 	stated bool
+}
+
+func (st *subagentStream) nextPoll(more bool) time.Duration {
+	if more {
+		return 0
+	}
+	// An unavailable gateway is not evidence the subagent has ended.
+	if st.state.Running || !st.state.Live {
+		return subagentStreamRunning
+	}
+	return subagentStreamEnded
 }
 
 // take writes a page of steps and the state, and reports whether the
@@ -164,6 +190,11 @@ func (st *subagentStream) take(p hub.SubagentEvents) bool {
 			return false
 		}
 		st.after = e.Seq
+	}
+	// Stored steps precede the live read on a warm open. Do not briefly
+	// report the subagent as stopped while that read is still pending.
+	if !p.Live && p.More {
+		return true
 	}
 	now := subagentState{Running: p.Running, Live: p.Live, Details: p.Details}
 	if !st.stated || now != st.state {

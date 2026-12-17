@@ -317,7 +317,8 @@ type Gateway struct {
 	// resumeDelay is how long session.resume takes (SlowResume).
 	resumeDelay func(sessionID string) time.Duration
 	// commandDelay is how long slash.exec takes (SlowCommand).
-	commandDelay time.Duration
+	commandDelay    time.Duration
+	transcriptDelay time.Duration
 	// silent, while open, holds every call and every new connection
 	// (Silence).
 	silent chan struct{}
@@ -347,11 +348,19 @@ func (g *Gateway) SlowCommand(d time.Duration) {
 	g.commandDelay = d
 }
 
-// resumeWait holds a session.resume for what slow says, and a slash.exec
-// for cmd, and reports false when done closed first.
-func resumeWait(done <-chan struct{}, slow func(string) time.Duration, cmd time.Duration, method string, p map[string]any) bool {
+// SlowTranscript delays each transcript page on the connection, like a busy gateway.
+func (g *Gateway) SlowTranscript(d time.Duration) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.transcriptDelay = d
+}
+
+// resumeWait holds slow calls and reports false when done closed first.
+func resumeWait(done <-chan struct{}, slow func(string) time.Duration, cmd, transcript time.Duration, method string, p map[string]any) bool {
 	var d time.Duration
 	switch {
+	case method == gateway.MethodTranscript:
+		d = transcript
 	case method == gateway.MethodSlashExec:
 		d = cmd
 	case method == gateway.MethodSessionResume && slow != nil:
@@ -1061,7 +1070,7 @@ func (g *Gateway) ws(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		stall := g.stalls[req.Method]
 		delete(g.stalls, req.Method)
-		slow, cmdSlow := g.resumeDelay, g.commandDelay
+		slow, cmdSlow, transcriptSlow := g.resumeDelay, g.commandDelay, g.transcriptDelay
 		g.mu.Unlock()
 		if stall != nil {
 			select {
@@ -1070,7 +1079,7 @@ func (g *Gateway) ws(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if !resumeWait(r.Context().Done(), slow, cmdSlow, req.Method, req.Params) {
+		if !resumeWait(r.Context().Done(), slow, cmdSlow, transcriptSlow, req.Method, req.Params) {
 			return
 		}
 		if !g.hush(r.Context().Done()) {

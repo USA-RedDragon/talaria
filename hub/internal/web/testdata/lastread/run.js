@@ -89,6 +89,9 @@ async function gated(a, paths) {
     const original = fetch, paths = ${JSON.stringify(paths)};
     window.gates = {};
     window.fetch = async (...args) => {
+      // Exercise the old-hub fallback (a read without an inline window)
+      // on parked chats. The cold-open case uses the new response.
+      if (${name !== "coldOpen"} && typeof args[0] === "string") args[0] = args[0].replace("/read?window=1", "/read");
       const response = await original(...args);
       const path = paths.find(p => response.url.includes('/pc/s9/' + p));
       if (path && !gates[path]) await new Promise(resolve => gates[path] = resolve);
@@ -134,10 +137,14 @@ async function watchOpen(a) {
 }
 async function verifyOpen(a) {
   await release(a, "read");
-  await a.until(`!!gates['history?around=']`, "slow divider page");
-  await frames(a);
-  check(!await a.ev(ready), "painted rows before the divider page");
-  await release(a, "history?around=");
+  if (name !== "coldOpen") {
+    await a.until(`!!gates['history?around=']`, "slow divider page");
+    await frames(a);
+    check(!await a.ev(ready), "painted rows before the divider page");
+    await release(a, "history?around=");
+  } else {
+    assert(!await a.ev(`!!gates['history?around=']`), "opening repeated the history walk");
+  }
   await a.until(`${ready} && paintLog.length && window.HubLogSettled()`, "settled first paint");
   const line = await a.sep(), paints = await a.ev(`paintLog`);
   check(firstUnread(line), `first visible page ${JSON.stringify(line)}`);

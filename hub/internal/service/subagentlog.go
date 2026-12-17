@@ -56,23 +56,42 @@ const subagentLiveWait = 4 * time.Second
 // when Hermes cannot answer, the log alone answers. A user reads only the
 // log of a chat on a backend they may use, under their own name.
 func (s *Service) SubagentEvents(ctx context.Context, user, backendID, sessionID, subagentID string, after int64) (hub.SubagentEvents, error) {
+	return s.subagentEvents(ctx, hub.SubagentKey{User: user, BackendID: backendID, SessionID: sessionID, SubagentID: subagentID}, 0, after, false)
+}
+
+// SubagentStreamPage commits at most one gateway page before returning.
+// The next stream read can continue from its durable cursor after flushing.
+func (s *Service) SubagentStreamPage(ctx context.Context, k hub.SubagentKey, epoch, after int64) (hub.SubagentEvents, error) {
+	return s.subagentEvents(ctx, k, epoch, after, true)
+}
+
+func (s *Service) subagentEvents(ctx context.Context, k hub.SubagentKey, epoch, after int64, stream bool) (hub.SubagentEvents, error) {
+	user, backendID, sessionID, subagentID := k.User, k.BackendID, k.SessionID, k.SubagentID
 	out := hub.SubagentEvents{Events: []hub.SubagentEvent{}}
 	if subagentID == "" || sessionID == "" {
 		return out, hub.ErrUnknownSubagent
 	}
-	if _, err := s.backend(ctx, user, backendID); err != nil {
+	b, err := s.backend(ctx, user, backendID)
+	if err != nil {
 		return out, err
 	}
 	log := s.opts.SubagentLog
-	k := hub.SubagentKey{User: user, BackendID: backendID, SessionID: sessionID, SubagentID: subagentID}
-	var liveErr error
 	if log != nil {
+		// On open or reconnect, drain durable steps before waiting behind a
+		// live sync or an in-flight read. The stream follows immediately with
+		// a live read from the cursor, including a reset if the epoch changed.
+		if stream {
+			if err := storedSteps(ctx, log, k, epoch, after, stream, &out); err != nil {
+				return out, err
+			}
+			if len(out.Events) > 0 {
+				out.More = true
+				b.noteSubagentImages(sessionID, out.Events)
+				return out, nil
+			}
+		}
 		unlock := s.subagentLocks.lock(k)
-		lctx, cancel := context.WithTimeout(ctx, subagentLiveWait)
-		liveErr = s.withSession(lctx, user, backendID, sessionID, func(b *backend, ls *live) error {
-			return s.syncSubagent(lctx, b, ls, k, &out)
-		})
-		cancel()
+		liveErr := s.syncSubagent(ctx, b, k, stream, &out)
 		unlock()
 		if errors.Is(liveErr, hub.ErrForbidden) || errors.Is(liveErr, hub.ErrUnknownBackend) {
 			return out, liveErr
@@ -80,46 +99,55 @@ func (s *Service) SubagentEvents(ctx context.Context, user, backendID, sessionID
 		if liveErr != nil {
 			s.log.Debug("subagent transcript", "error", liveErr.Error())
 		}
-		_, epoch, err := log.SubagentCursor(ctx, k)
-		if err != nil {
+		if err := storedSteps(ctx, log, k, epoch, after, stream, &out); err != nil {
 			return out, err
 		}
-		out.Epoch = epoch
-		evs, err := log.SubagentEvents(ctx, k, after, subagentEventsMax+1)
-		if err != nil {
-			return out, err
-		}
-		if len(evs) > subagentEventsMax {
-			evs, out.More = evs[:subagentEventsMax], true
-		}
-		markCut(evs)
-		out.Events = evs
 		if liveErr == nil {
 			out.Live = true
 		}
-		s.noteSubagentImages(ctx, user, backendID, sessionID, evs)
+		b.noteSubagentImages(sessionID, out.Events)
 		return out, nil
 	}
 	// Without a log the hub reads the whole transcript every time.
-	err := s.withSession(ctx, user, backendID, sessionID, func(b *backend, ls *live) error {
-		var all []hub.SubagentEvent
-		_, _, err := s.readChild(ctx, b, ls, subagentID, "", true, func(evs []hub.SubagentEvent, _ bool) { all = append(all, evs...) }, &out)
-		for i := range all {
-			all[i].Seq = int64(i + 1)
+	var all []hub.SubagentEvent
+	_, _, err = s.readChild(ctx, b, k, "", true, false, func(evs []hub.SubagentEvent, _ bool) { all = append(all, evs...) }, &out)
+	for i := range all {
+		all[i].Seq = int64(i + 1)
+	}
+	for _, e := range all {
+		if e.Seq > after && len(out.Events) < subagentEventsMax {
+			out.Events = append(out.Events, e)
 		}
-		for _, e := range all {
-			if e.Seq > after && len(out.Events) < subagentEventsMax {
-				out.Events = append(out.Events, e)
-			}
-		}
-		return err
-	})
+	}
 	markCut(out.Events)
 	if err == nil {
 		out.Live = true
-		s.noteSubagentImages(ctx, user, backendID, sessionID, out.Events)
+		b.noteSubagentImages(sessionID, out.Events)
 	}
 	return out, err
+}
+
+func storedSteps(ctx context.Context, log hub.SubagentLog, k hub.SubagentKey, sinceEpoch, after int64, stream bool, out *hub.SubagentEvents) error {
+	_, epoch, err := log.SubagentCursor(ctx, k)
+	if err != nil {
+		return err
+	}
+	out.Epoch = epoch
+	// A reset retains steers with their original sequence numbers. The SSE
+	// client drops its entire old epoch, so include those earlier steps too.
+	if stream && epoch != sinceEpoch {
+		after = 0
+	}
+	evs, err := log.SubagentEvents(ctx, k, after, subagentEventsMax+1)
+	if err != nil {
+		return err
+	}
+	if len(evs) > subagentEventsMax {
+		evs, out.More = evs[:subagentEventsMax], true
+	}
+	markCut(evs)
+	out.Events = evs
+	return nil
 }
 
 // subImagesMax bounds the images a chat remembers its subagents looked at.
@@ -127,9 +155,9 @@ const subImagesMax = 1024
 
 // noteSubagentImages remembers the images the steps' vision calls looked at,
 // so the chat serves them to the card of that step (offers). A subagent's
-// calls are not in the chat's own rows. It is best effort: a chat that is not
-// loaded is not loaded for it.
-func (s *Service) noteSubagentImages(ctx context.Context, user, backendID, sessionID string, evs []hub.SubagentEvent) {
+// calls are not in the chat's own rows. Updating that local allowlist must
+// not resume the parent or wait on its subscription lock.
+func (b *backend) noteSubagentImages(sessionID string, evs []hub.SubagentEvent) {
 	var paths []string
 	add := func(name string, args json.RawMessage) {
 		if len(args) == 0 || !isVisionTool(name) {
@@ -158,24 +186,32 @@ func (s *Service) noteSubagentImages(ctx context.Context, user, backendID, sessi
 	if len(paths) == 0 {
 		return
 	}
-	lctx, cancel := context.WithTimeout(ctx, subagentLiveWait)
-	defer cancel()
-	_ = s.withSession(lctx, user, backendID, sessionID, func(_ *backend, ls *live) error {
-		ls.mu.Lock()
-		defer ls.mu.Unlock()
-		if ls.subImages == nil || len(ls.subImages)+len(paths) > subImagesMax {
-			ls.subImages = map[string]struct{}{}
-		}
-		for _, p := range paths {
-			ls.subImages[p] = struct{}{}
-		}
-		return nil
-	})
+	// As in sessionOnce, reserve the parent by ID. If it has no viewer
+	// yet, let normal idle detach retire it even if nobody opens the image.
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	ls := b.sessions[sessionID]
+	if ls == nil {
+		ls = newLive(b, sessionID)
+		b.sessions[sessionID] = ls
+		ls.idle()
+	}
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	if ls.retired {
+		return
+	}
+	if ls.subImages == nil || len(ls.subImages)+len(paths) > subImagesMax {
+		ls.subImages = map[string]struct{}{}
+	}
+	for _, p := range paths {
+		ls.subImages[p] = struct{}{}
+	}
 }
 
 // syncSubagent reads what the subagent's transcript gained since the log's
 // cursor into the log.
-func (s *Service) syncSubagent(ctx context.Context, b *backend, ls *live, k hub.SubagentKey, out *hub.SubagentEvents) error {
+func (s *Service) syncSubagent(ctx context.Context, b *backend, k hub.SubagentKey, stream bool, out *hub.SubagentEvents) error {
 	log := s.opts.SubagentLog
 	from, _, err := log.SubagentCursor(ctx, k)
 	if err != nil {
@@ -183,7 +219,16 @@ func (s *Service) syncSubagent(ctx context.Context, b *backend, ls *live, k hub.
 	}
 	var pending []hub.SubagentEvent
 	reset := false
-	to, found, err := s.readChild(ctx, b, ls, k.SubagentID, from, false, func(evs []hub.SubagentEvent, r bool) {
+	// Streams replay stored steps before syncing. Allow each incremental
+	// read its normal deadline, even when Hermes needs longer than the
+	// polling API's fallback budget. Never commit with an expired live timer.
+	liveCtx := ctx
+	if !stream {
+		var cancel context.CancelFunc
+		liveCtx, cancel = context.WithTimeout(ctx, subagentLiveWait)
+		defer cancel()
+	}
+	to, found, err := s.readChild(liveCtx, b, k, from, false, stream, func(evs []hub.SubagentEvent, r bool) {
 		if r && from != "" {
 			pending, reset = nil, true
 		}
@@ -193,6 +238,9 @@ func (s *Service) syncSubagent(ctx context.Context, b *backend, ls *live, k hub.
 		return err
 	}
 	_, err = log.AppendSubagentEvents(ctx, k, from, to, reset, pending)
+	if err != nil {
+		out.More = false
+	}
 	return err
 }
 
@@ -200,15 +248,17 @@ func (s *Service) syncSubagent(ctx context.Context, b *backend, ls *live, k hub.
 // page's events to take, with whether the page starts the transcript again.
 // It returns the cursor to read on from and whether Hermes found the child.
 //
-// With retry the read waits out a restarting backend (backend.read); without
+// With retry the read waits out a restarting backend (backend.readConn); without
 // it one failed try ends the read, for a caller that has the log to answer.
-func (s *Service) readChild(ctx context.Context, b *backend, ls *live, subagentID, cursor string, retry bool,
+func (s *Service) readChild(ctx context.Context, b *backend, k hub.SubagentKey, cursor string, retry, stream bool,
 	take func([]hub.SubagentEvent, bool), out *hub.SubagentEvents) (string, bool, error) {
-	c, err := b.ensure(ctx, ls)
+	// session.transcript is a stored read. A subscription (and therefore
+	// a parent session.resume) is not required to read the child's rows.
+	c, err := b.conn(ctx)
 	if err != nil {
 		return cursor, false, refusal(err)
 	}
-	cctx, cancel := b.timeout(ctx)
+	cctx, cancel := context.WithTimeout(ctx, b.svc.opts.CallTimeout)
 	details := b.capable(cctx, c, gateway.CapTranscriptToolDetails)
 	cancel()
 	out.Details = details
@@ -216,17 +266,20 @@ func (s *Service) readChild(ctx context.Context, b *backend, ls *live, subagentI
 	// A read that goes on from a cursor is past the goal.
 	conv.goal = cursor != ""
 	for range subagentPages {
-		p := gateway.TranscriptParams{SessionID: ls.id, SubagentID: subagentID, Cursor: cursor, Limit: subagentPage,
+		p := gateway.TranscriptParams{SessionID: k.SessionID, SubagentID: k.SubagentID, Cursor: cursor, Limit: subagentPage,
 			Order: gateway.OrderOldest}
 		if details {
 			p.ToolDetails = hub.MaxStepResult
 		}
 		var r gateway.ChildTranscript
-		call := b.call
 		if retry {
-			call = b.read
+			err = b.readConn(ctx, gateway.MethodTranscript, p, &r)
+		} else {
+			pageCtx, cancelPage := context.WithTimeout(ctx, b.svc.opts.CallTimeout)
+			err = c.Call(pageCtx, gateway.MethodTranscript, p, &r)
+			cancelPage()
 		}
-		if err := call(ctx, ls, gateway.MethodTranscript, p, &r); err != nil {
+		if err != nil {
 			return cursor, false, refusal(err)
 		}
 		if !r.Available {
@@ -240,9 +293,10 @@ func (s *Service) readChild(ctx context.Context, b *backend, ls *live, subagentI
 		conv.goalText, conv.context = deref(r.Goal), deref(r.Context)
 		take(conv.rows(r.Rows), r.Reset)
 		if r.NextCursor != nil {
+			out.More = stream && len(r.Rows) > 0 && *r.NextCursor != cursor
 			cursor = *r.NextCursor
 		}
-		if len(r.Rows) == 0 || r.NextCursor == nil {
+		if stream || len(r.Rows) == 0 || r.NextCursor == nil {
 			break
 		}
 	}

@@ -59,15 +59,9 @@ func (s *Server) walkBack(ctx context.Context, p hub.RowPager, t readTarget, sto
 		if err != nil {
 			return nil, false, err
 		}
-		page := make([]historyRow, 0, len(rows))
-		for _, raw := range rows {
-			if r, ok := readpos.ToRow(raw); ok {
-				page = append(page, historyRow{id: r.ID, raw: raw, row: r})
-			}
-		}
-		all = append(page, all...)
+		all = append(historyRows(rows), all...)
 		cursor = next
-		if next == "" {
+		if next == "" || len(rows) == 0 {
 			more = false
 			break
 		}
@@ -76,6 +70,16 @@ func (s *Server) walkBack(ctx context.Context, p hub.RowPager, t readTarget, sto
 		}
 	}
 	return all, more, nil
+}
+
+func historyRows(rows []json.RawMessage) []historyRow {
+	page := make([]historyRow, 0, len(rows))
+	for _, raw := range rows {
+		if r, ok := readpos.ToRow(raw); ok {
+			page = append(page, historyRow{id: r.ID, raw: raw, row: r})
+		}
+	}
+	return page
 }
 
 // withKey adds the row's key to its JSON.
@@ -142,6 +146,10 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	writeJSON(w, http.StatusOK, historyWindow(all, more, key, mode, wantBefore, wantAfter))
+}
+
+func historyWindow(all []historyRow, more bool, key hub.ReadKey, mode string, wantBefore, wantAfter int) historyJSON {
 	sort.SliceStable(all, func(i, j int) bool { return all[i].id < all[j].id })
 	// at is the anchor's place: the key's row when it survives, else the last
 	// row before it (the last shared row), else the first row.
@@ -160,8 +168,7 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	out := historyJSON{Rows: []json.RawMessage{}, Found: found}
 	if at < 0 {
-		writeJSON(w, http.StatusOK, out)
-		return
+		return out
 	}
 	out.Key = formatKey(hub.ReadKey{RowID: all[at].id, Hash: all[at].row.Hash})
 	lo, hi := at, at+1 // [lo, hi)
@@ -181,7 +188,7 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	out.HasBefore = lo > 0 || more
 	out.HasAfter = hi < len(all)
-	writeJSON(w, http.StatusOK, out)
+	return out
 }
 
 // olderThan counts the rows with an ID below id.

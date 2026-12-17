@@ -22,7 +22,7 @@ window.HubReadMarker = (() => {
       frame = lastFrame = 0;
       since.clear();
     }
-    function start() {
+    function start(withWindow = false) {
       stop();
       active = true;
       panels.add(panel);
@@ -38,7 +38,7 @@ window.HubReadMarker = (() => {
       for (const name of ["blur", "pagehide"]) window.addEventListener(name, pause, opts);
       for (const name of ["focus", "pageshow"]) window.addEventListener(name, check, opts);
       document.addEventListener("visibilitychange", () => document.hidden ? pause() : check(), opts);
-      return refresh();
+      return refresh(withWindow);
     }
     function visible(node, bounds) {
       if (!node?.isConnected) return false;
@@ -100,17 +100,19 @@ window.HubReadMarker = (() => {
         if (g === generation) { saving = false; since.clear(); check(); }
       }
     }
-    async function refresh() {
+    async function refresh(withWindow = false) {
       if (!active) return;
       const g = ++generation;
       loading = true;
       saving = false;
       try {
-        const result = await api("GET", url);
+        const result = await api("GET", withWindow ? url + (subagent ? "&" : "?") + "window=1" : url);
         if (g !== generation) return;
         const initial = !mark;
         mark = result;
         if (initial) await open(mark);
+        // Opening rows are not part of the long-lived read marker.
+        delete result.window;
         check();
         return mark;
       } catch (_) { /* Offline: do not advance an unknown position. */ }

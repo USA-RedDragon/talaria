@@ -113,7 +113,7 @@ func TestSourceNearTailKeyCostsOnePageInAHugeChat(t *testing.T) {
 		t.Fatalf("%+v %v %v calls=%d", r, ok, err, p.calls)
 	}
 	next, ok, err := src.FirstReplyAfter(context.Background(), 99990)
-	if err != nil || !ok || next.ID != 99991 || p.calls != 2 {
+	if err != nil || !ok || next.ID != 99991 || p.calls != 1 {
 		t.Fatalf("%+v %v %v calls=%d", next, ok, err, p.calls)
 	}
 }

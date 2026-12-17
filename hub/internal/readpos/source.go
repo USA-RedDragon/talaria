@@ -27,9 +27,15 @@ type Pager interface {
 type pagedSource struct {
 	p        Pager
 	maxPages int
+	rows     []Row
+	pages    int
+	cursor   string
+	done     bool
 }
 
-// NewSource returns a Source that reads at most maxPages pages per call.
+// NewSource returns a single request's view of a transcript. Verification,
+// trail fallback and next-reply lookup share one walk of at most maxPages
+// pages. Do not share a source between requests or goroutines.
 func NewSource(p Pager, maxPages int) Source {
 	return &pagedSource{p: p, maxPages: maxPages}
 }
@@ -60,10 +66,11 @@ func ToRow(raw json.RawMessage) (Row, bool) {
 // is far enough back, or the transcript starts. It returns the rows read,
 // oldest first, and fails with ErrTooFar when the budget ends before either.
 func (s *pagedSource) back(ctx context.Context, reached func(oldest Row) bool) ([]Row, error) {
-	var all []Row
-	cursor := ""
-	for range s.maxPages {
-		raws, next, err := s.p.Page(ctx, cursor, true)
+	for !s.done && (len(s.rows) == 0 || !reached(s.rows[0])) {
+		if s.pages >= s.maxPages {
+			return nil, ErrTooFar
+		}
+		raws, next, err := s.p.Page(ctx, s.cursor, true)
 		if err != nil {
 			return nil, err
 		}
@@ -73,16 +80,12 @@ func (s *pagedSource) back(ctx context.Context, reached func(oldest Row) bool) (
 				page = append(page, r)
 			}
 		}
-		all = append(page, all...)
-		if next == "" || len(raws) == 0 {
-			return all, nil
-		}
-		if len(all) > 0 && reached(all[0]) {
-			return all, nil
-		}
-		cursor = next
+		s.rows = append(page, s.rows...)
+		s.pages++
+		s.done = next == "" || len(raws) == 0
+		s.cursor = next
 	}
-	return nil, ErrTooFar
+	return s.rows, nil
 }
 
 func (s *pagedSource) Get(ctx context.Context, id int64) (Row, bool, error) {

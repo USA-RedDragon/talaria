@@ -13,6 +13,13 @@ type SubagentStreams interface {
 	WatchSubagent(ctx context.Context, user, backendID, sessionID, subagentID string) (<-chan struct{}, func(), error)
 }
 
+// SubagentStreamPages can sync a page at a time, so the stream can flush
+// the first steps before walking the rest of a long transcript. More also
+// covers a continuation cursor whose next page may be empty.
+type SubagentStreamPages interface {
+	SubagentStreamPage(ctx context.Context, k SubagentKey, epoch, after int64) (SubagentEvents, error)
+}
+
 // SubagentToolOutputs reads the whole result of one tool call of a
 // subagent, which its steps carry cut to MaxStepResult.
 type SubagentToolOutputs interface {

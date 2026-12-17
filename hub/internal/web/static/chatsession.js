@@ -159,7 +159,7 @@ window.HubChatSession = (() => {
           if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "].includes(e.key)) cancel();
         }, opts);
         this.openTimer = setTimeout(() => this.openAt(null, visit), 2500);
-        this.marker.start();
+        this.marker.start(true);
       }
 
       finishOpening() {
@@ -282,8 +282,10 @@ window.HubChatSession = (() => {
       // above it. With no unread reply the chat opens as it always did, at its end.
       async openAt(mark, opening = this.opening = new AbortController()) {
         const key = mark && mark.next_key;
-        let data;
-        if (key) {
+        // A new hub can include this exact window with the opening mark.
+        // Older hubs, pushes and page boundaries still use /history.
+        let data = key && mark.window?.key === key ? mark.window : null;
+        if (key && !data) {
           try {
             data = await api("GET", this.historyUrl("around=" + encodeURIComponent(key) + "&before=" + windowBefore + "&after=" + windowAfter));
           } catch (err) {

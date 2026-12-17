@@ -30,7 +30,7 @@ function fixture() {
     return {...mark};
   };
   const options = {api, backend: "b", session: "s", log, shown: () => true, rows: () => rows,
-    open: m => opens.push(m), divider: m => changes.push(m)};
+    open: m => opens.push({...m}), divider: m => changes.push(m)};
   const advance = async ms => {
     for (let left = ms; left > 0; left -= 50) {
       time += Math.min(50, left);
@@ -41,6 +41,19 @@ function fixture() {
   };
   return { window, document, calls, changes, opens, rows, options, mark, advance, resume: () => { wall += 5000; } };
 }
+
+test("only the opening read requests a window, scoped to the panel", async () => {
+  const f = fixture(), paths = [];
+  const marker = f.window.HubReadMarker({...f.options, subagent: "child/1", api: async (method, path) => {
+    paths.push(path);
+    return {...f.mark, window: {key: f.mark.next_key}};
+  }});
+  await marker.start(true);
+  assert.equal(f.opens[0].window.key, "key0");
+  await marker.refresh();
+  assert.deepEqual(paths, ["/api/sessions/b/s/read?subagent=child%2F1&window=1", "/api/sessions/b/s/read?subagent=child%2F1"]);
+  marker.stop();
+});
 
 test("a list refresh cannot mark the open chat read", async () => {
   const f = fixture();
