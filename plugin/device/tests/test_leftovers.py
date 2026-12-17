@@ -66,6 +66,15 @@ class LeftoversTests(unittest.TestCase):
         cp.record(_agent(who, goal, chat), [{"path": str(p), "dir": True, "size": size}], "terminal", f"mkdir {p}")
         return str(p)
 
+    def test_rollup_does_not_scan_every_sibling_for_every_path(self):
+        entries = [{'path': f'/cache/{i}'} for i in range(100)]
+        data = {'entries': entries + [{'path': '/cache/5/file'}, {'path': '/cache', 'exists': False}]}
+        store = types.SimpleNamespace(uncovered_entries=mock.Mock(return_value=entries))
+        self.assertEqual(self.leftovers._live(store, data), entries)
+        store.uncovered_entries.assert_called_once_with(data['entries'][:-1])
+        legacy = types.SimpleNamespace(_covered=cp._covered)
+        self.assertEqual(self.leftovers._live(legacy, data), entries)
+
     def test_list_is_biggest_first_with_task_names(self):
         small = self.make("small", 10)
         big = self.make("big", 50000, "sa-0-abc", "Build file tracking for the hub")

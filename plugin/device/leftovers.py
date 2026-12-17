@@ -252,6 +252,9 @@ def _session_chat(db, session_id: str) -> str:
 def _live(store, data: dict) -> list[dict]:
     """The chat's entries that still exist, rolled up: one inside another entry is covered by it."""
     live = [e for e in data["entries"] if isinstance(e, dict) and e.get("exists", True) and e.get("path")]
+    rollup = getattr(store, "uncovered_entries", None)
+    if rollup is not None:
+        return rollup(live)
     covered = getattr(store, "_covered", None)
     return [e for e in live if not (covered and covered(e, {"entries": live}))]
 
