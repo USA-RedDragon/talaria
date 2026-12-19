@@ -136,6 +136,12 @@ const { connect } = open;
     await sleep(400);
   }
   assert.strictEqual(await ev(`document.getElementById("actcount").textContent`), "1");
+  await ev(`document.querySelector("#log .tool-open").click()`);
+  assert.deepStrictEqual(await ev(`Array.from(document.querySelectorAll("#actbody .row.open[data-act^='sa-']"), n => n.dataset.act)`), ["sa-old"]);
+  await ev(`document.querySelectorAll("#log .tool-open")[1].click()`);
+  const archived = `.row.open[data-act="sa-archive"]`;
+  assert.ok(await ev(`document.querySelector('${archived} .mc') && !document.querySelector('${archived} .danger-text')`));
+  assert.strictEqual(await ev(`document.getElementById("actcount").textContent`), "1");
   console.log("ok");
   c.close();
 })().catch((e) => { console.error(e); process.exit(1); });

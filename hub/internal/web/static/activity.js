@@ -23,7 +23,7 @@ window.HubActivity = (ctx) => {
   const { api, el } = ctx;
   const $ = (id) => document.getElementById(id);
   const live = new Set(["run", "wait", "queued", "hold"]);
-  const stateWord = { run: "Running", queued: "Starting", ok: "Done", bad: "Failed", hold: "Waiting", wait: "Needs you", stopped: "Stopped" };
+  const stateWord = { transcript: "Transcript", run: "Running", queued: "Starting", ok: "Done", bad: "Failed", hold: "Waiting", wait: "Needs you", stopped: "Stopped" };
   const tailMax = 200;
   // finishedPage is how many finished items the owner sends in a page (50 by default).
   const finishedPage = 50;
@@ -114,6 +114,7 @@ window.HubActivity = (ctx) => {
       S.subs.set(id, r);
     }
     if (p) {
+      if (r.state === "transcript") r.state = "queued";
       if (p.goal) r.goal = firstLine(p.goal);
       if (p.model) r.model = p.model;
       if (p.parent_id) r.parentId = p.parent_id;
@@ -615,7 +616,7 @@ window.HubActivity = (ctx) => {
   }
 
   function miniInfo(r) {
-    if (live.has(r.state)) return { model: r.model };
+    if (live.has(r.state) || r.state === "transcript") return { model: r.model };
     return { model: r.model, end: { state: r.state, durationS: r.endedAt && r.startedAt ? (r.endedAt - r.startedAt) / 1000 : 0,
       result: r.result, tin: r.tin, tout: r.tout, tokens: r.tin !== null || r.tout !== null ? k(r.tin) + " in · " + k(r.tout) + " out" : "",
       endedAt: r.endedAt } };
@@ -945,7 +946,7 @@ window.HubActivity = (ctx) => {
   // fromTool opens the sidebar on the work a chat step started: the
   // subagents of a delegate_task, or a background command.
   function fromTool(name, args, result) {
-    const res = parse(result) || {};
+    const res = window.HubToolCard.parse(result) || {};
     if (name === "terminal") {
       if (typeof res.session_id === "string" && /^proc_/.test(res.session_id)) {
         bg(res.session_id, "command");
@@ -956,8 +957,27 @@ window.HubActivity = (ctx) => {
       return false;
     }
     if (name !== "delegate_task") return false;
-    let ids = [...S.subs.values()].filter((r) => res.delegation_id && r.delegation === res.delegation_id).map((r) => r.id);
-    if (!ids.length) ids = [...S.subs.values()].filter((r) => !r.parentId).map((r) => r.id).slice(-((args && Array.isArray(args.tasks) && args.tasks.length) || 1));
+    if (args && args.action === "list") {
+      setOpen(true, false);
+      return true;
+    }
+    const ids = [];
+    const targets = Array.isArray(res.subagent_ids) ? res.subagent_ids : [res.subagent_id || (args && args.subagent_id)];
+    targets.forEach((id, i) => {
+      if (typeof id !== "string" || !/^sa-[\w-]+$/.test(id)) return;
+      ids.push(id);
+      if (S.subs.has(id)) return;
+      // Older pages may not be loaded. Open the transcript by ID without assuming a status or enabling controls.
+      const goal = Array.isArray(res.goals) && res.goals[i];
+      sub(id, { goal: typeof goal === "string" ? goal : "" }).state = "transcript";
+    });
+    if (!ids.length && res.delegation_id) {
+      for (const r of S.subs.values()) if (r.delegation === res.delegation_id) ids.push(r.id);
+    }
+    if (!ids.length) {
+      toast("Could not identify the subagent for this step.", { bad: true });
+      return false;
+    }
     reveal(ids);
     return true;
   }
@@ -1085,7 +1105,7 @@ window.HubActivity = (ctx) => {
     let redraw = false;
     for (const [id, c] of S.nodes) {
       const r = c.r;
-      if (r.endedAt || !c.node.isConnected) continue;
+      if (r.endedAt || r.state === "transcript" || !c.node.isConnected) continue;
       const t = c.node.querySelector(".time");
       if (t) t.textContent = window.HubTimes.counter(Date.now() - r.startedAt);
       const a = c.node.querySelector(".now2 .ago");
@@ -1105,7 +1125,7 @@ window.HubActivity = (ctx) => {
     const end = r.endedAt || Date.now();
     const running = !r.endedAt;
     head.append(el("span", "state " + r.state), el("span", "goal", r.goal || (r.kind === "sub" ? "Subagent" : "Command")),
-      el("span", "time", running ? window.HubTimes.counter(end - r.startedAt) : fmt((end - r.startedAt) / 1000)));
+      el("span", "time", r.state === "transcript" ? "" : running ? window.HubTimes.counter(end - r.startedAt) : fmt((end - r.startedAt) / 1000)));
     const meta = el("div", "meta");
     const word = stateWord[r.state] || "Done";
     meta.append(el("span", "", word));
@@ -1445,7 +1465,7 @@ window.HubActivity = (ctx) => {
     c.hidden = n === 0;
     $("actbtn").title = n ? n + " running beside this chat" : "Subagents and background work of this chat";
     if (!isOpen()) return;
-    const rows = [...subs, ...bgs];
+    const rows = [...subs.filter((r) => r.state !== "transcript"), ...bgs];
     const sum = $("actsum");
     const finished = Math.max(rows.length - liveSub - liveBg, finTotal());
     const sumKey = JSON.stringify([finished, liveSub + liveBg, S.paused, S.error, S.netErr && window.HubNet.quiet(), totals(rows)]);
@@ -1470,6 +1490,7 @@ window.HubActivity = (ctx) => {
       ? { row: document.activeElement.closest("[data-act]"), value: document.activeElement.value, pos: document.activeElement.selectionStart }
       : null;
     const out = [];
+    for (const r of subs) if (r.state === "transcript") out.push(rowNode(r, false));
     const plan = planNode();
     if (plan) out.push(plan);
     // Subagents and background commands share one list, by start time: running first (oldest first), then finished (newest first).
@@ -1485,7 +1506,7 @@ window.HubActivity = (ctx) => {
     section(out, "Finished", done, tree, finTotal(), true);
     const more = moreNode(done);
     if (more) out.push(more);
-    if (!rows.length && !plan) {
+    if (!out.length) {
       const text = "No subagents or background commands in this chat yet.";
       let e = S.heads.get(text);
       if (!e) { e = el("div", "empty", text); S.heads.set(text, e); }

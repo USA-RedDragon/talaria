@@ -460,7 +460,7 @@ assert.strictEqual(rowState("sa-w"), "Done");
     { id: "proc_gone", command: "make all", running: false, exit_code: 2, started_at: t0 - 400, exited_at: t0 - 100 },
     { id: "proc_fine", command: "go test ./...", running: false, exit_code: 0, started_at: t0 - 450, exited_at: t0 - 200 },
   ];
-  const two = sandbox.window.HubActivity({ api: async (m, path) => (path.endsWith("/activity") ? { subagents: list, processes: procs } : /\/todos/.test(path) ? { supported: true, todos: [], revision: 0 } : { events: [], epoch: 1, more: false, live: true, running: true }), el, banner: () => {}, showText: () => {}, subagent });
+  const two = sandbox.window.HubActivity({ chat: () => ({ env, base: "/api/sessions/b/mix", backend: "b", session: "mix", cards: null }), api: async (m, path) => (path.endsWith("/activity") ? { subagents: list, processes: procs } : /\/todos/.test(path) ? { supported: true, todos: [], revision: 0 } : { events: [], epoch: 1, more: false, live: true, running: true }), el, banner: () => {}, showText: () => {}, subagent });
   ids.actbody.children.length = 0;
   two.show({ base: "/api/sessions/b/mix", backend: "b" });
   for (let i = 0; i < 4; i++) { await round(); await new Promise((r) => setImmediate(r)); }
@@ -476,6 +476,24 @@ assert.strictEqual(rowState("sa-w"), "Done");
   const mid = rowOf("proc_mid");
   assert.ok(mid.textContent.includes("sleep 600") && !mid.textContent.includes("proc_mid"), "the command, not its id: " + mid.textContent);
   assert.match(rowOf("proc_gone").textContent, /Exit 2/);
+  two.event("subagent.start", { subagent_id: "sa-new", goal: "New worker" });
+  const spawn = JSON.stringify({ status: "dispatched", mode: "background", count: 1, delegation_id: "deleg_abc12345",
+    subagent_ids: ["sa-old"], goals: ["Old subagent"] }) + "\n\n[Agent message from another worker]";
+  two.fromTool("delegate_task", { tasks: [{ goal: "Old subagent" }] }, spawn);
+  assert.deepStrictEqual([...two.view().rows], ["sa-old"], "reloaded card must open its own finished worker, not a newer one");
+  two.fromTool("delegate_task", {}, "{}");
+  assert.deepStrictEqual([...two.view().rows], ["sa-old"], "an unidentified call cannot open an unrelated worker");
+  two.fromTool("delegate_task", {}, { subagent_ids: ["sa-archive", "sa-old"], goals: ["Archived goal", "Old subagent"] });
+  const archive = rowOf("sa-archive");
+  assert.ok(archive && archive.classList.contains("open"), "off-page worker opens by exact ID");
+  assert.match(archive.textContent, /Archived goal/);
+  assert.ok(!archive.querySelector(".danger-text"));
+  assert.strictEqual(archive.querySelector(".time").textContent, "");
+  two.pushed({ activity: { subagents: [...list, { id: "sa-archive", status: "interrupted", started_at: t0 - 870, ended_at: t0 - 800 }] } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(rowOf("sa-archive").textContent, /Stopped/);
+  two.fromTool("delegate_task", { action: "steer", subagent_id: "sa-late" }, {});
+  assert.ok(rowOf("sa-late").classList.contains("open"), "control card targets its exact worker");
   two.show(null);
 }
 
