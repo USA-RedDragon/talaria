@@ -1326,7 +1326,7 @@ func (b *backend) keptList(ctx context.Context) ([]hub.Session, bool) {
 		return nil, false
 	}
 	b.listMu.Lock()
-	list, at, from, touched := b.listed, b.listedAt, b.listReadFrom, b.listTouched
+	list, at, from, touched := slices.Clone(b.listed), b.listedAt, b.listReadFrom, b.listTouched
 	b.listMu.Unlock()
 	age := time.Since(at)
 	pushed := b.pushing()
@@ -1344,7 +1344,7 @@ func (b *backend) keptList(ctx context.Context) ([]hub.Session, bool) {
 	case !pushed && (!from.After(touched) || age >= b.svc.opts.ListRefreshEvery):
 		b.refreshList(ctx)
 	}
-	return slices.Clone(list), true
+	return list, true
 }
 
 // refreshList reads the list again behind the answers: now when the last

@@ -76,6 +76,42 @@ func TestListReadAfterHandoverClearsRunning(t *testing.T) {
 	})
 }
 
+// Cached list reads and turn ends run at once without sharing the kept list's
+// elements; go test -race fails here when a reader copies them unlocked.
+func TestKeptListReadsDuringTurnEnds(t *testing.T) {
+	t.Parallel()
+	tk := takeoverHandedOver(t)
+	waitFor(t, "the list to be read from the gateway that took over", func() bool {
+		s, ok := carriedSession(t, tk)
+		return ok && s.Running
+	})
+	done := make(chan struct{})
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			if _, err := tk.svc.Sessions(hub.WithCached(context.Background()), userAlice); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	for range 200 {
+		tk.next.Publish(sCarried, hub.KindMessageComplete, map[string]any{kText: "ended"})
+	}
+	waitFor(t, "the chat to show idle at the turn's end", func() bool {
+		s, ok := carriedSession(t, tk)
+		return ok && !s.Running
+	})
+	close(done)
+	<-read
+}
+
 // A turn that ends, as the gateway streams it, ends the chat's running flag at
 // once, from the gateway that took over as from the one before.
 func TestTurnEndClearsRunningWithoutAPush(t *testing.T) {
