@@ -49,7 +49,7 @@ const J = JSON.stringify;
   const open = async (id, title) => {
     await until(ev, `!!document.querySelector('#sessions a.go[href="#/s/pc/${id}"]')`, "the chat " + id);
     await ev(`document.querySelector('#sessions a.go[href="#/s/pc/${id}"]').click()`);
-    await until(ev, `document.getElementById("title").textContent === ${J(title)} && !document.querySelector("#log .loading") && !!${card}`, "the card of " + id);
+    await until(ev, `document.getElementById("title").textContent === ${J(title)} && !document.querySelector("#log .loading") && !!${card} && ${card}.checkVisibility({ visibilityProperty: true })`, "the visible card of " + id);
   };
   // sent waits for the card to say the hub took the answer; a refusal shows in the card, so say it.
   const sent = async (what) => {
