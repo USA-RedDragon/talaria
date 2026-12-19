@@ -39,7 +39,8 @@ const open = firefox ? require("../bidi.js").launch(bin, dir) : require("../cdp.
   await ev(`location.hash = "#/s/pc/s1"`);
   await until(`!document.getElementById("qpbtn").hidden`, "the tools button");
   // The panel's lists are read when the chat opens; let that finish.
-  await sleep(500);
+  await until(`['/api/agent/pc/summary', '/api/sessions/pc/s1/yolo'].every(path =>
+    performance.getEntriesByType('resource').some(entry => new URL(entry.name).pathname === path && entry.responseEnd > 0))`, "both panel reads to finish");
   // The backend turns slow only now (the test sets it when this prints).
   console.log("READY");
   await new Promise((res) => process.stdin.once("data", res));
