@@ -1880,6 +1880,7 @@ window.HubChatSession = (() => {
       // back into the message box as it does a queued message. One that is
       // drawn already stays as it is.
       commandItem(p) {
+        this.sendingCommands?.get(p.id)?.(p.id);
         const known = this.pending.find((x) => x.command && x.id === p.id);
         if (known) {
           if (p.running) this.commandStarted(p);
@@ -1956,6 +1957,7 @@ window.HubChatSession = (() => {
       // commandDone shows the result of a command the hub ran when the turn
       // ended. The compaction itself is the card Hermes' transcript has.
       commandDone(d) {
+        this.sendingCommands?.get(d.id)?.(d.id);
         const x = this.pending.find((y) => y.command && y.id === d.id);
         if (!x) return;
         clearInterval(x.tick);
@@ -1968,6 +1970,7 @@ window.HubChatSession = (() => {
 
       // commandGone drops a command that was taken back.
       commandGone(id) {
+        this.sendingCommands?.get(id)?.(id);
         const x = this.pending.find((y) => y.command && y.id === id);
         if (!x) return;
         clearInterval(x.tick);
@@ -2073,6 +2076,16 @@ window.HubChatSession = (() => {
           }
           chat.bottom();
         }
+        let adopted = false;
+        const adopt = (id) => {
+          chat.sendingCommands.delete(cid);
+          adopted = true;
+          clearInterval(tick);
+          chat.cmdKeep = (chat.cmdKeep || []).filter((n) => n !== bubble && n !== line);
+          chat.commandDeferred(id, text, cmd, bubble, line);
+          line = null;
+        };
+        if (cmd && mine) (chat.sendingCommands ??= new Map()).set(cid, adopt);
         let body = steer ? { text, steer: true, id: cid } : { text, id: cid };
         if (extra) Object.assign(body, extra);
         if (files.length) {
@@ -2096,11 +2109,9 @@ window.HubChatSession = (() => {
             },
           });
           if (cmd && mine) {
+            if (adopted) return;
             if (r && r.status === "deferred") {
-              clearInterval(tick);
-              chat.cmdKeep = (chat.cmdKeep || []).filter((n) => n !== bubble && n !== line);
-              chat.commandDeferred(r.id || cid, text, cmd, bubble, line);
-              line = null;
+              adopt(r.id || cid);
             } else if (r && r.status === "unconfirmed") {
               // Hermes did not answer in time and may have run it: it is neither failed nor sent again.
               // The stored command row draws when Hermes wrote one.
@@ -2162,6 +2173,7 @@ window.HubChatSession = (() => {
           if (r && r.notice && !cmd && chat.shown()) chat.add(el("div", "note", r.notice));
           for (const a of files) if (a.url) URL.revokeObjectURL(a.url);
         } catch (e) {
+          if (adopted) return;
           endLine();
           if (cmd && mine) bubble.remove();
           const p = item();
@@ -2179,6 +2191,7 @@ window.HubChatSession = (() => {
           }
           H.banner("Could not send: " + e.message + (e.mayBeSent ? ". It may have been delivered: look at the chat before you send it again." : ""), true);
         } finally {
+          chat.sendingCommands?.delete(cid);
           endLine(null);
           H.sending(files.length ? -1 : 0);
         }

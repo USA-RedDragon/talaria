@@ -45,7 +45,17 @@ const SUMMARY = "Finish the render pass.";
   await until(ready, "the running chat");
   await ev(`(() => { const i = document.getElementById("input"); i.focus(); i.value = "/compress"; i.dispatchEvent(new Event("input", { bubbles: true })); return 1; })()`);
   await until(`!document.getElementById("send").disabled`, "the send button");
+  if (!firefox) await ev(`(() => {
+    const post = HubSend.post;
+    HubSend.post = async (...args) => {
+      const response = await post(...args);
+      await new Promise(resolve => { window.releaseSend = resolve; });
+      return response;
+    };
+    return true;
+  })()`);
   await ev(`document.getElementById("send").click()`);
+  if (!firefox) await until(`!!window.releaseSend`, "the deferred response");
   await until(`${lines}.length === 1`, "the waiting line");
   assert.strictEqual((await ev(lines))[0], WAIT);
 
@@ -54,6 +64,10 @@ const SUMMARY = "Finish the render pass.";
   await until(`document.querySelector("#log .msg.result")`, "the result");
   assert.match(await ev(`document.querySelector("#log .msg.result").textContent`), /^Compressed: \d+ tokens to \d+$/);
   assert.deepStrictEqual(await ev(lines), [], "no waiting line after the result");
+  if (!firefox) {
+    await ev(`window.releaseSend()`);
+    assert.deepStrictEqual(await ev(lines), [], "a late response must not requeue a finished command");
+  }
   await until(`${cards} === 1`, "the summary card after the compaction");
 
   // A reload shows the summary again.
