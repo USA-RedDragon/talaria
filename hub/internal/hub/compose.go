@@ -133,6 +133,12 @@ type SessionFinder interface {
 	FindSessions(ctx context.Context, user string, refs []SessionRef) ([]Session, error)
 }
 
+// BranchPoint selects a stored prefix. The zero value copies the whole conversation.
+type BranchPoint struct {
+	Through int64
+	Before  int64
+}
+
 // ChatActions is the optional part of a Service that edits a session's
 // history and reads it.
 type ChatActions interface {
@@ -141,9 +147,8 @@ type ChatActions interface {
 	// r.NoSend. It fails with ErrBusy while a turn runs or inputs wait, and
 	// with ErrNoUserMessage when there is nothing to take back.
 	Rewind(ctx context.Context, user, backendID, sessionID string, r Rewind) (RewindResult, error)
-	// Branch copies a session into a new one, through the row rowID (0 for
-	// all of it). It fails with ErrBusy while a turn runs.
-	Branch(ctx context.Context, user, backendID, sessionID string, rowID int64, title string) (Session, error)
+	// Branch snapshots committed messages without interrupting the parent.
+	Branch(ctx context.Context, user, backendID, sessionID string, point BranchPoint, title string) (Session, error)
 	// Transcript reads a session's whole stored transcript.
 	Transcript(ctx context.Context, user, backendID, sessionID string) (Transcript, error)
 	// Earlier reads one page of the rows before the newest ones that

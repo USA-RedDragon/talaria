@@ -596,8 +596,9 @@ func (s *Server) handleBranch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		RowID *int64 `json:"row_id"`
-		Title string `json:"title"`
+		RowID  *int64 `json:"row_id"`
+		Before *int64 `json:"before_row_id"`
+		Title  string `json:"title"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -620,7 +621,15 @@ func (s *Server) handleBranch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	child, err := a.Branch(r.Context(), user, backendID, sessionID, row, body.Title)
+	point := hub.BranchPoint{Through: row}
+	if body.Before != nil {
+		if row != 0 || *body.Before <= 0 {
+			errorJSON(w, http.StatusBadRequest, "choose one positive branch point")
+			return
+		}
+		point.Before = *body.Before
+	}
+	child, err := a.Branch(r.Context(), user, backendID, sessionID, point, body.Title)
 	if err != nil {
 		s.fail(w, err)
 		return

@@ -471,7 +471,7 @@ func contract() map[string][]string {
 		// Rewind and branch (session.mutate), both fenced on the generation.
 		"persistence/authority/runtime.py#history": {
 			`if operation == "` + gateway.OpRewind + `" and "target_message_id" in payload`,
-			`if set(payload) - {"title", "through_message_id", "mcp_servers"}:`,
+			`if set(payload) - {"title", "through_message_id", "before_message_id", "mcp_servers"}:`,
 		},
 		"persistence/sqlite/authority/_mutation.py#history": {
 			"return {session_id, physical}, {'rewound_count': len(ids), 'target_message': target,",
@@ -609,6 +609,7 @@ func TestParamsUseOnlyKeysTheGatewayAccepts(t *testing.T) {
 		{gateway.SteerQueuedParams{SessionID: "s", AdmissionID: "a"}, []string{"admission_id", kSessionID}, true},
 		{gateway.RewindPayload{TargetMessageID: 3}, []string{"target_message_id"}, true},
 		{gateway.BranchPayload{Title: "t", ThroughMessageID: 3}, []string{"through_message_id", kTitle}, true},
+		{gateway.BranchPayload{BeforeMessageID: 3}, []string{"before_message_id"}, true},
 		{gateway.TranscriptParams{SessionID: "s", Cursor: "c", Limit: 10, Order: gateway.OrderLatest}, transcriptKeys, false},
 		// tool_details only goes to a Hermes that lists gateway.CapTranscriptToolDetails (Talaria Hermes).
 		{gateway.TranscriptParams{SessionID: "s", SubagentID: "sa", ToolDetails: 8192}, append(slices.Clone(transcriptKeys), "tool_details"), false},

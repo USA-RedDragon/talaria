@@ -34,6 +34,39 @@ const acts = sandbox.HubMsgActions({ api, el, chat: () => chat, running: () => f
 const flush = () => new Promise((r) => setImmediate(r));
 
 (async () => {
+  for (const user of [false, true]) {
+    const requests = [];
+    const b = el("div", user ? "msg user" : "msg assistant md");
+    b.raw = "fork here";
+    b.dataset.row = "106795";
+    let buttons;
+    b.after = (x) => { buttons = x; };
+    const query = log.querySelectorAll;
+    log.querySelectorAll = (sel) => sel.startsWith(":scope > .msg.") ? [b] : [];
+    sandbox.HubIcons.button = (name) => Object.assign(el("button"), { name });
+    const fork = sandbox.HubMsgActions({ el, chat: mk, running: () => false, toast() {}, open() {},
+      banner(msg) { throw new Error(msg); }, api: async (method, path, body) => {
+        if (path.endsWith("/rewound")) return { groups: [] };
+        requests.push([method, path, body]);
+        if (method === "GET") return { rows: [{ role: "assistant", text: b.raw, row_id: 106795 }] };
+        return { backend_id: "pc", session_id: "new" };
+      } });
+    fork.decorate();
+    await flush();
+    const btn = Array.from(buttons.children).find((x) => x.name === "branch");
+    await btn.hubAct(btn);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(requests[0])), ["POST", mk().base + "/branch",
+      user ? { before_row_id: 106795 } : { row_id: 106795 }]);
+    if (user) assert.strictEqual(requests[1][2].text, "fork here");
+    if (!user) {
+      delete b.dataset.row;
+      requests.length = 0;
+      await btn.hubAct(btn);
+      assert.strictEqual(requests[0][1], mk().base + "/earlier?before=0");
+      assert.strictEqual(requests[1][2].row_id, 106795);
+    }
+    log.querySelectorAll = query;
+  }
   // Drawn for a chat, then for a second object of the same chat while the
   // first read is out: one read.
   acts.decorate();

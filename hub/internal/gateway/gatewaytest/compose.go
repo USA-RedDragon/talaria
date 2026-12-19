@@ -310,13 +310,17 @@ func (g *Gateway) RewoundRows(id string) []map[string]any {
 // branch follows hermes_state_mutation_branch.py: the new session records
 // its parent and keeps its policy.
 func (g *Gateway) branch(s *Session, payload, result map[string]any) string {
-	if !onlyKeys(payload, kTitle, "through_message_id") {
+	if !onlyKeys(payload, kTitle, "through_message_id", "before_message_id") {
 		return errInvalidParams
 	}
-	if s.Running || len(s.Pending) > 0 {
-		return reasonBusy
-	}
 	end := len(s.Messages)
+	if _, set := payload["before_message_id"]; set {
+		before, ok := num(payload, "before_message_id")
+		end = s.rowIndex(before)
+		if !ok || end < 0 {
+			return errInvalidParams
+		}
+	}
 	if _, set := payload["through_message_id"]; set {
 		through, ok := num(payload, "through_message_id")
 		i := s.rowIndex(through)

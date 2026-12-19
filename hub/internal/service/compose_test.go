@@ -446,7 +446,7 @@ func TestBranch(t *testing.T) {
 	e.gw.AddSession(&gatewaytest.Session{ID: sessionNew, Live: true, StartedAt: 10, Messages: []map[string]any{
 		{kRole: roleUser, kText: "first"}, {kRole: roleAsst, kText: "one"},
 		{kRole: roleUser, kText: textOrig}, {kRole: roleAsst, kText: "two"}}})
-	child, err := e.svc.Branch(ctx, userAlice, backendPC, sessionNew, 2, titleCopy)
+	child, err := e.svc.Branch(ctx, userAlice, backendPC, sessionNew, hub.BranchPoint{Through: 2}, titleCopy)
 	if err != nil || child.ID == "" || child.Title != titleCopy || child.BackendID != backendPC {
 		t.Fatalf("branch = %+v %v", child, err)
 	}
@@ -456,14 +456,14 @@ func TestBranch(t *testing.T) {
 	if got := userRows(t, e, child.ID); !slices.Equal(got, []string{"user:first", "assistant:one"}) {
 		t.Fatalf("branch rows = %q", got)
 	}
-	whole, err := e.svc.Branch(ctx, userAlice, backendPC, sessionNew, 0, "")
+	whole, err := e.svc.Branch(ctx, userAlice, backendPC, sessionNew, hub.BranchPoint{}, "")
 	if err != nil || len(userRows(t, e, whole.ID)) != 4 {
 		t.Fatalf("whole branch = %+v %v", whole, err)
 	}
-	if _, err := e.svc.Branch(ctx, userAlice, backendPC, sessionNew, 99, ""); !errors.Is(err, hub.ErrBadValue) {
+	if _, err := e.svc.Branch(ctx, userAlice, backendPC, sessionNew, hub.BranchPoint{Through: 99}, ""); !errors.Is(err, hub.ErrBadValue) {
 		t.Fatalf("unknown row = %v", err)
 	}
-	if _, err := e.svc.Branch(ctx, userAlice, backendPC, sessionNew, 0, strings.Repeat("x", 101)); !errors.Is(err, hub.ErrBadValue) {
+	if _, err := e.svc.Branch(ctx, userAlice, backendPC, sessionNew, hub.BranchPoint{}, strings.Repeat("x", 101)); !errors.Is(err, hub.ErrBadValue) {
 		t.Fatalf("long title = %v", err)
 	}
 }

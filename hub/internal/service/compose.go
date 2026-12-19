@@ -409,24 +409,22 @@ const noticeNoImages = "The images of your message were not sent again: attach t
 const maxPrompt = 1 << 20
 
 // Branch copies a session into a new one (session.mutate branch), through
-// row rowID, or all of it for 0. The new session follows its parent's
+// or before the chosen row. The new session follows its parent's
 // place: Hermes records the parent as the new session's parent and copies
 // its policy (hermes_state_mutation_branch.py), so the device plugin
 // resolves its binding through the parent.
-func (s *Service) Branch(ctx context.Context, user, backendID, sessionID string, rowID int64, title string) (hub.Session, error) {
+func (s *Service) Branch(ctx context.Context, user, backendID, sessionID string, point hub.BranchPoint, title string) (hub.Session, error) {
 	title = strings.TrimSpace(title)
 	if utf8.RuneCountInString(title) > maxTitle || strings.ContainsAny(title, "\r\n") {
 		return hub.Session{}, fmt.Errorf("%w: a title has at most %d characters on one line", hub.ErrBadValue, maxTitle)
 	}
-	if rowID < 0 {
+	if point.Through < 0 || point.Before < 0 || (point.Through > 0 && point.Before > 0) {
 		return hub.Session{}, fmt.Errorf("%w: bad row", hub.ErrBadValue)
 	}
 	var out hub.Session
 	err := s.withSession(ctx, user, backendID, sessionID, func(b *backend, ls *live) error {
-		if ls.busy() {
-			return fmt.Errorf("%w: the chat runs", hub.ErrBusy)
-		}
-		raw, err := b.mutateRaw(ctx, ls, gateway.OpBranch, gateway.BranchPayload{Title: title, ThroughMessageID: rowID}, true)
+		payload := gateway.BranchPayload{Title: title, ThroughMessageID: point.Through, BeforeMessageID: point.Before}
+		raw, err := b.mutateRaw(ctx, ls, gateway.OpBranch, payload, true)
 		var r *gateway.RPCError
 		if errors.As(err, &r) && r.Code == codeInternal && title != "" {
 			return fmt.Errorf("%w: %s", hub.ErrTitleInUse, r.Message)
@@ -520,14 +518,14 @@ const earlierWalk = 20
 // for the rows that session.resume left out of its byte budget. The first
 // call (no cursor) reads past the rows the page shows, up to the row
 // beforeRow, and returns the rows before it; the cursor of each page reads
-// the next. It reads one bounded page at a time, never the whole transcript.
+// the next. A zero beforeRow starts at the newest page.
 func (s *Service) Earlier(ctx context.Context, user, backendID, sessionID string, beforeRow int64, cursor string) (hub.EarlierRows, error) {
 	b, err := s.backend(ctx, user, backendID)
 	if err != nil {
 		return hub.EarlierRows{}, err
 	}
 	out := hub.EarlierRows{Rows: []json.RawMessage{}}
-	walking := cursor == ""
+	walking := cursor == "" && beforeRow != 0
 	for range earlierWalk {
 		var r gateway.TranscriptResult
 		err := b.readConn(ctx, gateway.MethodTranscript, gateway.TranscriptParams{SessionID: sessionID, Cursor: cursor,

@@ -72,6 +72,7 @@ type RewindResult struct {
 type BranchPayload struct {
 	Title            string `json:"title,omitempty"`
 	ThroughMessageID int64  `json:"through_message_id,omitempty"`
+	BeforeMessageID  int64  `json:"before_message_id,omitempty"`
 }
 
 // BranchResult is the part of a branch's mutate result the hub reads.

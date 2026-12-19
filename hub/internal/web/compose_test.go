@@ -216,6 +216,10 @@ func TestRewindBranchAndTranscriptAPI(t *testing.T) {
 		len(tr.Messages) != 2 || !strings.Contains(string(tr.Messages[0]), `"row_id":1`) {
 		t.Fatalf("transcript = %d %+v", s, tr)
 	}
+	var latest hub.EarlierRows
+	if s := apiJSON(t, c, http.MethodGet, e.url+"/api/sessions/pc/s2/earlier?before=0", "", nil, &latest); s != http.StatusOK || len(latest.Rows) != 2 {
+		t.Fatalf("latest branch rows = %d %d", s, len(latest.Rows))
+	}
 	var br map[string]any
 	if s := apiJSON(t, c, http.MethodPost, e.url+"/api/sessions/pc/s2/branch", m.CSRF, map[string]any{keyRowID: 1, "title": "Fork"}, &br); s != http.StatusCreated ||
 		br["backend_id"] != "pc" || br["session_id"] == "" {
@@ -223,6 +227,13 @@ func TestRewindBranchAndTranscriptAPI(t *testing.T) {
 	}
 	if s := apiJSON(t, c, http.MethodPost, e.url+"/api/sessions/pc/s2/branch", m.CSRF, map[string]any{"row_id": 0}, nil); s != http.StatusBadRequest {
 		t.Fatalf("branch at row 0 = %d", s)
+	}
+	if s := apiJSON(t, c, http.MethodPost, e.url+"/api/sessions/pc/s2/branch", m.CSRF, map[string]any{"before_row_id": 1}, &br); s != http.StatusCreated {
+		t.Fatalf("branch before first row = %d", s)
+	}
+	childID, _ := br["session_id"].(string)
+	if child, ok := e.gw.Session(childID); !ok || len(child.Messages) != 0 {
+		t.Fatal("first user message should be a draft, not copied history")
 	}
 	var rw map[string]any
 	if s := apiJSON(t, c, http.MethodPost, e.url+"/api/sessions/pc/s2/rewind", m.CSRF, map[string]any{keyText: "first, again"}, &rw); s != http.StatusAccepted ||

@@ -555,26 +555,15 @@ window.HubMsgActions = (ctx) => {
     if (!chat) return;
     btn.disabled = true;
     try {
-      const t = await transcript(chat);
-      const rows = (t && t.messages) || [];
-      const i = rowOf(rows, b);
-      if (i < 0) throw new Error("could not find this message in the chat's history");
-      let through = null;
-      let prefill = "";
-      if (isUser(b)) {
-        for (let j = i - 1; j >= 0 && through === null; j--) through = rowID(rows[j]);
-        prefill = textOf(b);
-        if (through === null) {
-          ctx.toast("First message: copy it to a new chat");
-          return;
-        }
-      } else {
-        let end = i;
-        for (let j = i + 1; j < rows.length && !userTurn(rows[j]); j++) end = j;
-        for (let j = end; j >= i && through === null; j--) through = rowID(rows[j]);
+      let id = Number(b.dataset.row);
+      if (!id) {
+        const page = await api("GET", chat.base + "/earlier?before=0");
+        const rows = page.rows.filter((m) => visible(m) && userTurn(m) === isUser(b) && rowText(m) === textOf(b));
+        if (rows.length === 1) id = rowID(rows[0]);
       }
-      if (through === null) throw new Error("this message has no row ID yet");
-      const r = await api("POST", chat.base + "/branch", { row_id: through });
+      if (!Number.isSafeInteger(id) || id <= 0) throw new Error("this message has no unique saved row yet");
+      const prefill = isUser(b) ? textOf(b) : "";
+      const r = await api("POST", chat.base + "/branch", isUser(b) ? { before_row_id: id } : { row_id: id });
       const base = "/api/sessions/" + encodeURIComponent(r.backend_id) + "/" + encodeURIComponent(r.session_id);
       if (prefill) await api("PUT", base + "/draft", { text: prefill }).catch(() => {});
       ctx.toast("New chat started from this message");
