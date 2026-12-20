@@ -79,14 +79,15 @@ type ServerOptions struct {
 }
 
 type watch struct {
-	id       string
-	uid      uint32
-	cgroup   string
-	cgid     uint64
-	tree     *Tree
-	owner    uint64
-	orphaned time.Time
-	notes    []string
+	id          string
+	uid         uint32
+	cgroup      string
+	cgid        uint64
+	tree        *Tree
+	owner       uint64
+	orphaned    time.Time
+	notes       []string
+	adoptedLost uint64 // includes units that ended before the command
 }
 
 // Server is the file tracking service: it keeps the watches of its
@@ -276,12 +277,12 @@ func (s *Server) remove(w *watch) uint64 {
 	}
 	delete(s.watches, w.id)
 	delete(s.byCg, w.cgid)
-	drop := s.dropAdopted(w)
-	s.mu.Unlock()
-	for _, id := range drop {
-		_, _ = s.src.Unwatch(id)
-	}
+	// Keep cgroupGone from consuming the loss counters between removing
+	// the owner and reading the map, including the primary cgroup.
+	s.dropAdopted(w)
 	lost, err := s.src.Unwatch(w.cgid)
+	lost += w.adoptedLost
+	s.mu.Unlock()
 	if err != nil {
 		slog.Warn("Removing a cgroup from the watch map failed", "cgroup", w.cgroup, "error", err)
 	}

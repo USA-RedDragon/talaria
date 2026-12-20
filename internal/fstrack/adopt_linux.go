@@ -169,6 +169,9 @@ func within(p, dir string) bool { return p == dir || strings.HasPrefix(p, dir+"/
 
 // cgroupMade decides what a new cgroup is. s.mu is held.
 func (s *Server) cgroupMade(ctx context.Context, e Event) {
+	if s.byCg[e.Cgroup] != nil {
+		return // already registered directly; never unwatch it as an adoption
+	}
 	p := path.Clean("/" + e.Path)
 	a := &adoption{id: e.Cgroup, path: p, uid: -1}
 	for _, w := range s.watches {
@@ -355,21 +358,25 @@ func (s *Server) cgroupGone(id uint64) {
 	if s.byCg[id] != nil {
 		return
 	}
+	a := s.adopt[id]
 	delete(s.adopt, id)
-	_, _ = s.src.Unwatch(id)
+	lost, _ := s.src.Unwatch(id)
+	if a != nil && a.w != nil {
+		a.w.adoptedLost += lost
+		if a.over {
+			a.w.tree.overflow = true // some changes were dropped while waiting for proof
+		}
+	}
 }
 
 // dropAdopted forgets the cgroups of w, and every one still waiting for
-// proof once no watch is left, and returns their ids. s.mu is held.
-func (s *Server) dropAdopted(w *watch) []uint64 {
-	var ids []uint64
+// proof once no watch is left. s.mu is held.
+func (s *Server) dropAdopted(w *watch) {
 	for id, a := range s.adopt {
 		if a.w == w || len(s.watches) == 0 && a.w == nil {
-			delete(s.adopt, id)
-			ids = append(ids, id)
+			s.cgroupGone(id)
 		}
 	}
-	return ids
 }
 
 // proveRunUnit watches a new run-*.service cgroup for its processes, which

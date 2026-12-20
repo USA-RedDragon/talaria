@@ -135,6 +135,80 @@ func TestNamedUnitOfTheCommandIsAttributed(t *testing.T) {
 	}
 }
 
+func TestAdoptedLossReachesOnlyItsWatch(t *testing.T) {
+	t.Parallel()
+	r := newAdoptRig(t)
+	c := r.client(1000)
+	cg, w := r.command(c, "a", sysRun(10, "--unit=build", "make"), sysRun(11, "--unit=test", "make"))
+	_, other := r.command(c, "b")
+	id := inode(t, filepath.Join(r.root, cg))
+	r.src.mu.Lock()
+	r.src.lost[id] = 1
+	r.src.lost[500], r.src.lost[501], r.src.lost[502] = 2, 4, 8
+	r.src.mu.Unlock()
+	r.made(500, appSlice+"build.service")
+	r.made(501, appSlice+"test.service")
+	r.made(502, appSlice+"unrelated.scope")
+	r.creates(500, 510, "/h/artifact")
+	r.src.emit(fstrack.Event{Kind: fstrack.KindCgRmdir, Cgroup: 500})
+	rep, err := c.Unwatch(ctx(t), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Lost != 7 || !rep.Incomplete || len(rep.Created) != 1 {
+		t.Errorf("active and exited units: got %+v, want 7 lost and the surviving path", rep)
+	}
+	rep, err = c.Unwatch(ctx(t), other)
+	if err != nil || rep.Lost != 0 || rep.Incomplete {
+		t.Errorf("other watch: %+v, %v", rep, err)
+	}
+}
+
+func TestPendingChangesOverflowFollowsProvenScope(t *testing.T) {
+	t.Parallel()
+	r := newAdoptRig(t)
+	c := r.client(1000)
+	_, w := r.command(c, "a", sysRun(10, "--scope", "make"))
+	r.made(500, appSlice+"run-u1.scope")
+	for range 8193 { // one beyond maxPending before PID 10 proves ownership
+		r.creates(500, 11, "/h/before")
+	}
+	r.creates(500, 10, "/h/after")
+	r.src.emit(fstrack.Event{Kind: fstrack.KindCgRmdir, Cgroup: 500})
+	rep, err := c.Unwatch(ctx(t), w)
+	if err != nil || !rep.Incomplete || !rep.Overflow || rep.Lost != 0 || len(rep.Created) != 2 {
+		t.Errorf("want overflow after proof, got %+v, %v", rep, err)
+	}
+}
+
+func TestDelayedMkdirDoesNotAdoptThePrimaryWatch(t *testing.T) {
+	t.Parallel()
+	r := newAdoptRig(t)
+	c := r.client(1000)
+	cg, w := r.command(c, "a")
+	id := inode(t, filepath.Join(r.root, cg))
+	r.src.emit(fstrack.Event{Kind: fstrack.KindCgMkdir, Cgroup: id, Path: cg})
+	rep, err := c.Unwatch(ctx(t), w)
+	if err != nil || len(rep.Units) != 0 {
+		t.Errorf("primary cgroup was adopted: %+v, %v", rep, err)
+	}
+}
+
+func TestOnlyAdoptedEventsLostStillMarksReportIncomplete(t *testing.T) {
+	t.Parallel()
+	r := newAdoptRig(t)
+	c := r.client(1000)
+	_, w := r.command(c, "a", sysRun(10, "--unit=build", "make"))
+	r.src.mu.Lock()
+	r.src.lost[500] = 3
+	r.src.mu.Unlock()
+	r.made(500, appSlice+"build.service")
+	rep, err := c.Unwatch(ctx(t), w)
+	if err != nil || !rep.Incomplete || rep.Lost != 3 {
+		t.Errorf("want incomplete and 3 lost, got %+v, %v", rep, err)
+	}
+}
+
 func TestPipedRunUnitInAFlockScriptIsAttributed(t *testing.T) {
 	t.Parallel()
 	r := newAdoptRig(t)
