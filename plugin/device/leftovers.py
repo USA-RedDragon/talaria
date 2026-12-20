@@ -30,11 +30,18 @@ if [ -L "$p" ] || [ -e "$p" ]; then exit 4; fi
 exit 0
 '''
 _VOLUME_SCRIPT = r'''docker volume rm -- "$1" >/dev/null 2>&1 || ! docker volume inspect -- "$1" >/dev/null 2>&1'''
-_STAT_SCRIPT = r'''for p in "$@"; do
-if [ -d "$p" ] && [ ! -L "$p" ]; then s=$(timeout 20 du -sk -- "$p" 2>/dev/null | cut -f1); printf 'd\t%s\t%s\n' "${s:-0}" "$p"
-elif [ -e "$p" ] || [ -L "$p" ]; then s=$(wc -c < "$p" 2>/dev/null | tr -d ' '); printf 'f\t%s\t%s\n' "${s:-0}" "$p"; fi
+_STAT_SCRIPT = r"""for p in "$@"; do
+if [ -d "$p" ] && [ ! -L "$p" ]; then
+    row=$(timeout 20 du -sk -- "$p" 2>/dev/null) || { printf 'u\t0\t%s\n' "$p"; continue; }
+    printf 'd\t%s\t%s\n' "${row%%[[:space:]]*}" "$p"
+elif [ -e "$p" ] || [ -L "$p" ]; then
+    s=$(stat -c %s -- "$p" 2>/dev/null) || { printf 'u\t0\t%s\n' "$p"; continue; }
+    printf 'f\t%s\t%s\n' "$s" "$p"
+else
+    printf 'm\t0\t%s\n' "$p"
+fi
 done
-'''
+"""
 
 
 class Refused(Exception):
@@ -143,16 +150,26 @@ def _stat(machine: _Machine, paths: list[str]) -> Optional[dict[str, dict]]:
         return None
     if code != 0:
         return None
+    # Silence is not absence: run_script can return (0, "", ...) when the
+    # output marker was lost. Only a complete probe can retire live entries.
+    pending = set(files)
     found: dict[str, dict] = {}
     for line in out.splitlines():
         parts = line.split("\t", 2)
-        if len(parts) == 3 and parts[0] in ("d", "f") and parts[2] in files:
-            try:
-                n = int(parts[1] or 0)
-            except ValueError:
-                n = 0
-            found[parts[2]] = {"dir": parts[0] == "d", "size": n * 1024 if parts[0] == "d" else n}
-    return found
+        if len(parts) != 3 or parts[2] not in pending or parts[0] not in ("d", "f", "m", "u"):
+            return None
+        kind, size, path = parts
+        pending.remove(path)
+        if kind in ("m", "u"):
+            if size != "0":
+                return None
+            if kind == "u":  # exists, but du or stat failed: keep its last size
+                found[path] = {}
+            continue
+        if not size.isdecimal():
+            return None
+        found[path] = {"dir": kind == "d", "size": int(size) * (1024 if kind == "d" else 1)}
+    return None if pending else found
 
 
 def _refresh(store, chat: str, entries: list[dict]) -> None:
@@ -175,6 +192,8 @@ def _refresh(store, chat: str, entries: list[dict]) -> None:
         for e in data["entries"]:
             if e.get("path") in paths and e.get("exists", True):
                 hit = found.get(e["path"])
+                if hit == {}:
+                    continue
                 e["exists"], e["checked"] = hit is not None, now
                 if hit is not None:
                     e["size"], e["dir"] = hit["size"], hit["dir"]

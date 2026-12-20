@@ -128,6 +128,28 @@ class LeftoversTests(unittest.TestCase):
         got = self.client.get("/api/plugins/device/leftovers").json()
         self.assertTrue(all(it["size"] >= 5000 for it in got["items"]), "the refresh did not land")
 
+    def test_incomplete_stat_output_does_not_retire_live_paths(self):
+        first = self.make("first", 10)
+        second = self.make("second", 20)
+        data = cp.load("chat-1")
+        for output in ("", f"d\t10\t{first}\n", f"d\t10\t{first}\nd\tbad\t{second}\n"):
+            with self.subTest(output=output), mock.patch.object(self.leftovers._Machine, "run", return_value=(0, output)):
+                cp._save("chat-1", data)
+                self.leftovers._REFRESHED.clear()
+                self.leftovers._refresh(cp, "chat-1", data["entries"])
+                self.assertEqual(cp.load("chat-1")["entries"], data["entries"])
+
+    def test_failed_size_keeps_last_measurement_but_checks_other_paths(self):
+        first = self.make("first", 10)
+        second = self.make("second", 20)
+        entries = cp.load("chat-1")["entries"]
+        # A directory's du times out, but the device can confirm another path is gone.
+        with mock.patch.object(self.leftovers._Machine, "run", return_value=(0, f"u\t0\t{first}\nm\t0\t{second}\n")):
+            self.leftovers._refresh(cp, "chat-1", entries)
+        fresh = cp.load("chat-1")["entries"]
+        self.assertEqual(fresh[0], entries[0])
+        self.assertFalse(fresh[1]["exists"])
+
     def test_a_chats_page_lists_only_its_own_chats_paths(self):
         """The hub's page for one chat never shows another chat's paths; the user's page of all chats shows both."""
         mine = self.make("mine", 10)
