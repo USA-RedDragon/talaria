@@ -78,6 +78,18 @@ type ServerOptions struct {
 	Docker func(id string) (DockerInfo, error)
 }
 
+const (
+	retainedWatchTTL      = 24 * time.Hour
+	maxRetainedWatches    = 256
+	maxRetainedWatchBytes = 64 << 20
+)
+
+type retainedWatch struct {
+	uid     uint32
+	expires time.Time
+	data    []byte
+}
+
 type watch struct {
 	id          string
 	uid         uint32
@@ -96,11 +108,14 @@ type Server struct {
 	src Source
 	o   ServerOptions
 
-	mu      sync.Mutex
-	watches map[string]*watch
-	byCg    map[uint64]*watch
-	adopt   map[uint64]*adoption
-	pair    Pairer
+	mu            sync.Mutex
+	watches       map[string]*watch
+	retained      map[string]retainedWatch
+	retainedOrder []string
+	retainedBytes int
+	byCg          map[uint64]*watch
+	adopt         map[uint64]*adoption
+	pair          Pairer
 	// low is the highest sequence number up to which every event was
 	// read; ahead holds the ones read past a gap.
 	low     uint64
@@ -132,7 +147,7 @@ func NewServer(src Source, o ServerOptions) *Server {
 	if src == nil && o.Unavailable == "" {
 		o.Unavailable = "no event source"
 	}
-	return &Server{src: src, o: o, watches: map[string]*watch{}, byCg: map[uint64]*watch{}, adopt: map[uint64]*adoption{},
+	return &Server{src: src, o: o, watches: map[string]*watch{}, retained: map[string]retainedWatch{}, byCg: map[uint64]*watch{}, adopt: map[uint64]*adoption{},
 		ahead: map[uint64]struct{}{}, tick: make(chan struct{})}
 }
 
@@ -244,49 +259,79 @@ func (s *Server) janitor(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			s.sweepOrphans(time.Now())
+			s.sweepOrphans(ctx, time.Now())
 		}
 	}
 }
 
-func (s *Server) sweepOrphans(now time.Time) {
+func (s *Server) sweepOrphans(ctx context.Context, now time.Time) {
 	s.mu.Lock()
+	s.trimRetained(now, 0)
 	var drop []*watch
 	for _, w := range s.watches {
-		if w.owner != 0 || w.orphaned.IsZero() {
-			continue
-		}
-		age := now.Sub(w.orphaned)
-		_, err := os.Lstat(filepath.Join(s.o.CgroupRoot, w.cgroup))
-		if age > s.o.OrphanTTL || err != nil && age > s.o.GoneTTL {
+		if s.orphanExpired(w, now) {
 			drop = append(drop, w)
 		}
 	}
 	s.mu.Unlock()
+	if len(drop) == 0 || ctx.Err() != nil {
+		return
+	}
+	s.drain(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, w := range drop {
-		slog.Info("Dropping an abandoned watch", "uid", w.uid, "cgroup", w.cgroup)
-		s.remove(w)
+		if s.watches[w.id] != w || !s.orphanExpired(w, now) {
+			continue
+		}
+		slog.Info("Ending an abandoned watch", "uid", w.uid, "cgroup", w.cgroup)
+		s.retain(w, s.finishWatch(w, true), now)
 	}
 }
 
-func (s *Server) remove(w *watch) uint64 {
-	s.mu.Lock()
-	if s.watches[w.id] != w {
-		s.mu.Unlock()
-		return 0
+func (s *Server) orphanExpired(w *watch, now time.Time) bool {
+	if w.owner != 0 || w.orphaned.IsZero() {
+		return false
 	}
-	delete(s.watches, w.id)
-	delete(s.byCg, w.cgid)
-	// Keep cgroupGone from consuming the loss counters between removing
-	// the owner and reading the map, including the primary cgroup.
-	s.dropAdopted(w)
-	lost, err := s.src.Unwatch(w.cgid)
-	lost += w.adoptedLost
-	s.mu.Unlock()
-	if err != nil {
-		slog.Warn("Removing a cgroup from the watch map failed", "cgroup", w.cgroup, "error", err)
+	age := now.Sub(w.orphaned)
+	if age > s.o.OrphanTTL {
+		return true
 	}
-	return lost
+	if age <= s.o.GoneTTL {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(s.o.CgroupRoot, w.cgroup))
+	return errors.Is(err, os.ErrNotExist)
+}
+
+func (s *Server) trimRetained(now time.Time, incoming int) {
+	for len(s.retainedOrder) > 0 {
+		id := s.retainedOrder[0]
+		r := s.retained[id]
+		extra := 0
+		if incoming > 0 {
+			extra = 1
+		}
+		if now.Before(r.expires) && len(s.retainedOrder)+extra <= maxRetainedWatches && s.retainedBytes+incoming <= maxRetainedWatchBytes {
+			return
+		}
+		s.retainedBytes -= len(r.data)
+		delete(s.retained, id)
+		s.retainedOrder[0] = ""
+		s.retainedOrder = s.retainedOrder[1:]
+	}
+}
+
+func (s *Server) retain(w *watch, r *Report, now time.Time) {
+	data, err := json.Marshal(r)
+	if err != nil || len(data) > maxRetainedWatchBytes {
+		slog.Warn("Could not retain an abandoned watch report", "id", w.id, "bytes", len(data), "error", err)
+		return
+	}
+	s.trimRetained(now, len(data))
+	s.retained[w.id] = retainedWatch{uid: w.uid, expires: now.Add(retainedWatchTTL), data: data}
+	s.retainedOrder = append(s.retainedOrder, w.id)
+	s.retainedBytes += len(data)
 }
 
 // resolve checks that uid may watch the cgroup at cg and returns its id.
@@ -372,20 +417,41 @@ func (s *Server) startWatch(conn uint64, uid uint32, cg string) (string, error) 
 func (s *Server) endWatch(ctx context.Context, uid uint32, id string) (*Report, error) {
 	s.mu.Lock()
 	w := s.watches[id]
+	if w != nil && w.uid == uid {
+		s.mu.Unlock()
+		drained := s.drain(ctx)
+		s.mu.Lock()
+		if s.watches[id] == w {
+			r := s.finishWatch(w, !drained)
+			s.mu.Unlock()
+			return r, nil
+		}
+	}
+	cached, ok := s.retained[id]
 	s.mu.Unlock()
-	if w == nil || w.uid != uid {
+	if !ok || cached.uid != uid || !time.Now().Before(cached.expires) {
 		return nil, fmt.Errorf("%w: no watch %q of yours", ErrNoWatch, id)
 	}
-	drained := s.drain(ctx)
-	s.mu.Lock()
+	var r Report
+	if err := json.Unmarshal(cached.data, &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+func (s *Server) finishWatch(w *watch, incomplete bool) *Report {
 	units := s.unitsOf(w)
-	s.mu.Unlock()
-	lost := s.remove(w)
-	s.mu.Lock()
+	delete(s.watches, w.id)
+	delete(s.byCg, w.cgid)
+	s.dropAdopted(w)
+	lost, err := s.src.Unwatch(w.cgid)
+	lost += w.adoptedLost
+	if err != nil {
+		slog.Warn("Removing a cgroup from the watch map failed", "cgroup", w.cgroup, "error", err)
+	}
 	r := w.tree.Result()
-	notes := slices.Clone(w.notes)
-	s.mu.Unlock()
-	return &Report{Result: r, Lost: lost, Incomplete: lost > 0 || r.Overflow || !drained, Notes: notes, Units: units}, nil
+	return &Report{Result: r, Lost: lost, Incomplete: incomplete || err != nil || lost > 0 || r.Overflow,
+		Notes: w.notes, Units: units}
 }
 
 // adoptedOf answers the adopted op: the watch's proven cgroups once the
