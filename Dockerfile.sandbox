@@ -14,6 +14,9 @@ RUN apk upgrade --no-cache \
       bash build-base ca-certificates coreutils curl fd git gzip jq less nodejs npm \
       openssh-client py3-pip python3 ripgrep tar tini unzip zstd \
       firefox-esr font-dejavu \
+ && npm install --global --prefix /usr/local --cache /tmp/npm-bootstrap --ignore-scripts --no-audit --no-fund npm@11.21.3 \
+ && apk del npm \
+ && rm -rf /tmp/npm-bootstrap \
  && printf '%s\n' 'export PATH="/work/.local/bin:$PATH"' > /etc/profile.d/work-local-bin.sh \
  && addgroup -g 568 agent \
  && adduser -D -u 568 -G agent -h /work -s /bin/bash agent
