@@ -2,7 +2,8 @@ FROM mirror.gcr.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e0847
 
 # poppler-utils reads attached PDFs; the URW fonts stand in for the 14
 # standard PDF fonts, which PDFs often do not embed.
-RUN apk add --no-cache poppler-utils font-urw-base35
+RUN apk upgrade --no-cache \
+ && apk add --no-cache poppler-utils font-urw-base35
 
 ARG TARGETPLATFORM
 COPY $TARGETPLATFORM/talaria-hub /
