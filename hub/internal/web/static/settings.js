@@ -809,7 +809,9 @@ window.HubSettings = (ctx) => {
     show(tab);
     document.getElementById("settab-" + tab)?.focus();
     if (ctx.models && !ctx.me().models_admin) modelsPane().discover?.().then((found) => {
-      readOnlyModels = found.length > 0;
+      const available = found.length > 0;
+      if (available === readOnlyModels) return;
+      readOnlyModels = available;
       if (dlg.open) drawTabs();
     });
   }

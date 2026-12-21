@@ -33,8 +33,14 @@ const PHONE = 390;
       last = await ev(`(() => { try { return ${expr}; } catch (e) { return false; } })()`);
       if (last) return last;
       if (Date.now() > end) {
-        const pane = await ev(`(() => { const p = document.getElementById("set-tools"); return p ? p.innerText.slice(0, 1500) : "(no pane)"; })()`);
-        throw new Error(`timed out waiting for ${what}; last ${J(last)}; pane:\n${pane}`);
+        const state = await ev(`(() => { const p = ${pane}, d = document.getElementById("settings"), tabs = document.getElementById("settabs"); return {
+          pane: p?.outerHTML.slice(0, 2000),
+          dialog: d?.className, open: d?.open, tab: tabs?.querySelector('[aria-selected="true"]')?.id,
+          active: document.activeElement?.id, tabsScroll: tabs?.scrollTop,
+          input: window.__skillInput, fetch: window.__skillFetch,
+          network: performance.getEntriesByType("resource").filter((r) => new URL(r.name).pathname.startsWith("/api/")).slice(-30).map((r) => [new URL(r.name).pathname, r.responseStatus, Math.round(r.startTime), Math.round(r.duration)])
+        }; })()`);
+        throw new Error(`timed out waiting for ${what}; last ${J(last)}; state:\n${J(state)}`);
       }
       await sleep(40);
     }
@@ -58,6 +64,35 @@ const PHONE = 390;
   const text = (sel) => ev(`${seen(sel)}.map((n) => n.textContent.trim())`);
   const say = (sel = ".say") => ev(`${seen(sel)}.map((n) => n.innerText.replace(/\\s+/g, " ").trim())`);
 
+  const discoveryClick = async () => {
+    await until(`typeof window.__releaseDiscovery === "function"`, "Models discovery to start");
+    const p = await c.target.point("#settab-tools");
+    const pointer = async (down) => {
+      if (firefox) {
+        const actions = down ? [{ type: "pointerMove", x: Math.round(p.x), y: Math.round(p.y) }, { type: "pointerDown", button: 0 }] : [{ type: "pointerUp", button: 0 }];
+        await send("input.performActions", { context: c.context, actions: [{ type: "pointer", id: "m", parameters: { pointerType: "mouse" }, actions }] });
+      } else {
+        await send("Input.dispatchMouseEvent", { type: down ? "mousePressed" : "mouseReleased", x: p.x, y: p.y, button: "left", clickCount: 1 });
+      }
+    };
+    await pointer(true);
+    assert.ok(await ev(`window.__skillInput.some(([type,, id]) => type === "pointerdown" && id === "settab-tools")`), "pressed Skills and tools before discovery completed");
+    assert.strictEqual(await ev(`(async () => { window.__releaseDiscovery(); return (await window.__discovery).length; })()`), 0, "fixture has no read-only Models tab");
+    await pointer(false);
+  };
+  const holdDiscovery = () => ev(`(() => {
+    const create = window.HubModelSettings;
+    window.HubModelSettings = (...args) => {
+      const model = create(...args), discover = model.discover;
+      model.discover = (...args) => {
+        const gate = new Promise((resolve) => { window.__releaseDiscovery = resolve; });
+        return window.__discovery = Promise.all([discover(...args), gate]).then(([found]) => found);
+      };
+      return model;
+    };
+    return true;
+  })()`);
+
   // press clicks the middle of what expr finds with a real pointer.
   const press = async (expr, what) => {
     await until(`!!(${expr})`, what);
@@ -77,7 +112,31 @@ const PHONE = 390;
     await ev(`window.__old = true`);
     if (firefox) await c.goto(url + "/auth/login?next=/");
     else await send("Page.navigate", { url: url + "/auth/login?next=/" });
-    await until(`!window.__old && document.getElementById("gearbtn") && document.getElementById("sessions")`, "the hub page", 30000);
+    await until(`!window.__old && typeof document.getElementById("gearbtn")?.onclick === "function" && document.getElementById("sessions")`, "the hub page", 30000);
+    await ev(`(() => {
+      const input = window.__skillInput = [], fetches = window.__skillFetch = [];
+      let pressed;
+      for (const type of ["pointerdown", "pointerup", "click"]) document.addEventListener(type, (e) => {
+        if (!document.getElementById("settings").open && e.target.id !== "gearbtn") return;
+        const tab = e.target.closest("[role=tab]");
+        if (type === "pointerdown") pressed = tab;
+        input.push([type, Math.round(performance.now()), tab?.id || e.target.id, e.clientX, e.clientY, pressed?.isConnected]);
+        if (input.length > 18) input.shift();
+      }, true);
+      const nativeFetch = window.fetch;
+      window.fetch = (...args) => {
+        const pending = nativeFetch(...args);
+        const url = args[0];
+        if (typeof url !== "string" || !url.startsWith("/api/agent/") || !url.endsWith("/skills")) return pending;
+        const row = [url, Math.round(performance.now()), "pending"];
+        fetches.push(row);
+        if (fetches.length > 8) fetches.shift();
+        pending.then((r) => { row[2] = r.status; }, (e) => { row[2] = String(e); });
+        return pending;
+      };
+      return true;
+    })()`);
+    if (role === "tab-discovery") await holdDiscovery();
     await until(`(() => { if (!document.getElementById("settings").open) document.getElementById("gearbtn").click(); return document.getElementById("settings").open; })()`, "Settings to open");
     if (role === "member") {
       // Not an agent admin: no Skills and tools, only the skills shared with them.
@@ -86,7 +145,8 @@ const PHONE = 390;
       await until(`${seen(".skinbox .card")}.length > 0`, "the shared skill");
       return;
     }
-    await press(`document.getElementById("settab-tools")`, "the Skills and tools tab");
+    if (role === "tab-discovery") await discoveryClick();
+    else await press(`document.getElementById("settab-tools")`, "the Skills and tools tab");
     await until(`${seen(".skgroup .lst > div .tx")}.length > 0`, "the skill rows");
   };
   const toList = async () => {
@@ -125,7 +185,7 @@ const PHONE = 390;
   await open();
   if (role === "sender") await sender();
   else if (role === "member") await member();
-  else await recipient();
+  else if (role === "recipient") await recipient();
   await noSideways();
   c.close();
   console.log(role + " ok");

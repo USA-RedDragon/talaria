@@ -29,6 +29,30 @@ func TestSkillPagesFirefox(t *testing.T) {
 	skillPages(t, firefoxPath(t))
 }
 
+func TestSkillsTabClickDuringDiscoveryChrome(t *testing.T) {
+	t.Parallel()
+	skillsTabClickDuringDiscovery(t, chromePath(t))
+}
+
+func TestSkillsTabClickDuringDiscoveryFirefox(t *testing.T) {
+	t.Parallel()
+	skillsTabClickDuringDiscovery(t, firefoxPath(t))
+}
+
+func skillsTabClickDuringDiscovery(t *testing.T, bin string) {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	e := setupSkills(t)
+	e.is.as("sub-alice", userAlice, "admins")
+	cmd := browserCmd(t.Context(), t, node, filepath.Join("testdata", "skillsui", "run.js"), bin, e.url, t.TempDir(), "tab-discovery")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
 // A person who is no agent admin (agent.admins unset, so only the first user is
 // one) gets a Skills tab with what others shared, and accepting installs it in
 // their own agent.
