@@ -66,13 +66,16 @@ func setupModels(t *testing.T) *modelsEnv {
 }
 
 // setupModelsWith is setupModels with pc as the Hermes of backend pc.
-func setupModelsWith(t *testing.T, pc *modelstest.Hermes) *modelsEnv {
+func setupModelsWith(t *testing.T, pc *modelstest.Hermes, customize ...func(*config.Config)) *modelsEnv {
 	t.Helper()
 	home := modelstest.New()
 	logs := &syncBuf{}
 	var e *hubEnv
 	var lk sync.RWMutex
 	setupInto(&e, &lk, setupWith, t, func(cfg *config.Config, opts *web.Options, _ *store.Store) {
+		for _, apply := range customize {
+			apply(cfg)
+		}
 		opts.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 		opts.Models = models.New(models.Options{Access: lateAccess{&e, &lk}, Backends: cfg.Backends,
 			Requesters: map[string]device.Requester{"pc": pc, backendHome: home}})

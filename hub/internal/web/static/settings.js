@@ -844,5 +844,6 @@ window.HubSettings = (ctx) => {
     drawGear();
   }
 
-  return { start, open: openDialog, openHostRule, close, pushedDevices, refreshDevices: loadDevices };
+  return { start, open: openDialog, openHostRule, close, pushedDevices, refreshDevices: loadDevices,
+    refreshModelBalance: () => { if (dlg.open && tab === "models") models?.refreshBalance(); } };
 };

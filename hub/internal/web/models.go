@@ -10,13 +10,16 @@ import (
 )
 
 // modelRoutes serve Settings > Models and the Connect a model dialog. Any
-// user of a backend may read its status; every other route is for the
-// backend's model admins (models.admins, or the hub's admins when that is
+// user of a backend may read its status and OpenRouter balance; every other
+// route is for the backend's model admins (models.admins, or the hub's admins when that is
 // empty), checked here on the server. Request bodies are never logged:
 // they may hold an API key.
 func (s *Server) modelRoutes(mux *http.ServeMux) {
 	const base = "/api/models/{backend}"
 	mux.Handle("GET "+base+"/status", s.api(s.handleModelStatus))
+	if s.models != nil {
+		mux.Handle("GET "+base+"/openrouter/balance", s.api(s.modelCall(hub.ModelOpenRouterBalance, false)))
+	}
 	admin := func(op hub.ModelOp, body bool) http.Handler { return s.modelAdmin(s.modelCall(op, body)) }
 	mux.Handle("GET "+base+"/catalog", admin(hub.ModelCatalog, false))
 	mux.Handle("GET "+base+"/connected", admin(hub.ModelConnected, false))

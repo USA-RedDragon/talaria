@@ -40,8 +40,21 @@ type Hermes struct {
 	// InEnvironment names API key variables set in Hermes's environment.
 	InEnvironment map[string]bool
 	// ClaudePool lists the Claude accounts plugin's provider.
-	ClaudePool bool
-	mux        *http.ServeMux
+	ClaudePool        bool
+	OpenRouterBalance string
+	mux               *http.ServeMux
+}
+
+func (h *Hermes) Count(path string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, seen := range h.Paths {
+		if seen == path {
+			n++
+		}
+	}
+	return n
 }
 
 // New returns a Hermes with no model.
@@ -290,6 +303,14 @@ func (h *Hermes) endpointRoutes() {
 
 // modelRoutes are the routes of the default model and the model lists.
 func (h *Hermes) modelRoutes() {
+	h.mux.HandleFunc("GET /api/model/openrouter/balance", func(w http.ResponseWriter, r *http.Request) {
+		if h.OpenRouterBalance == "" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, h.OpenRouterBalance)
+	})
 	h.mux.HandleFunc("GET /api/model/options", func(w http.ResponseWriter, _ *http.Request) {
 		h.mu.Lock()
 		defer h.mu.Unlock()

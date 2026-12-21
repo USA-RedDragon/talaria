@@ -49,11 +49,12 @@ type Options struct {
 
 // Service implements hub.ModelSetup.
 type Service struct {
-	access Access
-	rs     map[string]device.Requester
-	slow   time.Duration
-	claude func(ctx context.Context, user, backendID string) bool
-	seen   seenConnected
+	access   Access
+	rs       map[string]device.Requester
+	slow     time.Duration
+	claude   func(ctx context.Context, user, backendID string) bool
+	seen     seenConnected
+	balances openRouterBalances
 }
 
 var _ hub.ModelSetup = (*Service)(nil)
@@ -314,11 +315,14 @@ func (s *Service) ModelCall(ctx context.Context, user, backendID string, c hub.M
 	if err != nil {
 		return nil, err
 	}
-	if c.Op != hub.ModelCatalog && c.Op != hub.ModelConnected && c.Op != hub.ModelOptions && c.Op != hub.ModelInfo && c.Op != hub.ModelRecommended {
+	if c.Op != hub.ModelCatalog && c.Op != hub.ModelConnected && c.Op != hub.ModelOptions &&
+		c.Op != hub.ModelInfo && c.Op != hub.ModelRecommended && c.Op != hub.ModelOpenRouterBalance {
 		// What it changes is what the next read must show.
 		s.seen.forget(backendID)
 	}
 	switch c.Op {
+	case hub.ModelOpenRouterBalance:
+		return s.openRouterBalance(ctx, r, backendID)
 	case hub.ModelCatalog:
 		return s.catalog(ctx, r, user, backendID)
 	case hub.ModelConnected:

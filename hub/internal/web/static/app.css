@@ -398,6 +398,15 @@ button.danger-text { color: var(--bad); }
 .set-row + .set-row { border-top: 1px solid var(--line); }
 .set-rowhead { display: flex; flex-direction: column; gap: .15rem; width: 100%; min-height: 3rem; border: 0; border-radius: 0; background: none;
   text-align: left; padding: .55rem .8rem; }
+.or-balance { display: inline-flex; align-items: center; align-self: flex-start; width: max-content; max-width: 100%; padding: 0 .45rem; border: 1px solid transparent;
+  border-radius: 999px; background: var(--code); color: var(--fg); font: inherit; font-variant-numeric: tabular-nums; }
+.or-balance.low { color: #8b5100; border-color: currentColor; }
+.or-balance.empty { color: #ae3030; border-color: currentColor; }
+@media (prefers-color-scheme: dark) {
+  .or-balance.low { color: #ffc46b; }
+  .or-balance.empty { color: #ffa2a2; }
+}
+.or-connection .or-balance { margin-top: .15rem; }
 .set-rowhead:hover { background: var(--hover); }
 .set-top { display: flex; align-items: center; gap: .6rem; min-width: 0; }
 .set-top .nm { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

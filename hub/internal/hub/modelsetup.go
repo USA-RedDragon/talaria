@@ -6,14 +6,14 @@ import (
 )
 
 // ModelSetup connects model providers to a backend's Hermes through
-// Hermes's own setup routes. The hub keeps none of it: keys pass through in
-// one request, and every answer comes from Hermes.
+// Hermes's own setup routes. Keys pass through in one request, and every
+// answer comes from Hermes.
 type ModelSetup interface {
 	// ModelStatus says whether the backend's Hermes has a model a chat can
 	// use. Any user of the backend may ask.
 	ModelStatus(ctx context.Context, user, backendID string) (ModelStatus, error)
-	// ModelCall runs one setup call. The web layer lets only admins call
-	// it.
+	// ModelCall runs one setup call. The web layer limits configuration calls
+	// to admins.
 	ModelCall(ctx context.Context, user, backendID string, call ModelCall) (json.RawMessage, error)
 }
 
@@ -39,7 +39,8 @@ const (
 	// ModelOptions lists the models of the connected providers.
 	ModelOptions ModelOp = "options"
 	// ModelInfo is the default model with its context window.
-	ModelInfo ModelOp = "info"
+	ModelInfo              ModelOp = "info"
+	ModelOpenRouterBalance ModelOp = "openrouter-balance"
 	// ModelRecommended is Hermes's suggested model of a provider.
 	ModelRecommended ModelOp = "recommended"
 	// ModelSetDefault makes a model the default of new chats.

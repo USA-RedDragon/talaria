@@ -1958,6 +1958,11 @@
   function limitParts(info, at) {
     const c = at || view;
     if (!c || !info.provider) return { name: null, parts: [] };
+    if (info.provider === "openrouter") {
+      openRouter.refresh(c.backend, redrawOpenRouter);
+      const chip = openRouter.chip(c.backend, false);
+      return { name: null, parts: chip ? [chip] : [] };
+    }
     const a = claude.account(c.backend, info.provider, c.session, info.model || (info.usage || {}).model || "");
     if (!a) return { name: null, parts: [] };
     const out = [];
@@ -3387,6 +3392,10 @@
       };
     })() });
   const claudeCode = window.HubClaudeCode({ api, el });
+  const openRouter = window.HubOpenRouter.create({ api, el, toast });
+  function redrawOpenRouter(backend) {
+    if (view?.backend === backend && view.info.provider === "openrouter") drawInfo(view.info);
+  }
   const usage = window.HubUsage({ api, el, chatHash, defaultBackend: () => me.default_backend || "", hasClaude: () => !!me.claude,
     claudePanel: (b) => (me.claude ? claude.panel(b) : Promise.resolve(null)),
     claudeCodePanel: (range) => (me.claude_code ? claudeCode.panel(range) : null) });
@@ -3513,7 +3522,7 @@
     await view.stop();
   }
 
-  const modelsUI = window.HubModels.create({ api, el, me: () => me, toast,
+  const modelsUI = window.HubModels.create({ api, el, me: () => me, toast, openRouter,
     backend: () => (view && view.backend) || me.default_backend || (lastList && lastList.backends && lastList.backends[0] ? lastList.backends[0].id : ""),
     connected: () => modelsChanged(), startChat: () => newChat() });
   const agentUI = window.HubAgent.create({ api, el, me: () => me, refreshMe: async () => { await refreshMe(); },
@@ -3744,6 +3753,13 @@
     };
     // A computer's disk fills while the page is open: read the computers again every minute.
     if (me.computers && me.disk_warn) setInterval(() => { if (!document.hidden) loadComputers(); }, 60000);
+    const refreshOpenRouter = () => {
+      if (document.hidden) return;
+      if (view?.info.provider === "openrouter") openRouter.refresh(view.backend, redrawOpenRouter);
+      prefs.refreshModelBalance();
+    };
+    setInterval(refreshOpenRouter, 5000);
+    document.addEventListener("visibilitychange", refreshOpenRouter);
     if (pageMode) {
       document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshList(); });
       setInterval(() => { if (!document.hidden && !stream) refreshList(); }, 60000);

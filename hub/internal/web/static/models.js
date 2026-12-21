@@ -927,7 +927,7 @@ window.HubModels = (() => {
       return bar;
     }
 
-    return { open, close, firstRun, settings: (pane) => window.HubModelSettings({ api, el, me: ctx.me, connect: open, pane, say, btn, field, secret, input, path, hermesDown, toast: ctx.toast, changed: ctx.connected }) };
+    return { open, close, firstRun, settings: (pane) => window.HubModelSettings({ api, el, me: ctx.me, connect: open, pane, say, btn, field, secret, input, path, hermesDown, toast: ctx.toast, changed: ctx.connected, openRouter: ctx.openRouter }) };
   }
 
   // findDemo finds the install's demo model in the model options: the
@@ -1116,6 +1116,22 @@ window.HubModelSettings = (ctx) => {
     const box = el("div", "set-rows");
     for (const r of list) box.append(row(r));
     p.append(box);
+    if (ctx.openRouter) updateBalance(backend);
+    refreshBalance();
+  }
+
+  function updateBalance(id) {
+    if (id !== backend) return;
+    const target = ctx.pane.querySelector(".or-connection");
+    if (!target) return;
+    target.querySelector(".or-balance")?.remove();
+    const chip = ctx.openRouter.chip(id, true);
+    if (chip) target.append(chip);
+  }
+
+  function refreshBalance() {
+    if (!ctx.openRouter || !ctx.pane.querySelector(".or-connection")) return;
+    ctx.openRouter.refresh(backend, updateBalance);
   }
 
   function row(r) {
@@ -1131,6 +1147,7 @@ window.HubModelSettings = (ctx) => {
     const meta = el("span", "meta");
     for (const m of r.meta) if (m) meta.append(el("span", "", m));
     head.append(top, meta);
+    if (r.provider === "openrouter") head.classList.add("or-connection");
     head.onclick = () => { open[r.key] = !open[r.key]; if (!open[r.key]) { editing = ""; removing = ""; } draw(); };
     wrap.append(head);
     if (removing === r.key) wrap.append(removeAsk(r));
@@ -1344,5 +1361,5 @@ window.HubModelSettings = (ctx) => {
     });
   }
 
-  return { load, draw, discover };
+  return { load, draw, discover, refreshBalance };
 };
