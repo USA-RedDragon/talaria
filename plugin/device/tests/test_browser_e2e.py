@@ -155,6 +155,64 @@ class PluginEndToEnd(unittest.TestCase):
         self.tool("browser_navigate", tab_id=tab, url=FORM + "/page")
         saved(self.tool("browser_download", tab_id=tab, url=FORM + "/file.txt"), "path")
 
+    @unittest.skipUnless(os.environ.get("HERMES_BROWSER_E2E_NAV_REDIRECT"), "run by the Firefox redirect fixture")
+    def test_private_redirect_approval(self):
+        self.hub.bind("e2e", "d_e2e", ROOT)
+        cards = []
+
+        def accept(message, _detail, **kwargs):
+            cards.append((kwargs["remember_key"], message))
+            return "accept"
+
+        with (mock.patch("tools.approval_prompt.request_elicitation_consent", accept),
+              mock.patch.object(browser, "no_user", return_value=False),
+              mock.patch.object(browser, "bypass", return_value=False)):
+            page = self.tool("browser_navigate", "browser:visit:navapp.test", url=FORM + "/", new_tab=True)
+        self.assertEqual([rule for rule, _ in cards], [
+            "plugin_rule:browser:allow-private:navapp.test",
+            "plugin_rule:browser:allow-private:navidp.test",
+        ], page)
+        for rule, message in cards:
+            self.assertIn(rule.rsplit(":", 1)[-1], message)
+            self.assertIn("Allow in this chat (or always)", message)
+        self.assertEqual((page["url"], page["title"]), (FORM + "/dashboard", "Signed in"))
+
+    @unittest.skipUnless(os.environ.get("HERMES_BROWSER_E2E_NAV_REDIRECT"), "run by the Firefox redirect fixture")
+    def test_private_redirect_denied(self):
+        self.hub.bind("e2e", "d_e2e", ROOT)
+        cards = []
+
+        def deny_idp(_message, _detail, **kwargs):
+            rule = kwargs["remember_key"]
+            cards.append(rule)
+            return "accept" if rule == "plugin_rule:browser:allow-private:navapp.test" else "decline"
+
+        with (mock.patch("tools.approval_prompt.request_elicitation_consent", deny_idp),
+              mock.patch.object(browser, "no_user", return_value=False),
+              mock.patch.object(browser, "bypass", return_value=False)):
+            old_url = FORM + "/dashboard"
+            page = self.tool("browser_navigate", "browser:visit:navapp.test", url=old_url, new_tab=True)
+            self.assertEqual(page["url"], old_url)
+            result = self.tool("browser_navigate", None, url=FORM + "/", tab_id=page["tab_id"])
+        self.assertEqual(cards, [
+            "plugin_rule:browser:allow-private:navapp.test",
+            "plugin_rule:browser:allow-private:navidp.test",
+        ])
+        self.assertIn("user did not allow", result["error"])
+        self.assertNotIn("url", result)
+        self.assertEqual(self.tool("browser_snapshot", tab_id=page["tab_id"])["url"], old_url)
+
+    @unittest.skipUnless(os.environ.get("HERMES_BROWSER_E2E_NAV_REDIRECT"), "run by the Firefox redirect fixture")
+    def test_reused_tab_no_document_is_error(self):
+        self.hub.bind("e2e", "d_e2e", ROOT)
+        old_url = PAGES + "/dashboard"
+        page = self.tool("browser_navigate", "browser:visit:127.0.0.1", url=old_url, new_tab=True)
+        self.assertEqual(page["url"], old_url)
+        result = self.tool("browser_navigate", None, tab_id=page["tab_id"], url=PAGES + "/no-content")
+        self.assertIn("error", result)
+        self.assertNotIn("url", result)
+        self.assertEqual(self.tool("browser_snapshot", tab_id=page["tab_id"])["url"], old_url)
+
     def test_tools_drive_firefox(self):
         deadline = threading.Event()
         for _ in range(100):

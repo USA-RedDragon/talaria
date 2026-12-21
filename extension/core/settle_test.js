@@ -157,8 +157,12 @@ test("a sign-in click that leads off the autologin hosts is refused", () => {
 function loader(tabState, doc, timeoutMs) {
   const listeners = new Set();
   const errors = new Set();
+  const completions = new Set();
   const browser = {
-    webRequest: { onErrorOccurred: { addListener: f => errors.add(f), removeListener: f => errors.delete(f) } },
+    webRequest: {
+      onErrorOccurred: { addListener: f => errors.add(f), removeListener: f => errors.delete(f) },
+      onCompleted: { addListener: f => completions.add(f), removeListener: f => completions.delete(f) },
+    },
     tabs: {
       get: async () => tabState(),
       onUpdated: { addListener: (f) => listeners.add(f), removeListener: (f) => listeners.delete(f) },
@@ -166,8 +170,8 @@ function loader(tabState, doc, timeoutMs) {
     },
   };
   const make = new Function("browser", "LOAD_TIMEOUT_MS", "LOAD_PROBE_MS",
-    "const downloadListeners = new Map();\n" + slice("function waitComplete(", "\n}\n") + "\n" + slice("async function documentState(", "\n}\n") + "\nreturn waitComplete;");
-  return { run: make(browser, timeoutMs, 20), listeners, errors };
+    "const downloadListeners = new Map(), explicitLoads = new Map();\n" + slice("function waitComplete(", "\n}\n") + "\n" + slice("async function documentState(", "\n}\n") + "\nreturn waitComplete;");
+  return { run: make(browser, timeoutMs, 20), listeners, errors, completions };
 }
 
 test("a cancelled main navigation does not wait for about:blank to change", async () => {
@@ -180,6 +184,18 @@ test("a cancelled main navigation does not wait for about:blank to change", asyn
   }
   await assert.rejects(load, /navigation cancelled: NS_ERROR_ABORT/);
   assert.equal(errors.size + listeners.size, 0);
+});
+
+test("a reused tab reports failure from its requested navigation, not an old request", async () => {
+  const beforeURL = "https://example.test/old";
+  const old = tab(beforeURL);
+  const { run, listeners, errors, completions } = loader(() => old, () => ({ ready: "complete", origin: 10 }), 300);
+  const load = run(1, true, 10, { url: "https://example.test/next", beforeURL, requestId: "current" });
+  for (const f of listeners) f(1, { status: "complete" }, old);
+  for (const f of errors) f({ tabId: 1, type: "main_frame", requestId: "previous", error: "NS_ERROR_ABORT" });
+  for (const f of completions) f({ tabId: 1, type: "main_frame", requestId: "current", statusCode: 204 });
+  await assert.rejects(load, /HTTP 204 without a document/);
+  assert.equal(errors.size + completions.size + listeners.size, 0);
 });
 
 test("a page that stays loading but whose document is interactive does not hold waitComplete", async () => {

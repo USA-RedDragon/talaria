@@ -77,16 +77,18 @@ browser.webRequest.onBeforeRequest.addListener(
       return {};
     }
     const target = new URL(details.url);
+    const nav = explicitLoad(details);
     const permits = tabPermits.get(details.tabId);
     if (hermesHost(target.host)) {
-      return permits && permits.has(target.host.toLowerCase()) ? {} : cancelled(details, "hub");
+      const host = target.host.toLowerCase();
+      return permits && permits.has(host) ? {} : navigationLimit(details, nav, "hub", host);
     }
     const host = target.hostname.toLowerCase();
     if (allowHosts.has(host) || (permits && permits.has(host))) {
       return {};
     }
     if (privateHost(host)) {
-      return cancelled(details, "private");
+      return navigationLimit(details, nav, "private", host);
     }
     if (parseIPv4(host) || host.startsWith("[")) {
       return {};
@@ -98,7 +100,7 @@ browser.webRequest.onBeforeRequest.addListener(
         // there either, and there is nothing for the user to allow.
         return { cancel: true };
       }
-      return addresses.some(privateAddress) ? cancelled(details, "private") : {};
+      return addresses.some(privateAddress) ? navigationLimit(details, nav, "private", host) : {};
     } catch (e) {
       // A name the browser cannot resolve here is not loaded either; failing
       // closed keeps a resolver error from skipping the check.

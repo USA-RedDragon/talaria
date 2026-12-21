@@ -93,7 +93,7 @@ jobs:
       - name: End-to-end test
         env:
           HERMES_BROWSER_E2E: "1"
-        run: go test -count=1 -v -timeout 15m -run 'TestFirefoxEndToEnd|TestFirefoxBatchFlow|TestFirefoxSkillScriptPageLoads|TestFirefoxWriteScriptSiblingHost|TestExtensionRequestsUpdateCheck|TestFirefoxUploadTypeDownload|TestFirefoxHungScriptHeals|TestFirefoxLastTab|TestFirefoxPasskey' ./internal/browser/firefoxtest/
+        run: go test -count=1 -v -timeout 15m -run 'TestFirefoxEndToEnd|TestFirefoxNavigation|TestFirefoxBatchFlow|TestFirefoxSkillScriptPageLoads|TestFirefoxWriteScriptSiblingHost|TestExtensionRequestsUpdateCheck|TestFirefoxUploadTypeDownload|TestFirefoxHungScriptHeals|TestFirefoxLastTab|TestFirefoxPasskey' ./internal/browser/firefoxtest/
 
   chromium:
     name: Stage one on unpacked Chrome for Testing

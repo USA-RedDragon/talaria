@@ -1254,6 +1254,28 @@ async function attachDownload(result) {
   result.pending_download = issueDownload(id, await downloadDocument(id, file.url), file);
 }
 
+const explicitLoads = new Map();
+
+function explicitLoad(d) {
+  const nav = explicitLoads.get(d.tabId);
+  if (!nav || d.type !== "main_frame" || (d.method !== "GET" && d.method !== "HEAD")) return null;
+  if (nav.requestId === undefined && d.url.split("#", 1)[0] === nav.url.split("#", 1)[0]) {
+    nav.requestId = d.requestId;
+  }
+  return nav.requestId === d.requestId ? nav : null;
+}
+
+function navigationLimit(d, nav, kind, host) {
+  if (!nav || explicitLoads.get(d.tabId) !== nav) return cancelled(d, kind);
+  if (allows(nav.guard, kind, host)) {
+    permitTab(d.tabId, d.url, nav.guard);
+    return {};
+  }
+  const reason = kind === "hub" ? "navigation reaches the Talaria hub" : "navigation reaches a loopback or private network";
+  nav.refusal = new Refused(reason, { kind, host });
+  return { cancel: true };
+}
+
 // waitComplete resolves when the tab finishes loading an http(s) page.
 // With fresh set it ignores the tab's current state and waits for the next
 // load; register it before starting the navigation. A page whose status
@@ -1261,7 +1283,8 @@ async function attachDownload(result) {
 // does not hold it: once the new document is interactive (origin is the
 // time origin of the document before, so the old page does not count) it
 // resolves. On a timeout the error says what it waited on.
-function waitComplete(tabId, fresh, origin) {
+function waitComplete(tabId, fresh, origin, nav) {
+  if (nav) explicitLoads.set(tabId, nav);
   return new Promise((resolve, reject) => {
     let last = null;
     let probing = false;
@@ -1272,8 +1295,10 @@ function waitComplete(tabId, fresh, origin) {
       reject(new Error("page load timed out after " + Math.round(LOAD_TIMEOUT_MS / 1000) + " s waiting for the tab to " +
         "finish loading" + seen));
     }, LOAD_TIMEOUT_MS);
+    const isNewPage = (tab, doc) => !nav?.beforeURL || tab.url !== nav.beforeURL ||
+      (doc && origin != null && doc.origin !== origin);
     const listener = (id, change, tab) => {
-      if (id === tabId && change.status === "complete" && tab.url !== "about:blank") {
+      if (id === tabId && change.status === "complete" && tab.url !== "about:blank" && isNewPage(tab)) {
         done();
         resolve(tab);
       }
@@ -1286,17 +1311,17 @@ function waitComplete(tabId, fresh, origin) {
       try {
         const tab = await browser.tabs.get(tabId);
         last = { url: tab.url, status: tab.status };
-        if (tab.status === "complete" && tab.url !== "about:blank") {
+        if (tab.status === "complete" && tab.url !== "about:blank" && isNewPage(tab)) {
           done();
           resolve(tab);
           return;
         }
-        if (tab.status !== "loading" || !/^https?:/.test(tab.url || "")) {
+        if (!/^https?:/.test(tab.url || "") || (tab.status !== "loading" && !(nav?.beforeURL && tab.status === "complete"))) {
           return;
         }
         const doc = await documentState(tabId);
         last.ready = doc && doc.ready;
-        if (doc && doc.ready !== "loading" && (origin === undefined || origin === null || doc.origin !== origin)) {
+        if (doc && doc.ready !== "loading" && (origin == null || doc.origin !== origin) && isNewPage(tab, doc)) {
           done();
           resolve(tab);
         }
@@ -1311,16 +1336,25 @@ function waitComplete(tabId, fresh, origin) {
       clearInterval(probe);
       browser.tabs.onUpdated.removeListener(listener);
       browser.webRequest?.onErrorOccurred.removeListener(onError);
+      if (nav) browser.webRequest?.onCompleted.removeListener(onComplete);
       downloadListeners.delete(tabId);
+      if (nav && explicitLoads.get(tabId) === nav) explicitLoads.delete(tabId);
     };
-    // A blocked first navigation can leave about:blank in place forever.
-    // Attachment interception already settles the waiter before cancelling.
+    const isRequest = d => nav?.requestId !== undefined && d.requestId === nav.requestId;
     const onError = d => {
-      if (d.tabId !== tabId || d.type !== "main_frame" || !["NS_ERROR_ABORT", "net::ERR_BLOCKED_BY_CLIENT"].includes(d.error)) return;
+      const cancelled = ["NS_ERROR_ABORT", "net::ERR_BLOCKED_BY_CLIENT"].includes(d.error);
+      if (d.tabId !== tabId || d.type !== "main_frame" || (nav?.requestId !== undefined ? !isRequest(d) : !cancelled)) return;
       done();
-      reject(new Error("navigation cancelled: " + d.error));
+      reject((isRequest(d) && nav.refusal) || new Error((cancelled ? "navigation cancelled: " : "navigation failed: ") + d.error));
     };
-    browser.webRequest?.onErrorOccurred.addListener(onError, { urls: ["http://*/*", "https://*/*"], types: ["main_frame"] });
+    const onComplete = d => {
+      if (d.tabId !== tabId || !isRequest(d) || (d.statusCode !== 204 && d.statusCode !== 205)) return;
+      done();
+      reject(new Error("navigation returned HTTP " + d.statusCode + " without a document"));
+    };
+    const topFrames = { urls: ["http://*/*", "https://*/*"], types: ["main_frame"] };
+    browser.webRequest?.onErrorOccurred.addListener(onError, topFrames);
+    if (nav) browser.webRequest?.onCompleted.addListener(onComplete, topFrames);
     downloadListeners.set(tabId, () => {
       done();
       browser.tabs.get(tabId).then(resolve, reject);
@@ -1396,7 +1430,7 @@ async function settleNav(tabId, maxMs, quietMs) {
 // loadIn navigates an agent tab for the agent. A tab that ran a script
 // first goes to about:blank, which needs no request, so the scripted page
 // is gone before its limits end; then the new page loads without them.
-async function loadIn(tabId, url) {
+async function loadIn(tabId, url, guard) {
   if (taints.has(tabId) || scripted.has(tabId)) {
     await browser.tabs.update(tabId, { url: "about:blank" });
     const deadline = Date.now() + 10000;
@@ -1414,9 +1448,12 @@ async function loadIn(tabId, url) {
     scripted.delete(tabId);
     unsealed.delete(tabId);
   }
+  const beforeURL = guard && (await browser.tabs.get(tabId)).url;
   const before = await documentState(tabId);
-  const loaded = waitComplete(tabId, true, before ? before.origin : null);
-  await browser.tabs.update(tabId, { url });
+  const [loaded] = await Promise.all([
+    waitComplete(tabId, true, before?.origin, guard && { url, guard, beforeURL }),
+    browser.tabs.update(tabId, { url }),
+  ]);
   return loaded;
 }
 
@@ -3694,7 +3731,7 @@ const OPS = {
       await addToGroup(tab.id);
       await globalThis.talariaPlatform?.saveTabs?.();
       const [loaded] = await Promise.all([
-        waitComplete(tab.id, true), browser.tabs.update(tab.id, { url: target }),
+        waitComplete(tab.id, true, null, { url: target, guard }), browser.tabs.update(tab.id, { url: target }),
       ]);
       return tabInfo(loaded);
     } catch (error) {
@@ -3768,7 +3805,7 @@ const OPS = {
     }
     checkVisit(target, from, guard);
     permitTab(tab_id, target, guard);
-    return tabInfo(await loadIn(tab_id, target));
+    return tabInfo(await loadIn(tab_id, target, guard || {}));
   },
   async back({ tab_id, guard }) {
     const tab = await agentTab(tab_id);
