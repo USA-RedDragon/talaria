@@ -14,6 +14,9 @@ import (
 func (s *Server) modelSettingsRoutes(mux *http.ServeMux) {
 	const base = "/api/backends/{backend}"
 	mux.Handle("GET "+base+"/model-settings", s.api(s.modelSettingsCall("", false)))
+	mux.Handle("GET "+base+"/host-rules", s.api(s.handleHostRules))
+	mux.Handle("PUT "+base+"/host-rules", s.api(s.handleHostRules))
+
 	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
 		withName := m != http.MethodPost
 		suffix := ""
