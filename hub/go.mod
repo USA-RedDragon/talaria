@@ -1,6 +1,6 @@
 module github.com/USA-RedDragon/talaria/hub
 
-go 1.27.2
+go 1.27.5
 
 require (
 	github.com/USA-RedDragon/configulator/v2 v2.5.0
