@@ -87,7 +87,7 @@ window.HubProfiles = (() => {
   function create(ctx) {
     const { api, el } = ctx;
     const E = encodeURIComponent;
-    const st = { backend: "", backends: [], data: null, catalog: null, err: "", busy: false, loaded: false };
+    const st = { backend: "", backends: [], data: null, catalog: null, hostRules: null, err: "", busy: false, loaded: false };
     const panes = {}; // kind -> { box, view, editing, draft, note }
 
     const base = () => "/api/backends/" + E(st.backend);
@@ -131,10 +131,16 @@ window.HubProfiles = (() => {
         p.ids = ids;
         if (!ids.includes(p.backend)) p.backend = ids.includes(ctx.me().default_backend) ? ctx.me().default_backend : ids[0] || "";
         st.backend = p.backend;
-        if (!st.backend) throw new Error("No agent server is available.");
-        const [data, cat] = await Promise.all([api("GET", base() + "/model-settings"), api("GET", base() + "/models").catch(() => ({ providers: [] }))]);
+        const backend = p.backend;
+        if (!backend) throw new Error("No agent server is available.");
+        const [data, cat, rules] = await Promise.all([
+          api("GET", base() + "/model-settings"), api("GET", base() + "/models").catch(() => ({ providers: [] })),
+          window.HubHostRules?.read(api, backend).catch(() => null),
+        ]);
+        if (p.backend !== backend || st.backend !== backend) return;
         st.data = data;
         st.catalog = cat;
+        st.hostRules = { backend, doc: rules };
         st.loaded = true;
       } catch (e) {
         st.data = null;
@@ -256,6 +262,21 @@ window.HubProfiles = (() => {
       d.append(w);
       h.append(d);
     }
+    function showHostLink(box, backend, selected) {
+      box.replaceChildren();
+      box.hidden = true;
+      const hosts = window.HubHostRules;
+      const doc = st.hostRules?.backend === backend && st.hostRules.doc;
+      if (!ctx.openHostRule || !hosts?.supported(doc) || !selected?.provider || !selected?.model) return;
+      const p = { connection_id: selected.provider, model: selected.model };
+      const existing = hosts.releaseFor(doc, p);
+      if (!existing && !((ctx.me() || {}).models_admin_backends || []).includes(backend)) return;
+      const b = btn("ghost", existing ? "Allowed hosts for this model" : "Set allowed hosts for this model", () => ctx.openHostRule(backend, p));
+      b.setAttribute("data-host-rule-link", "");
+      box.append(b);
+      box.hidden = false;
+    }
+
     function drawEditRoute(p) {
       const h = p.box, r = p.draft;
       const readonlyConn = p.editing && (route(p.editing) || {}).source === "deployment";
@@ -286,13 +307,17 @@ window.HubProfiles = (() => {
       };
       // A route's title is its model's label, set when the model is picked.
       const retitle = () => { const o = ms.selectedOptions[0]; r.title = o ? o.textContent : r.model; };
-      cs.onchange = () => { r.provider = cs.value; fillModels(); retitle(); pv(); };
-      ms.onchange = () => { r.model = ms.value; retitle(); pv(); };
+      const hostLink = el("div", "host-rule-link");
+      const link = () => showHostLink(hostLink, p.backend, { provider: cs.value, model: ms.value });
+      cs.onchange = () => { r.provider = cs.value; fillModels(); retitle(); pv(); link(); };
+      ms.onchange = () => { r.model = ms.value; retitle(); pv(); link(); };
       fillModels();
       if (!p.editing) retitle();
       if (readonlyConn) { cs.disabled = ms.disabled = true; }
       kv(h, "Connection", cs, readonlyConn ? "Set in the deployment config" : "");
       kv(h, "Model", ms, "Any model the connection lists.");
+      h.append(hostLink);
+      link();
       const d = div("ov"), dl = div("lab");
       const ta = el("textarea", "");
       ta.rows = 5;
@@ -485,7 +510,14 @@ window.HubProfiles = (() => {
       h.append(div("sec", "Settings for chats in this profile"));
       const scope = inScope(isDefault ? null : d.match);
       const row = (label, node) => { const k = div("kv"); k.append(div("", label)); const w = div(""); w.append(node); k.append(w); h.append(k); };
-      row("Main model", modelSelect("Main model", scope, s.main, (v) => { if (v) s.main = v; else delete s.main; }, "Default"));
+      const hostLink = el("div", "host-rule-link");
+      row("Main model", modelSelect("Main model", scope, s.main, (v) => {
+        if (v) s.main = v;
+        else delete s.main;
+        showHostLink(hostLink, p.backend, v);
+      }, "Default"));
+      h.append(hostLink);
+      showHostLink(hostLink, p.backend, s.main);
       const th = el("select", "f");
       th.setAttribute("aria-label", "Thinking");
       for (const [v, l] of EFFORTS) { const o = el("option", "", l); o.value = v; th.append(o); }

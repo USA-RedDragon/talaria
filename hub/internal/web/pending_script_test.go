@@ -55,12 +55,12 @@ func TestModelsPaneDrawsBeforeItLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`(?s)async function load\(\) \{(.*?)\n  \}\n`).FindStringSubmatch(string(b))
+	m := regexp.MustCompile(`(?s)async function load\([^)]*\) \{(.*?)\n  \}\n`).FindStringSubmatch(string(b))
 	if m == nil {
 		t.Fatal("no load function in the models pane")
 	}
-	draw, first := strings.Index(m[1], "draw();"), strings.Index(m[1], "await api(")
+	draw, first := strings.Index(m[1], "draw();"), strings.Index(m[1], "await ")
 	if draw < 0 || first < 0 || draw > first {
-		t.Fatalf("load must draw before its first await api(): draw at %d, api at %d", draw, first)
+		t.Fatalf("load must draw before its first await: draw at %d, await at %d", draw, first)
 	}
 }

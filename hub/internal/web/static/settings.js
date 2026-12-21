@@ -19,7 +19,7 @@ window.HubSettings = (ctx) => {
   const agent = ctx.agent;
   const tabs = [
     ["computers", "Computers", (me) => me.devices],
-    ["models", "Models", (me) => !!me.models_admin && !!ctx.models],
+    ["models", "Models", (me) => !!ctx.models && (!!me.models_admin || readOnlyModels)],
     ["agent", "Agent", (me) => !!me.agent_admin && !!agent],
     ["tools", "Skills and tools", (me) => !!me.agent_admin && !!agent],
     ["shared", "Skills", (me) => !me.agent_admin && !!agent && !!me.skill_shares && (me.skill_share_backends || []).length > 0],
@@ -36,6 +36,7 @@ window.HubSettings = (ctx) => {
     ["account", "Account", () => true],
   ];
   let models = null;
+  let readOnlyModels = false;
   // modelsPane is Settings > Models, made when first shown.
   const modelsPane = () => models || (models = ctx.models.settings(document.getElementById("set-models")));
   let tab = "";
@@ -132,7 +133,7 @@ window.HubSettings = (ctx) => {
     title.textContent = mob && inPane && t ? t[1] : "Settings";
   }
 
-  function show(k) {
+  function show(k, focus) {
     tab = k;
     drawTabs();
     mode();
@@ -142,7 +143,7 @@ window.HubSettings = (ctx) => {
     if (k === "claude") drawClaude();
     if (k === "prompts") { drawPrompts(); loadPrompts(); }
     if (k === "users") people.load();
-    if (k === "models") modelsPane().load();
+    if (k === "models") modelsPane().load(focus);
     if (k === "profiles") ctx.profiles.profilesPane(document.getElementById("set-profiles"));
     if (k === "routes") ctx.profiles.routesPane(document.getElementById("set-routes"));
     if (k === "companion") ctx.companion.pane(document.getElementById("set-companion"));
@@ -807,6 +808,16 @@ window.HubSettings = (ctx) => {
     dlg.showModal();
     show(tab);
     document.getElementById("settab-" + tab)?.focus();
+    if (ctx.models && !ctx.me().models_admin) modelsPane().discover?.().then((found) => {
+      readOnlyModels = found.length > 0;
+      if (dlg.open) drawTabs();
+    });
+  }
+
+  function openHostRule(backend, pair) {
+    readOnlyModels = true;
+    inPane = true;
+    show("models", { backend, pair });
   }
 
   function close() {
@@ -833,5 +844,5 @@ window.HubSettings = (ctx) => {
     drawGear();
   }
 
-  return { start, open: openDialog, close, pushedDevices, refreshDevices: loadDevices };
+  return { start, open: openDialog, openHostRule, close, pushedDevices, refreshDevices: loadDevices };
 };

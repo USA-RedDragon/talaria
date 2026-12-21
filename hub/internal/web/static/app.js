@@ -62,10 +62,11 @@
       throw new Error("login required");
     }
     if (!r.ok) {
-      let msg = r.statusText;
-      try { msg = (await r.json()).error || msg; } catch (_) { /* not JSON */ }
+      let msg = r.statusText, detail;
+      try { const answer = await r.json(); msg = answer.error || msg; detail = answer.message; } catch (_) { /* not JSON */ }
       const err = new Error(msg);
       err.status = r.status;
+      if (typeof detail === "string") err.detail = detail;
       throw err;
     }
     const json = (r.headers.get("Content-Type") || "").startsWith("application/json");
@@ -3520,7 +3521,7 @@
     // A change made in the sheet: the open chat's strip shows the new answer.
     subagentsChanged: (sbase, s) => { if (view && view.base === sbase) { settings.subagents = s; settings.fillSubagents(); } } });
   const companionPane = window.HubCompanionSettings.create({ api, el, backend: () => window.HubCompanion.backend(), changed: () => window.HubCompanion.refresh() });
-  const prefs = window.HubSettings({ api, el, pushing, companion: { supported: () => window.HubCompanion.settingsReady(), pane: (b) => companionPane.pane(b) }, me: () => me, computers: () => computers, notices, logout, refreshMe, models: modelsUI, agent: agentUI, profiles: window.HubProfiles.create({ api, el, me: () => me }),
+  const prefs = window.HubSettings({ api, el, pushing, companion: { supported: () => window.HubCompanion.settingsReady(), pane: (b) => companionPane.pane(b) }, me: () => me, computers: () => computers, notices, logout, refreshMe, models: modelsUI, agent: agentUI, profiles: window.HubProfiles.create({ api, el, me: () => me, openHostRule: (backend, pair) => prefs.openHostRule(backend, pair) }),
     closeSide: () => openSide(false), promptsChanged: () => composer.promptsChanged() });
 
   // quickPanel opens or closes the chat's panel of tools, skills,

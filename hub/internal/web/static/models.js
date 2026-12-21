@@ -956,9 +956,14 @@ window.HubModels = (() => {
 window.HubModelSettings = (ctx) => {
   const { api, el, say, btn, field, secret, input, path } = ctx;
   const I = window.HubIcons;
+  const hosts = window.HubHostRules;
   let backends = [];
   let backend = "";
   let data = null;
+  let hostPane = null;
+  let hostError = "";
+  let loads = 0;
+  let discovery;
   let err = null;
   let open = {};
   let editing = "";
@@ -976,30 +981,61 @@ window.HubModelSettings = (ctx) => {
   // pinned is the default the deployment sets, or null.
   const pinned = () => (data && data.pinned) || null;
 
-  async function load() {
-    // Show the heading and a loading line at once, not a blank pane until
-    // Hermes answers; the last answer (when there is one) stays up while
-    // the new one is read.
+  const admin = (id) => ((ctx.me() || {}).models_admin_backends || []).includes(id);
+
+  function discover() {
+    if (!discovery) discovery = (async () => {
+      const all = await api("GET", "/api/backends");
+      const available = await Promise.all(all.map(async (b) => {
+        if (admin(b.id)) return b;
+        const rules = await hosts?.read(api, b.id).catch(() => null);
+        return hosts?.supported(rules) ? b : null;
+      }));
+      backends = available.filter(Boolean);
+      return backends;
+    })().catch(() => backends).finally(() => { discovery = null; });
+    return discovery;
+  }
+
+  async function load(focus) {
+    const n = ++loads;
     draw();
-    if (!backends.length) {
-      try {
-        backends = await api("GET", "/api/backends");
-      } catch (_) {
-        backends = [];
-      }
-      // Only the agents this admin connects models to (models.admins).
-      const mine = ctx.me().models_admin_backends;
-      if (Array.isArray(mine)) backends = backends.filter((b) => mine.includes(b.id));
-      backend = backend || (ctx.me().default_backend && backends.some((b) => b.id === ctx.me().default_backend) ? ctx.me().default_backend : (backends[0] || {}).id || "");
-    }
-    try {
-      data = await api("GET", path(backend, "/connected"));
-      err = null;
-    } catch (e) {
+    if (!backends.length || (focus && !backends.some((b) => b.id === focus.backend))) await discover();
+    if (n !== loads) return;
+    const old = backend;
+    const selected = backends.find((b) => b.id === focus?.backend)
+      || backends.find((b) => b.id === backend)
+      || backends.find((b) => b.id === ctx.me().default_backend) || backends[0];
+    backend = selected?.id || "";
+    if (old !== backend) {
       data = null;
-      err = ctx.hermesDown(e);
+      hostPane = null;
+      hostError = "";
+      err = note = null;
+      open = {};
+      editing = removing = "";
+    }
+    if (!backend) { draw(); return; }
+    const editable = admin(backend);
+    const hostDoc = hosts?.read(api, backend).catch((e) => e);
+    const connected = editable ? api("GET", path(backend, "/connected")).catch((e) => e) : null;
+    const [rules, result] = await Promise.all([hostDoc, connected]);
+    if (n !== loads) return;
+    if (result instanceof Error) { data = null; err = ctx.hermesDown(result); }
+    else { data = result; err = null; }
+    const valid = hosts?.supported(rules);
+    hostError = rules?.message === "host_rules_unavailable" ? "Allowed host rules are unavailable. Try again in a moment." : "";
+    hostPane = null;
+    if (valid) {
+      hostPane = hosts.create({ api, el, backend, initial: rules, editable,
+        providers: hosts.catalog(data?.providers), focus: focus?.backend === backend ? focus.pair : null,
+        unavailable: () => { if (n === loads) { hostPane = null; draw(); } } });
     }
     draw();
+    if (focus && hostPane) {
+      const summary = hostPane.querySelector('[data-host-editor-summary="open"]');
+      (summary || hostPane).scrollIntoView({ block: "nearest" });
+    }
   }
 
   function rows() {
@@ -1026,8 +1062,8 @@ window.HubModelSettings = (ctx) => {
 
   function draw() {
     const p = ctx.pane;
-    p.replaceChildren(el("h2", "", "Models"),
-      el("p", "hint", "What Hermes can use. New chats start with the default; each chat can pick any model from these in its model menu. Hermes keeps these on the server."));
+    p.replaceChildren(el("h2", "", "Models"), el("p", "hint", hostPane ? "Choose what this agent can use."
+      : "What Hermes can use. New chats start with the default; each chat can pick any model from these in its model menu. Hermes keeps these on the server."));
     if (backends.length > 1) {
       const sel = document.createElement("select");
       sel.id = "set-models-agent";
@@ -1038,9 +1074,23 @@ window.HubModelSettings = (ctx) => {
         o.selected = b.id === backend;
         sel.append(o);
       }
-      sel.onchange = () => { backend = sel.value; data = null; open = {}; load(); };
+      sel.onchange = () => {
+        backend = sel.value;
+        data = err = note = hostPane = null;
+        hostError = "";
+        open = {};
+        editing = removing = "";
+        load();
+      };
       p.append(field("Agent", sel));
     }
+    if (hostPane) p.append(hostPane);
+    if (hostError) p.append(el("p", "err", hostError));
+    if (backend && !admin(backend)) {
+      if (!hostPane && !hostError) p.append(el("p", "none", "Loading..."));
+      return;
+    }
+    if (hostPane) p.append(el("h3", "host-rules-title", "Connections"));
     const acts = el("div", "acts");
     if (backend) acts.append(btn("primary", "Connect a model", () => ctx.connect(backend), "plus"));
     p.append(acts);
@@ -1294,5 +1344,5 @@ window.HubModelSettings = (ctx) => {
     });
   }
 
-  return { load, draw };
+  return { load, draw, discover };
 };
