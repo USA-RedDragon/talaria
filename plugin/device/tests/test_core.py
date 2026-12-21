@@ -944,13 +944,18 @@ class RegisterTests(unittest.TestCase):
         finally:
             sys.path.pop(0)
         sibling = types.SimpleNamespace(register=lambda ctx, core: None)
+        real_load = core._load_sibling
+
+        def load(module_name, file_name):
+            return real_load(module_name, file_name) if file_name == "late_trace.py" else sibling
+
         for hooks, want in ((frozenset({"pre_tool_call"}), False),
                             (frozenset({"pre_tool_call", "filter_session_list"}), True)):
             ctx = RecordingCtx()
             with mock.patch.object(core, "valid_hooks", lambda hooks=hooks: hooks), \
                     mock.patch.object(core, "install_hooks", lambda: []), \
                     mock.patch.object(core, "apply_safe_root_policy", lambda: None), \
-                    mock.patch.object(core, "_load_sibling", lambda *a: sibling), \
+                    mock.patch.object(core, "_load_sibling", load), \
                     mock.patch.object(core, "settings", lambda: {"placeholder": "/", "backend_id": "alice"}):
                 plugin.register(ctx)
             self.assertEqual("filter_session_list" in ctx.hooks, want, hooks)
