@@ -60,6 +60,38 @@ func TestTracerReconnectsAfterTheServiceRestarts(t *testing.T) {
 	}
 }
 
+func TestLateFinishCanBeRetriedAfterReconnect(t *testing.T) {
+	t.Parallel()
+	root, cg, cgid := cgroupTree(t)
+	h := newHarness(t, root)
+	c := h.client(1000)
+	id, err := c.Watch(ctx(t), cg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.src.emit(fstrack.Event{Kind: fstrack.KindAttempt, Op: fstrack.OpOpenCreate, Cgroup: cgid, UID: 1000, Path: "/retained"})
+	tr := &fstrack.Tracer{Dial: func(ctx context.Context, _ string) (*fstrack.Client, error) {
+		a, b := net.Pipe()
+		t.Cleanup(func() { _ = a.Close() })
+		go h.srv.ServeConn(context.WithoutCancel(ctx), b, 1000)
+		return fstrack.NewClient(ctx, a)
+	}}
+	if _, err := tr.FinishRetained(ctx(t), id); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close()
+	if _, err := h.client(1001).Unwatch(ctx(t), id); !errors.Is(err, fstrack.ErrNoWatch) {
+		t.Fatalf("another UID got the completed watch: %v", err)
+	}
+	r, err := h.client(1000).Unwatch(ctx(t), id)
+	if err != nil {
+		t.Fatalf("could not recover the completed watch after reconnect: %v", err)
+	}
+	if len(r.Created) != 1 || r.Created[0].Path != "/retained" || r.Incomplete {
+		t.Fatalf("replayed result: %+v", r)
+	}
+}
+
 func TestTracerOnAnUnavailableService(t *testing.T) {
 	t.Parallel()
 	srv := fstrack.NewServer(nil, fstrack.ServerOptions{Unavailable: "no BTF"})

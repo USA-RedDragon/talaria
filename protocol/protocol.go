@@ -31,9 +31,10 @@ const (
 	TypeExit    = "exit"
 	// TypeTrace is the late file tracking report of a command that already
 	// exited (section 4.12), on a leg that negotiated CapabilityLateTrace.
-	TypeTrace = "trace"
-	TypePing  = "ping"
-	TypePong  = "pong"
+	TypeTrace    = "trace"
+	TypeTraceAck = "trace_ack"
+	TypePing     = "ping"
+	TypePong     = "pong"
 	// TypeResume is sent by the plugin right after a version 3 welcome.
 	TypeResume = "resume"
 	// TypeBrowser asks the device to run one browser operation
@@ -110,7 +111,8 @@ const (
 	// CapabilityLateTrace: the device may send an exit without a trace for
 	// a command whose scope still holds processes (a background job), and
 	// the trace later in a TypeTrace message once they ended.
-	CapabilityLateTrace = "late_trace"
+	CapabilityLateTrace    = "late_trace"
+	CapabilityLateTraceAck = "late_trace_ack"
 	// CapabilityProcOwner: the device serves TypeProcOwner and keeps the
 	// owner an Exec carries for as long as a process of its scope runs.
 	CapabilityProcOwner = "proc_owner"
@@ -348,7 +350,8 @@ type Exec struct {
 	// LateTrace asks the device to keep the command's file watch while
 	// processes of its scope outlive it, and send the trace later in a
 	// TypeTrace message. Only on a leg that negotiated CapabilityLateTrace.
-	LateTrace bool `json:"late_trace,omitempty"`
+	LateTrace        bool `json:"late_trace,omitempty"`
+	LateTraceDurable bool `json:"late_trace_durable,omitempty"`
 	// Owner says who started the command: the chat, the agent and the
 	// session. The device keeps it with the command's scope (section 4.13).
 	Owner *Owner `json:"owner,omitempty"`
@@ -447,6 +450,12 @@ type LateTrace struct {
 	Type  string `json:"type"`
 	ID    string `json:"id"`
 	Trace *Trace `json:"trace"`
+	Ack   bool   `json:"ack,omitempty"`
+}
+
+type TraceAck struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
 }
 
 // Trace is the file tracking report of one command.

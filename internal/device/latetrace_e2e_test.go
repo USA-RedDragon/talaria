@@ -19,7 +19,6 @@ import (
 
 	"github.com/USA-RedDragon/talaria/assertion"
 	"github.com/USA-RedDragon/talaria/internal/device"
-	"github.com/USA-RedDragon/talaria/internal/executor"
 	"github.com/USA-RedDragon/talaria/internal/fstrack"
 	"github.com/USA-RedDragon/talaria/internal/hubapi"
 	"github.com/USA-RedDragon/talaria/protocol"
@@ -129,7 +128,7 @@ func TestLateTraceReachesTheChatsLedger(t *testing.T) { //nolint:paralleltest //
 	dir := t.TempDir()
 	home := filepath.Join(dir, "home")
 	root := filepath.Join(home, "work")
-	for _, d := range []string{root, filepath.Join(home, ".cache"), filepath.Join(dir, "spool"), filepath.Join(dir, "bin")} {
+	for _, d := range []string{root, filepath.Join(home, ".cache")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -183,27 +182,7 @@ func TestLateTraceReachesTheChatsLedger(t *testing.T) { //nolint:paralleltest //
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 
-	// systemd-run and systemctl that only run the command: a command with a scope of its own is traced.
-	for name, body := range map[string]string{
-		"systemd-run": "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
-		"systemctl":   "#!/bin/sh\nexit 0\n",
-	} {
-		if err := os.WriteFile(filepath.Join(dir, "bin", name), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(filepath.Join(dir, "bin", name), 0o700); err != nil { //nolint:gosec // a script of this test
-			t.Fatal(err)
-		}
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	scope := &executor.Scope{SystemdRun: filepath.Join(dir, "bin", "systemd-run"), Systemctl: filepath.Join(dir, "bin", "systemctl"), MemoryMax: 64 << 20}
-	sp, err := executor.NewSpool(filepath.Join(dir, "spool"), exe, scope)
-	if err != nil {
-		t.Fatal(err)
-	}
+	sp := durableTraceSpool(t, dir)
 	sp.Tracer = lateTracer{path: traced}
 	// The job's processes: they run until the test says the job is done.
 	sp.Busy = func(string, int) bool {
@@ -211,7 +190,7 @@ func TestLateTraceReachesTheChatsLedger(t *testing.T) { //nolint:paralleltest //
 		return err != nil
 	}
 	opts := options(t, "http://"+ln.Addr().String(), root)
-	opts.Spool, opts.Scope, opts.Home = sp, scope, home
+	opts.Spool, opts.Scope, opts.Home = sp, sp.Scope, home
 	opts.Env = append(os.Environ(), "HOME="+home)
 	c, err := device.New(opts)
 	if err != nil {
@@ -231,6 +210,14 @@ func TestLateTraceReachesTheChatsLedger(t *testing.T) { //nolint:paralleltest //
 	waitFile("started")
 	// The plugin has the exit; now the job ends, and the trace follows.
 	if err := os.WriteFile(jobDone, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFile("result.json")
+	waitFor(t, "the gateway to acknowledge the reports in the daemon's spool", func() bool {
+		items, ok := readLateSpool(t, sp)
+		return ok && len(items) == 0
+	})
+	if err := os.WriteFile(filepath.Join(dir, "acked"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var pyErr error

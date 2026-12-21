@@ -119,23 +119,28 @@ func (t *Tracer) Adopted(ctx context.Context, id string) ([]Unit, error) {
 // Finish ends the watch id and returns its report, with the service's
 // mode in it.
 func (t *Tracer) Finish(ctx context.Context, id string) (*Report, error) {
+	return t.finish(ctx, id, false)
+}
+
+func (t *Tracer) FinishRetained(ctx context.Context, id string) (*Report, error) {
+	return t.finish(ctx, id, true)
+}
+
+func (t *Tracer) finish(ctx context.Context, id string, retain bool) (*Report, error) {
 	var r *Report
 	mode := ModeLSM
 	err := t.do(ctx, func(c *Client) error {
 		mode = c.Mode()
 		var err error
-		r, err = c.Unwatch(ctx, id)
+		r, err = c.unwatch(ctx, id, retain)
 		if r != nil {
 			r.Mode = c.Mode()
 		}
 		return err
 	})
 	if errors.Is(err, ErrNoWatch) {
-		// The service restarted while the command ran and took its watch
-		// with it. Nothing was seen: say so, so that the reader falls back
-		// to what the command's own words prove, instead of losing the report.
 		return &Report{Mode: mode, Incomplete: true,
-			Notes: []string{"the file tracking service restarted while the command ran, so its created files were not seen"}}, nil
+			Notes: []string{"the file tracking service no longer holds this watch or its report"}}, nil
 	}
 	return r, err
 }

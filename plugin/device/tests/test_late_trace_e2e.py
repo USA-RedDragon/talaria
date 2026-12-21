@@ -94,6 +94,7 @@ class LateTraceEndToEnd(unittest.TestCase):
         self.wait(lambda: self.hub.device(DEVICE) is not None, "the device to connect")
         conn = self.hub.device(DEVICE)
         self.assertIn(core.CAPABILITY_LATE_TRACE, conn.capabilities)
+        self.assertIn(core.CAPABILITY_LATE_TRACE_ACK, conn.capabilities)
         self.hub.bind(SESSION, DEVICE, ROOT)
         agent = SimpleNamespace(session_id=SESSION)
         with mock.patch("agent.subagent_lifecycle.get_active_subagent_parent", lambda: agent):
@@ -122,6 +123,7 @@ class LateTraceEndToEnd(unittest.TestCase):
         self.assertEqual(len(got), 1, got)
         self.assertEqual(got[0].get("source"), "trace")
         self.assertTrue(got[0].get("dir"))
+        self.wait(lambda: (Path(DIR) / "acked").exists(), "the daemon to clear the acknowledged spool")
 
 
 if __name__ == "__main__":

@@ -53,7 +53,8 @@ type Request struct {
 	// LateTrace lets the file tracking report wait: when processes of the
 	// command's scope outlive the command (a background job), the Result
 	// has no Trace and Late delivers it once the scope is empty.
-	LateTrace bool
+	LateTrace  bool
+	LateDevice string
 	// Owner is who started the command, as the plugin said. It is kept
 	// with the command's scope, so that it is known for as long as any
 	// process of the scope runs, across restarts of the daemon.
@@ -97,8 +98,20 @@ type Result struct {
 	// Late, with LateTrace, receives the report once the processes that
 	// outlived the command ended; it then closes. Nil when Trace is set or
 	// the command was not traced.
-	Late <-chan *fstrack.Report
+	Late      <-chan *fstrack.Report
+	LateWatch *LateWatch
 }
+
+type LateWatch struct {
+	Device string `json:"device"`
+	Watch  string `json:"watch"`
+	Cgroup string `json:"cgroup"`
+	Cwd    string `json:"cwd"`
+	Holder int    `json:"holder"`
+	Owner  Owner  `json:"owner,omitempty"`
+}
+
+func (p *Process) ForgetLateWatch() { p.spooled.forgetLateWatch() }
 
 // Process is a running command.
 type Process struct {

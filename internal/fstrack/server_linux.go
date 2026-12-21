@@ -278,14 +278,16 @@ func (s *Server) sweepOrphans(ctx context.Context, now time.Time) {
 		return
 	}
 	s.drain(ctx)
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, w := range drop {
-		if s.watches[w.id] != w || !s.orphanExpired(w, now) {
-			continue
+		if ctx.Err() != nil {
+			return
 		}
-		slog.Info("Ending an abandoned watch", "uid", w.uid, "cgroup", w.cgroup)
-		s.retain(w, s.finishWatch(w, true), now)
+		s.mu.Lock()
+		if s.watches[w.id] == w && s.orphanExpired(w, now) {
+			slog.Info("Ending an abandoned watch", "uid", w.uid, "cgroup", w.cgroup)
+			s.retain(w, s.finishWatch(w, true), now)
+		}
+		s.mu.Unlock()
 	}
 }
 
@@ -414,7 +416,7 @@ func (s *Server) startWatch(conn uint64, uid uint32, cg string) (string, error) 
 	return w.id, nil
 }
 
-func (s *Server) endWatch(ctx context.Context, uid uint32, id string) (*Report, error) {
+func (s *Server) endWatch(ctx context.Context, uid uint32, id string, retain bool) (*Report, error) {
 	s.mu.Lock()
 	w := s.watches[id]
 	if w != nil && w.uid == uid {
@@ -423,6 +425,9 @@ func (s *Server) endWatch(ctx context.Context, uid uint32, id string) (*Report, 
 		s.mu.Lock()
 		if s.watches[id] == w {
 			r := s.finishWatch(w, !drained)
+			if retain {
+				s.retain(w, r, time.Now())
+			}
 			s.mu.Unlock()
 			return r, nil
 		}
@@ -600,7 +605,7 @@ func (s *Server) answer(ctx context.Context, conn uint64, uid uint32, req Reques
 		}
 		return Response{OK: true, ID: id}
 	case "unwatch":
-		r, err := s.endWatch(ctx, uid, req.ID)
+		r, err := s.endWatch(ctx, uid, req.ID, req.Retain)
 		if err != nil {
 			return fail(err)
 		}

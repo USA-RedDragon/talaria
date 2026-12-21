@@ -54,6 +54,7 @@ type Request struct {
 	Version int    `json:"version,omitempty"`
 	Cgroup  string `json:"cgroup,omitempty"`
 	ID      string `json:"id,omitempty"`
+	Retain  bool   `json:"retain,omitempty"`
 }
 
 // Response is the service's answer line.
@@ -172,7 +173,11 @@ func (c *Client) Watch(ctx context.Context, cgroup string) (string, error) {
 // Unwatch ends the watch id once every event the kernel already has is
 // read, and returns what it found.
 func (c *Client) Unwatch(ctx context.Context, id string) (*Report, error) {
-	r, err := c.call(ctx, Request{Op: "unwatch", ID: id})
+	return c.unwatch(ctx, id, false)
+}
+
+func (c *Client) unwatch(ctx context.Context, id string, retain bool) (*Report, error) {
+	r, err := c.call(ctx, Request{Op: "unwatch", ID: id, Retain: retain})
 	if err != nil {
 		return nil, err
 	}

@@ -3,6 +3,7 @@
 package executor
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -29,6 +30,11 @@ func (*spooled) setDeadline(time.Time) {}
 func (*spooled) release()              {}
 func (*spooled) confirm(int64, int64)  {}
 func (*spooled) forget()               {}
+func (*spooled) forgetLateWatch()      {}
+
+func (*Spool) LateCollector(LateWatch) func(context.Context, bool) (*fstrack.Report, error) {
+	return func(context.Context, bool) (*fstrack.Report, error) { return nil, ErrNoSpool }
+}
 
 // NewSpool returns ErrNoSpool.
 func NewSpool(string, string, *Scope) (*Spool, error) { return nil, ErrNoSpool }

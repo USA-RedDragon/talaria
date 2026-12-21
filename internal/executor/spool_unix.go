@@ -45,17 +45,18 @@ import (
 //	holder.log  what went wrong in the holder, if anything
 //	trace       the file tracking watch of the command's cgroup, if any
 const (
-	specFile   = "spec.json"
-	stateFile  = "state.json"
-	stdinFile  = "stdin"
-	lockFile   = "lock"
-	pidFile    = "pid"
-	outFile    = "out"
-	exitFile   = "exit.json"
-	holderLog  = "holder.log"
-	traceFile  = "trace"
-	spoolV     = 1
-	holderWait = 30 * time.Second
+	specFile      = "spec.json"
+	stateFile     = "state.json"
+	stdinFile     = "stdin"
+	lockFile      = "lock"
+	pidFile       = "pid"
+	outFile       = "out"
+	exitFile      = "exit.json"
+	holderLog     = "holder.log"
+	traceFile     = "trace"
+	lateWatchFile = "late-watch.json"
+	spoolV        = 1
+	holderWait    = 30 * time.Second
 )
 
 // Poll intervals of a spooled command's output file: pollFirst after new
@@ -152,8 +153,9 @@ type spooled struct {
 	trace, cg string
 	// late: the report may wait for the scope's survivors and for the
 	// units the command started (systemd-run --user).
-	late bool
-	busy func(cg string, holder int) bool
+	late      bool
+	lateWatch *LateWatch
+	busy      func(cg string, holder int) bool
 	// sp keeps the owner records; owner is who started the command.
 	sp       *Spool
 	owner    Owner
@@ -284,6 +286,15 @@ func (sp *Spool) start(id, shell string, req Request, out func([]byte), grace ti
 	}
 	s := &spooled{dir: dir, scope: sp.Scope, unit: unit, tracer: sp.Tracer, trace: trace, cg: cg, late: req.LateTrace, busy: sp.Busy, state: st,
 		sp: sp, owner: req.Owner, released: make(chan struct{})}
+	if trace != "" && req.LateDevice != "" {
+		w := LateWatch{Device: req.LateDevice, Watch: trace, Cgroup: cg, Cwd: req.Cwd, Holder: holderPID(dir), Owner: req.Owner}
+		if err := writeJSONFile(filepath.Join(dir, lateWatchFile), w); err != nil {
+			slog.Warn("Could not checkpoint the command's late watch", "id", id, "error", err)
+			s.late = false
+		} else {
+			s.lateWatch = &w
+		}
+	}
 	return s.run(pid, 0, out), nil
 }
 
@@ -440,6 +451,10 @@ func (sp *Spool) Adopt(a Adoptable, out func([]byte)) *Process {
 		released: make(chan struct{})}
 	if id, err := os.ReadFile(filepath.Join(a.dir, traceFile)); err == nil && sp.Tracer != nil {
 		s.trace = strings.TrimSpace(string(id))
+	}
+	var w LateWatch
+	if readJSONFile(filepath.Join(a.dir, lateWatchFile), &w) == nil && w.Watch != "" && w.Device != "" {
+		s.lateWatch = &w
 	}
 	if sp.Scope == nil {
 		s.unit = ""
@@ -674,15 +689,19 @@ const lateMax = 24 * time.Hour
 // lateEvery is how often the scope is looked at while it holds survivors.
 const lateEvery = 2 * time.Second
 
-// survivors reports whether the command's scope holds a process other than
-// the holder.
-func (s *spooled) survivors() bool {
+func holderPID(dir string) int {
 	holder := 0
-	if b, err := os.ReadFile(filepath.Join(s.dir, pidFile)); err == nil {
+	if b, err := os.ReadFile(filepath.Join(dir, pidFile)); err == nil {
 		if f := strings.Fields(string(b)); len(f) > 0 {
 			holder, _ = strconv.Atoi(f[0])
 		}
 	}
+	return holder
+}
+
+func (s *spooled) survivors() bool { return s.scopeBusy(holderPID(s.dir)) }
+
+func (s *spooled) scopeBusy(holder int) bool {
 	if s.busy != nil {
 		return s.busy(s.cg, holder)
 	}
@@ -722,12 +741,16 @@ type adoptedLister interface {
 // from the kernel's events, and records each one's owner the first time.
 // A tracer that cannot tell gives none.
 func (s *spooled) units() []fstrack.Unit {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return s.unitsContext(ctx)
+}
+
+func (s *spooled) unitsContext(ctx context.Context) []fstrack.Unit {
 	l, ok := s.tracer.(adoptedLister)
 	if !ok || s.trace == "" {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	us, err := l.Adopted(ctx, s.trace)
 	if err != nil {
 		slog.Debug("No units of the command from the file tracking service", "error", err)
@@ -786,12 +809,51 @@ func (s *spooled) finishLate(late chan<- *fstrack.Report, dir string) {
 	late <- withoutSpool(rep, dir)
 }
 
+func (s *spooled) forgetLateWatch() {
+	if s == nil || s.lateWatch == nil {
+		return
+	}
+	for _, name := range []string{traceFile, lateWatchFile} {
+		if err := os.Remove(filepath.Join(s.dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("Could not remove the late watch checkpoint", "dir", s.dir, "file", name, "error", err)
+			return
+		}
+	}
+}
+
+func (sp *Spool) LateCollector(w LateWatch) func(context.Context, bool) (*fstrack.Report, error) {
+	s := spooled{tracer: sp.Tracer, trace: w.Watch, cg: w.Cgroup, busy: sp.Busy, sp: sp, owner: w.Owner}
+	finish := s.tracer.Finish
+	if retained, ok := s.tracer.(interface {
+		FinishRetained(context.Context, string) (*fstrack.Report, error)
+	}); ok {
+		finish = retained.FinishRetained
+	}
+	return func(ctx context.Context, force bool) (*fstrack.Report, error) {
+		units := s.unitsContext(ctx)
+		running := s.scopeBusy(w.Holder) || s.unitsBusy(units)
+		if running && !force {
+			return nil, nil
+		}
+		rep, err := finish(ctx, w.Watch)
+		if err != nil || rep == nil {
+			return nil, err
+		}
+		r := withoutSpool(rep, sp.Dir)
+		r.Incomplete = r.Incomplete || running
+		return r, nil
+	}
+}
+
 func (s *spooled) end(p *Process, res Result) {
-	if s.trace != "" && s.tracer != nil && s.late && s.cg != "" && s.running() {
+	switch {
+	case s.lateWatch != nil:
+		res.LateWatch = s.lateWatch
+	case s.trace != "" && s.tracer != nil && s.late && s.cg != "" && s.running():
 		late := make(chan *fstrack.Report, 1)
 		res.Late = late
 		go s.finishLate(late, filepath.Dir(s.dir))
-	} else if s.trace != "" && s.tracer != nil {
+	case s.trace != "" && s.tracer != nil:
 		if !s.late || s.cg == "" {
 			s.units() // record the owners of the units it started
 		}

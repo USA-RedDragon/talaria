@@ -34,12 +34,12 @@ func TestSweptWatchCanBeFinishedByItsUID(t *testing.T) {
 				t.Fatal("expired orphan is still watched")
 			}
 			for _, uid := range []uint32{0, 1001} {
-				if r, err := s.endWatch(t.Context(), uid, w.id); r != nil || !errors.Is(err, ErrNoWatch) {
+				if r, err := s.endWatch(t.Context(), uid, w.id, false); r != nil || !errors.Is(err, ErrNoWatch) {
 					t.Fatalf("UID %d got report %+v, error %v", uid, r, err)
 				}
 			}
 			for range 2 {
-				r, err := s.endWatch(t.Context(), w.uid, w.id)
+				r, err := s.endWatch(t.Context(), w.uid, w.id, false)
 				if err != nil {
 					t.Fatalf("owner could not finish swept watch: %v", err)
 				}
@@ -62,15 +62,15 @@ func TestSweptWatchReportsExpireAndEvictOldest(t *testing.T) {
 		s.watches[id] = w
 		s.sweepOrphans(t.Context(), now.Add(time.Duration(i)*time.Millisecond))
 	}
-	if _, err := s.endWatch(t.Context(), 1000, "0"); !errors.Is(err, ErrNoWatch) {
+	if _, err := s.endWatch(t.Context(), 1000, "0", false); !errors.Is(err, ErrNoWatch) {
 		t.Fatalf("oldest watch was not evicted: %v", err)
 	}
 	last := strconv.Itoa(maxRetainedWatches)
-	if _, err := s.endWatch(t.Context(), 1000, last); err != nil {
+	if _, err := s.endWatch(t.Context(), 1000, last, false); err != nil {
 		t.Fatalf("newest report was not retained: %v", err)
 	}
 	s.sweepOrphans(t.Context(), now.Add(2*retainedWatchTTL))
-	if _, err := s.endWatch(t.Context(), 1000, last); !errors.Is(err, ErrNoWatch) {
+	if _, err := s.endWatch(t.Context(), 1000, last, false); !errors.Is(err, ErrNoWatch) {
 		t.Fatalf("expired watch was not evicted: %v", err)
 	}
 }

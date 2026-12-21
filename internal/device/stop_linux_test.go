@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/USA-RedDragon/talaria/internal/executor"
 	"github.com/USA-RedDragon/talaria/protocol"
 	"github.com/coder/websocket"
 )
@@ -26,28 +25,10 @@ func TestStopDoesNotWaitForLateTraces(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	root := filepath.Join(dir, "work")
-	for _, d := range []string{root, filepath.Join(dir, "spool"), filepath.Join(dir, "bin")} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for name, body := range map[string]string{
-		"systemd-run": "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
-		"systemctl":   "#!/bin/sh\nexit 0\n",
-	} {
-		if err := os.WriteFile(filepath.Join(dir, "bin", name), []byte(body), 0o700); err != nil { //nolint:gosec // a script of this test
-			t.Fatal(err)
-		}
-	}
-	exe, err := os.Executable()
-	if err != nil {
+	if err := os.Mkdir(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	scope := &executor.Scope{SystemdRun: filepath.Join(dir, "bin", "systemd-run"), Systemctl: filepath.Join(dir, "bin", "systemctl"), MemoryMax: 64 << 20}
-	sp, err := executor.NewSpool(filepath.Join(dir, "spool"), exe, scope)
-	if err != nil {
-		t.Fatal(err)
-	}
+	sp := durableTraceSpool(t, dir)
 	sp.Tracer = lateTracer{path: filepath.Join(root, "out")}
 	// The background job never ends during the test.
 	sp.Busy = func(string, int) bool { return true }
@@ -78,7 +59,7 @@ func TestStopDoesNotWaitForLateTraces(t *testing.T) {
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	opts := options(t, srv.URL, root)
-	opts.Spool, opts.Scope = sp, scope
+	opts.Spool, opts.Scope = sp, sp.Scope
 	d := startDaemon(t, opts)
 	wait(t, exited)
 

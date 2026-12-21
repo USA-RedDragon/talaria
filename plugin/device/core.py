@@ -44,6 +44,7 @@ TYPE_KILL = "kill"
 TYPE_OUTPUT = "output"
 TYPE_EXIT = "exit"
 TYPE_TRACE = "trace"
+TYPE_TRACE_ACK = "trace_ack"
 TYPE_DISK = "disk"  # Wire constant only: the hub consumes this frame before the device leg.
 TYPE_PING = "ping"
 TYPE_PONG = "pong"
@@ -64,6 +65,7 @@ CAPABILITY_FILE_READ = "file_read"
 CAPABILITY_CREATED = "created"
 # A command whose scope outlives it (a background job) gets its trace in a later ``trace`` message (section 4.12).
 CAPABILITY_LATE_TRACE = "late_trace"
+CAPABILITY_LATE_TRACE_ACK = "late_trace_ack"
 # Who started a command, and which command a process belongs to (section 4.13).
 CAPABILITY_PROC_OWNER = "proc_owner"
 # Remove a path without a command or a spool folder: works on a full disk (section 4.14).
@@ -87,7 +89,8 @@ FILE_CHANGED = "changed"
 FILE_FAILED = "failed"
 FILE_CANCELLED = "cancelled"
 CAPABILITIES = frozenset({CAPABILITY_BROWSER, CAPABILITY_MCP, CAPABILITY_DETACH, CAPABILITY_FILE_READ,
-                          CAPABILITY_CREATED, CAPABILITY_LATE_TRACE, CAPABILITY_PROC_OWNER, CAPABILITY_FILE_REMOVE})
+                          CAPABILITY_CREATED, CAPABILITY_LATE_TRACE, CAPABILITY_LATE_TRACE_ACK,
+                          CAPABILITY_PROC_OWNER, CAPABILITY_FILE_REMOVE})
 
 BROWSER_NOT_CONNECTED = "not_connected"
 BROWSER_REFUSED = "refused"
@@ -608,6 +611,7 @@ class DeviceProcess:
         self.trace: Optional[dict] = None
         # Called with the parsed trace when it comes after the exit (a background job's), see on_message.
         self.late: Optional[Callable[[dict], None]] = None
+        self.late_durable = False
         self._lock = threading.Lock()
         threading.Thread(target=self._pump, name=f"device-pump-{request_id[:8]}", daemon=True).start()
 
@@ -908,6 +912,9 @@ class Hub:
         self._parked: dict[str, dict[str, DeviceProcess]] = {}
         # (device id, command id) -> recorder of a trace that follows the command's exit.
         self._late: dict[tuple[str, str], Callable[[dict], None]] = {}
+        self._late_store = (_load_sibling("hermes_device_late_trace", "late_trace.py").LateTraceStore(
+            state_path.with_name("late-traces.sqlite3")) if state_path is not None else None)
+        self._late_active: set[tuple[str, str]] = set()
         self._park_timers: dict[str, tuple[threading.Timer, object]] = {}
         # Commands the plugin killed. A resume never lists them, so the device kills them too.
         self._killed: set[str] = set()
@@ -1231,7 +1238,11 @@ class Hub:
                 _load_sibling("hermes_device_files", "files.py").on_result(conn, msg)
             return
         if kind == TYPE_TRACE and isinstance(rid, str):
-            self._on_late_trace(conn, rid, msg)
+            if msg.get("ack") is True:
+                if CAPABILITY_LATE_TRACE_ACK in conn.capabilities:
+                    self._on_durable_late_trace(conn, rid, parse_trace(msg.get("trace")))
+            else:
+                self._on_late_trace(conn, rid, msg)
             return
         if kind not in (TYPE_OUTPUT, TYPE_EXIT) or not isinstance(rid, str):
             return
@@ -1263,7 +1274,10 @@ class Hub:
         # names no process, so it holds what other chats, the user and builds made too (tools/created_paths.py).
         # A trace is kept: the device's helper saw the command's own processes create those paths.
         proc.trace = parse_trace(msg.get("trace"))
-        if proc.trace is not None and proc.late is not None:
+        if proc.late_durable:
+            if proc.trace is not None:
+                self._on_durable_late_trace(conn, rid, proc.trace)
+        elif proc.trace is not None and proc.late is not None:
             # A background job that ended before its start command: the trace came with the exit.
             self._run_late(proc.late, proc.trace, rid)
         elif proc.trace is None and proc.late is not None and CAPABILITY_LATE_TRACE in conn.capabilities:
@@ -1286,6 +1300,34 @@ class Hub:
         if late is None or trace is None:
             return
         self._run_late(late, trace, rid)
+
+    def _on_durable_late_trace(self, conn: DeviceConn, rid: str, trace: Optional[dict]) -> None:
+        store = self._late_store
+        if store is None or trace is None or not re.fullmatch(r"[0-9a-f]{32}", rid):
+            return
+        key = (conn.device_id, rid)
+        with self._lock:
+            if self._devices.get(conn.device_id) is not conn or key in self._late_active or len(self._late_active) >= 16:
+                return
+            self._late_active.add(key)
+
+        def run() -> None:
+            try:
+                if store.record(*key, trace):
+                    conn.send({"type": TYPE_TRACE_ACK, "id": rid})
+            except Exception:
+                logger.warning("device: late trace %s was not acknowledged", rid, exc_info=True)
+            finally:
+                with self._lock:
+                    self._late_active.discard(key)
+
+        thread = threading.Thread(target=run, name=f"device-late-{rid[:8]}", daemon=True)
+        try:
+            thread.start()
+        except RuntimeError:
+            with self._lock:
+                self._late_active.discard(key)
+            logger.warning("device: could not start late trace recorder", exc_info=True)
 
     @staticmethod
     def _run_late(late: Callable[[dict], None], trace: dict, rid: str) -> None:
@@ -1587,6 +1629,15 @@ class Hub:
             msg["stdin"] = stdin
         if late is not None and CAPABILITY_LATE_TRACE in conn.capabilities:
             msg["late_trace"] = True
+            if (isinstance(late, LateRecorder) and self._late_store is not None
+                    and CAPABILITY_LATE_TRACE_ACK in conn.capabilities):
+                try:
+                    route = late.route(conn.home if posixpath.isabs(conn.home or "") else "")
+                    proc.late_durable = bool(route and self._late_store.register(conn.device_id, rid, route))
+                except Exception:
+                    logger.warning("device: could not persist late trace route %s", rid, exc_info=True)
+                if proc.late_durable:
+                    msg["late_trace_durable"] = True
         if owner and CAPABILITY_PROC_OWNER in conn.capabilities:
             msg["owner"] = owner
         try:
@@ -4020,6 +4071,15 @@ def _make_yield_to_background_handler(original):
     return yield_to_background_handler
 
 
+@dataclass(frozen=True)
+class LateRecorder:
+    record: Callable[[dict], None]
+    route: Callable[[str], Optional[dict]]
+
+    def __call__(self, trace: dict) -> None:
+        self.record(trace)
+
+
 def late_recorder(agent: Any, env: Any, command: str, cwd: Optional[str], bound: Optional[str]) -> Callable[[dict], None]:
     """What a background job's trace, which comes after the start command's exit, records for ``agent``: the same
     traced paths a foreground terminal command records (tools/created_paths.py ``record_command``)."""
@@ -4043,7 +4103,16 @@ def late_recorder(agent: Any, env: Any, command: str, cwd: Optional[str], bound:
         record_vanished = getattr(created_paths, "record_vanished", None)  # a Hermes older than this has none
         if record_vanished is not None:
             record_vanished(agent, command, result, probe)
-    return record
+    def route(home: str) -> Optional[dict]:
+        from tools import created_paths
+        chat = created_paths.chat_key(agent)
+        if not chat:
+            return None
+        return {"chat": chat, "by": created_paths.creator_id(agent),
+                "parent": getattr(agent, "_parent_subagent_id", None), "task": created_paths.task_name(agent),
+                "command": command, "cwd": cwd, "bound": bound, "home": home}
+
+    return LateRecorder(record, route)
 
 
 def _current_late_recorder(env: Any, command: str, cwd: Optional[str]) -> Optional[Callable[[dict], None]]:

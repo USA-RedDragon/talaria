@@ -164,7 +164,8 @@ type Client struct {
 	opts Options
 
 	// late is the leg that takes late traces, nil without one.
-	late atomic.Pointer[session]
+	late       atomic.Pointer[session]
+	traceSpool *lateTraceSpool
 
 	// startMu guards lastStart, the time of the last Firefox start.
 	startMu   sync.Mutex
@@ -286,7 +287,16 @@ func New(opts Options) (*Client, error) {
 		opts.MaxVersion = protocol.Version
 	}
 	opts.MaxBackoff = max(opts.MaxBackoff, opts.MinBackoff)
-	return &Client{opts: opts, cmds: map[string]*command{}, sweep: make(chan struct{}, 1), stopping: make(chan struct{})}, nil
+	c := &Client{opts: opts, cmds: map[string]*command{}, sweep: make(chan struct{}, 1), stopping: make(chan struct{})}
+	if opts.Spool != nil {
+		q, err := openLateTraceSpool(opts.Spool.Dir)
+		if err != nil {
+			slog.Warn("Could not open the late file tracking spool", "error", err)
+		} else {
+			c.traceSpool = q
+		}
+	}
+	return c, nil
 }
 
 func setDefault(d *time.Duration, v time.Duration) {
@@ -310,8 +320,11 @@ func (c *Client) Hello() protocol.Hello {
 	if c.opts.Spool != nil {
 		h.Capabilities = append(h.Capabilities, protocol.CapabilityProcOwner)
 	}
-	if c.opts.Spool != nil && c.opts.Spool.Tracer != nil {
+	if c.opts.Spool != nil && (c.opts.Spool.Tracer != nil || c.traceSpool != nil && c.traceSpool.hasReports()) {
 		h.Capabilities = append(h.Capabilities, protocol.CapabilityLateTrace)
+		if c.traceSpool != nil {
+			h.Capabilities = append(h.Capabilities, protocol.CapabilityLateTraceAck)
+		}
 	}
 	if ws := c.opts.WinShell; ws != nil {
 		h.Shell, h.TempDir, h.Home = ws.Kind, ws.ToWire(h.TempDir), ws.ToWire(h.Home)
@@ -339,6 +352,9 @@ func (c *Client) Hello() protocol.Hello {
 func (c *Client) Run(ctx context.Context) error {
 	sctx, stopSweep := context.WithCancel(ctx)
 	c.wg.Go(func() { c.sweeper(sctx) })
+	if c.traceSpool != nil {
+		c.wg.Go(func() { c.collectLateTraces(sctx) })
+	}
 	c.adopt(ctx)
 	stopped := false
 	defer func() {
@@ -456,7 +472,9 @@ type session struct {
 	fileRead  bool
 	fileCalls map[string]context.CancelFunc
 	// lateTrace is true when the leg negotiated protocol.CapabilityLateTrace.
-	lateTrace bool
+	lateTrace    bool
+	lateTraceAck bool
+	deviceID     string
 	// fileRemove is true when the leg negotiated protocol.CapabilityFileRemove.
 	fileRemove bool
 	// procOwner is true when the leg negotiated protocol.CapabilityProcOwner.
@@ -613,7 +631,13 @@ func (c *Client) serveOnce(ctx context.Context) (time.Duration, error) {
 	s.mcp = c.opts.MCP != nil && slices.Contains(c.Hello().Capabilities, protocol.CapabilityMCP) &&
 		slices.Contains(welcome.Capabilities, protocol.CapabilityMCP)
 	s.fileRead = !c.opts.NoFileRead && slices.Contains(welcome.Capabilities, protocol.CapabilityFileRead)
+	s.deviceID = welcome.DeviceID
 	s.lateTrace = slices.Contains(welcome.Capabilities, protocol.CapabilityLateTrace)
+	s.lateTraceAck = s.lateTrace && s.deviceID != "" && slices.Contains(welcome.Capabilities, protocol.CapabilityLateTraceAck) &&
+		slices.Contains(c.Hello().Capabilities, protocol.CapabilityLateTraceAck)
+	if s.lateTraceAck {
+		s.wg.Go(func() { s.deliverLateTraces(connCtx) })
+	}
 	s.procOwner = slices.Contains(welcome.Capabilities, protocol.CapabilityProcOwner)
 	s.fileRemove = slices.Contains(welcome.Capabilities, protocol.CapabilityFileRemove)
 	if s.lateTrace {
@@ -729,6 +753,13 @@ func (s *session) readLoop(ctx context.Context) error {
 			continue
 		}
 		switch env.Type {
+		case protocol.TypeTraceAck:
+			var ack protocol.TraceAck
+			if s.lateTraceAck && json.Unmarshal(data, &ack) == nil {
+				if err := s.c.traceSpool.ack(lateTraceKey{Device: s.deviceID, ID: ack.ID}); err != nil {
+					slog.Warn("Could not acknowledge a late file tracking report", "id", ack.ID, "error", err)
+				}
+			}
 		case protocol.TypeExec:
 			var req protocol.Exec
 			if err := json.Unmarshal(data, &req); err != nil {
@@ -1220,10 +1251,13 @@ func (c *Client) wait(ctx context.Context, cmd *command, p *executor.Process) {
 		if res.Trace != nil {
 			exit.Trace = traceMessage(res.Trace, c.traceContext(cmd.cwd))
 		}
+		if res.LateWatch != nil {
+			c.queueLateWatch(cmd, p, res.LateWatch)
+		}
+		c.finished(cmd, exit)
 		if res.Late != nil {
 			c.wg.Go(func() { c.sendLate(cmd, res.Late) })
 		}
-		c.finished(cmd, exit)
 		if res.OOM {
 			slog.Warn("Command killed: out of memory", "id", cmd.id, "memory_max", res.MemoryMax)
 		}
@@ -1406,6 +1440,9 @@ func (c *Client) exec(ctx context.Context, s *session, req protocol.Exec) {
 		LateTrace: s.lateTrace && req.LateTrace,
 		Owner:     ownerOf(req.Owner),
 		Cmd:       req.Cmd, Cwd: cwd, Login: req.Login, Timeout: timeout, Stdin: req.Stdin, Env: c.opts.Env, Scope: c.opts.Scope,
+	}
+	if ereq.LateTrace && req.LateTraceDurable && s.lateTraceAck {
+		ereq.LateDevice = s.deviceID
 	}
 	if ws := c.opts.WinShell; ws != nil {
 		ereq.Argv, ereq.Env = ws.Argv, append(append([]string(nil), c.opts.Env...), ws.Env()...)
