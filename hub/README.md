@@ -691,7 +691,7 @@ Configuration is read from `config.yaml` in the working directory, or from the f
 
 ## Development
 
-Go <!-- docgen:gomod field=go -->`1.27.2`<!-- /docgen:gomod --> or later.
+Go <!-- docgen:gomod field=go -->`1.27.5`<!-- /docgen:gomod --> or later.
 
 ```sh
 go generate ./...
