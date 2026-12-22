@@ -180,4 +180,24 @@ func TestFailedResumeBacksOff(t *testing.T) {
 	}
 }
 
+func TestInputDoesNotInheritViewerResumeFailure(t *testing.T) {
+	t.Parallel()
+	e := setup(t, service.Options{StallAfter: 100 * time.Millisecond, CallTimeout: 150 * time.Millisecond,
+		LongCallTimeout: 300 * time.Millisecond})
+	e.gw.SetCapabilities("resume-for-input-v1")
+	e.gw.SlowResume(func(string) time.Duration { return 700 * time.Millisecond })
+	ctx := context.Background()
+	if _, stop, err := e.svc.Attach(ctx, userAlice, backendPC, sLive, 0); err == nil {
+		stop()
+		t.Fatal("viewer unexpectedly attached")
+	}
+	e.gw.SlowResume(nil)
+	if res, err := e.svc.Prompt(ctx, userAlice, backendPC, sLive, "deliver"); err != nil || res.Held {
+		t.Fatalf("prompt failed after viewer timeout: %+v, %v", res, err)
+	}
+	if n := calls(e, gateway.MethodPromptSubmit); n != 1 {
+		t.Fatalf("got %d submits, want one", n)
+	}
+}
+
 const tokensAnswer = "Tokens: 42"

@@ -2001,7 +2001,7 @@ func (b *backend) ensure(ctx context.Context, ls *live) (*gateway.Client, error)
 	recovering := ls.client != nil && !stale
 	epoch, last, oldSub := ls.epoch, ls.gwSeq, ls.subID
 	ls.mu.Unlock()
-	if err := b.resumeBackoff(ls.id); err != nil {
+	if err := b.resumeBackoff(ls.id); err != nil && ctx.Value(inputResumeKey{}) != true {
 		// Hermes did not answer the last resume in time: do not send another
 		// before the backoff ends. Every viewer shares this answer.
 		ls.abort()
