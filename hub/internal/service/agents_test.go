@@ -12,6 +12,49 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/service"
 )
 
+func TestInputResumePriority(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                  string
+		capable, input, agent bool
+	}{
+		{"prompt", true, true, false},
+		{"agent", true, true, true},
+		{"viewer", true, false, false},
+		{"old gateway", false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t, service.Options{})
+			if tc.capable {
+				e.gw.SetCapabilities(gateway.CapResumeTail, "resume-for-input-v1")
+			}
+			ctx := context.Background()
+			var err error
+			switch {
+			case tc.agent:
+				_, err = e.svc.SubmitAgent(ctx, backendPC, sLive, "hermes-hub-agent-am_1", peerText, false)
+			case tc.input:
+				_, err = e.svc.Prompt(ctx, userAlice, backendPC, sLive, "deliver")
+			default:
+				_, err = e.svc.PendingInputs(ctx, userAlice, backendPC, sLive)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range e.gw.Calls() {
+				if c.Method == gateway.MethodSessionResume {
+					v, ok := c.Params["for_input"]
+					if ok != (tc.capable && tc.input) || (ok && v != true) {
+						t.Fatalf("resume = %v", c.Params)
+					}
+					return
+				}
+			}
+			t.Fatal("no resume")
+		})
+	}
+}
+
 func TestSubmitAgent(t *testing.T) {
 	t.Parallel()
 	e := setup(t, service.Options{})

@@ -791,9 +791,12 @@ func (b *backend) waitHeld(ctx context.Context, sessionID string) bool {
 	return true
 }
 
+type inputResumeKey struct{}
+
 // submit sends one prompt.submit. Hermes answers a repeated submission ID
 // with the admission it already has, so a retry never runs a prompt twice.
 func (b *backend) submit(ctx context.Context, sessionID, id, text string, atts []gateway.Attachment, displayKind string) (gateway.Receipt, error) {
+	ctx = context.WithValue(ctx, inputResumeKey{}, true)
 	ls, err := b.session(ctx, sessionID)
 	if err != nil {
 		return gateway.Receipt{}, err

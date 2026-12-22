@@ -79,6 +79,7 @@ func (b *backend) stage(ctx context.Context, user, sessionID, text string, files
 	default:
 		return "", nil, "", errBusyUploads
 	}
+	ctx = context.WithValue(ctx, inputResumeKey{}, true)
 	ls, err := b.session(ctx, sessionID)
 	if err != nil {
 		return "", nil, "", stageError("the attachments", err)

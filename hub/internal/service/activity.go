@@ -417,10 +417,12 @@ func (b *backend) capable(ctx context.Context, c *gateway.Client, capability str
 // tail window when the gateway takes it, else the whole transcript (an
 // older Hermes refuses a parameter it does not know).
 func (b *backend) resumeParams(ctx context.Context, c *gateway.Client, sessionID string) gateway.ResumeParams {
+	p := gateway.ResumeParams{SessionID: sessionID}
 	if b.capable(ctx, c, gateway.CapResumeTail) {
-		return gateway.TailResumeParams(sessionID)
+		p = gateway.TailResumeParams(sessionID)
 	}
-	return gateway.ResumeParams{SessionID: sessionID}
+	p.ForInput = ctx.Value(inputResumeKey{}) == true && b.capable(ctx, c, gateway.CapResumeForInput)
+	return p
 }
 
 // Todos reads the stored to-do list of the session, or of one of its

@@ -100,6 +100,7 @@ func (s *Service) submitAgent(ctx context.Context, b *backend, sessionID, id, te
 	if b.heldCount(sessionID) > 0 {
 		return gateway.Receipt{}, errAgentHeld
 	}
+	ctx = context.WithValue(ctx, inputResumeKey{}, true)
 	ls, err := b.session(ctx, sessionID)
 	if err != nil {
 		return gateway.Receipt{}, refusal(err)

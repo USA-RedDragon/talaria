@@ -231,6 +231,7 @@ type CreateParams struct {
 // ResumeParams is session.resume's params.
 type ResumeParams struct {
 	SessionID string `json:"session_id"`
+	ForInput  bool   `json:"for_input,omitempty"`
 	// TailRows and TailBytes bound the rows the snapshot holds to the
 	// newest ones (the rows' JSON within TailBytes); Hermes flags the
 	// first row archived_truncated, with its row_id, when it left older
@@ -244,6 +245,8 @@ type ResumeParams struct {
 // CapResumeTail is the runtime.describe capability of a Hermes whose
 // session.resume takes tail_rows and tail_bytes.
 const CapResumeTail = "resume-tail-window-v1"
+
+const CapResumeForInput = "resume-for-input-v1"
 
 // Resume window: how much of a chat's tail session.resume answers. A
 // 30,000-row chat answered 12.8 MB per viewer, whose encoding held
