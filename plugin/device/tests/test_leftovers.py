@@ -75,6 +75,15 @@ class LeftoversTests(unittest.TestCase):
         legacy = types.SimpleNamespace(_covered=cp._covered)
         self.assertEqual(self.leftovers._live(legacy, data), entries)
 
+    def test_listing_prefers_visible_rows_without_loading_the_ledger(self):
+        path = self.make("small", 10)
+        original = cp.load("chat-1")
+        with mock.patch.object(cp, "load_listing", return_value=original, create=True) as listing, \
+                mock.patch.object(cp, "load", side_effect=AssertionError("cloned ledger")):
+            result = self.leftovers.list_items("chat-1", refresh=False)
+        listing.assert_called_once_with("chat-1")
+        self.assertEqual(result["items"][0]["path"], path)
+
     def test_list_is_biggest_first_with_task_names(self):
         small = self.make("small", 10)
         big = self.make("big", 50000, "sa-0-abc", "Build file tracking for the hub")

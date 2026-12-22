@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Mapping
 from typing import Any, Optional
 
 logger = logging.getLogger("hermes_device.leftovers")
@@ -244,9 +245,9 @@ def wait_refreshed(timeout: float) -> bool:
     return _IDLE.wait(timeout)
 
 
-def _item(e: dict, chat: str, tip: str, title: str, names: dict, machine: str) -> dict:
+def _item(e: Mapping, chat: str, tip: str, title: str, names: Mapping, machine: str) -> dict:
     by = str(e.get("by") or "")
-    decision = e.get("decision") if isinstance(e.get("decision"), dict) else None
+    decision = e.get("decision") if isinstance(e.get("decision"), Mapping) else None
     return {
         "chat": chat, "session_id": tip, "chat_title": title, "path": e["path"], "dir": bool(e.get("dir")),
         "size": int(e.get("size") or 0), "time": float(e.get("time") or 0), "by": by,
@@ -286,9 +287,10 @@ def list_items(session_id: str = "", refresh: bool = True) -> dict:
     chats = [_session_chat(db, session_id)] if session_id else store.chats()
     items: list[dict] = []
     stale: list[str] = []
+    listing = getattr(store, "load_listing", None)
     for chat in chats:
-        data = store.load(chat)
-        live = _live(store, data)
+        data = listing(chat) if listing else store.load(chat)
+        live = data["entries"] if listing else _live(store, data)
         if not live:
             continue
         if refresh:
