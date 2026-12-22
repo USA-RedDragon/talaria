@@ -200,4 +200,41 @@ func TestInputDoesNotInheritViewerResumeFailure(t *testing.T) {
 	}
 }
 
+func TestInputPromotesAlreadySentViewerResume(t *testing.T) {
+	t.Parallel()
+	e := setup(t, service.Options{})
+	e.gw.SetCapabilities("resume-for-input-v1")
+	started := make(chan struct{}, 1)
+	e.gw.SlowResume(func(string) time.Duration {
+		started <- struct{}{}
+		return 500 * time.Millisecond
+	})
+	ctx := context.Background()
+	view := make(chan error, 1)
+	go func() {
+		_, err := e.svc.PendingInputs(ctx, userAlice, backendPC, sLive)
+		view <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no viewer resume")
+	}
+	if _, err := e.svc.Prompt(ctx, userAlice, backendPC, sLive, "deliver"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-view; err != nil {
+		t.Fatal(err)
+	}
+	if calls(e, gateway.MethodSessionResume) != 1 || calls(e, gateway.MethodPromptSubmit) != 1 {
+		t.Fatal("duplicated resume or input")
+	}
+	for _, c := range e.gw.Calls() {
+		if c.Method == "$/prioritizeResume" && c.Params["session_id"] == sLive && c.Params["request_id"] != nil {
+			return
+		}
+	}
+	t.Fatal("input waited behind the viewer instead of promoting its outstanding resume")
+}
+
 const tokensAnswer = "Tokens: 42"

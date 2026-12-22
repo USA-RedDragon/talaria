@@ -1975,6 +1975,20 @@ func (b *backend) sessionOnce(ctx context.Context, id string) (*live, error) {
 // after a lost connection a replay through session.events.since and then a
 // resume.
 func (b *backend) ensure(ctx context.Context, ls *live) (*gateway.Client, error) {
+	if ctx.Value(inputResumeKey{}) == true {
+		ls.mu.Lock()
+		ls.inputWaiters++
+		if ls.promoteResume != nil {
+			close(ls.promoteResume)
+			ls.promoteResume = nil
+		}
+		ls.mu.Unlock()
+		defer func() {
+			ls.mu.Lock()
+			ls.inputWaiters--
+			ls.mu.Unlock()
+		}()
+	}
 	ls.opMu.Lock()
 	defer ls.opMu.Unlock()
 	c, err := b.conn(ctx)
@@ -2024,7 +2038,7 @@ func (b *backend) ensure(ctx context.Context, ls *live) (*gateway.Client, error)
 			}
 			ls.mu.Unlock()
 			var snap gateway.Snapshot
-			if err := c.Call(rctx, gateway.MethodSessionResume, b.resumeParams(rctx, c, ls.id), &snap); err != nil {
+			if err := ls.resume(rctx, c, &snap); err != nil {
 				err = b.noteResume(ls.id, err)
 				ls.abort()
 				return nil, err
@@ -2052,7 +2066,7 @@ func (b *backend) ensure(ctx context.Context, ls *live) (*gateway.Client, error)
 		}
 	}
 	var snap gateway.Snapshot
-	if err := c.Call(rctx, gateway.MethodSessionResume, b.resumeParams(rctx, c, ls.id), &snap); err != nil {
+	if err := ls.resume(rctx, c, &snap); err != nil {
 		err = b.noteResume(ls.id, err)
 		ls.abort()
 		return nil, err

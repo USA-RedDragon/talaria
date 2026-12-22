@@ -24,6 +24,7 @@ func TestInputResumePriority(t *testing.T) {
 		{"old gateway", false, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			e := setup(t, service.Options{})
 			if tc.capable {
 				e.gw.SetCapabilities(gateway.CapResumeTail, "resume-for-input-v1")

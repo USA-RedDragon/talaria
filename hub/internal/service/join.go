@@ -107,7 +107,7 @@ func (ls *live) readView() ([]hub.Event, hub.Cursor) {
 	ctx, cancel := b.longTimeout(b.svc.ctx)
 	defer cancel()
 	var snap gateway.Snapshot
-	err := c.Call(ctx, gateway.MethodSessionResume, b.resumeParams(ctx, c, ls.id), &snap)
+	err := ls.resume(ctx, c, &snap)
 	if b.noteResume(ls.id, err) != nil {
 		return nil, hub.Cursor{}
 	}

@@ -230,8 +230,9 @@ type CreateParams struct {
 
 // ResumeParams is session.resume's params.
 type ResumeParams struct {
-	SessionID string `json:"session_id"`
-	ForInput  bool   `json:"for_input,omitempty"`
+	SessionID string          `json:"session_id"`
+	ForInput  bool            `json:"for_input,omitempty"`
+	Promote   <-chan struct{} `json:"-"`
 	// TailRows and TailBytes bound the rows the snapshot holds to the
 	// newest ones (the rows' JSON within TailBytes); Hermes flags the
 	// first row archived_truncated, with its row_id, when it left older

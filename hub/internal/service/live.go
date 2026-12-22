@@ -27,7 +27,9 @@ type live struct {
 	opMu   sync.Mutex
 	client *gateway.Client
 
-	mu sync.Mutex
+	mu            sync.Mutex
+	inputWaiters  int
+	promoteResume chan struct{}
 	// subImages are the images the chat's subagents looked at, as their
 	// steps named them: a step's card asks for the file through this chat,
 	// whose own rows never name it (ls.mu; see noteSubagentImages).

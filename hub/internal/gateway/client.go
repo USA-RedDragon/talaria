@@ -623,17 +623,28 @@ func (c *Client) Call(ctx context.Context, method string, params, out any) error
 		}
 		return fmt.Errorf("%s: %w", method, err)
 	}
+	resume, _ := params.(ResumeParams)
+	if resume.Promote != nil {
+		select {
+		case <-resume.Promote:
+			notice, encodeErr := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "$/prioritizeResume",
+				"params": map[string]any{"session_id": resume.SessionID, "request_id": id}})
+			if encodeErr == nil && ctx.Err() == nil {
+				c.writeMu.Lock()
+				err = c.conn.Write(ctx, websocket.MessageText, notice)
+				c.writeMu.Unlock()
+				if err != nil {
+					c.fail(fmt.Errorf("prioritize resume: %w", err))
+				}
+			}
+		case a := <-ch:
+			return decodeAnswer(method, a, out)
+		case <-ctx.Done():
+		}
+	}
 	select {
 	case a := <-ch:
-		if a.err != nil {
-			return fmt.Errorf("%s: %w", method, a.err)
-		}
-		if out != nil && len(a.result) > 0 {
-			if err := json.Unmarshal(a.result, out); err != nil {
-				return fmt.Errorf("%s: decode result: %w", method, err)
-			}
-		}
-		return nil
+		return decodeAnswer(method, a, out)
 	case <-ctx.Done():
 		c.mu.Lock()
 		delete(c.pending, id)
@@ -656,6 +667,18 @@ func (c *Client) Call(ctx context.Context, method string, params, out any) error
 		}
 		return fmt.Errorf("%s: %w", method, ctx.Err())
 	}
+}
+
+func decodeAnswer(method string, a answer, out any) error {
+	if a.err != nil {
+		return fmt.Errorf("%s: %w", method, a.err)
+	}
+	if out != nil && len(a.result) > 0 {
+		if err := json.Unmarshal(a.result, out); err != nil {
+			return fmt.Errorf("%s: decode result: %w", method, err)
+		}
+	}
+	return nil
 }
 
 // stall ends a connection whose gateway left a request unanswered for

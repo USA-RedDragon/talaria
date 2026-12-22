@@ -413,6 +413,26 @@ func (b *backend) capable(ctx context.Context, c *gateway.Client, capability str
 	return slices.Contains(b.caps, capability)
 }
 
+func (ls *live) resume(ctx context.Context, c *gateway.Client, snap *gateway.Snapshot) error {
+	p := ls.b.resumeParams(ctx, c, ls.id)
+	if !p.ForInput && ls.b.capable(ctx, c, gateway.CapResumeForInput) {
+		ls.mu.Lock()
+		if ls.inputWaiters > 0 {
+			p.ForInput = true
+		} else {
+			ls.promoteResume = make(chan struct{})
+			p.Promote = ls.promoteResume
+		}
+		ls.mu.Unlock()
+		defer func() {
+			ls.mu.Lock()
+			ls.promoteResume = nil
+			ls.mu.Unlock()
+		}()
+	}
+	return c.Call(ctx, gateway.MethodSessionResume, p, snap)
+}
+
 // resumeParams is session.resume's params for a session on c: with the
 // tail window when the gateway takes it, else the whole transcript (an
 // older Hermes refuses a parameter it does not know).
