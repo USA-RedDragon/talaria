@@ -11,6 +11,7 @@ const (
 	sonnet    = "Sonnet 5.5"
 	opus      = "claude-opus-5-5"
 	fable     = "claude-fable-5-2"
+	haiku     = "claude-haiku-5-5"
 	localID   = "custom:local"
 	caamKey   = "claude-api-caam"
 	jaamKey   = "claude-api-jaam"
@@ -44,7 +45,6 @@ func TestClaudeModelName(t *testing.T) {
 
 func TestArrangeModels(t *testing.T) {
 	t.Parallel()
-	const haiku = "claude-haiku-5-5"
 	ps := []hub.ModelProvider{
 		{ID: localID, Name: localName, Models: []hub.ModelChoice{{ID: qwen}}},
 		{ID: caamKey, Name: "Claude API (caam)", Models: []hub.ModelChoice{{ID: opus}}},
@@ -69,7 +69,7 @@ func TestArrangeModels(t *testing.T) {
 
 func TestArrangeModelsCreditsPool(t *testing.T) {
 	t.Parallel()
-	ids := []string{"claude-opus-4-8", "claude-sonnet-5-5", opus, "claude-haiku-5-5", fable, "claude-fable-5-1",
+	ids := []string{"claude-opus-4-8", "claude-sonnet-5-5", opus, haiku, fable, "claude-fable-5-1",
 		"claude-opus-5-6", "claude-sonnet-5-6"}
 	pooled := hub.ModelProvider{ID: hub.ClaudeCreditsProvider, Name: keysGroup}
 	for _, id := range ids {
@@ -80,7 +80,7 @@ func TestArrangeModelsCreditsPool(t *testing.T) {
 		{ID: caamKey, Name: "Claude API (caam)", Models: []hub.ModelChoice{{ID: opus}}},
 		pooled,
 		{ID: hub.ClaudePoolProvider, Name: claudeTop, Models: []hub.ModelChoice{{ID: sonnet1m}}},
-		{ID: jaamKey, Name: "Claude API (jaam)", Models: []hub.ModelChoice{{ID: "claude-haiku-5-5"}}},
+		{ID: jaamKey, Name: "Claude API (jaam)", Models: []hub.ModelChoice{{ID: haiku}}},
 	}
 	hub.ArrangeModels(ps)
 	order := make([]string, 0, len(ps))
@@ -111,7 +111,7 @@ func TestArrangeModelsCreditsPool(t *testing.T) {
 
 func TestArrangeModelsKeepsVersionedPoolIDs(t *testing.T) {
 	t.Parallel()
-	ids := []string{sonnet1m, opus, "claude-fable-5-1[1m]", "claude-haiku-5-5", fable, "claude-haiku-4-5-20251001",
+	ids := []string{sonnet1m, opus, "claude-fable-5-1[1m]", haiku, fable, "claude-haiku-4-5-20251001",
 		"claude-opus-4-8[1m]", "claude-mythos-5-1[1m]", "default", "claude-sonnet-5-6", "claude-opus-5-6[1m]"}
 	p := hub.ModelProvider{ID: hub.ClaudePoolProvider}
 	for _, id := range ids {
