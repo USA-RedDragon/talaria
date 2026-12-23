@@ -3,12 +3,13 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"math/rand/v2"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -617,9 +618,18 @@ func (c *Client) Call(ctx context.Context, method string, params, out any) error
 			return fmt.Errorf("%s: %w", method, ctx.Err())
 		case <-c.done:
 			return fmt.Errorf("%s: %w", method, c.Err())
-		case <-time.After(delay + rand.N(delay)): //nolint:gosec // jitter, not a security decision
+		case <-time.After(readBackoff(delay)):
 		}
 	}
+}
+
+// readBackoff spreads refused readers uniformly over [delay, 2*delay).
+func readBackoff(delay time.Duration) time.Duration {
+	jitter, err := rand.Int(rand.Reader, big.NewInt(int64(delay)))
+	if err != nil {
+		return delay
+	}
+	return delay + time.Duration(jitter.Int64())
 }
 
 // callOnce sends one frame and waits for its own answer.
