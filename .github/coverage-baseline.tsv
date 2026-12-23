@@ -114,7 +114,7 @@ internal/hermesbuild/launch.go	61	58
 internal/hermesbuild/relocate.go	38	31
 internal/hubapi/hubapi.go	124	108
 internal/legacy/legacy.go	8	8
-internal/mcp/mcp.go	504	436
+internal/mcp/mcp.go	504	438
 internal/mcp/mcptest/fake.go	121	98
 internal/oci/extract.go	130	106
 internal/oci/ocitest/ocitest.go	124	115
