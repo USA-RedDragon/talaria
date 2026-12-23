@@ -140,7 +140,6 @@ func contract() map[string][]string {
 			"'code': getattr(exc, 'wire_code', 4001), 'message': getattr(exc, 'wire_message', exc.reason),",
 			"if exc.reason in {'" + gateway.ReasonRevisionConflict + "', '" + gateway.ReasonStaleGeneration + "'}:",
 			"for key in ('revision', 'execution_generation'):",
-			"not params.get('include_hidden') and (row.get('hidden') or row.get('archived'))):",
 		},
 		"persistence/sqlite/authority/_runtime_guards.py": {
 			"raise AuthorityRefusal('" + gateway.ReasonUnknownExecution + "')",
@@ -282,7 +281,9 @@ func contract() map[string][]string {
 		},
 		"persistence/sqlite/conversation/_store/sessions.py": {`INTERNAL_LISTING_SOURCES = ("kanban", "tool", "oneshot")`},
 		"gateway/session_controls.py#live": {
-			"if row.get('source') in INTERNAL_LISTING_SOURCES or entry.closed or (",
+			`entries = [entry for entry in await live_entries(self.authority, self.actor)
+                   if entry.row.get('source') not in INTERNAL_LISTING_SOURCES and not entry.closed
+                   and (params.get('include_hidden') or not (entry.row.get('hidden') or entry.row.get('archived')))]`,
 			"'source': row.get('source'), 'started_at': row.get('started_at'),",
 		},
 		// The device gateway leg's allowlist (internal/device gatewayRules): where the gateway registers
@@ -381,16 +382,23 @@ func contract() map[string][]string {
 			"return {'found': found, 'subagent_id': sub}",
 			"if (set(params) - {'session_id', 'process_id', 'profile'} or not ref.session_id",
 			"raise AuthorityRefusal('process_not_found')",
-			"return {'subagents': [subagent_row(record) for record in records], 'delegations': [],\n" +
-				"                'finished': finished, 'finished_total': total, 'finished_next': after}",
-			"return {'processes': rows, 'finished_total': total, 'finished_next': after}",
+			`if kind == 'subagents':
+        return partial(_finished_roster, authority, target,
+                       [subagent_row(record) for record in records], params)`,
+			`finished, total, after = stored_value(authority, ('finished', target, active, limit, cursor), load)
+    return {'subagents': rows, 'delegations': [], 'finished': finished, 'finished_total': total, 'finished_next': after}`,
+			`return partial(_retained_rows, authority, physical_target(authority, ref), keys, owners, rows, params)`,
+			`page, total, more = retained_page(keys, owners, subagents, limit=params['finished_limit'], after=after)`,
+			`for exited, r in page if r['id'] not in shown]
+    last = page[-1] if page else None
+    cursor = encode_cursor('process', scope, last[0], last[1]['id']) if more and last else None
+    return {'processes': live_rows + rows, 'finished_total': total, 'finished_next': cursor}`,
 			"'started_at', 'status', 'tool_count', 'last_tool', 'accepting_steer',",
 			"rows = [{'session_id': p.id, 'command': p.command[:200],",
 			"'status': 'exited' if p.exited else 'running', 'exit_code': p.exit_code,",
 			"'started_epoch': p.started_at, 'exited_at': p.exited_at or None,",
 			"'completion_reason': p.completion_reason if p.exited else None,",
 			"'output_tail': p.output_buffer[-_PROCESS_TAIL_CHARS:]} for p in _owned_locked(registry, keys, owners)]",
-			"return rows + retained, total, after",
 		},
 		"gateway/session_tui_side.py": {
 			"return {'" + gateway.MethodPromptBackground + "': partial(background, connection),",
@@ -428,10 +436,42 @@ func contract() map[string][]string {
 		},
 		// Telegram topics: session.info refuses a deleted session with not_found, without a subscribe.
 		"gateway/session_controls.py#info": {
-			"        if set(params) != {'session_id'}:\n            raise AuthorityRefusal('invalid_params')\n        await self.authority.resolve(self.actor, ref)",
+			`async def info(self, ref, params):
+        from gateway.session_local_inventory import snapshot_info
+        if set(params) != {'session_id'}:
+            raise AuthorityRefusal('invalid_params')
+        authority = self.authority
+        live = getattr(authority, 'sessions', {}).get(ref.session_id)
+        if live is not None and live.source is not None:
+            generation = authority_persistence(authority).sessions.read_generation()
+            if live.info_generation == generation:
+                await authority.aauthorize(self.actor, ref, 'session:read')
+            else:
+                await authority.resolve(self.actor, ref)
+                live.info_generation = generation
+            return await snapshot_info(authority, ref, generation=generation)
+        else:
+            await authority.resolve(self.actor, ref)
+        return await snapshot_info(authority, ref, reuse=False)`,
 		},
-		"gateway/session_authority.py#exists": {"            row = store.sessions.get(ref.session_id)\n            if row is None:\n                raise AuthorityRefusal('not_found')"},
-		"gateway/run_turn_runner.py":          {`setattr(agent, TURN_BASE_ATTR, int(getattr(agent, "session_output_tokens", 0) or 0))`},
+		"gateway/session_authority.py#exists": {
+			`def _session_row(self, session_id):
+        pre = self._prefetched
+        if pre is not None and pre[0] == session_id:
+            return pre[2]
+        return authority_persistence(self).sessions.get(session_id)`,
+			"def _handle(self, ref):\n        row = self._session_row(ref.session_id)\n        if row is None:  # deleted after ``authorize``: the commit lands before the retirement runs\n            raise AuthorityRefusal('not_found')",
+			`async def resolve(self, actor, ref):
+        live = await self.aauthorize(actor, ref, 'session:read')
+        check = partial(self._check_history_access, actor, ref, live)
+        async with self._prepared_pending(ref, live, read_extra=check) as (current, _):
+            if not current:
+                raise AuthorityRefusal('not_found')
+            self._authorize_request(actor, ref, 'session:read')
+            self._authorize_live(actor, ref, live, 'session:read', history_checked=True)
+            return self._handle(ref)`,
+		},
+		"gateway/run_turn_runner.py": {`setattr(agent, TURN_BASE_ATTR, int(getattr(agent, "session_output_tokens", 0) or 0))`},
 		// The chat list's activity time: session.list with picker.
 		"tui_gateway/contracts/canonical_sessions.py#picker":       {"    picker: bool = False", "    last_active_at: float | None = None"},
 		"tui_gateway/contracts/canonical_sessions.py#inflight":     {"    inflight_reply: CanonicalInflightReply | None = None", "class CanonicalInflightReply(Result):\n    text: str\n    sequence: int"},

@@ -39,10 +39,14 @@ func HermesSource(t *testing.T, marker string) string {
 	if want == "" {
 		want = gateway.HermesVersion
 	}
-	if v := sourceVersion(t, src); !versionMatches(v, want) {
-		t.Fatalf("Hermes checkout at %s is %q, want %s (gateway.HermesVersion is %s)", src, v, want, gateway.HermesVersion)
+	versions := sourceVersions(t, src)
+	for _, v := range versions {
+		if versionMatches(v, want) {
+			return src
+		}
 	}
-	return src
+	t.Fatalf("Hermes checkout at %s is %q, want %s (gateway.HermesVersion is %s)", src, versions, want, gateway.HermesVersion)
+	return ""
 }
 
 // releaseSuffix is the talaria-agent tag suffix after the Hermes release it
@@ -56,16 +60,17 @@ func versionMatches(have, want string) bool {
 	return have != "" && (have == want || releaseSuffix.ReplaceAllString(have, "") == want)
 }
 
-// sourceVersion is the exact tag the checkout is at, or, for a checkout without
-// git, the release its install-stamp.json names (a stamp has no talaria suffix).
-func sourceVersion(t *testing.T, src string) string {
+// Two builds can tag the same commit. git describe picks just one, not
+// necessarily the exact tag CI cloned. Check every tag pointing at HEAD.
+func sourceVersions(t *testing.T, src string) []string {
 	t.Helper()
-	if out, err := exec.CommandContext(t.Context(), "git", "-C", src, "describe", "--tags", "--exact-match").Output(); err == nil {
-		return strings.TrimSpace(string(out))
+	if out, err := exec.CommandContext(t.Context(), "git", "-C", src, "tag", "--points-at", "HEAD").Output(); err == nil {
+		return strings.Fields(string(out))
 	}
+	// An installed tree without git has a release stamp, not a build tag.
 	b, err := os.ReadFile(filepath.Join(src, "install-stamp.json"))
 	if err != nil {
-		return ""
+		return nil
 	}
 	var stamp struct {
 		BaseVersion string `json:"baseVersion"`
@@ -73,7 +78,7 @@ func sourceVersion(t *testing.T, src string) string {
 		Dirty       bool   `json:"dirty"`
 	}
 	if json.Unmarshal(b, &stamp) == nil && stamp.BaseVersion != "" && stamp.Distance == 0 && !stamp.Dirty {
-		return "v" + stamp.BaseVersion
+		return []string{"v" + stamp.BaseVersion}
 	}
-	return ""
+	return nil
 }
