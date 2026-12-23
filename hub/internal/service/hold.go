@@ -35,9 +35,10 @@ type heldPrompt struct {
 	id, user, text string
 	atts           []gateway.Attachment
 	until          time.Time
-	// maybe is set once a try lost its connection after the prompt may
-	// have gone out, so Hermes may have it although no answer came.
-	maybe bool
+	// maybe tracks a lost answer. While pending is set, the original
+	// submit is still outstanding: do not send another on this connection.
+	maybe   bool
+	pending *gateway.PendingSubmitError
 	// displayKind is the prompt's display_kind ("hidden" for the prompt a
 	// recorded command started).
 	displayKind string
@@ -53,6 +54,9 @@ var errTransient = errors.New("try again later")
 // notSentMessage says why a held prompt was not sent, and that Hermes may
 // have it after all when a try lost its answer.
 func notSentMessage(p *heldPrompt, why string) string {
+	if p.pending != nil {
+		return why + " The agent may have received it: check before you send it again."
+	}
 	if p.maybe {
 		return why + " The agent may have received it before the connection dropped: check before you send it again."
 	}
@@ -123,24 +127,28 @@ func (b *backend) remoteLocked(sessionID, kind string, in hub.HeldInput) {
 }
 
 // hold queues a prompt the backend could not take and starts the flusher.
-// maybe marks a prompt whose first try lost its connection after it may
-// have gone out.
-func (b *backend) hold(user, sessionID, id, text string, atts []gateway.Attachment, maybe bool, displayKind string) (hub.PromptResult, error) {
+// cause is nil when queuing behind an earlier held prompt.
+func (b *backend) hold(user, sessionID, id, text string, atts []gateway.Attachment, cause error, displayKind string) (hub.PromptResult, error) {
+	var pending *gateway.PendingSubmitError
+	errors.As(cause, &pending)
 	until := time.Now().Add(b.svc.opts.HoldTimeout)
 	b.holdMu.Lock()
 	defer b.holdMu.Unlock()
 	if b.draining {
+		pending.Forget()
 		return hub.PromptResult{}, hub.ErrShuttingDown
 	}
 	for _, p := range b.held[sessionID] {
 		if p.id == id {
+			pending.Forget()
 			return hub.PromptResult{ID: id, Held: true, HeldUntil: p.until}, nil
 		}
 	}
 	if len(b.held[sessionID]) >= maxHeld {
+		pending.Forget()
 		return hub.PromptResult{}, hub.ErrHoldFull
 	}
-	p := &heldPrompt{id: id, user: user, text: text, atts: atts, until: until, maybe: maybe, displayKind: displayKind}
+	p := &heldPrompt{id: id, user: user, text: text, atts: atts, until: until, maybe: errors.Is(cause, gateway.ErrClosed), pending: pending, displayKind: displayKind}
 	b.held[sessionID] = append(b.held[sessionID], p)
 	b.eventLocked(sessionID, hub.KindInputHeld, p.input())
 	if !b.flushing {
@@ -230,6 +238,19 @@ func (b *backend) settle(sessionID string, p *heldPrompt, kind, reason, message 
 			delete(b.held, sessionID)
 		} else {
 			b.held[sessionID] = q
+		}
+	}
+	b.reportLocked(sessionID, p, kind, reason, message)
+}
+
+// reportLocked gives an admission already delivered to the waiter precedence
+// over expiry and drain. Forget and the socket reader serialize on the client
+// lock: after Forget returns there cannot be another answer in flight.
+func (b *backend) reportLocked(sessionID string, p *heldPrompt, kind, reason, message string) {
+	if kind == hub.KindInputNotSent && p.pending != nil {
+		p.pending.Forget()
+		if ready, err := p.pending.Poll(); ready && err == nil {
+			kind, reason, message = hub.KindInputSent, "", ""
 		}
 	}
 	if kind == hub.KindInputNotSent {
@@ -344,6 +365,23 @@ func (b *backend) isDraining() bool {
 }
 
 func (b *backend) submitHeld(sessionID string, p *heldPrompt) error {
+	b.holdMu.Lock()
+	if p.pending != nil {
+		ready, err := p.pending.Poll()
+		if ready {
+			p.pending = nil
+			// A confirmed send is about to settle. Drain must not report
+			// it as unsent between this poll and the settlement.
+			p.sending = err == nil
+			p.maybe = p.maybe || errors.Is(err, gateway.ErrClosed)
+		}
+		b.holdMu.Unlock()
+		if !ready {
+			return errTransient
+		}
+		return err
+	}
+	b.holdMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), b.svc.opts.CallTimeout)
 	defer cancel()
 	ok, err := b.svc.allowed(ctx, p.user, b)
@@ -362,6 +400,13 @@ func (b *backend) submitHeld(sessionID string, p *heldPrompt) error {
 		b.holdMu.Unlock()
 	}()
 	_, err = b.submit(ctx, sessionID, p.id, p.text, p.atts, p.displayKind)
+	var pending *gateway.PendingSubmitError
+	if errors.As(err, &pending) {
+		b.holdMu.Lock()
+		p.pending = pending
+		b.holdMu.Unlock()
+		return errTransient
+	}
 	return err
 }
 
@@ -428,9 +473,7 @@ func (b *backend) drain() {
 				b.held[sid] = append(b.held[sid], p)
 				continue
 			}
-			in := p.input()
-			in.HeldUntil, in.Reason, in.Message = time.Time{}, hub.NotSentShutdown, notSentMessage(p, msgShutdown)
-			b.eventLocked(sid, hub.KindInputNotSent, in)
+			b.reportLocked(sid, p, hub.KindInputNotSent, hub.NotSentShutdown, msgShutdown)
 		}
 	}
 	b.holdMu.Unlock()

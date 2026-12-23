@@ -391,6 +391,23 @@ type answer struct {
 	err    error
 }
 
+// After the foreground deadline, wake the holder for a late answer. Such
+// a waiter no longer has a deadline that can break a stall for younger calls.
+type waiter struct {
+	ch   chan answer
+	wake chan<- struct{}
+}
+
+func (w waiter) deliver(a answer) {
+	w.ch <- a
+	if w.wake != nil {
+		select {
+		case w.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
 // Client is one gateway WebSocket connection.
 type Client struct {
 	conn    *websocket.Conn
@@ -399,7 +416,7 @@ type Client struct {
 	writeMu sync.Mutex
 	mu      sync.Mutex
 	nextID  int64
-	pending map[int64]chan answer
+	pending map[int64]waiter
 	done    chan struct{}
 	err     error
 	// stallAfter is how long a request may wait for its answer before a
@@ -422,7 +439,7 @@ func (c *Client) SetStallAfter(d time.Duration) {
 }
 
 func newClient(ctx context.Context, conn *websocket.Conn, onEvent func(Event)) (*Client, error) {
-	c := &Client{conn: conn, onEvent: onEvent, pending: map[int64]chan answer{}, done: make(chan struct{}),
+	c := &Client{conn: conn, onEvent: onEvent, pending: map[int64]waiter{}, done: make(chan struct{}),
 		stallAfter: DefaultStallAfter}
 	readyCtx, cancel := context.WithTimeout(ctx, readyTimeout)
 	defer cancel()
@@ -474,17 +491,15 @@ func (c *Client) read(ctx context.Context) {
 		switch {
 		case f.ID != nil && f.Method == "":
 			c.mu.Lock()
-			ch := c.pending[*f.ID]
-			delete(c.pending, *f.ID)
+			if w, ok := c.pending[*f.ID]; ok {
+				delete(c.pending, *f.ID)
+				a := answer{result: f.Result}
+				if f.Error != nil {
+					a.err = f.Error
+				}
+				w.deliver(a)
+			}
 			c.mu.Unlock()
-			if ch == nil {
-				continue
-			}
-			if f.Error != nil {
-				ch <- answer{err: f.Error}
-			} else {
-				ch <- answer{result: f.Result}
-			}
 		case f.Method == methodEvent:
 			var ev Event
 			if json.Unmarshal(f.Params, &ev) == nil && c.onEvent != nil {
@@ -552,8 +567,8 @@ func (c *Client) fail(err error) {
 		err = fmt.Errorf("%w: %w", ErrNotReady, err)
 	}
 	c.err = fmt.Errorf("%w: %w", ErrClosed, err)
-	for id, ch := range c.pending {
-		ch <- answer{err: c.err}
+	for id, w := range c.pending {
+		w.deliver(answer{err: c.err})
 		delete(c.pending, id)
 	}
 	close(c.done)
@@ -615,7 +630,7 @@ func (c *Client) call(ctx, caller context.Context, method string, params, out an
 	case MethodSessionList, MethodTranscript, "session.active_list", "session.context_breakdown", "session.account_usage":
 		// tui_gateway/ws.py: _WS_CONCURRENT_READ_METHODS.
 	default:
-		return c.callOnce(ctx, caller, method, raw, resume, out)
+		return c.callOnce(ctx, caller, method, raw, resume, out, nil)
 	}
 	// Five jittered waits (under 3.1s total), outside the writer and
 	// pending map, so queued readers neither synchronize nor block controls.
@@ -623,7 +638,7 @@ func (c *Client) call(ctx, caller context.Context, method string, params, out an
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("%s: %w", method, err)
 		}
-		err := c.callOnce(ctx, caller, method, raw, resume, out)
+		err := c.callOnce(ctx, caller, method, raw, resume, out, nil)
 		if err == nil || delay > 800*time.Millisecond || !ReadQueueFull(err) {
 			return err
 		}
@@ -648,6 +663,53 @@ func readBackoff(delay time.Duration) time.Duration {
 	return delay + time.Duration(jitter.Int64())
 }
 
+// PendingSubmitError means the frame went out but its answer is still pending.
+// The holder must collect the answer with Poll or call Forget.
+type PendingSubmitError struct {
+	client *Client
+	id     int64
+	ch     <-chan answer
+}
+
+func (*PendingSubmitError) Error() string { return "prompt.submit: still awaiting admission" }
+
+// Poll consumes the original answer if available, without blocking other chats.
+func (p *PendingSubmitError) Poll() (bool, error) {
+	select {
+	case a := <-p.ch:
+		var r Receipt
+		if err := decodeAnswer(MethodPromptSubmit, a, &r); err != nil {
+			return true, err
+		}
+		if r.AdmissionID == "" {
+			return true, errors.New("prompt.submit: missing admission ID")
+		}
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
+// Forget releases the waiter when the hold expires or cannot be kept.
+func (p *PendingSubmitError) Forget() {
+	if p == nil {
+		return
+	}
+	p.client.mu.Lock()
+	delete(p.client.pending, p.id)
+	p.client.mu.Unlock()
+}
+
+// Submit is Call for a prompt the hub can hold. Only after a successful write
+// and only while the connection survives a deadline can it return *PendingSubmitError.
+func (c *Client) Submit(ctx context.Context, params SubmitParams, out *Receipt, wake chan<- struct{}) error {
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
+	return c.callOnce(ctx, context.WithoutCancel(ctx), MethodPromptSubmit, raw, ResumeParams{}, out, wake)
+}
+
 // callOnce sends one frame and waits for its own answer.
 //
 // A Hermes gateway answers the control requests of one connection one at a
@@ -657,7 +719,7 @@ func readBackoff(delay time.Duration) time.Duration {
 // that waited stallAfter or longer runs out of time, Call ends the
 // connection: every request still waiting on it fails with ErrClosed and
 // ErrStalled, which callers retry on a new connection.
-func (c *Client) callOnce(ctx, caller context.Context, method string, raw json.RawMessage, resume ResumeParams, out any) error {
+func (c *Client) callOnce(ctx, caller context.Context, method string, raw json.RawMessage, resume ResumeParams, out any, wake chan<- struct{}) error {
 	ch := make(chan answer, 1)
 	c.mu.Lock()
 	select {
@@ -668,7 +730,7 @@ func (c *Client) callOnce(ctx, caller context.Context, method string, raw json.R
 	}
 	c.nextID++
 	id := c.nextID
-	c.pending[id] = ch
+	c.pending[id] = waiter{ch: ch}
 	stallAfter := c.stallAfter
 	c.mu.Unlock()
 	sent := time.Now()
@@ -725,22 +787,35 @@ func (c *Client) callOnce(ctx, caller context.Context, method string, raw json.R
 		return fmt.Errorf("%s: %w", method, caller.Err())
 	case <-ctx.Done():
 		c.mu.Lock()
-		delete(c.pending, id)
 		// The gateway answers one request at a time: a request that waited
 		// behind an older one that is still unanswered is held by that one,
 		// not stuck itself. Ending the connection for it would send the
 		// older request again on a new connection, one full read of the chat
 		// each time; the older request's own deadline decides.
 		behind := false
-		for older := range c.pending {
-			if older < id {
+		for older, w := range c.pending {
+			if older < id && w.wake == nil {
 				behind = true
 				break
 			}
 		}
-		c.mu.Unlock()
 		waited := time.Since(sent)
-		if stallAfter > 0 && !behind && waited >= stallAfter && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		stall := stallAfter > 0 && !behind && waited >= stallAfter && errors.Is(ctx.Err(), context.DeadlineExceeded)
+		if wake != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			if _, ok := c.pending[id]; !ok {
+				// The reader (or fail) already delivered under this lock.
+				c.mu.Unlock()
+				return decodeAnswer(method, <-ch, out)
+			}
+			if !stall {
+				c.pending[id] = waiter{ch: ch, wake: wake}
+				c.mu.Unlock()
+				return &PendingSubmitError{client: c, id: id, ch: ch}
+			}
+		}
+		delete(c.pending, id)
+		c.mu.Unlock()
+		if stall {
 			return fmt.Errorf("%s: %w", method, c.stall(method, waited))
 		}
 		return fmt.Errorf("%s: %w", method, ctx.Err())

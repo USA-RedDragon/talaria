@@ -741,7 +741,7 @@ func (s *Service) promptLocked(ctx context.Context, b *backend, user, sessionID,
 	files []hub.Attachment) (hub.PromptResult, gateway.Receipt, error) {
 	if b.heldCount(sessionID) > 0 {
 		if len(files) == 0 {
-			res, err := b.hold(user, sessionID, id, text, nil, false, hiddenKind(ctx))
+			res, err := b.hold(user, sessionID, id, text, nil, nil, hiddenKind(ctx))
 			return res, gateway.Receipt{}, err
 		}
 		// Files are staged on the backend, so a prompt with them cannot be
@@ -776,11 +776,12 @@ func (s *Service) promptLocked(ctx context.Context, b *backend, user, sessionID,
 	if err == nil {
 		return hub.PromptResult{ID: id, Notice: notice}, receipt, nil
 	}
-	if !gateway.Retryable(err) {
+	var pending *gateway.PendingSubmitError
+	if !errors.As(err, &pending) && !gateway.Retryable(err) {
 		return hub.PromptResult{}, gateway.Receipt{}, refusal(err)
 	}
-	b.log.Info("backend unavailable, holding a prompt", "session", sessionID, "error", err.Error())
-	res, err := b.hold(user, sessionID, id, text, atts, errors.Is(err, gateway.ErrClosed), hiddenKind(ctx))
+	b.log.Info("holding a prompt", "session", sessionID, "error", err.Error())
+	res, err := b.hold(user, sessionID, id, text, atts, err, hiddenKind(ctx))
 	res.Notice = notice
 	return res, gateway.Receipt{}, err
 }
@@ -813,9 +814,15 @@ func (b *backend) submit(ctx context.Context, sessionID, id, text string, atts [
 		return gateway.Receipt{}, err
 	}
 	defer ls.unpin()
+	c, err := b.ensure(ctx, ls)
+	if err != nil {
+		return gateway.Receipt{}, err
+	}
+	cctx, cancel := b.timeout(ctx)
+	defer cancel()
 	var receipt gateway.Receipt
-	err = b.call(ctx, ls, gateway.MethodPromptSubmit,
-		gateway.SubmitParams{SessionID: ls.id, Text: text, SubmissionID: id, Attachments: atts, DisplayKind: displayKind}, &receipt)
+	err = c.Submit(cctx,
+		gateway.SubmitParams{SessionID: ls.id, Text: text, SubmissionID: id, Attachments: atts, DisplayKind: displayKind}, &receipt, b.kick)
 	return receipt, err
 }
 
