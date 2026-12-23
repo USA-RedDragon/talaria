@@ -2387,7 +2387,11 @@ func (b *backend) callWithin(ctx context.Context, ls *live, d time.Duration, met
 	if d == 0 {
 		d = b.svc.opts.CallTimeout
 	}
-	if method == gateway.MethodTranscript {
+	switch method {
+	case gateway.MethodTranscript, gateway.MethodSubagentList, gateway.MethodProcessList, gateway.MethodSessionTodos:
+		// The last viewer leaving cancels its activity producer. Stop waiting
+		// and don't queue the rest of its reads behind newer viewers' work.
+		// CallRead keeps the shared socket's write deadline independent.
 		return c.CallRead(ctx, d, method, params, out)
 	}
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d)
