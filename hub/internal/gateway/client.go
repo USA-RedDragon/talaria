@@ -407,6 +407,7 @@ type Client struct {
 	stallAfter time.Duration
 }
 
+const jsonRPCVersion = "2.0"
 const readyTimeout = 10 * time.Second
 
 // DefaultStallAfter is the stallAfter of a new Client.
@@ -528,7 +529,7 @@ func (c *Client) decline(ctx context.Context, id json.RawMessage, method string)
 		JSONRPC string          `json:"jsonrpc"`
 		ID      json.RawMessage `json:"id"`
 		Error   RPCError        `json:"error"`
-	}{"2.0", id, RPCError{Code: codeMethodNotFound, Message: "the hub cannot answer " + method + " requests"}})
+	}{jsonRPCVersion, id, RPCError{Code: codeMethodNotFound, Message: "the hub cannot answer " + method + " requests"}})
 	if err != nil {
 		return
 	}
@@ -676,7 +677,7 @@ func (c *Client) callOnce(ctx, caller context.Context, method string, raw json.R
 		ID      int64           `json:"id"`
 		Method  string          `json:"method"`
 		Params  json.RawMessage `json:"params"`
-	}{"2.0", id, method, raw})
+	}{jsonRPCVersion, id, method, raw})
 	if err != nil {
 		return err
 	}
@@ -699,7 +700,7 @@ func (c *Client) callOnce(ctx, caller context.Context, method string, raw json.R
 	if resume.Promote != nil {
 		select {
 		case <-resume.Promote:
-			notice, encodeErr := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "$/prioritizeResume",
+			notice, encodeErr := json.Marshal(map[string]any{"jsonrpc": jsonRPCVersion, "method": "$/prioritizeResume",
 				"params": map[string]any{"session_id": resume.SessionID, "request_id": id}})
 			if encodeErr == nil && ctx.Err() == nil {
 				c.writeMu.Lock()
