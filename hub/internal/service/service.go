@@ -2360,10 +2360,10 @@ func (b *backend) callWithin(ctx context.Context, ls *live, d time.Duration, met
 	if d == 0 {
 		d = b.svc.opts.CallTimeout
 	}
-	if method != gateway.MethodTranscript {
-		ctx = context.WithoutCancel(ctx)
+	if method == gateway.MethodTranscript {
+		return c.CallRead(ctx, d, method, params, out)
 	}
-	cctx, cancel := context.WithTimeout(ctx, d)
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d)
 	defer cancel()
 	return c.Call(cctx, method, params, out)
 }
@@ -2390,9 +2390,7 @@ func (b *backend) readConn(ctx context.Context, method string, params, out any) 
 		if err != nil {
 			return err
 		}
-		cctx, cancel := context.WithTimeout(ctx, b.svc.opts.CallTimeout)
-		defer cancel()
-		return c.Call(cctx, method, params, out)
+		return c.CallRead(ctx, b.svc.opts.CallTimeout, method, params, out)
 	})
 }
 

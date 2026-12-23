@@ -592,6 +592,19 @@ func ReadQueueFull(err error) bool {
 // Only a refused read may be resubmitted, on the same socket and within
 // the original deadline. Keep the serialized page/cursor, but use fresh IDs.
 func (c *Client) Call(ctx context.Context, method string, params, out any) error {
+	return c.call(ctx, context.WithoutCancel(ctx), method, params, out)
+}
+
+// CallRead lets the caller stop waiting without closing the shared socket.
+// Only the service timeout may interrupt a frame write or signal a stall:
+// coder/websocket closes the connection if the write context is canceled.
+func (c *Client) CallRead(caller context.Context, timeout time.Duration, method string, params, out any) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(caller), timeout)
+	defer cancel()
+	return c.call(ctx, caller, method, params, out)
+}
+
+func (c *Client) call(ctx, caller context.Context, method string, params, out any) error {
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return err
@@ -601,7 +614,7 @@ func (c *Client) Call(ctx context.Context, method string, params, out any) error
 	case MethodSessionList, MethodTranscript, "session.active_list", "session.context_breakdown", "session.account_usage":
 		// tui_gateway/ws.py: _WS_CONCURRENT_READ_METHODS.
 	default:
-		return c.callOnce(ctx, method, raw, resume, out)
+		return c.callOnce(ctx, caller, method, raw, resume, out)
 	}
 	// Five jittered waits (under 3.1s total), outside the writer and
 	// pending map, so queued readers neither synchronize nor block controls.
@@ -609,7 +622,7 @@ func (c *Client) Call(ctx context.Context, method string, params, out any) error
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("%s: %w", method, err)
 		}
-		err := c.callOnce(ctx, method, raw, resume, out)
+		err := c.callOnce(ctx, caller, method, raw, resume, out)
 		if err == nil || delay > 800*time.Millisecond || !ReadQueueFull(err) {
 			return err
 		}
@@ -618,6 +631,8 @@ func (c *Client) Call(ctx context.Context, method string, params, out any) error
 			return fmt.Errorf("%s: %w", method, ctx.Err())
 		case <-c.done:
 			return fmt.Errorf("%s: %w", method, c.Err())
+		case <-caller.Done():
+			return fmt.Errorf("%s: %w", method, caller.Err())
 		case <-time.After(readBackoff(delay)):
 		}
 	}
@@ -641,7 +656,7 @@ func readBackoff(delay time.Duration) time.Duration {
 // that waited stallAfter or longer runs out of time, Call ends the
 // connection: every request still waiting on it fails with ErrClosed and
 // ErrStalled, which callers retry on a new connection.
-func (c *Client) callOnce(ctx context.Context, method string, raw json.RawMessage, resume ResumeParams, out any) error {
+func (c *Client) callOnce(ctx, caller context.Context, method string, raw json.RawMessage, resume ResumeParams, out any) error {
 	ch := make(chan answer, 1)
 	c.mu.Lock()
 	select {
@@ -666,13 +681,15 @@ func (c *Client) callOnce(ctx context.Context, method string, raw json.RawMessag
 		return err
 	}
 	c.writeMu.Lock()
-	err = c.conn.Write(ctx, websocket.MessageText, msg)
+	if err = caller.Err(); err == nil {
+		err = c.conn.Write(ctx, websocket.MessageText, msg)
+	}
 	c.writeMu.Unlock()
 	if err != nil {
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
-		if ctx.Err() == nil {
+		if ctx.Err() == nil && caller.Err() == nil {
 			// The peer closed the socket before the reader saw its close
 			// frame: a lost connection, which a caller may retry.
 			err = fmt.Errorf("%w: %w", ErrClosed, err)
@@ -700,6 +717,11 @@ func (c *Client) callOnce(ctx context.Context, method string, raw json.RawMessag
 	select {
 	case a := <-ch:
 		return decodeAnswer(method, a, out)
+	case <-caller.Done():
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
+		return fmt.Errorf("%s: %w", method, caller.Err())
 	case <-ctx.Done():
 		c.mu.Lock()
 		delete(c.pending, id)

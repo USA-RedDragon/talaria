@@ -144,6 +144,31 @@ func TestReadQueueHistoryRespectsCaller(t *testing.T) {
 	}
 }
 
+// A page deadline can exceed the stall threshold without exhausting the
+// service's own budget. The caller leaving must not end a shared socket.
+func TestReadQueuePageDeadlineKeepsConnection(t *testing.T) {
+	t.Parallel()
+	e := setup(t, service.Options{StallAfter: 50 * time.Millisecond, CallTimeout: 2 * time.Second})
+	if _, err := e.svc.Sessions(t.Context(), userAlice); err != nil {
+		t.Fatal(err)
+	}
+	release := e.gw.StallNext(gateway.MethodTranscript)
+	defer release()
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	_, _, err := e.svc.TranscriptPage(ctx, userAlice, backendPC, sLive, "", "", gateway.OrderLatest, 1)
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, gateway.ErrStalled) {
+		t.Errorf("page deadline: %v", err)
+	}
+	release()
+	if _, err := e.svc.Sessions(t.Context(), userAlice); err != nil || e.gw.Opened() != 1 {
+		t.Fatalf("list after page deadline: %v, connections=%d", err, e.gw.Opened())
+	}
+	if n := calls(e, gateway.MethodTranscript); n != 1 {
+		t.Fatalf("page attempts = %d, want 1", n)
+	}
+}
+
 func TestReadQueueSharedListExhaustion(t *testing.T) {
 	t.Parallel()
 	e := setup(t, service.Options{})
