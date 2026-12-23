@@ -770,6 +770,8 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		errorJSON(w, http.StatusConflict, "A newer model pick replaced this one. Pick the model again")
 	case errors.Is(err, hub.ErrNoModel):
 		errorJSON(w, http.StatusConflict, MsgNoModel)
+	case errors.Is(err, hub.ErrDeliveryUnknown):
+		errorJSON(w, http.StatusBadGateway, hub.MsgDeliveryUnknown)
 	case errors.Is(err, hub.ErrShuttingDown):
 		errorJSON(w, http.StatusServiceUnavailable, "The hub is restarting. Send the message again in a moment")
 	case errors.Is(err, hub.ErrTitleInUse):

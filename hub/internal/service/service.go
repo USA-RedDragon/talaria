@@ -739,6 +739,9 @@ func (s *Service) Prompt(ctx context.Context, user, backendID, sessionID, text s
 // gateway's answer to a direct submit; it is empty for a held prompt.
 func (s *Service) promptLocked(ctx context.Context, b *backend, user, sessionID, id, text string,
 	files []hub.Attachment) (hub.PromptResult, gateway.Receipt, error) {
+	if b.isDraining() {
+		return hub.PromptResult{}, gateway.Receipt{}, hub.ErrShuttingDown
+	}
 	if b.heldCount(sessionID) > 0 {
 		if len(files) == 0 {
 			res, err := b.hold(user, sessionID, id, text, nil, nil, hiddenKind(ctx))
@@ -818,12 +821,29 @@ func (b *backend) submit(ctx context.Context, sessionID, id, text string, atts [
 	if err != nil {
 		return gateway.Receipt{}, err
 	}
+	// A resume or staging may have overlapped shutdown. Do not start a
+	// new submit once drain has returned the input to its owner.
+	if b.isDraining() {
+		return gateway.Receipt{}, hub.ErrShuttingDown
+	}
 	cctx, cancel := b.timeout(ctx)
 	defer cancel()
 	var receipt gateway.Receipt
 	err = c.Submit(cctx,
 		gateway.SubmitParams{SessionID: ls.id, Text: text, SubmissionID: id, Attachments: atts, DisplayKind: displayKind}, &receipt, b.kick)
-	return receipt, err
+	return receipt, submitError(err)
+}
+
+// submitError applies only to prompt.submit, not the preceding session
+// setup. A disconnect can lose a receipt but still permits same-ID replay.
+func submitError(err error) error {
+	if errors.Is(err, gateway.ErrInvalidReceipt) {
+		return hub.ErrDeliveryUnknown
+	}
+	if errors.Is(err, gateway.ErrClosed) {
+		return fmt.Errorf("%w: %w", hub.ErrDeliveryUnknown, err)
+	}
+	return err
 }
 
 // Interrupt stops the session's running turn.

@@ -37,6 +37,8 @@ var (
 	ErrNotReady = errors.New("gateway is restarting")
 	// ErrUnreachable is a gateway the hub cannot connect to.
 	ErrUnreachable = errors.New("gateway unreachable")
+	// ErrInvalidReceipt confirms neither acceptance nor refusal of a submit.
+	ErrInvalidReceipt = errors.New("prompt.submit: invalid receipt")
 )
 
 // statusTryAgainLater is the WebSocket close code Hermes uses while it is
@@ -678,13 +680,7 @@ func (p *PendingSubmitError) Poll() (bool, error) {
 	select {
 	case a := <-p.ch:
 		var r Receipt
-		if err := decodeAnswer(MethodPromptSubmit, a, &r); err != nil {
-			return true, err
-		}
-		if r.AdmissionID == "" {
-			return true, errors.New("prompt.submit: missing admission ID")
-		}
-		return true, nil
+		return true, decodeAnswer(MethodPromptSubmit, a, &r)
 	default:
 		return false, nil
 	}
@@ -826,10 +822,43 @@ func decodeAnswer(method string, a answer, out any) error {
 	if a.err != nil {
 		return fmt.Errorf("%s: %w", method, a.err)
 	}
+	if r, ok := out.(*Receipt); ok && method == MethodPromptSubmit {
+		return decodeSubmit(a.result, r)
+	}
 	if out != nil && len(a.result) > 0 {
 		if err := json.Unmarshal(a.result, out); err != nil {
 			return fmt.Errorf("%s: decode result: %w", method, err)
 		}
+	}
+	return nil
+}
+
+// decodeSubmit checks both arms of CanonicalSubmitResult on either side of
+// the caller's deadline. Decode into a fresh value so a reused receipt can't
+// turn an empty reply into an acknowledgement.
+func decodeSubmit(raw json.RawMessage, out *Receipt) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidReceipt, err)
+	}
+	var r Receipt
+	if stop, ok := fields["voice_stopped"]; ok {
+		if len(fields) != 1 || string(stop) != "true" {
+			return ErrInvalidReceipt
+		}
+		r.VoiceStopped = true
+	} else {
+		if err := json.Unmarshal(raw, &r); err != nil || strings.TrimSpace(r.AdmissionID) == "" || r.VoiceStopped {
+			return ErrInvalidReceipt
+		}
+		switch r.Status {
+		case AdmissionQueued, AdmissionStarted, AdmissionUnknown, "terminal":
+		default:
+			return ErrInvalidReceipt
+		}
+	}
+	if out != nil {
+		*out = r
 	}
 	return nil
 }

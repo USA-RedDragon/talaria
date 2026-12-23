@@ -28,15 +28,20 @@ var (
 	// ErrHoldFull is a prompt refused because the session already has as
 	// many held prompts as the hub keeps.
 	ErrHoldFull = errors.New("too many messages waiting for the backend")
-	// ErrShuttingDown is a prompt the hub could not hold because it is
-	// shutting down.
+	// ErrShuttingDown is a prompt refused during shutdown.
 	ErrShuttingDown = errors.New("hub shutting down")
+	// ErrDeliveryUnknown is a submission the hub can neither confirm nor
+	// reconcile. Retrying with a new ID could duplicate it.
+	ErrDeliveryUnknown = errors.New("prompt delivery unconfirmed")
 	// ErrBackendAway is a request that needs the backend at once while it
 	// restarts or cannot be reached.
 	ErrBackendAway = errors.New("backend away")
 	// ErrNoModel is a new chat on a Hermes that has no model set up.
 	ErrNoModel = errors.New("no model configured")
 )
+
+// MsgDeliveryUnknown is shared by direct errors and held-input events.
+const MsgDeliveryUnknown = "The agent may have received your message. Check the chat for a reply."
 
 // UnreachableError comes with a session list that misses backends: their
 // list call failed. Backends maps each such backend to why. The rows that

@@ -54,11 +54,8 @@ var errTransient = errors.New("try again later")
 // notSentMessage says why a held prompt was not sent, and that Hermes may
 // have it after all when a try lost its answer.
 func notSentMessage(p *heldPrompt, why string) string {
-	if p.pending != nil {
-		return why + " The agent may have received it: check before you send it again."
-	}
-	if p.maybe {
-		return why + " The agent may have received it before the connection dropped: check before you send it again."
+	if p.pending != nil || p.maybe {
+		return hub.MsgDeliveryUnknown
 	}
 	return why
 }
@@ -126,6 +123,28 @@ func (b *backend) remoteLocked(sessionID, kind string, in hub.HeldInput) {
 	b.remote[sessionID] = q
 }
 
+// cannotHold closes the race between a written submit and shutdown. Forget
+// serializes with the reader; an answer it already delivered still counts.
+func cannotHold(id string, pending *gateway.PendingSubmitError, cause, why error) (hub.PromptResult, error) {
+	if pending != nil {
+		pending.Forget()
+		if ready, err := pending.Poll(); ready {
+			if err == nil {
+				return hub.PromptResult{ID: id}, nil
+			}
+			var refused *gateway.RPCError
+			if errors.As(err, &refused) {
+				return hub.PromptResult{}, refusal(err)
+			}
+		}
+		return hub.PromptResult{}, hub.ErrDeliveryUnknown
+	}
+	if errors.Is(cause, hub.ErrDeliveryUnknown) {
+		return hub.PromptResult{}, hub.ErrDeliveryUnknown
+	}
+	return hub.PromptResult{}, why
+}
+
 // hold queues a prompt the backend could not take and starts the flusher.
 // cause is nil when queuing behind an earlier held prompt.
 func (b *backend) hold(user, sessionID, id, text string, atts []gateway.Attachment, cause error, displayKind string) (hub.PromptResult, error) {
@@ -135,8 +154,7 @@ func (b *backend) hold(user, sessionID, id, text string, atts []gateway.Attachme
 	b.holdMu.Lock()
 	defer b.holdMu.Unlock()
 	if b.draining {
-		pending.Forget()
-		return hub.PromptResult{}, hub.ErrShuttingDown
+		return cannotHold(id, pending, cause, hub.ErrShuttingDown)
 	}
 	for _, p := range b.held[sessionID] {
 		if p.id == id {
@@ -145,10 +163,9 @@ func (b *backend) hold(user, sessionID, id, text string, atts []gateway.Attachme
 		}
 	}
 	if len(b.held[sessionID]) >= maxHeld {
-		pending.Forget()
-		return hub.PromptResult{}, hub.ErrHoldFull
+		return cannotHold(id, pending, cause, hub.ErrHoldFull)
 	}
-	p := &heldPrompt{id: id, user: user, text: text, atts: atts, until: until, maybe: errors.Is(cause, gateway.ErrClosed), pending: pending, displayKind: displayKind}
+	p := &heldPrompt{id: id, user: user, text: text, atts: atts, until: until, maybe: errors.Is(cause, hub.ErrDeliveryUnknown), pending: pending, displayKind: displayKind}
 	b.held[sessionID] = append(b.held[sessionID], p)
 	b.eventLocked(sessionID, hub.KindInputHeld, p.input())
 	if !b.flushing {
@@ -341,12 +358,10 @@ func (b *backend) flushStep() (progress, stalled bool) {
 				b.settle(sid, p, hub.KindInputNotSent, hub.NotSentShutdown, msgShutdown)
 				progress = true
 			case gateway.Retryable(err), errors.Is(err, errClosed), errors.Is(err, errTransient):
-				if errors.Is(err, gateway.ErrClosed) {
-					b.holdMu.Lock()
-					p.maybe = true
-					b.holdMu.Unlock()
-				}
 				skip[sid] = true
+			case errors.Is(err, hub.ErrDeliveryUnknown):
+				b.settle(sid, p, hub.KindInputNotSent, hub.NotSentUnconfirmed, hub.MsgDeliveryUnknown)
+				progress = true
 			default:
 				b.log.Warn("backend refused a held prompt", "session", sid, "error", err.Error())
 				b.settle(sid, p, hub.KindInputNotSent, hub.NotSentRefused, refusedMessage(err))
@@ -366,14 +381,19 @@ func (b *backend) isDraining() bool {
 
 func (b *backend) submitHeld(sessionID string, p *heldPrompt) error {
 	b.holdMu.Lock()
+	if b.draining {
+		b.holdMu.Unlock()
+		return hub.ErrShuttingDown
+	}
 	if p.pending != nil {
 		ready, err := p.pending.Poll()
 		if ready {
+			err = submitError(err)
 			p.pending = nil
 			// A confirmed send is about to settle. Drain must not report
 			// it as unsent between this poll and the settlement.
 			p.sending = err == nil
-			p.maybe = p.maybe || errors.Is(err, gateway.ErrClosed)
+			p.maybe = p.maybe || errors.Is(err, hub.ErrDeliveryUnknown)
 		}
 		b.holdMu.Unlock()
 		if !ready {
@@ -392,19 +412,22 @@ func (b *backend) submitHeld(sessionID string, p *heldPrompt) error {
 		return hub.ErrForbidden
 	}
 	b.holdMu.Lock()
+	if b.draining {
+		b.holdMu.Unlock()
+		return hub.ErrShuttingDown
+	}
 	p.sending = true
 	b.holdMu.Unlock()
-	defer func() {
-		b.holdMu.Lock()
-		p.sending = false
-		b.holdMu.Unlock()
-	}()
 	_, err = b.submit(ctx, sessionID, p.id, p.text, p.atts, p.displayKind)
+	// Leave a confirmed input to settle as sent, just like a late receipt.
+	// On failure publish the uncertainty before drain can take it back.
+	b.holdMu.Lock()
+	defer b.holdMu.Unlock()
+	p.sending = err == nil
+	p.maybe = p.maybe || errors.Is(err, hub.ErrDeliveryUnknown)
 	var pending *gateway.PendingSubmitError
 	if errors.As(err, &pending) {
-		b.holdMu.Lock()
 		p.pending = pending
-		b.holdMu.Unlock()
 		return errTransient
 	}
 	return err
@@ -516,9 +539,8 @@ func (s *Service) relay(ctx context.Context, r Relay) {
 	})
 }
 
-// Drain gives up on every held prompt and tells its viewers it was not
-// sent. Prompts held after it fail with hub.ErrShuttingDown. Call it on shutdown,
-// before the event streams end.
+// Drain stops accepting prompts and settles held inputs, leaving in-flight
+// submits to their owners. Call it on shutdown before the event streams end.
 func (s *Service) Drain() {
 	for _, b := range s.backends {
 		b.drain()

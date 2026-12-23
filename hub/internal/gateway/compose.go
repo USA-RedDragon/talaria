@@ -36,8 +36,10 @@ const (
 
 // Receipt is the admission receipt prompt.submit and prompt.steer_queued
 // answer (tui_gateway/contracts/canonical.py AdmissionStatus). Status is
-// "queued", "started", "unknown" or "terminal".
+// "queued", "started", "unknown" or "terminal". A typed voice stop is
+// consumed without an admission: only VoiceStopped is set.
 type Receipt struct {
+	VoiceStopped        bool   `json:"voice_stopped,omitempty"`
 	AdmissionID         string `json:"admission_id"`
 	Status              string `json:"status"`
 	Outcome             string `json:"outcome"`

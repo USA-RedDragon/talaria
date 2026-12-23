@@ -486,6 +486,7 @@ func contract() map[string][]string {
 		// Steer: prompt.submit's receipt, then prompt.steer_queued, a transfer that goes back to the queue
 		// when the turn ends before it reads the text.
 		"tui_gateway/contracts/canonical_sessions.py#steer": {
+			"voice_stopped: Literal[True]",
 			"root: AdmissionStatus | CanonicalVoiceStopped",
 			"class CanonicalSteerQueuedParams(CanonicalSessionParams):\n    admission_id: str",
 			"canonical_method('" + gateway.MethodSteerQueued + "', params=CanonicalSteerQueuedParams, result=AdmissionStatus,",
@@ -494,6 +495,10 @@ func contract() map[string][]string {
 			"    admission_id: str\n    ref: CanonicalSessionRef\n    sequence: int\n    status: Literal[\"queued\", \"started\", \"unknown\", \"terminal\"]",
 		},
 		"gateway/session_controls.py#steer": {"handlers.update(queued_handlers(self))"},
+		"gateway/session_controls.py#voice-stop": {
+			"if self._voice_stop_replay(ref, params) or await self._typed_voice_stop(ref, params):",
+			"return {'voice_stopped': True}",
+		},
 		"gateway/session_queued_controls.py": {
 			"return {'" + gateway.MethodSteerQueued + "': partial(steer_queued, connection),",
 			"_INTERACTIVE_SOURCES = frozenset({'cli', 'tui', 'gui', 'desktop', 'acp'})",

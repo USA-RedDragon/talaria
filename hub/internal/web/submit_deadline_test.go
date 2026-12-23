@@ -3,6 +3,7 @@ package web_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +15,98 @@ import (
 )
 
 const deadlinePrompt = "submit once only"
+
+// Shutdown between write and hold cannot promise a retry or a delivery.
+func TestDrainDuringSubmit(t *testing.T) {
+	t.Parallel()
+	t.Run("late-answer", func(t *testing.T) {
+		t.Parallel()
+		drainDuringSubmit(t, false)
+	})
+	t.Run("lost-answer", func(t *testing.T) {
+		t.Parallel()
+		drainDuringSubmit(t, true)
+	})
+}
+
+func drainDuringSubmit(t *testing.T, lose bool) {
+	t.Helper()
+	e := setupService(t, nil, func(o *service.Options) {
+		o.CallTimeout = 500 * time.Millisecond
+		o.StallAfter = 2 * time.Second
+	})
+	c := client(t)
+	m := login(t, e, c)
+	events, stop, err := e.svc.Attach(t.Context(), userAlice, "pc", "s1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	if lose {
+		e.gw.LoseNextSubmitAnswer()
+	}
+	seen, release := e.gw.StallNextObserved(gateway.MethodPromptSubmit)
+	defer release()
+	drained := make(chan struct{})
+	go func() {
+		select {
+		case <-seen:
+			e.svc.Drain()
+			e.ui.Drain()
+			close(drained)
+			if lose {
+				release()
+			}
+		case <-t.Context().Done():
+		}
+	}()
+	id := hub.NewSubmissionID()
+	url := e.url + "/api/sessions/pc/s1/prompt"
+	resp, body := post(t, c, url, m.CSRF, e.url, map[string]string{kText: deadlinePrompt, "id": id})
+	select {
+	case <-drained:
+	default:
+		t.Fatal("drain did not precede the response")
+	}
+	if resp.StatusCode != http.StatusBadGateway || !strings.Contains(body, "may have received") || strings.Contains(body, "again") {
+		t.Errorf("unconfirmed delivery: HTTP %d %s", resp.StatusCode, body)
+	}
+	release()
+	if lose {
+		checkSubmitFrames(t, e, id, false)
+		return
+	}
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case ev, ok := <-events:
+			if !ok {
+				t.Fatal("stream closed")
+			}
+			switch ev.Kind {
+			case hub.KindInputHeld, hub.KindInputSent, hub.KindInputNotSent:
+				t.Fatalf("never held, got %s", ev.Kind)
+			case hub.KindMessageComplete:
+				checkSubmitFrames(t, e, id, false)
+				return
+			}
+		case <-deadline:
+			t.Fatal("original prompt never completed")
+		}
+	}
+}
+
+func TestDrainBeforeSubmit(t *testing.T) {
+	t.Parallel()
+	e := setup(t)
+	c := client(t)
+	m := login(t, e, c)
+	e.svc.Drain()
+	resp, body := post(t, c, e.url+"/api/sessions/pc/s1/prompt", m.CSRF, e.url, map[string]string{kText: deadlinePrompt, "id": hub.NewSubmissionID()})
+	if resp.StatusCode != http.StatusServiceUnavailable || strings.Contains(body, "may have received") || e.gw.Submits() != 0 {
+		t.Fatalf("before write: HTTP %d %s, admissions=%d", resp.StatusCode, body, e.gw.Submits())
+	}
+}
 
 // A long resume on the shared connection keeps the shorter submit deadline
 // from closing it. The gateway processes the submitted frame AFTER HTTP

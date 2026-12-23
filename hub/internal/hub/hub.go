@@ -290,9 +290,10 @@ const (
 
 // Reasons a held prompt was not sent.
 const (
-	NotSentTimeout  = "timeout"
-	NotSentRefused  = "refused"
-	NotSentShutdown = "shutdown"
+	NotSentTimeout     = "timeout"
+	NotSentRefused     = "refused"
+	NotSentShutdown    = "shutdown"
+	NotSentUnconfirmed = "unconfirmed"
 )
 
 // HeldInput is the Data of the input.* events. Text may be cut short when

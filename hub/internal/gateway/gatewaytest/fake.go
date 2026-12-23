@@ -235,6 +235,9 @@ type Gateway struct {
 	logins   int
 	// HoldTurns stops prompt.submit from running its scripted turn.
 	HoldTurns bool
+	// SubmitResult answers prompt.submit without admitting anything, as
+	// when a typed stop ends voice mode. Set before the first submit.
+	SubmitResult map[string]any
 	// StaleApprovals makes approval.respond refuse with stale_generation, as
 	// a restarted Hermes does for a prompt of its earlier run.
 	StaleApprovals bool
@@ -315,7 +318,7 @@ type Gateway struct {
 	compressHandoff string
 	compressKeep    int
 	// stalls hold the next call of a method on its connection (StallNext).
-	stalls map[string]chan struct{}
+	stalls map[string]*callStall
 	// resumeDelay is how long session.resume takes (SlowResume).
 	resumeDelay func(sessionID string) time.Duration
 	// commandDelay is how long slash.exec takes (SlowCommand).
@@ -574,15 +577,24 @@ func (g *Gateway) RefuseCalls(method, reason string) {
 // later request on that connection waits too, while other connections are
 // answered at once. Once released the held call is answered.
 func (g *Gateway) StallNext(method string) (release func()) {
-	ch := make(chan struct{})
+	_, release = g.StallNextObserved(method)
+	return release
+}
+
+type callStall struct {
+	seen, release chan struct{}
+}
+
+// StallNextObserved also signals when the gateway has read the frame.
+func (g *Gateway) StallNextObserved(method string) (seen <-chan struct{}, release func()) {
+	s := &callStall{make(chan struct{}), make(chan struct{})}
 	g.mu.Lock()
 	if g.stalls == nil {
-		g.stalls = map[string]chan struct{}{}
+		g.stalls = map[string]*callStall{}
 	}
-	g.stalls[method] = ch
+	g.stalls[method] = s
 	g.mu.Unlock()
-	var once sync.Once
-	return func() { once.Do(func() { close(ch) }) }
+	return s.seen, sync.OnceFunc(func() { close(s.release) })
 }
 
 // Silence makes the gateway stop answering until release is called, as a
@@ -1094,8 +1106,9 @@ func (g *Gateway) ws(w http.ResponseWriter, r *http.Request) {
 		slow, cmdSlow, transcriptSlow := g.resumeDelay, g.commandDelay, g.transcriptDelay
 		g.mu.Unlock()
 		if stall != nil {
+			close(stall.seen)
 			select {
-			case <-stall:
+			case <-stall.release:
 			case <-r.Context().Done():
 				return
 			}
@@ -1643,6 +1656,9 @@ func (g *Gateway) hPromptSubmit(c *conn, p map[string]any) (any, string, func())
 	}
 	if r := g.refuse[s.ID]; r != "" {
 		return nil, r, nil
+	}
+	if g.SubmitResult != nil {
+		return g.SubmitResult, "", nil
 	}
 	// The Companion's chat holds only notes: replies go to forked chats.
 	if s.ID == gateway.CompanionSessionID && g.companion != nil {

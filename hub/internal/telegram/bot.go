@@ -1331,6 +1331,8 @@ func (b *Bot) reportErr(ctx context.Context, to dest, user, action string, err e
 		b.sendText(ctx, to, "You do not have access to that backend.")
 	case errors.Is(err, hub.ErrUnknownBackend):
 		b.sendText(ctx, to, "Unknown backend. Send /backends to list yours.")
+	case errors.Is(err, hub.ErrDeliveryUnknown):
+		b.sendText(ctx, to, hub.MsgDeliveryUnknown)
 	case errors.Is(err, hub.ErrShuttingDown):
 		b.sendText(ctx, to, "The hub is restarting. Send your message again in a moment.")
 	case errors.Is(err, hub.ErrAttachment):
