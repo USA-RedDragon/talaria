@@ -511,7 +511,8 @@ func (a *Agent) skillDelete(w http.ResponseWriter, r *http.Request) {
 
 // ---- export ----
 
-type exported struct {
+// ExportedSkill is the file produced by Export.
+type ExportedSkill struct {
 	Filename string `json:"filename"`
 	Format   string `json:"format"`
 	Mime     string `json:"mime"`
@@ -522,7 +523,7 @@ type exported struct {
 }
 
 // Export builds the file of an export in the form of A8.
-func Export(name string, body SkillBody, format string) (exported, error) {
+func Export(name string, body SkillBody, format string) (ExportedSkill, error) {
 	scripts := 0
 	for _, f := range body.Files {
 		if isScript(f) {
@@ -530,7 +531,7 @@ func Export(name string, body SkillBody, format string) (exported, error) {
 		}
 	}
 	var data []byte
-	e := exported{Format: format, Files: len(body.Files), Scripts: scripts}
+	e := ExportedSkill{Format: format, Files: len(body.Files), Scripts: scripts}
 	switch format {
 	case fmtZip:
 		var buf bytes.Buffer
