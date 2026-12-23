@@ -29,6 +29,19 @@ defaults:
 
 jobs:
   backend-race-tests:
+    # The web package's four browser slots can exhaust the package timeout.
+    # Split by the last character of the top-level name: Chrome and Firefox
+    # land on separate runners, every name matches exactly once, and each
+    # parent still runs all its subtests together.
+    name: backend-race-tests (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: ends-in-a-m
+            pattern: '[a-m]$'
+          - shard: other-endings
+            pattern: '[^a-m]$'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -74,8 +87,10 @@ jobs:
           sudo apt-get "${ubuntu[@]}" install -y --no-install-recommends poppler-utils qpdf
 
       - name: Race tests
+        env:
+          PATTERN: ${{ matrix.pattern }}
         run: |
-          go test ./... -race -timeout 20m
+          go test ./... -race -timeout 20m -run "$PATTERN"
 
   backend-unit-tests:
     runs-on: ubuntu-24.04
