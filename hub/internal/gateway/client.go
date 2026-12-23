@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -572,7 +573,56 @@ func (c *Client) Close() {
 	c.fail(ErrClosed)
 }
 
-// Call sends one request and decodes its result into out (which may be nil).
+// ReadQueueFull identifies a per-request refusal before dispatch, not a
+// restarting backend. In particular it must not make Retryable true.
+func ReadQueueFull(err error) bool {
+	var rpc *RPCError
+	if !errors.As(err, &rpc) || rpc.Code != -32000 || rpc.Message != "read_queue_full" {
+		return false
+	}
+	var data struct {
+		Reason    string `json:"reason"`
+		Retryable bool   `json:"retryable"`
+	}
+	return json.Unmarshal(rpc.Data, &data) == nil && data.Reason == rpc.Message && data.Retryable
+}
+
+// Call sends a request and decodes its result into out (which may be nil).
+// Only a refused read may be resubmitted, on the same socket and within
+// the original deadline. Keep the serialized page/cursor, but use fresh IDs.
+func (c *Client) Call(ctx context.Context, method string, params, out any) error {
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
+	resume, _ := params.(ResumeParams)
+	switch method {
+	case MethodSessionList, MethodTranscript, "session.active_list", "session.context_breakdown", "session.account_usage":
+		// tui_gateway/ws.py: _WS_CONCURRENT_READ_METHODS.
+	default:
+		return c.callOnce(ctx, method, raw, resume, out)
+	}
+	// Five jittered waits (under 3.1s total), outside the writer and
+	// pending map, so queued readers neither synchronize nor block controls.
+	for delay := 50 * time.Millisecond; ; delay *= 2 {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("%s: %w", method, err)
+		}
+		err := c.callOnce(ctx, method, raw, resume, out)
+		if err == nil || delay > 800*time.Millisecond || !ReadQueueFull(err) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%s: %w", method, ctx.Err())
+		case <-c.done:
+			return fmt.Errorf("%s: %w", method, c.Err())
+		case <-time.After(delay + rand.N(delay)): //nolint:gosec // jitter, not a security decision
+		}
+	}
+}
+
+// callOnce sends one frame and waits for its own answer.
 //
 // A Hermes gateway answers the control requests of one connection one at a
 // time, in the order they came (tui_gateway/ws.py, _dispatch_loop). One
@@ -581,11 +631,7 @@ func (c *Client) Close() {
 // that waited stallAfter or longer runs out of time, Call ends the
 // connection: every request still waiting on it fails with ErrClosed and
 // ErrStalled, which callers retry on a new connection.
-func (c *Client) Call(ctx context.Context, method string, params, out any) error {
-	raw, err := json.Marshal(params)
-	if err != nil {
-		return err
-	}
+func (c *Client) callOnce(ctx context.Context, method string, raw json.RawMessage, resume ResumeParams, out any) error {
 	ch := make(chan answer, 1)
 	c.mu.Lock()
 	select {
@@ -623,7 +669,6 @@ func (c *Client) Call(ctx context.Context, method string, params, out any) error
 		}
 		return fmt.Errorf("%s: %w", method, err)
 	}
-	resume, _ := params.(ResumeParams)
 	if resume.Promote != nil {
 		select {
 		case <-resume.Promote:

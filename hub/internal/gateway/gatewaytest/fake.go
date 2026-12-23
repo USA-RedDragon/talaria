@@ -230,6 +230,7 @@ type Gateway struct {
 	tickets  map[string]bool
 	cookies  map[string]bool
 	conns    map[*conn]bool
+	opened   int
 	calls    []Call
 	logins   int
 	// HoldTurns stops prompt.submit from running its scripted turn.
@@ -275,6 +276,7 @@ type Gateway struct {
 	// drainingCalls answers that many more calls of a method with
 	// runtime_draining (RefuseWhileDraining).
 	drainingCalls map[string]int
+	fullQueue     map[string]int
 	// refusedCalls answers every call of a method with a reason.
 	refusedCalls map[string]string
 	down         *gatedListener
@@ -544,6 +546,17 @@ func (g *Gateway) RefuseWhileDraining(method string, n int) {
 	g.drainingCalls[method] = n
 }
 
+// FillReadQueue refuses the next n calls of method before dispatch, as the
+// gateway does when both read workers and all waiting slots are occupied.
+func (g *Gateway) FillReadQueue(method string, n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.fullQueue == nil {
+		g.fullQueue = map[string]int{}
+	}
+	g.fullQueue[method] = n
+}
+
 // RefuseCalls makes every call of method fail with reason, as Hermes
 // refuses session.create with no_model_configured. An empty reason ends it.
 func (g *Gateway) RefuseCalls(method, reason string) {
@@ -779,6 +792,13 @@ func (g *Gateway) RestartConnections() {
 	for _, c := range conns {
 		_ = c.ws.Close(websocket.StatusServiceRestart, "")
 	}
+}
+
+// Opened counts accepted WebSockets, including ones since closed.
+func (g *Gateway) Opened() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.opened
 }
 
 // ConnCount is the number of open WebSockets.
@@ -1042,6 +1062,7 @@ func (g *Gateway) ws(w http.ResponseWriter, r *http.Request) {
 	c := &conn{ws: ws, hint: r.URL.Query().Get("successor_hint") == "1"}
 	g.mu.Lock()
 	g.conns[c] = true
+	g.opened++
 	g.mu.Unlock()
 	defer func() {
 		g.mu.Lock()
@@ -1149,6 +1170,8 @@ func (g *Gateway) ws(w http.ResponseWriter, r *http.Request) {
 // session.mutate the fresh fences.
 func (g *Gateway) refusalLocked(method string, p map[string]any, reason string) map[string]any {
 	switch {
+	case reason == "read_queue_full":
+		return map[string]any{kCode: -32000, kMessage: reason, "data": map[string]any{"reason": reason, "retryable": true}}
 	case strings.HasPrefix(reason, "unknown method"):
 		return map[string]any{kCode: -32601, kMessage: reason}
 	case strings.HasPrefix(reason, "invalid params for "):
@@ -1281,6 +1304,10 @@ func (g *Gateway) infoLocked(s *Session, full bool) map[string]any {
 
 // dispatchOrRefuse is dispatch after the refusals RefuseWhileDraining set.
 func (g *Gateway) dispatchOrRefuse(c *conn, method string, p map[string]any) (any, string, func()) {
+	if g.fullQueue[method] > 0 {
+		g.fullQueue[method]--
+		return nil, "read_queue_full", nil
+	}
 	if g.drainingCalls[method] > 0 {
 		g.drainingCalls[method]--
 		return nil, gateway.ReasonRuntimeDraining, nil

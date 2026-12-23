@@ -462,6 +462,10 @@ func (s *Service) Sessions(ctx context.Context, user string) ([]hub.Session, err
 		b := s.backends[hb.ID]
 		wg.Go(func() {
 			list, slow, err := b.listFor(ctx, cached)
+			if ctx.Err() != nil {
+				// This waiter left; the shared list is still in flight.
+				return
+			}
 			list = b.overlay(list)
 			mu.Lock()
 			defer mu.Unlock()
@@ -502,6 +506,9 @@ func (s *Service) Sessions(ctx context.Context, user string) ([]hub.Session, err
 		})
 	}
 	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
 	if failed != nil {
 		return out, failed
@@ -512,6 +519,8 @@ func (s *Service) Sessions(ctx context.Context, user string) ([]hub.Session, err
 // reason is why a backend could not be listed, in words for a person.
 func reason(err error) string {
 	switch {
+	case gateway.ReadQueueFull(err):
+		return "The agent's read queue is full"
 	case errors.Is(err, gateway.ErrStalled), errors.Is(err, context.DeadlineExceeded):
 		return "The agent is not answering"
 	case gateway.Retryable(err):
@@ -573,7 +582,9 @@ func (b *backend) listRetry(ctx context.Context) ([]hub.Session, error) {
 		b.log.Info("gateway stopped answering, listing again on a new connection", "error", err.Error())
 		list, err = b.list(ctx)
 	}
-	if err != nil {
+	// A full queue is an answer, not a connection failure. The failed
+	// read still returns its error and leaves any previous list untouched.
+	if err != nil && !gateway.ReadQueueFull(err) {
 		b.setListErr(reason(err))
 		if gateway.Retryable(err) || errors.Is(err, gateway.ErrStalled) || errors.Is(err, context.DeadlineExceeded) {
 			b.markAway()
@@ -1724,7 +1735,7 @@ func (b *backend) listRows(ctx context.Context, lists []gateway.ListParams, with
 	if err != nil {
 		return nil, err
 	}
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), min(b.svc.opts.CallTimeout, listWait))
+	cctx, cancel := context.WithTimeout(ctx, min(b.svc.opts.CallTimeout, listWait))
 	defer cancel()
 	rows := map[string]hub.Session{}
 	for _, lp := range lists {
@@ -2349,7 +2360,10 @@ func (b *backend) callWithin(ctx context.Context, ls *live, d time.Duration, met
 	if d == 0 {
 		d = b.svc.opts.CallTimeout
 	}
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d)
+	if method != gateway.MethodTranscript {
+		ctx = context.WithoutCancel(ctx)
+	}
+	cctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
 	return c.Call(cctx, method, params, out)
 }
@@ -2376,7 +2390,7 @@ func (b *backend) readConn(ctx context.Context, method string, params, out any) 
 		if err != nil {
 			return err
 		}
-		cctx, cancel := b.timeout(ctx)
+		cctx, cancel := context.WithTimeout(ctx, b.svc.opts.CallTimeout)
 		defer cancel()
 		return c.Call(cctx, method, params, out)
 	})

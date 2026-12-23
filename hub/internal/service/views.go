@@ -127,6 +127,9 @@ func (b *backend) noticeAway() bool { return b.awayFor() >= b.svc.opts.AwayNotic
 // alarmAway is whether the backend has been away so long, or failed in a
 // way a restart does not explain, that it is down and not restarting.
 func (b *backend) alarmAway(err error) bool {
+	if gateway.ReadQueueFull(err) {
+		return false
+	}
 	if b.awayFor() >= b.svc.opts.AwayAlarm {
 		return true
 	}
