@@ -69,7 +69,8 @@ func TestArrangeModels(t *testing.T) {
 
 func TestArrangeModelsCreditsPool(t *testing.T) {
 	t.Parallel()
-	ids := []string{"claude-opus-4-8", "claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", fable, "claude-fable-5-1"}
+	ids := []string{"claude-opus-4-8", "claude-sonnet-5-5", opus, "claude-haiku-5-5", fable, "claude-fable-5-1",
+		"claude-opus-5-6", "claude-sonnet-5-6"}
 	pooled := hub.ModelProvider{ID: hub.ClaudeCreditsProvider, Name: keysGroup}
 	for _, id := range ids {
 		pooled.Models = append(pooled.Models, hub.ModelChoice{ID: id})
@@ -96,8 +97,10 @@ func TestArrangeModelsCreditsPool(t *testing.T) {
 	for _, m := range ps[1].Models {
 		got = append(got, m.ID+"="+m.Label)
 	}
-	want := []string{opus + "=Opus 5.5 (API credits)", "claude-sonnet-5-5=Sonnet 5.5 (API credits)",
-		"claude-fable-5-2=Fable 5.2 (API credits)", "claude-haiku-5-5=Haiku 5.5 (API credits)"}
+	want := []string{"claude-opus-5-6=Opus 5.6 (API credits)", opus + "=Opus 5.5 (API credits)",
+		"claude-opus-4-8=Opus 4.8 (API credits)", "claude-sonnet-5-6=Sonnet 5.6 (API credits)",
+		"claude-sonnet-5-5=Sonnet 5.5 (API credits)", "claude-fable-5-2=Fable 5.2 (API credits)",
+		"claude-fable-5-1=Fable 5.1 (API credits)", "claude-haiku-5-5=Haiku 5.5 (API credits)"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("credits models = %v, want %v", got, want)
 	}
@@ -106,10 +109,10 @@ func TestArrangeModelsCreditsPool(t *testing.T) {
 	}
 }
 
-func TestArrangeModelsNewestPerFamily(t *testing.T) {
+func TestArrangeModelsKeepsVersionedPoolIDs(t *testing.T) {
 	t.Parallel()
-	ids := []string{"claude-sonnet-5-5[1m]", "claude-opus-5-5[1m]", "claude-fable-5-1[1m]", "claude-haiku-5-5[1m]",
-		fable, "claude-haiku-4-5-20251001", "claude-opus-4-8[1m]", "claude-mythos-5-1[1m]", "default"}
+	ids := []string{sonnet1m, opus, "claude-fable-5-1[1m]", "claude-haiku-5-5", fable, "claude-haiku-4-5-20251001",
+		"claude-opus-4-8[1m]", "claude-mythos-5-1[1m]", "default", "claude-sonnet-5-6", "claude-opus-5-6[1m]"}
 	p := hub.ModelProvider{ID: hub.ClaudePoolProvider}
 	for _, id := range ids {
 		p.Models = append(p.Models, hub.ModelChoice{ID: id})
@@ -118,9 +121,12 @@ func TestArrangeModelsNewestPerFamily(t *testing.T) {
 	hub.ArrangeModels(ps)
 	got := make([]string, 0, len(ps[0].Models))
 	for _, m := range ps[0].Models {
-		got = append(got, m.Label)
+		got = append(got, m.ID+"="+m.Label)
 	}
-	want := []string{"Opus 5.5", "Sonnet 5.5", "Fable 5.2", "Haiku 5.5", "Mythos 5.1", "default"}
+	want := []string{"claude-opus-5-6[1m]=Opus 5.6", opus + "=Opus 5.5", "claude-opus-4-8[1m]=Opus 4.8",
+		"claude-sonnet-5-6=Sonnet 5.6", sonnet1m + "=Sonnet 5.5", fable + "=Fable 5.2",
+		"claude-fable-5-1[1m]=Fable 5.1", "claude-haiku-5-5=Haiku 5.5", "claude-haiku-4-5-20251001=Haiku 4.5",
+		"claude-mythos-5-1[1m]=Mythos 5.1", "default=default"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("pool models = %v, want %v", got, want)
 	}

@@ -93,12 +93,14 @@ func TestModelsNameClaudeAPI(t *testing.T) {
 
 func TestModelsGroupClaude(t *testing.T) {
 	t.Parallel()
+	const older = "claude-opus-5-5[1m]"
+	const newer = "claude-opus-5-6[1m]"
 	e := setup(t, service.Options{})
 	yes := true
 	e.gw.Providers = append(e.gw.Providers,
 		gateway.ModelProvider{Slug: "claude-api-acct1", Name: "Claude API (acct1)", Models: []string{"claude-opus-5-5"}, Authenticated: &yes},
 		gateway.ModelProvider{Slug: hub.ClaudePoolProvider, Name: "Claude", Authenticated: &yes,
-			Models: []string{"claude-opus-5-5[1m]", "claude-haiku-4-5-20251001", "claude-next"}})
+			Models: []string{older, newer, "claude-haiku-4-5-20251001", "claude-next"}})
 	ctx := context.Background()
 	ch, stop, err := e.svc.Attach(ctx, userAlice, backendPC, sLive, 0)
 	if err != nil {
@@ -116,9 +118,24 @@ func TestModelsGroupClaude(t *testing.T) {
 			got = append(got, p.Group+"|"+c.Label)
 		}
 	}
-	want := []string{"Claude|Opus 5.5", "Claude|Haiku 4.5", "Claude|claude-next",
+	want := []string{"Claude|Opus 5.6", "Claude|Opus 5.5", "Claude|Haiku 4.5", "Claude|claude-next",
 		"Claude API credits|Opus 5.5 (acct1 credits)", "Local|" + modelSmall, "Local|" + modelBig}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("models = %v, want %v", got, want)
+	}
+	pool := m.Providers[0]
+	if pool.ID != hub.ClaudePoolProvider || pool.Models[1].ID != older {
+		t.Fatalf("older choice = %+v", pool)
+	}
+	res, err := e.svc.SetModel(ctx, userAlice, backendPC, sLive, pool.ID, pool.Models[1].ID, "")
+	if err != nil || res.Status != hub.ModelChanged {
+		t.Fatalf("set model = %+v, %v", res, err)
+	}
+	if s, _ := e.gw.Session(sLive); s.Model != older || s.Provider != hub.ClaudePoolProvider {
+		t.Fatalf("selected provider/model = %q/%q, want claude-pool/%s", s.Provider, s.Model, older)
+	}
+	m, err = e.svc.Models(ctx, userAlice, backendPC, sLive)
+	if err != nil || m.Provider != hub.ClaudePoolProvider || m.Model != older {
+		t.Fatalf("saved selection = %q/%q, %v", m.Provider, m.Model, err)
 	}
 }

@@ -589,15 +589,19 @@ func TestClaudePoolCredits(t *testing.T) {
 }
 
 func TestNewChatModels(t *testing.T) {
-	const sonnet = "claude-sonnet-5-5[1m]"
+	const (
+		sonnet = "claude-sonnet-5-5[1m]"
+		newer  = "claude-sonnet-5-6[1m]"
+		gone   = "claude-sonnet-5-4[1m]"
+	)
 	t.Parallel()
 	e := newEnv(t)
 	yes, no := true, false
 	e.chatgpt.Lock()
 	e.chatgpt.Model, e.chatgpt.Provider, e.chatgpt.ContextLength = sonnet, hub.ClaudePoolProvider, 1000000
 	e.chatgpt.Rows = []claude.ProviderRow{
-		{Slug: hub.ClaudePoolProvider, Name: "Claude", Authenticated: &yes, Models: []string{sonnet, opus, "gone"},
-			UnavailableModels: []string{"gone"}, Capabilities: map[string]claude.ModelCapabilities{opus: {Reasoning: true}}},
+		{Slug: hub.ClaudePoolProvider, Name: "Claude", Authenticated: &yes, Models: []string{sonnet, opus, gone, newer},
+			UnavailableModels: []string{gone}, Capabilities: map[string]claude.ModelCapabilities{opus: {Reasoning: true}}},
 		{Slug: "cloud", Authenticated: &no, Models: []string{"remote"}},
 	}
 	e.chatgpt.Unlock()
@@ -618,7 +622,8 @@ func TestNewChatModels(t *testing.T) {
 			pool = &got.Providers[i]
 		}
 	}
-	if pool == nil || len(pool.Models) != 2 {
+	if pool == nil || len(pool.Models) != 3 || pool.Models[0].ID != opus ||
+		pool.Models[1].ID != newer || pool.Models[2].ID != sonnet {
 		t.Fatalf("pool = %+v", pool)
 	}
 	if _, err := e.svc.NewChatModels(context.Background(), bob, other); !errors.Is(err, hub.ErrNoClaude) {

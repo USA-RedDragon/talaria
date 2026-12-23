@@ -82,7 +82,7 @@ func isDigits(s string) bool {
 func ArrangeModels(providers []ModelProvider) {
 	for i := range providers {
 		if providers[i].ID == ClaudePoolProvider || providers[i].ID == ClaudeCreditsProvider {
-			providers[i].Models = newestPerFamily(providers[i].Models)
+			sortClaudeModels(providers[i].Models)
 		}
 	}
 	labelModels(providers)
@@ -103,49 +103,40 @@ func ArrangeModels(providers []ModelProvider) {
 	slices.SortStableFunc(providers, func(a, b ModelProvider) int { return rank(a) - rank(b) })
 }
 
-// newestPerFamily keeps the newest model of each Claude family, Opus,
-// Sonnet, Fable and Haiku first, then other families by name. Hermes can
-// list the provider's older pinned models too; IDs that name no Claude model
-// stay after them, in order.
-func newestPerFamily(models []ModelChoice) []ModelChoice {
-	type best struct {
+// sortClaudeModels keeps every reported ID, newest first within each family.
+// Other Claude families follow Opus, Sonnet, Fable and Haiku; unversioned IDs
+// stay at the end in their original order.
+func sortClaudeModels(models []ModelChoice) {
+	order := []string{"opus", "sonnet", "fable", "haiku"}
+	type rankedModel struct {
+		model   ModelChoice
+		family  string
 		version []int
-		m       ModelChoice
+		rank    int
 	}
-	newest := map[string]best{}
-	var other []ModelChoice
+	ranked := make([]rankedModel, 0, len(models))
 	for _, m := range models {
 		family, version, ok := claudeVersion(m.ID)
+		rank := slices.Index(order, family)
 		if !ok {
-			other = append(other, m)
-			continue
+			rank = len(order) + 1
+		} else if rank < 0 {
+			rank = len(order)
 		}
-		if b, seen := newest[family]; !seen || slices.Compare(version, b.version) > 0 {
-			newest[family] = best{version, m}
-		}
+		ranked = append(ranked, rankedModel{m, family, version, rank})
 	}
-	families := make([]string, 0, len(newest))
-	for f := range newest {
-		families = append(families, f)
-	}
-	order := []string{"opus", "sonnet", "fable", "haiku"}
-	rank := func(f string) int {
-		if i := slices.Index(order, f); i >= 0 {
-			return i
-		}
-		return len(order)
-	}
-	slices.SortFunc(families, func(a, b string) int {
-		if d := rank(a) - rank(b); d != 0 {
+	slices.SortStableFunc(ranked, func(a, b rankedModel) int {
+		if d := a.rank - b.rank; d != 0 {
 			return d
 		}
-		return strings.Compare(a, b)
+		if d := strings.Compare(a.family, b.family); d != 0 {
+			return d
+		}
+		return slices.Compare(b.version, a.version)
 	})
-	out := make([]ModelChoice, 0, len(families)+len(other))
-	for _, f := range families {
-		out = append(out, newest[f].m)
+	for i, row := range ranked {
+		models[i] = row.model
 	}
-	return append(out, other...)
 }
 
 // claudeVersion splits a Claude model ID into its family and version:
