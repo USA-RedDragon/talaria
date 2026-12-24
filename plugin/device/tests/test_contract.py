@@ -318,11 +318,23 @@ class HermesContractTests(unittest.TestCase):
         self.assertTrue(callable(_get_session_db))
         if importlib.util.find_spec("persistence_assembly") is not None:
             from persistence.conversation.sessions import SessionRecord, SessionRepository
-            self.assertEqual(params(SessionRepository.get), ["self", "session_id", "compact"])
-            compact = inspect.signature(original(SessionRepository.get)).parameters["compact"]
-            self.assertEqual(compact.kind, inspect.Parameter.KEYWORD_ONLY)
-            self.assertIs(compact.default, False)
+            # StoreReads.get_session calls get(session_id): the full row, after queued usage is
+            # flushed. Every other parameter must be a keyword-only switch that is off by default
+            # (compact: the listing's read; fresh_usage: a flush on that compact read).
+            self.assertEqual(params(SessionRepository.get)[:3], ["self", "session_id", "compact"])
+            options = list(inspect.signature(original(SessionRepository.get)).parameters.values())[2:]
+            self.assertLessEqual({p.name for p in options}, {"compact", "fresh_usage"})
+            for option in options:
+                self.assertEqual(option.kind, inspect.Parameter.KEYWORD_ONLY, option.name)
+                self.assertIs(option.default, False, option.name)
             self.assertIn("parent_session_id", SessionRecord.__dataclass_fields__)
+            # StoreReads.titles: live_listing_facts(ids).rows[id].title, else get_title per id.
+            self.assertEqual(params(SessionRepository.get_title), ["self", "session_id"])
+            if hasattr(SessionRepository, "live_listing_facts"):
+                from persistence.conversation.sessions import LiveListingFacts, LiveListingRow
+                self.assertEqual(params(SessionRepository.live_listing_facts), ["self", "session_ids"])
+                self.assertIn("rows", LiveListingFacts.__dataclass_fields__)
+                self.assertIn("title", LiveListingRow.__dataclass_fields__)
         else:
             from hermes_state import SessionDB
             self.assertEqual(params(SessionDB.get_session), ["self", "session_id"])
