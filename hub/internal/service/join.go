@@ -111,7 +111,7 @@ func (ls *live) readView() ([]hub.Event, hub.Cursor) {
 	if b.noteResume(ls.id, err) != nil {
 		return nil, hub.Cursor{}
 	}
-	view := b.prepareView(ctx, c, ls, snap)
+	view := b.prepareView(ctx, c, ls, snap, true)
 	render := newLive(b, ls.id)
 	render.projection = []hub.Event{}
 	render.epoch, render.gwSeq = snap.ReplayEpoch, snap.LastSequence

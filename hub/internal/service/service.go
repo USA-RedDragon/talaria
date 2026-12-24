@@ -1872,7 +1872,8 @@ func (b *backend) create(ctx context.Context, cwd, rowCWD string) (hub.Session, 
 	b.mu.Lock()
 	b.sessions[snap.SessionID] = ls
 	b.mu.Unlock()
-	b.subscribed(cctx, c, ls, snap)
+	b.reasoning(cctx, c, snap.SessionID)
+	b.subscribed(cctx, c, ls, snap, true)
 	ls.setClient(c)
 	ls.opMu.Unlock()
 	ls.idle()
@@ -2066,6 +2067,8 @@ func (b *backend) ensure(ctx context.Context, ls *live) (*gateway.Client, error)
 	if stale && ls.client == c && oldSub != "" {
 		_ = c.Call(cctx, gateway.MethodSessionDetach, gateway.DetachParams{SessionID: ls.id, SubscriptionID: oldSub}, nil)
 	}
+	var replay gateway.Cursor
+	replayed := false
 	if recovering {
 		var r gateway.EventsSinceResult
 		err := c.Call(cctx, gateway.MethodEventsSince, gateway.EventsSinceParams{SessionID: ls.id, LastSequence: last, ReplayEpoch: epoch}, &r)
@@ -2075,31 +2078,9 @@ func (b *backend) ensure(ctx context.Context, ls *live) (*gateway.Client, error)
 				ls.apply(ev)
 			}
 			ls.mu.Unlock()
-			var snap gateway.Snapshot
-			if err := ls.resume(rctx, c, &snap); err != nil {
-				err = b.noteResume(ls.id, err)
-				ls.abort()
-				return nil, err
-			}
-			_ = b.noteResume(ls.id, nil)
-			// The resume may have used most of cctx's time: the calls after it get their own.
-			cancel()
-			cctx, cancel = b.timeout(ctx)
-			b.reasoning(cctx, c, ls.id)
-			ls.mu.Lock()
-			ls.subID = snap.SubscriptionID
-			ls.generation = max(ls.generation, snap.ExecutionGeneration)
-			ls.revision = max(ls.revision, snap.Revision)
-			ls.setPrompts(snap.Prompts, true, listing{sameEpoch: true})
-			ls.setInputs(snap.Pending)
-			ls.flushEarly()
-			ls.mu.Unlock()
-			ls.setClient(c)
-			ls.status(true)
-			b.markBack()
-			return c, nil
-		}
-		if err != nil {
+			replay = gateway.Cursor{ReplayEpoch: r.ReplayEpoch, Seq: r.LastSequence}
+			replayed = true
+		} else if err != nil {
 			b.log.Warn("events.since failed, taking a new snapshot", "session", ls.id, "error", err.Error())
 		}
 	}
@@ -2110,6 +2091,9 @@ func (b *backend) ensure(ctx context.Context, ls *live) (*gateway.Client, error)
 		return nil, err
 	}
 	_ = b.noteResume(ls.id, nil)
+	// Resume can consume the initial RPC budget. Configure the subscription
+	// before the optional tail read: no more RPCs should queue behind it
+	// if we need to fall back to the snapshot.
 	cancel()
 	cctx, cancel = b.timeout(ctx)
 	if snap.SessionID != "" && snap.SessionID != ls.id {
@@ -2117,13 +2101,100 @@ func (b *backend) ensure(ctx context.Context, ls *live) (*gateway.Client, error)
 		b.sessions[snap.SessionID] = ls
 		b.mu.Unlock()
 	}
-	b.subscribed(cctx, c, ls, snap)
+	b.reasoning(cctx, c, snap.SessionID)
+	var tail []gateway.Event
+	var complete bool
+	if replayed {
+		tail, complete = b.recoverTail(cctx, c, ls, replay, snap)
+	}
+	if !complete || !ls.finishReplay(snap, tail) {
+		b.subscribed(cctx, c, ls, snap, !replayed)
+	}
 	ls.setClient(c)
 	if recovering {
+		// Even if the socket actually closed during catch-up, keep the
+		// snapshot above, but don't report a dead subscription as restored.
+		if !alive(c) {
+			return nil, c.Err()
+		}
 		ls.status(true)
 	}
 	b.markBack()
 	return c, nil
+}
+
+// recoverTail verifies the interval between the initial replay and the
+// resume. Hermes normally pushes that catch-up under the subscription lock,
+// but does not push anything if the needed frames have since been evicted.
+// The resume already has the replacement snapshot if the interval is gone.
+func (b *backend) recoverTail(ctx context.Context, c *gateway.Client, ls *live, replay gateway.Cursor, snap gateway.Snapshot) ([]gateway.Event, bool) {
+	if replay.ReplayEpoch != snap.ReplayEpoch || replay.Seq > snap.LastSequence {
+		return nil, false
+	}
+	ls.mu.Lock()
+	covered := replayCovers(ls.early, replay, snap.LastSequence)
+	ls.mu.Unlock()
+	if covered {
+		return nil, true
+	}
+	var tail gateway.EventsSinceResult
+	// The resume already succeeded. Give this optional read a short caller
+	// deadline, separate from the shared socket's normal write/stall budget.
+	timeout := b.svc.opts.CallTimeout
+	wait, cancel := context.WithTimeout(ctx, min(time.Second, timeout/2))
+	defer cancel()
+	err := c.CallRead(wait, timeout, gateway.MethodEventsSince, gateway.EventsSinceParams{SessionID: snap.SessionID,
+		LastSequence: replay.Seq, ReplayEpoch: replay.ReplayEpoch}, &tail)
+	if err != nil {
+		b.log.Warn("catch-up replay failed, using resume snapshot", "session", ls.id, "error", err.Error())
+		return nil, false
+	}
+	return tail.Events, !tail.SnapshotRequired && tail.ReplayEpoch == snap.ReplayEpoch && tail.LastSequence >= snap.LastSequence
+}
+
+// replayCovers checks the frames themselves, not just the high sequence
+// reported by events.since. The two sources can contain duplicates.
+func replayCovers(events []gateway.Event, from gateway.Cursor, through int64) bool {
+	for _, ev := range events {
+		if from.Seq >= through {
+			break
+		}
+		if ev.ReplayEpoch != from.ReplayEpoch || ev.Seq <= from.Seq {
+			continue
+		}
+		if ev.Seq != from.Seq+1 {
+			return false
+		}
+		from.Seq = ev.Seq
+	}
+	return from.Seq == through
+}
+
+func (ls *live) finishReplay(snap gateway.Snapshot, tail []gateway.Event) bool {
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	// Push and replay may overlap. Apply their union through the watermark
+	// before announcing any snapshot-only controls. apply drops duplicates.
+	events := ls.early
+	if len(tail) > 0 {
+		events = slices.Concat(events, tail)
+		slices.SortStableFunc(events, func(a, b gateway.Event) int { return cmp.Compare(a.Seq, b.Seq) })
+	}
+	if ls.epoch != snap.ReplayEpoch || !replayCovers(events, gateway.Cursor{ReplayEpoch: ls.epoch, Seq: ls.gwSeq}, snap.LastSequence) {
+		return false
+	}
+	ls.early = events
+	for len(ls.early) > 0 && ls.early[0].Seq <= snap.LastSequence {
+		ls.apply(ls.early[0])
+		ls.early = ls.early[1:]
+	}
+	ls.subID = snap.SubscriptionID
+	ls.generation = max(ls.generation, snap.ExecutionGeneration)
+	ls.revision = max(ls.revision, snap.Revision)
+	ls.setPrompts(snap.Prompts, true, listing{sameEpoch: true})
+	ls.setInputs(snap.Pending)
+	ls.flushEarly()
+	return true
 }
 
 func (b *backend) reasoning(ctx context.Context, c *gateway.Client, id string) {
@@ -2172,14 +2243,19 @@ type preparedView struct {
 	machineLost  []gateway.PendingAdmission
 }
 
-func (b *backend) prepareView(ctx context.Context, c *gateway.Client, ls *live, snap gateway.Snapshot) preparedView {
+func (b *backend) prepareView(ctx context.Context, c *gateway.Client, ls *live, snap gateway.Snapshot, readTurn bool) preparedView {
 	var tail, before []gateway.Event
 	late := false
 	if snap.Running {
 		var r gateway.EventsSinceResult
-		err := c.Call(ctx, gateway.MethodEventsSince, gateway.EventsSinceParams{SessionID: snap.SessionID, ReplayEpoch: snap.ReplayEpoch}, &r)
+		// If catch-up failed, don't queue another read behind it. Use the
+		// running turn from the snapshot just as for an evicted replay.
+		if readTurn {
+			err := c.Call(ctx, gateway.MethodEventsSince, gateway.EventsSinceParams{SessionID: snap.SessionID, ReplayEpoch: snap.ReplayEpoch}, &r)
+			readTurn = err == nil && !r.SnapshotRequired
+		}
 		switch {
-		case err == nil && !r.SnapshotRequired:
+		case readTurn:
 			before, tail = currentTurn(r.Events, snap.LastSequence)
 		case snap.InflightTurn != nil:
 			// The running turn started before what Hermes can replay; the
@@ -2226,9 +2302,8 @@ func (b *backend) prepareView(ctx context.Context, c *gateway.Client, ls *live, 
 }
 
 // subscribed installs a fresh snapshot. ls.pending must be set.
-func (b *backend) subscribed(ctx context.Context, c *gateway.Client, ls *live, snap gateway.Snapshot) {
-	b.reasoning(ctx, c, snap.SessionID)
-	view := b.prepareView(ctx, c, ls, snap)
+func (b *backend) subscribed(ctx context.Context, c *gateway.Client, ls *live, snap gateway.Snapshot, readTurn bool) {
+	view := b.prepareView(ctx, c, ls, snap, readTurn)
 	machineLost := view.machineLost
 	// Resolved after the snapshot is installed and every lock is released (this defer runs last).
 	defer func() {
