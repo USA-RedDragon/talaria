@@ -200,6 +200,108 @@ class LeftoversTests(unittest.TestCase):
         self.assertEqual(after[paths[0]], before[paths[0]])
         self.assertEqual(after[paths[3]], before[paths[3]])
 
+    def _many(self, n, chat="chat-1"):
+        """``n`` recorded dirs of 4 KiB each, written as one record (no files: the probe is faked)."""
+        rows = [{"path": str(self.work / f"m{i:05d}"), "dir": True, "size": 4096, "exists": True, "by": chat,
+                 "time": 1.0e9 + i, "tool": "terminal", "command": "mkdir", "source": "command", "checked": 1.0e9} for i in range(n)]
+        cp._save(chat, {"chat": chat, "entries": rows, "tree": {}, "names": {}})
+        return [r["path"] for r in rows]
+
+    def _probe(self, disk):
+        """A fake machine whose stat sees ``disk`` (path -> KiB, None for gone); every call's paths are kept."""
+        calls = []
+
+        def run(machine, script, args, timeout):
+            calls.append(list(args))
+            return 0, "".join(f"m\t0\t{p}\n" if disk.get(p, 4) is None else f"d\t{disk.get(p, 4)}\t{p}\n"
+                              for p in args)
+        return calls, mock.patch.object(self.leftovers._Machine, "run", run)
+
+    def _clock(self, start=1.0e9):
+        now = [start]
+        fake = types.SimpleNamespace(time=lambda: now[0], monotonic=__import__("time").monotonic,
+                                     sleep=__import__("time").sleep)
+        return now, mock.patch.object(self.leftovers, "time", fake)
+
+    def _refresh_now(self, chat="chat-1"):
+        self.leftovers._schedule_refresh(cp, [chat])
+        self.assertTrue(self.leftovers.wait_refreshed(10))
+
+    def test_refresh_stats_only_new_or_edited_rows_and_a_bounded_sweep(self):
+        """Production stat every tracked path on every refresh (1.97 s of gateway CPU on 20k rows). A refresh now
+        stats the rows the ledger added or edited since the last one plus a bounded slice of a rolling sweep, and
+        does nothing at all when the ledger is unchanged and no sweep is due."""
+        paths = self._many(1200)
+        calls, probe = self._probe({})
+        now, clock = self._clock()
+        with probe, clock:
+            seen = set()
+            for _ in range(3):
+                n = len(calls)
+                self._refresh_now()
+                self.assertEqual(len(calls), n + 1)
+                self.assertLessEqual(len(calls[-1]), 500, "a refresh stat every tracked path")
+                seen.update(calls[-1])
+                now[0] += 61
+            self.assertEqual(seen, set(paths), "the sweep did not reach every row")
+            with mock.patch.object(cp, "load", wraps=cp.load) as load:
+                self._refresh_now()
+            self.assertEqual(len(calls), 3, "an unchanged ledger was stat again before its sweep was due")
+            self.assertEqual(load.call_count, 0, "an unchanged ledger was loaded")
+            now[0] += 61
+            made = self.make("new", 10)
+            with cp._editing("chat-1") as edit:
+                edit.row(next(e for e in cp._all_entries(edit.data) if e["path"] == paths[7]))["size"] = 1
+            self._refresh_now()
+            self.assertEqual(sorted(calls[-1]), sorted([made, paths[7]]))
+            now[0] += 61
+            self._refresh_now()
+            self.assertEqual(len(calls), 4, "rows the refresh itself wrote were stat again")
+            now[0] += 601
+            self._refresh_now()
+            self.assertEqual(len(calls), 5, "the next sweep never started")
+            self.assertLessEqual(len(calls[-1]), 500)
+
+    def test_rolling_sweep_lists_what_a_full_refresh_lists(self):
+        paths = self._many(1200)
+        disk = {paths[3]: 8, paths[600]: None, paths[1199]: 12, paths[1000]: None}
+        original = cp.load("chat-1")
+        _calls, probe = self._probe(disk)
+        now, clock = self._clock()
+        with probe, clock:
+            for _ in range(3):
+                self._refresh_now()
+                now[0] += 61
+            swept = self.leftovers.list_items(refresh=False)
+            cp._save("chat-1", original)
+            self.leftovers._REFRESHED.clear()
+            with mock.patch.object(self.leftovers, "SWEEP_BATCH", 10 ** 6, create=True):
+                self._refresh_now()
+            full = self.leftovers.list_items(refresh=False)
+        self.assertEqual(swept, full)
+        self.assertEqual(len(full["items"]), 1198)
+
+    def test_a_refresh_requested_while_that_chat_refreshes_is_merged_into_it(self):
+        import threading
+        self.make("one", 10)
+        started, release, calls = threading.Event(), threading.Event(), []
+        real = self.leftovers._refresh
+
+        def slow(store, chat, *a, **kw):
+            calls.append(chat)
+            started.set()
+            release.wait(10)
+            return real(store, chat, *a, **kw)
+
+        with mock.patch.object(self.leftovers, "_refresh", slow):
+            self.leftovers._schedule_refresh(cp, ["chat-1"])
+            self.assertTrue(started.wait(5))
+            self.leftovers._schedule_refresh(cp, ["chat-1"])
+            self.leftovers._schedule_refresh(cp, ["chat-1"])
+            release.set()
+            self.assertTrue(self.leftovers.wait_refreshed(10))
+        self.assertEqual(calls, ["chat-1"])
+
     def test_list_reads_every_chats_title_in_one_batched_read(self):
         paths = {f"chat-{i}": self.make(f"t{i}", 10 * (i + 1), chat=f"chat-{i}") for i in range(3)}
         calls = []

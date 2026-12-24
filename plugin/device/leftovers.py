@@ -20,8 +20,10 @@ MAX_ITEMS = 2000
 STAT_TIMEOUT_S = 30
 DELETE_TIMEOUT_S = 300
 REFRESH_EVERY_S = 60
+SWEEP_BATCH = 500  # rows the ledger did not change that one refresh re-checks
+SWEEP_EVERY_S = 600  # a sweep pass over a chat's unchanged rows starts at most this often
 VOLUME_PREFIX = "docker-volume:"
-_REFRESHED: dict[str, float] = {}
+_REFRESHED: dict[str, _Seen] = {}
 _REFRESH_LOCK = threading.Lock()
 
 _DELETE_SCRIPT = r'''p=$1
@@ -191,36 +193,147 @@ def _stat(machine: _Machine, paths: list[str]) -> Optional[dict[str, dict]]:
     return None if pending else found
 
 
-def _refresh(store, chat: str, entries: list[dict]) -> None:
-    """Re-check a chat's existing entries on its machine, at most once a minute; an offline machine keeps them."""
+class _Seen:
+    """What the last refresh of a chat saw: when it ran, the ledger's journal generation, each live row's
+    fingerprint, and the rolling sweep's remaining paths (rows the ledger did not change still get stat'd, a
+    bounded batch per refresh, so a size that grew or a path removed outside the ledger shows up)."""
+
+    __slots__ = ("at", "busy", "pass_at", "rows", "stamp", "sweep")
+
+    def __init__(self) -> None:
+        self.at = 0.0
+        self.busy: Optional[threading.Event] = None
+        self.stamp: Any = None
+        self.rows: dict[str, tuple] = {}
+        self.sweep: list[str] = []  # remaining paths of the current pass, popped from the end
+        self.pass_at: Optional[float] = None
+
+    def sweep_due(self, now: float) -> bool:
+        return bool(self.sweep) or self.pass_at is None or now - self.pass_at >= SWEEP_EVERY_S
+
+
+def _fingerprint(e: Mapping) -> tuple:
+    return e.get("time"), e.get("size"), bool(e.get("dir")), e.get("checked")
+
+
+def _generation(store, chat: str) -> Any:
+    """The ledger's journal generation (its record file and journal stamp), or None when the store has none."""
+    ledger = getattr(store, "_ledger", None)
+    if ledger is None:
+        return None
+    try:
+        return ledger(chat).stamp
+    except Exception:
+        return None
+
+
+def _refresh(store, chat: str, entries: Optional[list[dict]] = None) -> None:
+    """Re-check a chat's existing entries on its machine, at most once a minute; an offline machine keeps them.
+
+    Only rows the ledger added or edited since the last refresh are stat'd, plus up to ``SWEEP_BATCH`` rows of
+    a rolling sweep over the rest; a pass of the sweep starts at most every ``SWEEP_EVERY_S``. With the ledger's
+    generation unchanged and no sweep due, nothing is read or stat'd. A refresh of a chat already in progress
+    waits for that one instead of running again. ``entries`` (the chat's live rows) are loaded when needed."""
     now = time.time()
     with _REFRESH_LOCK:
-        if now - _REFRESHED.get(chat, 0) < REFRESH_EVERY_S:
-            return
-        _REFRESHED[chat] = now
+        seen = _REFRESHED.get(chat)
+        if seen is None:
+            seen = _REFRESHED[chat] = _Seen()
+        busy = seen.busy
+        if busy is None:
+            if now - seen.at < REFRESH_EVERY_S:
+                return
+            seen.at = now
+            seen.busy = threading.Event()
+    if busy is not None:
+        busy.wait(STAT_TIMEOUT_S + 5)
+        return
     try:
-        machine = _Machine(chat)
-    except Refused:
+        _refresh_seen(store, chat, entries, seen, now)
+    finally:
+        with _REFRESH_LOCK:
+            done, seen.busy = seen.busy, None
+        if done is not None:
+            done.set()
+
+
+def _refresh_seen(store, chat: str, entries: Optional[list[dict]], seen: _Seen, now: float) -> None:
+    stamp = _generation(store, chat)
+    first = not seen.rows and seen.pass_at is None
+    same = stamp is not None and stamp == seen.stamp and not first
+    if same and not seen.sweep_due(now):
         return
-    paths = [e["path"] for e in entries if not e["path"].startswith(VOLUME_PREFIX)]
-    found = _stat(machine, paths)
-    if found is None:
-        return
-    wanted = set(paths)
+    if same and entries is None:
+        # The ledger is as the last refresh left it: its rows are the ones seen then, and only the sweep is due.
+        prints, changed, sweep = dict(seen.rows), [], list(seen.sweep)
+    else:
+        if entries is None:
+            entries = _listing(store, chat)
+        prints = {e["path"]: _fingerprint(e) for e in entries if isinstance(e, Mapping)
+                  and isinstance(e.get("path"), str) and not e["path"].startswith(VOLUME_PREFIX)}
+        # A chat's first refresh puts every row in the sweep: the ledger measured them when it recorded them.
+        changed = [] if first else [p for p, f in prints.items() if seen.rows.get(p) != f]
+        fresh = set(changed)
+        sweep = [p for p in seen.sweep if p in prints and p not in fresh]
+    pass_at = seen.pass_at
+    if not sweep and (pass_at is None or now - pass_at >= SWEEP_EVERY_S):
+        fresh = set(changed)
+        sweep = sorted((p for p in prints if p not in fresh), reverse=True)
+        pass_at = now
+    batch = sweep[-SWEEP_BATCH:] if SWEEP_BATCH > 0 else []
+    paths = changed + batch[::-1]
+    if paths:
+        try:
+            machine = _Machine(chat)
+        except Refused:
+            return
+        found = _stat(machine, paths)
+        if found is None:
+            return
+        moved = {p for p in paths if p in prints and _moved(prints[p], found.get(p))}
+        written = _write_found(store, chat, moved, found, now) if moved else {}
+        for p, f in written.items():
+            if f is None:
+                prints.pop(p, None)
+            else:
+                prints[p] = f
+    seen.rows, seen.stamp = prints, stamp
+    seen.sweep, seen.pass_at = sweep[:len(sweep) - len(batch)], pass_at
+
+
+def _listing(store, chat: str) -> list:
+    """The chat's live rows, rolled up: the store's read-only listing when it has one (no clone of the ledger)."""
+    listing = getattr(store, "load_listing", None)
+    if listing is not None:
+        return list(listing(chat)["entries"])
+    return _live(store, store.load(chat))
+
+
+def _moved(fingerprint: tuple, hit: Optional[dict]) -> bool:
+    """The probe saw the row gone, or at a size or kind other than the ledger's."""
+    if hit is None:
+        return True
+    return bool(hit) and (hit["size"] != fingerprint[1] or hit["dir"] != fingerprint[2])
+
+
+def _write_found(store, chat: str, wanted: set, found: dict, now: float) -> dict[str, Optional[tuple]]:
+    """Write what the probe saw change; the new fingerprint of each written row (None: it is gone)."""
     editing = getattr(store, "_editing", None)
     if editing is None:
         with store._LOCK:
             data = store.load(chat)
-            if _apply_found(data["entries"], wanted, found, now, lambda e: e):
+            written = _apply_found(data["entries"], wanted, found, now, lambda e: e)
+            if written:
                 store._save(chat, data)
-        return
+        return written
     with editing(chat) as edit:
-        _apply_found(list(store._all_entries(edit.data)), wanted, found, now, edit.row)
+        return _apply_found(list(store._all_entries(edit.data)), wanted, found, now, edit.row)
 
 
-def _apply_found(entries: list, wanted: set, found: dict, now: float, row) -> bool:
-    """Update the rows of ``wanted`` paths whose existence or size the probe saw change; True when any did."""
-    changed = False
+def _apply_found(entries: list, wanted: set, found: dict, now: float, row) -> dict[str, Optional[tuple]]:
+    """Update the rows of ``wanted`` paths whose existence or size the probe saw change; their new fingerprints
+    (None for a row now gone)."""
+    written: dict[str, Optional[tuple]] = {}
     for e in entries:
         if not isinstance(e, dict) or e.get("path") not in wanted or not e.get("exists", True):
             continue
@@ -230,16 +343,16 @@ def _apply_found(entries: list, wanted: set, found: dict, now: float, row) -> bo
         if hit is None:
             e = row(e)
             e["exists"], e["checked"] = False, now
+            written[e["path"]] = None
         elif hit["size"] != e.get("size") or hit["dir"] != bool(e.get("dir")):
             e = row(e)
             e["size"], e["dir"], e["checked"] = hit["size"], hit["dir"], now
-        else:
-            continue
-        changed = True
-    return changed
+            written[e["path"]] = _fingerprint(e)
+    return written
 
 
 _PENDING: list[str] = []
+_RUNNING: Optional[str] = None
 _WORKER: Optional[threading.Thread] = None
 _WORKER_LOCK = threading.Lock()
 _IDLE = threading.Event()
@@ -248,11 +361,12 @@ _IDLE.set()
 
 def _schedule_refresh(store, chats: list[str]) -> None:
     """Queue size checks for ``chats`` on the one background worker. A check runs ``du`` on the chat's machine and
-    can take minutes on big build trees, so it never runs on a list request; queued chats are not queued twice."""
+    can take minutes on big build trees, so it never runs on a list request. A chat already queued or being
+    checked is not queued again: the request is merged into that check."""
     global _WORKER
     with _WORKER_LOCK:
         for chat in chats:
-            if chat not in _PENDING:
+            if chat not in _PENDING and chat != _RUNNING:
                 _PENDING.append(chat)
         if not _PENDING or (_WORKER is not None and _WORKER.is_alive()):
             return
@@ -262,18 +376,17 @@ def _schedule_refresh(store, chats: list[str]) -> None:
 
 
 def _refresh_worker(store) -> None:
-    global _WORKER
+    global _RUNNING, _WORKER
     while True:
         with _WORKER_LOCK:
+            _RUNNING = None
             if not _PENDING:
                 _WORKER = None
                 _IDLE.set()
                 return
-            chat = _PENDING.pop(0)
+            chat = _RUNNING = _PENDING.pop(0)
         try:
-            live = _live(store, store.load(chat))
-            if live:
-                _refresh(store, chat, live)
+            _refresh(store, chat)
         except Exception:
             logger.warning("leftovers: size refresh of chat %s failed", chat, exc_info=True)
 
