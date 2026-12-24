@@ -200,6 +200,29 @@ class LeftoversTests(unittest.TestCase):
         self.assertEqual(after[paths[0]], before[paths[0]])
         self.assertEqual(after[paths[3]], before[paths[3]])
 
+    def test_list_reads_every_chats_title_in_one_batched_read(self):
+        paths = {f"chat-{i}": self.make(f"t{i}", 10 * (i + 1), chat=f"chat-{i}") for i in range(3)}
+        calls = []
+
+        class Reads:
+            def compression_tip(self, sid):
+                return {"chat-1": "chat-1-tip"}.get(sid, sid)
+
+            def get_session(self, sid):
+                calls.append(("get_session", sid))
+                return {"title": f"T {sid}"}
+
+            def titles(self, sids):
+                calls.append(("titles", sorted(sids)))
+                return {s: f"T {s}" for s in sids if s != "chat-2"}
+
+        with mock.patch.object(self.leftovers, "_db", lambda: Reads()):
+            items = self.leftovers.list_items(refresh=False)["items"]
+        self.assertEqual(calls, [("titles", ["chat-0", "chat-1", "chat-1-tip", "chat-2"])])
+        self.assertEqual([(it["chat"], it["session_id"], it["chat_title"], it["path"]) for it in items], [
+            ("chat-2", "chat-2", "", paths["chat-2"]), ("chat-1", "chat-1-tip", "T chat-1-tip", paths["chat-1"]),
+            ("chat-0", "chat-0", "T chat-0", paths["chat-0"])])
+
     def test_a_chats_page_lists_only_its_own_chats_paths(self):
         """The hub's page for one chat never shows another chat's paths; the user's page of all chats shows both."""
         mine = self.make("mine", 10)

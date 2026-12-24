@@ -91,6 +91,24 @@ def _chat_facts(db, chat: str) -> tuple[str, str]:
     return tip, title[:200]
 
 
+def _chats_facts(db, chats: list[str]) -> dict[str, tuple[str, str]]:
+    """:func:`_chat_facts` of every chat in ``chats``, the titles of all of them in one read."""
+    titles_of = getattr(db, "titles", None)
+    if titles_of is None:
+        return {chat: _chat_facts(db, chat) for chat in chats}
+    tips = {}
+    for chat in chats:
+        try:
+            tips[chat] = db.compression_tip(chat) or chat
+        except Exception:
+            tips[chat] = chat
+    try:
+        titles = titles_of(list(dict.fromkeys([*tips, *tips.values()])))
+    except Exception:
+        titles = {}
+    return {chat: (tip, (titles.get(tip) or titles.get(chat) or "")[:200]) for chat, tip in tips.items()}
+
+
 class _Machine:
     """Where a chat's files are: a connected device, or this server."""
 
@@ -308,14 +326,17 @@ def list_items(session_id: str = "", refresh: bool = True) -> dict:
     items: list[dict] = []
     stale: list[str] = []
     listing = getattr(store, "load_listing", None)
+    found = []
     for chat in chats:
         data = listing(chat) if listing else store.load(chat)
         live = data["entries"] if listing else _live(store, data)
-        if not live:
-            continue
+        if live:
+            found.append((chat, data, live))
+    facts = _chats_facts(db, [chat for chat, _, _ in found])
+    for chat, data, live in found:
         if refresh:
             stale.append(chat)
-        tip, title = _chat_facts(db, chat)
+        tip, title = facts[chat]
         machine = ""
         try:
             machine = _Machine(chat).name

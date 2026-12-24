@@ -63,6 +63,16 @@ class LegacyReads:
     def get_session(self, session_id: str) -> Optional[dict]:
         return self.db.get_session(session_id)
 
+    def titles(self, session_ids: Iterable[str]) -> dict[str, str]:
+        """``{session id: title}`` of the given sessions that exist and have a title, in one read."""
+        ids = list(dict.fromkeys(session_ids))
+        if not ids:
+            return {}
+        with self.db._read_ctx() as conn:
+            rows = conn.execute(f"SELECT id, title FROM sessions WHERE id IN ({','.join('?' for _ in ids)})",
+                                ids).fetchall()
+        return {sid: title for sid, title in rows if isinstance(title, str) and title}
+
     def compression_tip(self, session_id: str) -> str:
         return self.db.get_compression_tip(session_id) or session_id
 
@@ -170,6 +180,18 @@ class StoreReads:
     def get_session(self, session_id: str) -> Optional[dict]:
         record = self.store.sessions.get(session_id)
         return record.as_session_row() if record is not None else None
+
+    def titles(self, session_ids: Iterable[str]) -> dict[str, str]:
+        """As :meth:`LegacyReads.titles`, through the listing's one-read facts of the rows."""
+        ids = list(dict.fromkeys(session_ids))
+        if not ids:
+            return {}
+        facts = getattr(self.store.sessions, "live_listing_facts", None)
+        if facts is not None:
+            found = {sid: row.title for sid, row in facts(ids).rows.items()}
+        else:
+            found = {sid: self.store.sessions.get_title(sid) for sid in ids}
+        return {str(sid): title for sid, title in found.items() if isinstance(title, str) and title}
 
     def compression_tip(self, session_id: str) -> str:
         return self.store.lineage.tip(session_id) or session_id

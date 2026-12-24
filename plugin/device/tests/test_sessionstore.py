@@ -85,6 +85,14 @@ class SessionStoreTests(unittest.TestCase):
         self.assertEqual(leftovers._session_chat(leftovers._db(), "sub"), "sub")
         self.assertEqual(leftovers._session_chat(None, "tip"), "tip")
 
+    def test_titles_of_many_sessions_in_one_read(self):
+        reads = sessionstore.reads()
+        with mock.patch.object(type(reads), "get_session", side_effect=AssertionError("full session read")):
+            self.assertEqual(reads.titles(["root", "tip", "sub", "missing"]), {"root": "Chat", "tip": "Chat 2"})
+            self.assertEqual(reads.titles([]), {})
+            self.assertEqual(leftovers._chats_facts(reads, ["root", "sub"]),
+                             {"root": ("tip", "Chat 2"), "sub": ("sub", "")})
+
 
 if __name__ == "__main__":
     unittest.main()
