@@ -159,6 +159,47 @@ class LeftoversTests(unittest.TestCase):
         self.assertEqual(fresh[0], entries[0])
         self.assertFalse(fresh[1]["exists"])
 
+    def test_refresh_writes_only_rows_whose_size_or_existence_changed(self):
+        paths = [self.make(f"r{i}", 10) for i in range(4)]
+        data = cp.load("chat-1")
+        cp._save("chat-1", {**data, "entries": [{**e, "size": 4096} for e in data["entries"]]})
+
+        def probe(changed):
+            rows = [f"m\t0\t{p}" if p == changed.get("gone") else f"d\t{changed.get(p, 4096) // 1024}\t{p}"
+                    for p in paths]
+            return (0, "\n".join(rows) + "\n")
+
+        before = {e["path"]: dict(e) for e in cp.load("chat-1")["entries"]}
+        rewrites, rows = [], []
+        real_write, real_commit = cp._write_base, cp._commit
+
+        def write_base(*a, **kw):
+            rewrites.append(a[0])
+            return real_write(*a, **kw)
+
+        def commit(key, edit, fd):
+            rows.extend(edit.rows)
+            return real_commit(key, edit, fd)
+
+        with mock.patch.object(cp, "_write_base", side_effect=write_base), \
+                mock.patch.object(cp, "_save", side_effect=AssertionError("full ledger rewrite")), \
+                mock.patch.object(cp, "_commit", side_effect=commit):
+            with mock.patch.object(self.leftovers._Machine, "run", return_value=probe({})):
+                self.leftovers._REFRESHED.clear()
+                self.leftovers._refresh(cp, "chat-1", cp.load("chat-1")["entries"])
+            self.assertEqual((rewrites, rows), ([], []))
+            self.assertEqual({e["path"]: e for e in cp.load("chat-1")["entries"]}, before)
+            with mock.patch.object(self.leftovers._Machine, "run",
+                                   return_value=probe({paths[1]: 8192, "gone": paths[2]})):
+                self.leftovers._REFRESHED.clear()
+                self.leftovers._refresh(cp, "chat-1", cp.load("chat-1")["entries"])
+        self.assertEqual((rewrites, sorted(rows)), ([], sorted([paths[1], paths[2]])))
+        after = {e["path"]: e for e in cp.load("chat-1")["entries"]}
+        self.assertEqual(after[paths[1]]["size"], 8192)
+        self.assertFalse(after[paths[2]]["exists"])
+        self.assertEqual(after[paths[0]], before[paths[0]])
+        self.assertEqual(after[paths[3]], before[paths[3]])
+
     def test_a_chats_page_lists_only_its_own_chats_paths(self):
         """The hub's page for one chat never shows another chat's paths; the user's page of all chats shows both."""
         mine = self.make("mine", 10)

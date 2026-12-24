@@ -188,17 +188,37 @@ def _refresh(store, chat: str, entries: list[dict]) -> None:
     found = _stat(machine, paths)
     if found is None:
         return
-    with store._LOCK:
-        data = store.load(chat)
-        for e in data["entries"]:
-            if e.get("path") in paths and e.get("exists", True):
-                hit = found.get(e["path"])
-                if hit == {}:
-                    continue
-                e["exists"], e["checked"] = hit is not None, now
-                if hit is not None:
-                    e["size"], e["dir"] = hit["size"], hit["dir"]
-        store._save(chat, data)
+    wanted = set(paths)
+    editing = getattr(store, "_editing", None)
+    if editing is None:
+        with store._LOCK:
+            data = store.load(chat)
+            if _apply_found(data["entries"], wanted, found, now, lambda e: e):
+                store._save(chat, data)
+        return
+    with editing(chat) as edit:
+        _apply_found(list(store._all_entries(edit.data)), wanted, found, now, edit.row)
+
+
+def _apply_found(entries: list, wanted: set, found: dict, now: float, row) -> bool:
+    """Update the rows of ``wanted`` paths whose existence or size the probe saw change; True when any did."""
+    changed = False
+    for e in entries:
+        if not isinstance(e, dict) or e.get("path") not in wanted or not e.get("exists", True):
+            continue
+        hit = found.get(e["path"])
+        if hit == {}:
+            continue
+        if hit is None:
+            e = row(e)
+            e["exists"], e["checked"] = False, now
+        elif hit["size"] != e.get("size") or hit["dir"] != bool(e.get("dir")):
+            e = row(e)
+            e["size"], e["dir"], e["checked"] = hit["size"], hit["dir"], now
+        else:
+            continue
+        changed = True
+    return changed
 
 
 _PENDING: list[str] = []
