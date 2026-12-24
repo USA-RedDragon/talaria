@@ -52,8 +52,16 @@ const shown = (s) => `!!${q(s)}?.getClientRects().length`;
   await size(1280, 950, "light");
   await c.load(url + "/auth/login?next=/", `document.querySelector('#sessions')?.children.length > 0`, "the signed-in hub");
   await wait(`(() => { const d = document.getElementById("settings"); if (!d.open) document.getElementById("gearbtn").click(); return d.open; })()`, "Settings to open");
-  await visible("#settab-models");
-  await click("#settab-models");
+  const models = "#settab-models";
+  await visible(models);
+  const modelsSelected = await ev(`${q(models)}.getAttribute('aria-selected') === 'true'`);
+  if (mode === "edited") {
+    // Exercise entering Models with its first pane already rendered.
+    assert.equal(modelsSelected, true, "Settings opens on Models in this fixture");
+    await visible(`${flash} > summary`);
+  }
+  // Clicking an already-selected Models tab reloads and can replace the editor.
+  if (!modelsSelected) await click(models);
   if (mode === "old") {
     await has("#set-models", "Connect a model");
     await has("#set-models", "OpenRouter");

@@ -229,12 +229,7 @@ func assertBrowserHostWrite(t *testing.T, mode string, a *browserHostAgent) {
 	if len(a.writes) == 0 {
 		t.Fatal("agent received no writes")
 	}
-	if mode != modeRefused {
-		i := slices.Index(a.calls, "PUT "+hostRulesAPI)
-		if !slices.Contains(a.calls[i+1:], "GET "+hostRulesAPI) {
-			t.Fatalf("no fresh read of the rule after the first write: %v", a.calls)
-		}
-	}
+	assertBrowserHostReads(t, mode, a.calls)
 	if mode == modeEdit {
 		first, second := a.writes[0], a.writes[len(a.writes)-1]
 		if first.ReleaseID != flashRelease || first.Revision != 4 || !strings.Contains(string(first.Rule), `"bindings":[{"connection_id":"deepinfra","model":"`+flashDirect+`"}]`) || !strings.Contains(string(first.Rule), `"selector":"siliconflow"},{"connection_id"`) {
@@ -253,5 +248,32 @@ func assertBrowserHostWrite(t *testing.T, mode string, a *browserHostAgent) {
 		if got := string(a.writes[0].Rule); a.writes[0].Revision != 0 || !strings.Contains(got, target) || !strings.Contains(got, original) {
 			t.Fatalf("mapped rule must pin the new target and bind the original pair: %s", got)
 		}
+	}
+}
+
+func assertBrowserHostReads(t *testing.T, mode string, calls []string) {
+	t.Helper()
+	i := slices.Index(calls, "PUT "+hostRulesAPI)
+	if i < 0 {
+		t.Fatalf("agent call log is missing the host-rule PUT: %v", calls)
+	}
+	if mode != modeRefused && !slices.Contains(calls[i+1:], "GET "+hostRulesAPI) {
+		t.Fatalf("no fresh read of the rule after the first write: %v", calls)
+	}
+	if mode == modeEdit {
+		assertSingleInitialHostRulesRead(t, calls[:i])
+	}
+}
+
+func assertSingleInitialHostRulesRead(t *testing.T, beforeSave []string) {
+	t.Helper()
+	reads := 0
+	for _, call := range beforeSave {
+		if call == "GET "+hostRulesAPI {
+			reads++
+		}
+	}
+	if reads != 1 {
+		t.Fatalf("want one host-rule document read before the first save, got %d: %v", reads, beforeSave)
 	}
 }
