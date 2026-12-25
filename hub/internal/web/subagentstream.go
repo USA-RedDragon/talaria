@@ -28,6 +28,10 @@ const (
 	subagentStreamEnded   = 30 * time.Second
 )
 
+// subagentStreamGap is the least time between two reads a chat event wakes
+// for one pane. An event inside the gap is read once, when it ends.
+const subagentStreamGap = time.Second
+
 // subagentState is the state event of a subagent's stream.
 type subagentState struct {
 	Running bool `json:"running"`
@@ -117,6 +121,11 @@ func (s *Server) handleSubagentStream(w http.ResponseWriter, r *http.Request) {
 	defer keep.Stop()
 	poll := time.NewTimer(st.nextPoll(first.More))
 	defer poll.Stop()
+	trail := time.NewTimer(time.Hour)
+	trail.Stop()
+	defer trail.Stop()
+	trailing := false
+	lastRead := time.Now()
 	for {
 		select {
 		case <-r.Context().Done():
@@ -132,9 +141,20 @@ func (s *Server) handleSubagentStream(w http.ResponseWriter, r *http.Request) {
 			out.Flush()
 			continue
 		case <-wake:
+			if trailing {
+				continue
+			}
+			if wait := subagentStreamGap - time.Since(lastRead); wait > 0 {
+				trail.Reset(wait)
+				trailing = true
+				continue
+			}
+		case <-trail.C:
+			trailing = false
 		case <-poll.C:
 		}
 		got, err := read(r.Context(), st.epoch, st.after)
+		lastRead = time.Now()
 		if err != nil {
 			if errors.Is(err, hub.ErrForbidden) || errors.Is(err, hub.ErrUnknownBackend) {
 				return

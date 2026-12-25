@@ -89,3 +89,67 @@ func TestSubagentToolOutput(t *testing.T) {
 		t.Fatalf("no call = %d", resp.StatusCode)
 	}
 }
+
+func childReads(e *hubEnv) int {
+	n := 0
+	for _, c := range e.gw.Calls() {
+		if c.Method == "session.transcript" && c.Params[keySubagentID] == subA {
+			n++
+		}
+	}
+	return n
+}
+
+func publishBurst(e *hubEnv, n int) {
+	for range n {
+		time.Sleep(15 * time.Millisecond)
+		e.gw.Publish("s1", "subagent.tool", map[string]any{keySubagentID: subA, "tool_name": toolTerminal})
+	}
+}
+
+// A burst of the chat's subagent events makes the pane read at most once
+// after the gap, and the last event's state still arrives.
+func TestSubagentStreamCoalescesEventReads(t *testing.T) {
+	t.Parallel()
+	e := activityEnv(t)
+	e.gw.SetCapabilities(gateway.CapTranscriptToolDetails)
+	e.gw.AddChildRows("s1", subA, firstSteps()...)
+	c := client(t)
+	login(t, e, c)
+	r, stop := stream(t, c, e.url+streamA, "")
+	defer stop()
+	readEvents(t, r, "subagent.state")
+	time.Sleep(250 * time.Millisecond)
+	before := childReads(e)
+	e.gw.AddChildRows("s1", subA, map[string]any{kRole: roleAssistant, keyText: "Finished.", kTimestamp: 1010.0})
+	publishBurst(e, 50)
+	next := readEvents(t, r, "subagent.step")
+	if next[len(next)-1].id != finalSeq {
+		t.Fatalf("the last step did not arrive: %+v", next)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if got := childReads(e) - before; got > 2 {
+		t.Fatalf("50 events made %d reads", got)
+	}
+}
+
+// A pane that closed reads nothing more, not even the trailing read of a
+// burst.
+func TestSubagentStreamNoReadAfterClose(t *testing.T) {
+	t.Parallel()
+	e := activityEnv(t)
+	e.gw.SetCapabilities(gateway.CapTranscriptToolDetails)
+	e.gw.AddChildRows("s1", subA, firstSteps()...)
+	c := client(t)
+	login(t, e, c)
+	r, stop := stream(t, c, e.url+streamA, "")
+	readEvents(t, r, "subagent.state")
+	publishBurst(e, 50)
+	stop()
+	time.Sleep(200 * time.Millisecond)
+	closed := childReads(e)
+	time.Sleep(3500 * time.Millisecond)
+	if got := childReads(e); got != closed {
+		t.Fatalf("%d reads after the pane closed", got-closed)
+	}
+}
