@@ -31,7 +31,7 @@ extension/embed.go	70	61
 internal/acpbridge/acpbridge.go	472	410
 internal/acpbridge/inline.go	38	35
 internal/acpbridge/place.go	141	130
-internal/acphost/acphost.go	274	215
+internal/acphost/acphost.go	274	216
 internal/acphost/proc_unix.go	3	1
 internal/acphost/rewrite.go	260	237
 internal/acphost/sweep.go	30	28
@@ -114,7 +114,7 @@ internal/hermesbuild/launch.go	61	58
 internal/hermesbuild/relocate.go	38	31
 internal/hubapi/hubapi.go	124	108
 internal/legacy/legacy.go	8	8
-internal/mcp/mcp.go	504	436
+internal/mcp/mcp.go	504	438
 internal/mcp/mcptest/fake.go	121	98
 internal/oci/extract.go	130	106
 internal/oci/ocitest/ocitest.go	124	115
