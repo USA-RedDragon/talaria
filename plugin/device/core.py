@@ -581,7 +581,7 @@ def verify_move(session_id: str, device_id: str, directory: str, token: Any) -> 
 class DeviceProcess:
     """ProcessHandle for one command running on a device. Output arrives from the WebSocket
     thread through :meth:`feed` and is written to a pipe in order by a pump thread, so the base
-    class's drain thread reads it as it streams.
+    class's wait reads it as it streams; :meth:`exit_fileno` lets that wait block on the exit too.
 
     Hermes's process registry can adopt it as a background process (section 8.4). It has no
     host process, so ``pid`` is None, and it has no stdin or stderr pipe."""
@@ -613,6 +613,7 @@ class DeviceProcess:
         self.late: Optional[Callable[[dict], None]] = None
         self.late_durable = False
         self._lock = threading.Lock()
+        self._exit_writers: list[int] = []
         threading.Thread(target=self._pump, name=f"device-pump-{request_id[:8]}", daemon=True).start()
 
     def feed(self, data: str) -> None:
@@ -662,8 +663,15 @@ class DeviceProcess:
                     os.close(self._write_fd)
                 except OSError:
                     pass
-                self._returncode = code
-                self._done.set()
+                with self._lock:
+                    self._returncode = code
+                    self._done.set()
+                    writers, self._exit_writers = self._exit_writers, []
+                for fd in writers:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
                 return
             self._write(item)
 
@@ -681,6 +689,17 @@ class DeviceProcess:
     def wait(self, timeout: Optional[float] = None) -> Optional[int]:
         self._done.wait(timeout=timeout)
         return self._returncode
+
+    def exit_fileno(self) -> int:
+        """A new fd, the caller's to close, that turns readable (EOF) once :meth:`poll` reports the
+        exit: Hermes's terminal wait blocks on it with the output pipe, with no drain thread or poll."""
+        read_fd, write_fd = os.pipe()
+        with self._lock:
+            if not self._done.is_set():
+                self._exit_writers.append(write_fd)
+                return read_fd
+        os.close(write_fd)
+        return read_fd
 
     def kill(self) -> None:
         if not self._kill_fn():
