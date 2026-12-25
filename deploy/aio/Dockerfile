@@ -5,8 +5,8 @@
 # Design and trade-offs: https://usa-reddragon.github.io/talaria/deploy/all-in-one.html
 # Built on Hermes Agent by Nous Research (MIT). Not affiliated with or endorsed by Nous Research.
 
-ARG HERMES_IMAGE=ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t161@sha256:a88d111dd434fe89060efd4d3b8c1cca7de6162d4cda89983a47d1d860adbb53
-ARG HUB_IMAGE=ghcr.io/usa-reddragon/talaria-hub:v0.26.221@sha256:d4b612dee56fbaa8527c508847c641771d9e65051aa08874ae9b761c0fa809b1
+ARG HERMES_IMAGE=ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t167@sha256:b5c7dc3255df2718ea5f78bbd985a0fbfae85d86a155cd1336e4ec797620fdf4
+ARG HUB_IMAGE=ghcr.io/usa-reddragon/talaria-hub:v0.26.222@sha256:dd3597aa6fd81d1bfc78b78b8d4cd63087e57771b97bacd1c75c54826a7dd41b
 ARG DEVICE_IMAGE=ghcr.io/usa-reddragon/talaria:v0.32.75@sha256:dbb17a6cbc5f75b4dd343955a0d1bce380ba53ba1c6a0166afcdcacfd9e409ec
 # SearXNG, the agent's web search: its code and package versions come from this image
 ARG SEARXNG_IMAGE=docker.io/searxng/searxng:2026.11.13-8a53a6aa5@sha256:82b222dd1854c43241874874fbc985006556230804dc819ef2a639eeb574d0e2
