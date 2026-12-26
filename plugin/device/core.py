@@ -8,6 +8,7 @@ docs/protocol.md sections 3, 4, 8 and 9 are the normative description.
 from __future__ import annotations
 
 import asyncio
+import collections
 import contextvars
 import hashlib
 import hmac
@@ -18,6 +19,7 @@ import os
 import posixpath
 import queue
 import re
+import selectors
 import shlex
 import sys
 import tempfile
@@ -578,10 +580,89 @@ def verify_move(session_id: str, device_id: str, directory: str, token: Any) -> 
 
 # --- process handle ---------------------------------------------------------------------------
 
+class _PipeWriter:
+    """One daemon thread for the whole process that finishes writing the output of every device command whose
+    reader has not emptied its pipe yet. A command whose pipe takes its output at once never reaches it."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._waiting: dict[int, "DeviceProcess"] = {}
+        self._selector: Optional[selectors.BaseSelector] = None
+        self._wake_r = self._wake_w = -1
+
+    def watch(self, proc: "DeviceProcess", fd: int) -> None:
+        with self._lock:
+            if self._selector is None:
+                self._selector = selectors.DefaultSelector()
+                self._wake_r, self._wake_w = os.pipe()
+                os.set_blocking(self._wake_w, False)
+                self._selector.register(self._wake_r, selectors.EVENT_READ)
+                threading.Thread(target=self._run, name="device-pipe-writer", daemon=True).start()
+            self._waiting[fd] = proc
+        try:
+            os.write(self._wake_w, b"x")
+        except BlockingIOError:
+            pass
+
+    def forget(self, proc: "DeviceProcess", fd: int) -> None:
+        """``proc`` is about to close ``fd``: the writer no longer waits on it."""
+        with self._lock:
+            if self._waiting.get(fd) is not proc:
+                return
+            del self._waiting[fd]
+        try:
+            os.write(self._wake_w, b"x")
+        except BlockingIOError:
+            pass
+
+    def _sync(self, registered: dict[int, "DeviceProcess"]) -> None:
+        with self._lock:
+            wanted = dict(self._waiting)
+        for fd in [fd for fd, proc in registered.items() if wanted.get(fd) is not proc]:
+            try:
+                self._selector.unregister(fd)
+            except (KeyError, ValueError, OSError):
+                pass
+            del registered[fd]
+        for fd, proc in wanted.items():
+            if fd in registered:
+                continue
+            try:
+                self._selector.register(fd, selectors.EVENT_WRITE)
+                registered[fd] = proc
+            except (KeyError, ValueError, OSError):
+                with self._lock:
+                    if self._waiting.get(fd) is proc:
+                        del self._waiting[fd]
+                proc._writable()
+
+    def _run(self) -> None:
+        registered: dict[int, DeviceProcess] = {}
+        while True:
+            self._sync(registered)
+            for key, _ in self._selector.select():
+                if key.fd == self._wake_r:
+                    try:
+                        os.read(self._wake_r, 4096)
+                    except BlockingIOError:
+                        pass
+                    continue
+                proc = registered.get(key.fd)
+                if proc is not None and proc._writable():
+                    with self._lock:
+                        if self._waiting.get(key.fd) is proc:
+                            del self._waiting[key.fd]
+
+
+_PIPE_WRITER = _PipeWriter()
+
+
 class DeviceProcess:
     """ProcessHandle for one command running on a device. Output arrives from the WebSocket
-    thread through :meth:`feed` and is written to a pipe in order by a pump thread, so the base
-    class's wait reads it as it streams; :meth:`exit_fileno` lets that wait block on the exit too.
+    thread through :meth:`feed` and goes into a pipe in order, so the base class's wait reads it as it
+    streams; :meth:`exit_fileno` lets that wait block on the exit too. Output the pipe cannot take yet waits
+    in memory for the process-wide :class:`_PipeWriter`; no command has a thread of its own. With
+    ``capture`` there is no pipe: the output is kept for :meth:`captured`.
 
     Hermes's process registry can adopt it as a background process (section 8.4). It has no
     host process, so ``pid`` is None, and it has no stdin or stderr pipe."""
@@ -591,15 +672,22 @@ class DeviceProcess:
     stderr = None
 
     def __init__(self, request_id: str, kill_fn: Callable[[], bool],
-                 detach_fn: Optional[Callable[[], bool]] = None):
+                 detach_fn: Optional[Callable[[], bool]] = None, capture: bool = False):
         self.request_id = request_id
         self._kill_fn = kill_fn
         self._detach_fn = detach_fn
         # Output bytes (UTF-8) received so far; a resume asks the device for the rest.
         self.received = 0
-        read_fd, self._write_fd = os.pipe()
-        self._stdout = os.fdopen(read_fd, "r", encoding="utf-8", errors="replace")
-        self._queue: "queue.SimpleQueue[Any]" = queue.SimpleQueue()
+        self._capture: Optional[list[str]] = [] if capture else None
+        if capture:
+            self._stdout = None
+            self._write_fd = -1
+        else:
+            read_fd, self._write_fd = os.pipe()
+            os.set_blocking(self._write_fd, False)
+            self._stdout = os.fdopen(read_fd, "r", encoding="utf-8", errors="replace")
+        self._unwritten: "collections.deque[bytes]" = collections.deque()
+        self._exit: Optional[int] = None
         self._returncode: Optional[int] = None
         self._done = threading.Event()
         self._finished = False
@@ -614,11 +702,18 @@ class DeviceProcess:
         self.late_durable = False
         self._lock = threading.Lock()
         self._exit_writers: list[int] = []
-        threading.Thread(target=self._pump, name=f"device-pump-{request_id[:8]}", daemon=True).start()
 
     def feed(self, data: str) -> None:
-        if data:
-            self._queue.put(data)
+        if not data:
+            return
+        with self._lock:
+            if self._finished:
+                return
+            if self._capture is not None:
+                self._capture.append(data)
+                return
+            self._unwritten.append(data.encode("utf-8", errors="replace"))
+            self._flush_locked()
 
     def feed_at(self, data: str, offset: Any) -> None:
         """Feed a version 3 output chunk that starts at byte ``offset`` of the command's output:
@@ -640,40 +735,74 @@ class DeviceProcess:
         with self._lock:
             if self._finished:
                 return
+            if note:
+                note = note if note.endswith("\n") else note + "\n"
+                if self._capture is not None:
+                    self._capture.append(note)
+                else:
+                    self._unwritten.append(note.encode("utf-8", errors="replace"))
             self._finished = True
-        self._queue.put((int(code), note))
+            self._exit = int(code)
+            writers = self._flush_locked()
+        self._close_writers(writers)
 
-    def _write(self, text: str) -> None:
-        data = text.encode("utf-8", errors="replace")
-        while data:
+    def _flush_locked(self) -> list[int]:
+        """Write what the pipe takes now; on a full pipe hand the rest to the shared writer. Returns the exit
+        fds to close once the command is done (the caller closes them outside the lock)."""
+        while self._unwritten and self._capture is None:
+            data = self._unwritten[0]
             try:
                 n = os.write(self._write_fd, data)
+            except BlockingIOError:
+                _PIPE_WRITER.watch(self, self._write_fd)
+                return []
             except OSError:
-                return
-            data = data[n:]
+                self._unwritten.clear()
+                break
+            if n < len(data):
+                self._unwritten[0] = data[n:]
+            else:
+                self._unwritten.popleft()
+        if not self._finished or self._done.is_set():
+            return []
+        if self._write_fd >= 0:
+            _PIPE_WRITER.forget(self, self._write_fd)
+            try:
+                os.close(self._write_fd)
+            except OSError:
+                pass
+            self._write_fd = -1
+        self._returncode = self._exit
+        self._done.set()
+        writers, self._exit_writers = self._exit_writers, []
+        return writers
 
-    def _pump(self) -> None:
-        while True:
-            item = self._queue.get()
-            if isinstance(item, tuple):
-                code, note = item
-                if note:
-                    self._write(note if note.endswith("\n") else note + "\n")
-                try:
-                    os.close(self._write_fd)
-                except OSError:
-                    pass
-                with self._lock:
-                    self._returncode = code
-                    self._done.set()
-                    writers, self._exit_writers = self._exit_writers, []
-                for fd in writers:
-                    try:
-                        os.close(fd)
-                    except OSError:
-                        pass
-                return
-            self._write(item)
+    def _writable(self) -> bool:
+        """The shared writer's call: the pipe takes more. True when nothing is left to write."""
+        with self._lock:
+            if self._write_fd < 0:
+                return True
+            writers = self._flush_locked()
+            left = bool(self._unwritten) and self._write_fd >= 0
+        self._close_writers(writers)
+        return not left
+
+    @staticmethod
+    def _close_writers(writers: list[int]) -> None:
+        for fd in writers:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    def drained(self) -> bool:
+        """Whether every output byte fed so far is in the pipe (or was dropped with a closed reader)."""
+        with self._lock:
+            return not self._unwritten
+
+    def captured(self) -> str:
+        with self._lock:
+            return "".join(self._capture or ())
 
     @property
     def stdout(self):
@@ -1602,6 +1731,13 @@ class Hub:
             if found is not None:
                 self._sandbox_ready.discard((conn.conn_id, found[0]))
 
+    def needs_sandbox_dir(self, device_id: str, cwd: str) -> bool:
+        """Whether a command in ``cwd`` would first create its sandbox directory (see _ensure_sandbox_dir)."""
+        with self._lock:
+            conn = self._devices.get(device_id)
+            found = self._sandbox_dir_of(device_id, cwd)
+            return conn is not None and found is not None and (conn.conn_id, found[0]) not in self._sandbox_ready
+
     def _ensure_sandbox_dir(self, conn: DeviceConn, device_id: str, cwd: str) -> Optional[DeviceProcess]:
         """None when ``cwd`` is in no sandbox directory or the directory exists; else a finished
         process that reports why it could not be created."""
@@ -1625,8 +1761,10 @@ class Hub:
               stdin: Optional[str], note: str = "", track: Optional[list[str]] = None,
               send_timeout: float = SEND_TIMEOUT_S,
               late: Optional[Callable[[dict], None]] = None,
-              owner: Optional[dict] = None, expected: Optional[DeviceConn] = None) -> DeviceProcess:
-        """Send ``cmd`` to the device. ``note`` is output that comes before the command's own."""
+              owner: Optional[dict] = None, expected: Optional[DeviceConn] = None,
+              capture: bool = False) -> DeviceProcess:
+        """Send ``cmd`` to the device. ``note`` is output that comes before the command's own. With ``capture``
+        the output is kept for :meth:`DeviceProcess.captured` instead of going into a pipe."""
         conn = self.device(device_id)
         if conn is None or (expected is not None and conn is not expected):
             return finished_process(EXIT_LOST, f"{note}[device {device_id} is not connected; the command did not run]",
@@ -1637,7 +1775,8 @@ class Hub:
         if failed is not None:
             return failed
         rid = uuid.uuid4().hex
-        proc = DeviceProcess(rid, lambda: self._kill(device_id, rid), lambda: self._detach_command(device_id, rid))
+        proc = DeviceProcess(rid, lambda: self._kill(device_id, rid), lambda: self._detach_command(device_id, rid),
+                             capture=capture)
         proc.cwd = cwd
         proc.late = late
         proc.feed(note)
@@ -1708,23 +1847,22 @@ class Hub:
 
     def run(self, device_id: str, cmd: str, cwd: str, timeout: float = 20,
             stdin: Optional[str] = None, wait_slack: float = 5,
-            expected: Optional[DeviceConn] = None) -> tuple[int, str, DeviceProcess]:
+            expected: Optional[DeviceConn] = None,
+            send_timeout: float = SEND_TIMEOUT_S) -> tuple[int, str, DeviceProcess]:
         """Run a short command synchronously and return ``(code, output, process)``. The device's own
         ``timeout`` and ``wait_slack`` seconds after it are the longest this waits."""
-        proc = self.start(device_id, cmd=cmd, cwd=cwd, login=False, timeout=timeout, stdin=stdin, expected=expected)
-        # Read while the command runs: output past the pipe's buffer would block the pump thread.
-        chunks: list[str] = []
-        reader = threading.Thread(target=lambda: chunks.append(proc.stdout.read()), daemon=True,
-                                  name=f"device-run-{proc.request_id[:8]}")
-        reader.start()
+        proc = self.start(device_id, cmd=cmd, cwd=cwd, login=False, timeout=timeout, stdin=stdin, expected=expected,
+                          capture=True, send_timeout=send_timeout)
         if proc.wait(timeout + wait_slack) is None:
             proc.kill()
             proc.wait(min(5, max(0.2, wait_slack)))
-            reader.join(min(5, max(0.2, wait_slack)))
             return EXIT_KILLED, "timed out", proc
-        reader.join()
-        proc.stdout.close()
-        return proc.returncode if proc.returncode is not None else 1, "".join(chunks), proc
+        if proc.stdout is None:
+            out = proc.captured()
+        else:
+            with proc.stdout:
+                out = proc.stdout.read()
+        return proc.returncode if proc.returncode is not None else 1, out, proc
 
     # bindings
     def binding(self, session_id: str) -> Optional[Binding]:
@@ -2303,13 +2441,14 @@ def _sh(script: str, *args: str) -> str:
 
 def run_script(device_id: str, script: str, args: Iterable[str], cwd: str, timeout: float = 30,
                stdin: Optional[str] = None, output_in_error: bool = True,
-               wait_slack: float = 5) -> tuple[int, str, str]:
+               wait_slack: float = 5, send_timeout: float = SEND_TIMEOUT_S) -> tuple[int, str, str]:
     """Run a /bin/sh script on the device. Returns ``(code, output after the marker, error)``.
     The marker keeps shell startup noise out of the result. Without the marker the error is the
     output, unless output_in_error is false (for output that may hold file contents)."""
     mark = _MARK.format(uuid.uuid4().hex[:12])
     full = f"printf '%s\\n' {shlex.quote(mark)}\n{script}"
-    code, out, proc = hub().run(device_id, _sh(full, *args), cwd, timeout, stdin=stdin, wait_slack=wait_slack)
+    code, out, proc = hub().run(device_id, _sh(full, *args), cwd, timeout, stdin=stdin, wait_slack=wait_slack,
+                                send_timeout=send_timeout)
     idx = out.find(mark + "\n")
     body = out[idx + len(mark) + 1:] if idx >= 0 else ""
     err = proc.error or ("" if idx >= 0 or not output_in_error else out.strip())
@@ -2388,7 +2527,11 @@ def run_script_bounded(device_id: str, script: str, args: Iterable[str], cwd: st
     if left <= 0.05:
         raise DeviceError(f"device {device_id} did not answer in time to {what}")
     timeout = min(timeout, max(0.05, left * 0.6))
+    if not hub().needs_sandbox_dir(device_id, cwd):
+        return run_script(device_id, script, args, cwd, timeout=timeout, wait_slack=max(0.0, left - timeout),
+                          send_timeout=max(0.05, left))
     box: list = []
+    done = threading.Event()
     ctx = contextvars.copy_context()
 
     def work() -> None:
@@ -2397,11 +2540,10 @@ def run_script_bounded(device_id: str, script: str, args: Iterable[str], cwd: st
                                wait_slack=max(0.0, left - timeout)))
         except BaseException as exc:
             box.append(exc)
+        finally:
+            done.set()
     threading.Thread(target=work, daemon=True, name="device-guard-rpc").start()
-    deadline = time.monotonic() + left
-    while not box and time.monotonic() < deadline:
-        time.sleep(0.005)
-    if not box:
+    if not done.wait(left) or not box:
         raise DeviceError(f"device {device_id} did not answer in time to {what}")
     if isinstance(box[0], BaseException):
         raise box[0]
@@ -3524,7 +3666,7 @@ class _CleanupWorker:
             try:
                 if hub().device(device_id) is not None:
                     hub().start(device_id, cmd=cmd, cwd=cwd, login=False, timeout=10, stdin=None,
-                                send_timeout=CLEANUP_SEND_TIMEOUT_S)
+                                send_timeout=CLEANUP_SEND_TIMEOUT_S, capture=True)
             except Exception:
                 logger.debug("device: snapshot cleanup failed", exc_info=True)
 

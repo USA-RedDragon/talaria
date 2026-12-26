@@ -145,7 +145,7 @@ def _drain(proc: Any) -> None:
             unread = int.from_bytes(buf, sys.byteorder)
         except (OSError, ValueError):
             return
-        if proc._queue.empty() and unread == 0:
+        if proc.drained() and unread == 0:
             return
         time.sleep(0.02)
 

@@ -250,7 +250,7 @@ class EnvironmentTests(Base):
         r = env.execute("echo probe-ok", cwd="/")
         self.assertEqual(r["returncode"], 0, r["output"])
         self.assertIn("probe-ok", r["output"])
-        self.assertEqual(self.device.execs[-1]["cwd"], str(self.root))
+        self.assertEqual([m["cwd"] for m in self.device.execs if "echo probe-ok" in m["cmd"]], [str(self.root)])
         self.assertEqual(env.cwd, str(self.root))
 
     def test_removed_cwd_runs_in_the_binding_dir_with_a_note(self):

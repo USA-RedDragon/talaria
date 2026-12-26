@@ -48,13 +48,15 @@ class ProcOwnerTests(Base):
         self.bind()
 
     def test_a_command_carries_who_started_it(self):
+        env = self.env()
         with mock.patch.object(core, "exec_owner", lambda: dict(OWNER)):
-            self.env().execute("true", cwd=str(self.root))
-        self.assertEqual(self.device.execs[-1]["owner"], OWNER)
+            env.execute("true", cwd=str(self.root))
+        self.assertIn(OWNER, [m.get("owner") for m in self.device.execs])
 
     def test_a_command_with_no_agent_to_name_carries_no_owner(self):
+        env = self.env()
         with mock.patch.object(core, "exec_owner", lambda: None):
-            self.env().execute("true", cwd=str(self.root))
+            env.execute("true", cwd=str(self.root))
         self.assertNotIn("owner", self.device.execs[-1])
 
     def test_process_owners_reads_the_devices_records(self):
