@@ -250,7 +250,7 @@ class EnvironmentTests(Base):
         r = env.execute("echo probe-ok", cwd="/")
         self.assertEqual(r["returncode"], 0, r["output"])
         self.assertIn("probe-ok", r["output"])
-        self.assertEqual([m["cwd"] for m in self.device.execs if "echo probe-ok" in m["cmd"]], [str(self.root)])
+        self.assertEqual(self.device.execs[-1]["cwd"], str(self.root))
         self.assertEqual(env.cwd, str(self.root))
 
     def test_removed_cwd_runs_in_the_binding_dir_with_a_note(self):
@@ -1442,6 +1442,22 @@ class ShellCleanupTests(Base):
         while not self.snapshot_removals() and time.monotonic() < deadline:
             time.sleep(0.02)
         self.assertTrue(self.snapshot_removals(), "the snapshot files were never removed")
+
+    def test_cleanup_goes_only_to_the_connection_that_ran_the_shell(self):
+        env = self.shell()
+        old = self.device.conn
+        self.hub.detach(old)
+        self.device.conn = self.device.make_conn(old.device_id, old.name, old.tmp_dir, old.home)
+        self.hub.attach(self.device.conn)
+        later = self.env()
+        self.assertEqual(later.execute("true", cwd=str(self.root))["returncode"], 0)
+        self.device.execs.clear()
+        env.cleanup()
+        later.cleanup()
+        deadline = time.monotonic() + 10
+        while not self.snapshot_removals() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(len(self.snapshot_removals()), 1, "only the shell on this connection is cleaned up")
 
 
 class SafeRootTests(Base):

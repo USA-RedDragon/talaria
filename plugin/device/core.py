@@ -3635,7 +3635,7 @@ class DeviceShell(BaseEnvironment):
         # thread and under any lock that thread holds (a registry lock held across this send froze
         # the gateway for a minute). The removal goes to the cleanup worker.
         quoted = " ".join(shlex.quote(p) for p in (self._snapshot_path, self._cwd_file))
-        _cleanup_worker.submit(self._binding.device_id, f"rm -f {quoted}", self._binding.dir)
+        _cleanup_worker.submit(self._binding.device_id, self._conn_id, f"rm -f {quoted}", self._binding.dir)
 
 
 class _CleanupWorker:
@@ -3647,8 +3647,8 @@ class _CleanupWorker:
         self._lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
 
-    def submit(self, device_id: str, cmd: str, cwd: str) -> None:
-        self._queue.put((device_id, cmd, cwd))
+    def submit(self, device_id: str, conn_id: str, cmd: str, cwd: str) -> None:
+        self._queue.put((device_id, conn_id, cmd, cwd))
         if self._thread is None or not self._thread.is_alive():
             # A non-blocking acquire: a finalizer that interrupts a start on this thread skips it,
             # and the start in progress serves its item.
@@ -3662,11 +3662,12 @@ class _CleanupWorker:
 
     def _run(self) -> None:
         while True:
-            device_id, cmd, cwd = self._queue.get()
+            device_id, conn_id, cmd, cwd = self._queue.get()
             try:
-                if hub().device(device_id) is not None:
+                conn = hub().device(device_id)
+                if conn is not None and conn.conn_id == conn_id:
                     hub().start(device_id, cmd=cmd, cwd=cwd, login=False, timeout=10, stdin=None,
-                                send_timeout=CLEANUP_SEND_TIMEOUT_S, capture=True)
+                                send_timeout=CLEANUP_SEND_TIMEOUT_S, capture=True, expected=conn)
             except Exception:
                 logger.debug("device: snapshot cleanup failed", exc_info=True)
 
