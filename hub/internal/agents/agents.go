@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/USA-RedDragon/talaria/hub/internal/alerts"
 	"github.com/USA-RedDragon/talaria/hub/internal/config"
 	"github.com/USA-RedDragon/talaria/hub/internal/device"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
@@ -91,6 +92,7 @@ type Plugin interface {
 
 // Options configure a Router.
 type Options struct {
+	Alerts   *alerts.Broker
 	Backends []config.Backend
 	Plugin   func(backendID string) Plugin
 	Sessions Sessions
@@ -243,6 +245,8 @@ func (r *Router) handle(ctx context.Context, b config.Backend, p Plugin, req dev
 		err = refuse("no_session", "this tool call has no session")
 	case (req.Op == opPeers || req.Op == opName) && !r.lim.allow(b.ID+"\x00"+c.RootSessionID, r.opts.Now()):
 		err = refuse("rate_limited", "too many agent_peers and agent_set_name calls; wait a few minutes")
+	case req.Op == alerts.Subscribe || req.Op == alerts.Unsubscribe || req.Op == alerts.List:
+		result, err = r.alertTool(hctx, b, c, req)
 	case req.Op == opPeers:
 		result, err = r.peers(hctx, b, c, req.Args)
 	case req.Op == opSend:
@@ -269,6 +273,18 @@ func (r *Router) handle(ctx context.Context, b config.Backend, p Plugin, req dev
 	if aerr := p.AgentAnswer(hctx, req.ID, result, code, msg); aerr != nil {
 		r.log.Debug("answer agent message request", "backend", b.ID, "error", aerr.Error())
 	}
+}
+
+func (r *Router) alertTool(ctx context.Context, b config.Backend, c device.AgentCaller, req device.AgentRequest) (any, error) {
+	if r.opts.Alerts == nil || c.SubagentID != "" || c.RootSessionID != c.SessionID || c.CronJob != nil || c.ParentSessionID != "" {
+		return nil, refuse("unavailable", "alerts require a private chat with alert delivery enabled")
+	}
+	result, err := r.opts.Alerts.Tool(ctx, b.ID, c.SessionID, req.Op, req.Args)
+	var invalid *alerts.InputError
+	if errors.Is(err, alerts.ErrPrivate) || errors.As(err, &invalid) {
+		return nil, refuse("invalid_subscription", "%s", err.Error())
+	}
+	return result, err
 }
 
 // --- peers ---------------------------------------------------------------

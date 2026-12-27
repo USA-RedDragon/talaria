@@ -13,10 +13,12 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/agents"
+	"github.com/USA-RedDragon/talaria/hub/internal/alerts"
 	"github.com/USA-RedDragon/talaria/hub/internal/config"
 	"github.com/USA-RedDragon/talaria/hub/internal/device"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
 	"github.com/USA-RedDragon/talaria/hub/internal/store"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 const (
@@ -159,6 +161,7 @@ func newEnv(t *testing.T) *env {
 	st.SetClock(func() time.Time { return e.now })
 	yes := true
 	r := agents.New(agents.Options{
+		Alerts: alerts.New(st, []config.Backend{{ID: "b1", Devices: true, Users: []string{alice}}}, nil, prometheus.NewRegistry()),
 		Backends: []config.Backend{{ID: "b1", Devices: true, Users: []string{alice}},
 			{ID: "b2", Devices: true, Users: []string{alice, carol}}, {ID: "b3", Devices: true, AgentMessages: &yes}},
 		Plugin: func(id string) agents.Plugin {

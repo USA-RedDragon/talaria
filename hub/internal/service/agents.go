@@ -87,6 +87,25 @@ func (s *Service) SubmitAgent(ctx context.Context, backendID, sessionID, id, tex
 	return hub.AgentSubmitQueued, nil
 }
 
+func (s *Service) SubmitAlert(ctx context.Context, backendID, sessionID, id, text string, wake bool) error {
+	b, ok := s.backends[backendID]
+	if !ok {
+		return hub.ErrUnknownBackend
+	}
+	kind := "alert_queue"
+	if wake {
+		kind = "alert_notice"
+	}
+	receipt, err := s.submitAgent(ctx, b, sessionID, "hermes-hub-alert-"+id, text, kind)
+	if err != nil {
+		return err
+	}
+	if wake && receipt.Status == gateway.AdmissionQueued {
+		b.steerOrFind(ctx, sessionID, receipt)
+	}
+	return nil
+}
+
 // agentMessageKind is the injected kind of another agent's message.
 const agentMessageKind = "agent_message"
 

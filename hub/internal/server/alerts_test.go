@@ -31,6 +31,7 @@ func freePort(t *testing.T) uint16 {
 	}
 	return uint16(port)
 }
+
 func TestAlertsListener(t *testing.T) {
 	t.Parallel()
 	cfg, err := configulator.New(config.ConfigSchema()).Default()

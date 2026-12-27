@@ -122,6 +122,7 @@ func run(cmd *cobra.Command, cfg *config.Config) error {
 	if st.Postgres() {
 		webOpts.Relay = st
 	}
+	broker := newAlerts(cfg, st, svc)
 	var devices *device.Server
 	if cfg.Device.Enabled {
 		if devices, err = newDevices(cfg, st, svc, dialers); err != nil {
@@ -134,7 +135,7 @@ func run(cmd *cobra.Command, cfg *config.Config) error {
 		svc.SetPasskeyGrants(devices)
 		webOpts.Devices, webOpts.DeviceAPI, webOpts.OnRevoke = st, devices.Handler(), devices.CloseDevice
 		webOpts.Sandboxes, webOpts.Computers, webOpts.Files, webOpts.LoginGrants, webOpts.PasskeyGrants = devices.Sandboxes, devices, devices, devices, devices
-		router := agents.New(agents.Options{Backends: cfg.Backends, Sessions: svc, Places: devices, Store: st, Marks: st,
+		router := agents.New(agents.Options{Alerts: broker, Backends: cfg.Backends, Sessions: svc, Places: devices, Store: st, Marks: st,
 			Plugin: func(id string) agents.Plugin {
 				if p := devices.Plugin(id); p != nil {
 					return p
@@ -198,6 +199,7 @@ func run(cmd *cobra.Command, cfg *config.Config) error {
 		return err
 	}
 	srv := server.New(&cfg.HTTP, ui.Handler(), prometheus.DefaultRegisterer)
+	startAlerts(ctx, cfg.HTTP.Alerts, st, srv, broker)
 	if err := srv.Start(ctx); err != nil {
 		return fmt.Errorf("failed to start HTTP server: %w", err)
 	}

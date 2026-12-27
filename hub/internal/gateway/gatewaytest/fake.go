@@ -1636,7 +1636,9 @@ func (g *Gateway) hPromptSubmit(c *conn, p map[string]any) (any, string, func())
 	if !onlyKeys(p, kSessionID, kText, kSubmission, "attachments", "injected_kind", "display_kind") || str(p, kSubmission) == "" {
 		return nil, errInvalidParams, nil
 	}
-	if k, ok := p["injected_kind"]; ok && k != "agent_message" && k != "leftovers_review" {
+	switch p["injected_kind"] {
+	case nil, "agent_message", "leftovers_review", "alert_notice", "alert_queue":
+	default:
 		return nil, errInvalidParams, nil
 	}
 	if k, ok := p["display_kind"]; ok && k != kHidden {

@@ -62,6 +62,7 @@ func (s *Store) SubscribeAlerts(ctx context.Context, c AlertChat, a AlertSubscri
 	err = s.exec(ctx, `INSERT INTO alert_subscriptions(id,owner,backend_id,session_id,matchers,min_severity,delivery,name) VALUES(?,?,?,?,?,?,?,?)`, id, c.Owner, c.Backend, c.Session, a.Matchers, a.MinSeverity, a.Delivery, a.Name)
 	return a, err
 }
+
 func (s *Store) UnsubscribeAlerts(ctx context.Context, c AlertChat, id string) (bool, error) {
 	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM alert_subscriptions WHERE id=? AND owner=? AND backend_id=? AND session_id=?`), id, c.Owner, c.Backend, c.Session)
 	if err != nil {
@@ -70,12 +71,15 @@ func (s *Store) UnsubscribeAlerts(ctx context.Context, c AlertChat, id string) (
 	n, err := res.RowsAffected()
 	return n != 0, err
 }
+
 func (s *Store) AlertSubscriptions(ctx context.Context, c AlertChat) ([]AlertSubscription, error) {
 	return s.alertSubscriptions(ctx, ` WHERE owner=? AND backend_id=? AND session_id=?`, c.Owner, c.Backend, c.Session)
 }
+
 func (s *Store) AlertTargets(ctx context.Context) ([]AlertSubscription, error) {
 	return s.alertSubscriptions(ctx, "")
 }
+
 func (s *Store) alertSubscriptions(ctx context.Context, where string, args ...any) ([]AlertSubscription, error) {
 	rows, err := s.db.QueryContext(ctx, s.q(`SELECT id,owner,backend_id,session_id,matchers,min_severity,delivery,name FROM alert_subscriptions`+where+` ORDER BY id`), args...)
 	if err != nil {
@@ -106,6 +110,7 @@ func (s *Store) alertTx(ctx context.Context) (*sql.Tx, error) {
 	}
 	return tx, nil
 }
+
 func (s *Store) EnqueueAlerts(ctx context.Context, events []AlertEvent) (int, error) {
 	if len(events) == 0 {
 		return 0, nil
@@ -145,6 +150,7 @@ func (s *Store) EnqueueAlerts(ctx context.Context, events []AlertEvent) (int, er
 	}
 	return count, tx.Commit()
 }
+
 func (s *Store) alertBatchID(ctx context.Context, tx *sql.Tx, sub string, now time.Time) (string, error) {
 	var id string
 	err := tx.QueryRowContext(ctx, s.q(`SELECT id FROM alert_batches WHERE subscription=? AND due>? AND mode=''`), sub, now.UnixMilli()).Scan(&id)
@@ -153,6 +159,7 @@ func (s *Store) alertBatchID(ctx context.Context, tx *sql.Tx, sub string, now ti
 	}
 	return id, err
 }
+
 func (s *Store) ClaimAlerts(ctx context.Context) (AlertBatch, bool, error) {
 	tx, err := s.alertTx(ctx)
 	if err != nil {
@@ -195,6 +202,7 @@ func (s *Store) ClaimAlerts(ctx context.Context) (AlertBatch, bool, error) {
 	}
 	return b, true, tx.Commit()
 }
+
 func (s *Store) alertMode(ctx context.Context, tx *sql.Tx, c AlertChat, requested string, now time.Time) (string, error) {
 	if requested != AlertWake {
 		return AlertQueue, nil
@@ -212,6 +220,7 @@ func (s *Store) alertMode(ctx context.Context, tx *sql.Tx, c AlertChat, requeste
 	_, err := tx.ExecContext(ctx, s.q(`INSERT INTO alert_wakes(owner,backend_id,session_id,at) VALUES(?,?,?,?)`), c.Owner, c.Backend, c.Session, now.UnixMilli())
 	return AlertWake, err
 }
+
 func (s *Store) CompleteAlerts(ctx context.Context, id string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
