@@ -1,4 +1,4 @@
-assertion/assertion.go	106	88
+assertion/assertion.go	106	89
 cmd/acp.go	29	1
 cmd/acphost.go	57	23
 cmd/autoupdate.go	69	52
@@ -75,7 +75,7 @@ internal/claudeusage/timeline.go	96	86
 internal/config/config.go	113	100
 internal/config/load.go	18	17
 internal/daemonstate/daemonstate.go	17	13
-internal/device/device.go	856	749
+internal/device/device.go	856	754
 internal/device/disk.go	42	40
 internal/device/files.go	202	147
 internal/device/files_unix.go	5	4
@@ -94,7 +94,7 @@ internal/executor/punch_linux.go	8	7
 internal/executor/reserve_linux.go	4	3
 internal/executor/reserve_unix.go	98	52
 internal/executor/scope.go	80	73
-internal/executor/spool_unix.go	435	353
+internal/executor/spool_unix.go	435	352
 internal/filelock/filelock_unix.go	12	12
 internal/fstrack/adopt.go	69	53
 internal/fstrack/adopt_linux.go	238	152
