@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/USA-RedDragon/talaria/assertion"
@@ -52,9 +53,10 @@ type Binding struct {
 
 // Conn is one device connected to the fake plugin's exec route.
 type Conn struct {
-	Claims assertion.Claims
-	Hello  protocol.Hello
-	ws     *websocket.Conn
+	Standby bool
+	Claims  assertion.Claims
+	Hello   protocol.Hello
+	ws      *websocket.Conn
 	// Messages gets every message the device sent after hello.
 	Messages chan json.RawMessage
 }
@@ -104,7 +106,9 @@ type Plugin struct {
 	// of protocol.md section 8.10; "" is fallback local.
 	sandbox, sandboxRoot string
 	// Connected is sent every new exec connection.
-	Connected chan *Conn
+	Connected         chan *Conn
+	Standbys          chan *websocket.Conn
+	RefuseNextStandby atomic.Bool
 	// Refused counts refused assertions.
 	refused int
 	// uploads are the files the upload route wrote, by device path.
@@ -142,7 +146,7 @@ type Plugin struct {
 func NewPlugin(gw *gatewaytest.Gateway, backendID string, key ed25519.PublicKey) *Plugin {
 	p := &Plugin{BackendID: backendID, Placeholder: "/opt/data/hermes/device-placeholder", HermesVersion: "v0.23.1",
 		verifier: assertion.NewVerifier([]ed25519.PublicKey{key}), bindings: map[string]Binding{}, ever: map[string]bool{},
-		parents: map[string]string{}, conns: map[string]*Conn{}, refuse: map[string]string{}, Connected: make(chan *Conn, 16),
+		parents: map[string]string{}, conns: map[string]*Conn{}, refuse: map[string]string{}, Connected: make(chan *Conn, 16), Standbys: make(chan *websocket.Conn, 16),
 		trees: map[string]map[string][]string{}, refuseDev: map[string]string{}, uploads: map[string][]byte{},
 		files: map[string]map[string][]byte{}, browsers: map[string]string{}, diffs: map[string]map[string]any{}, changes: map[string]map[string]any{}, gw: gw}
 	base := "/api/plugins/device"
@@ -627,6 +631,11 @@ func negotiate(h protocol.Hello) (int, bool) {
 }
 
 func (p *Plugin) exec(w http.ResponseWriter, r *http.Request) {
+	standby := r.Header.Get("X-Talaria-Standby") == "1"
+	if standby && p.RefuseNextStandby.Swap(false) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	ws, claims, ok := verify(w, r, p.verifier, p.BackendID, assertion.LegExec, func() {
 		p.mu.Lock()
 		p.refused++
@@ -637,6 +646,15 @@ func (p *Plugin) exec(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = ws.CloseNow() }()
 	ctx := r.Context()
+	if standby {
+		if ws.Write(ctx, websocket.MessageText, []byte(`{"type":"standby"}`)) != nil {
+			return
+		}
+		select {
+		case p.Standbys <- ws:
+		default:
+		}
+	}
 	hctx, cancel := context.WithTimeout(ctx, protocol.HelloTimeout)
 	_, data, err := ws.Read(hctx)
 	cancel()
@@ -651,7 +669,7 @@ func (p *Plugin) exec(w http.ResponseWriter, r *http.Request) {
 			hello.ClientVersion, hello.Version, max(hello.MaxVersion, hello.Version), PluginVersion, protocol.MinVersion, protocol.Version))
 		return
 	}
-	c := &Conn{Claims: *claims, Hello: hello, ws: ws, Messages: make(chan json.RawMessage, 64)}
+	c := &Conn{Standby: standby, Claims: *claims, Hello: hello, ws: ws, Messages: make(chan json.RawMessage, 64)}
 	p.mu.Lock()
 	if old := p.conns[claims.DeviceID]; old != nil {
 		go old.Close(protocol.CloseReplaced, "replaced")

@@ -68,7 +68,7 @@ type Options struct {
 	Backends []config.Backend
 	// Dialers by backend id. A backend without one gets none of the legs.
 	Dialers       map[string]Dialer
-	ExecSuccessor func(backendID string) (gateway.SuccessorReady, bool)
+	ExecSuccessor func(backendID string) (gateway.SuccessorReady, <-chan struct{})
 	Key           ed25519.PrivateKey
 	// PublicURL is the hub's base URL, for the pairing link.
 	PublicURL string
@@ -116,8 +116,9 @@ type Server struct {
 	// binding of their own, for Places.
 	resolved resolvedCache
 
-	mu   sync.Mutex
-	legs map[string]map[*leg]struct{}
+	mu       sync.Mutex
+	legs     map[string]map[*leg]struct{}
+	standbys map[standbyKey]chan *websocket.Conn
 	// disks are the latest disk reports of the devices with an exec leg
 	// open on this replica, by device id.
 	disks map[string]diskEntry
@@ -165,7 +166,8 @@ func New(opts Options) (*Server, error) {
 	}
 	s := &Server{opts: opts, log: opts.Logger.With("component", "device"), store: opts.Store, backends: map[string]*backend{},
 		proxies: proxies, pairs: newLimiter(20, 10*time.Minute), polls: newLimiter(400, 10*time.Minute),
-		legs: map[string]map[*leg]struct{}{}, disks: map[string]diskEntry{}, binds: map[string]bindEntry{}, created: map[string]time.Time{}, stopped: make(chan struct{}),
+		standbys: make(map[standbyKey]chan *websocket.Conn),
+		legs:     map[string]map[*leg]struct{}{}, disks: map[string]diskEntry{}, binds: map[string]bindEntry{}, created: map[string]time.Time{}, stopped: make(chan struct{}),
 		service: map[[32]byte]hub.Device{}, vault: vaultOf(opts.Store)}
 	for _, b := range opts.Backends {
 		d := opts.Dialers[b.ID]

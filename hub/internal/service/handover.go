@@ -63,8 +63,11 @@ func (b *backend) onEventFrom(c *gateway.Client, ev gateway.Event) {
 			b.mu.Lock()
 			if !b.closed && b.client == c && !b.handed[c] {
 				b.execSuccessor = to
-				b.execSuccessorOwner = c
-				b.execSuccessorUntil = time.Now().Add(30 * time.Second)
+				b.execSuccessorUntil = time.Now().Add(time.Minute)
+				if b.execChanged != nil {
+					close(b.execChanged)
+					b.execChanged = nil
+				}
 			}
 			b.mu.Unlock()
 			go b.handover(c, to)
@@ -85,17 +88,23 @@ func (b *backend) onEventFrom(c *gateway.Client, ev gateway.Event) {
 	}
 }
 
-func (s *Service) DeviceExecSuccessor(backendID string) (gateway.SuccessorReady, bool) {
+func (s *Service) DeviceExecSuccessor(backendID string) (gateway.SuccessorReady, <-chan struct{}) {
 	b := s.backends[backendID]
 	if b == nil {
-		return gateway.SuccessorReady{}, false
+		return gateway.SuccessorReady{}, nil
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.closed || b.execSuccessorOwner != b.client || !alive(b.client) || !time.Now().Before(b.execSuccessorUntil) {
-		return gateway.SuccessorReady{}, false
+	if b.closed {
+		return gateway.SuccessorReady{}, nil
 	}
-	return b.execSuccessor, true
+	if b.execChanged == nil {
+		b.execChanged = make(chan struct{})
+	}
+	if !time.Now().Before(b.execSuccessorUntil) {
+		return gateway.SuccessorReady{}, b.execChanged
+	}
+	return b.execSuccessor, b.execChanged
 }
 
 func (b *backend) isHanded(c *gateway.Client) bool {
@@ -126,7 +135,6 @@ func (b *backend) handover(old *gateway.Client, to gateway.SuccessorReady) {
 	ctx, cancel := context.WithTimeout(context.Background(), b.svc.opts.CallTimeout)
 	onEvent, set := b.events()
 	c, err := sd.DialSuccessor(ctx, to.Host, to.Port, onEvent)
-	direct := err == nil && to.Host != "" && to.Port > 0
 	if err != nil && to.Host != "" {
 		b.log.Warn("dial the gateway that took over at its address, trying the backend URL", "error", err.Error())
 		onEvent, set = b.events()
@@ -150,9 +158,6 @@ func (b *backend) handover(old *gateway.Client, to gateway.SuccessorReady) {
 	}
 	if b.handed == nil {
 		b.handed = map[*gateway.Client]bool{}
-	}
-	if direct && b.execSuccessorOwner == old && b.execSuccessor == to {
-		b.execSuccessorOwner = c
 	}
 	b.client, b.lastErr = c, ""
 	b.handed[old] = true

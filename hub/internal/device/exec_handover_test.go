@@ -24,6 +24,198 @@ import (
 
 const execRoute = "/api/device/exec"
 
+func TestExecRejectsSupersededDialBeforeDeviceHello(t *testing.T) {
+	t.Parallel()
+	old := gatewaytest.New(hubUser, "pw")
+	t.Cleanup(old.Close)
+	first := gatewaytest.New(hubUser, "pw")
+	t.Cleanup(first.Close)
+	t.Cleanup(first.Silence())
+	next := gatewaytest.New(hubUser, "pw")
+	t.Cleanup(next.Close)
+	front := gatewaytest.NewFront(old)
+	t.Cleanup(front.Close)
+	srv, plugin, svc := execHandoverHub(t, front, next, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, initial := svc.DeviceExecSuccessor(backendID)
+	old.Notify(first, true)
+	select {
+	case <-initial:
+	case <-ctx.Done():
+		t.Fatal("missing first hint")
+	}
+	_, changed := svc.DeviceExecSuccessor(backendID)
+	entered := make(chan struct{}, 1)
+	first.Handle("GET "+protocol.PluginExecPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case entered <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			t.Error("missing second hint")
+			return
+		}
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = ws.CloseNow() }()
+		if _, _, err := ws.Read(ctx); err == nil {
+			t.Error("device frame dispatched to superseded gateway")
+		}
+	}), false)
+	start := time.Now()
+	result := make(chan error, 1)
+	go func() { result <- openHandoverExec(ctx, srv.URL, 0) }()
+	select {
+	case <-entered:
+		old.Notify(next, true)
+	case <-ctx.Done():
+		t.Fatal("missing first dial")
+	}
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	assertSuccessorExecLegs(t, plugin, 1, start, 0)
+}
+
+func TestExecReadyIsHubOnly(t *testing.T) {
+	t.Parallel()
+	e := setup(t, nil)
+	ws, carrier := e.connectExec(e.a, sandboxDevKey)
+	writeJSON(t, ws, protocol.Envelope{Type: "standby_ready"})
+	writeJSON(t, ws, protocol.Envelope{Type: protocol.TypeExit})
+	select {
+	case msg := <-carrier.Messages:
+		if string(msg) != `{"type":"exit"}` {
+			t.Errorf("unexpected frame: %s", msg)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing exit")
+	}
+}
+
+func TestExecStandbySurvivesCarrierRPCShutdown(t *testing.T) {
+	t.Parallel()
+	runStandbySwitch(t, 3, standbyNormal)
+}
+
+func TestExecRedialsDeadStandbyBeforeUpgrade(t *testing.T) {
+	t.Parallel()
+	runStandbySwitch(t, 1, standbyLost)
+}
+
+func TestExecRetriesStandbyWhileSuccessorStarts(t *testing.T) {
+	t.Parallel()
+	runStandbySwitch(t, 1, standbyStarting)
+}
+
+type standbyMode int
+
+const (
+	standbyNormal standbyMode = iota
+	standbyLost
+	standbyStarting
+)
+
+func runStandbySwitch(t *testing.T, devices int, mode standbyMode) {
+	t.Helper()
+	old := gatewaytest.New(hubUser, "pw")
+	t.Cleanup(old.Close)
+	next := gatewaytest.New(hubUser, "pw")
+	t.Cleanup(next.Close)
+	front := gatewaytest.NewFront(old)
+	t.Cleanup(front.Close)
+	draining := make(chan struct{})
+	ready := make(chan bool, devices)
+	old.Handle("GET "+protocol.PluginExecPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-draining:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		default:
+		}
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.Close(websocket.StatusGoingAway, "gateway handoff") }()
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		var hello protocol.Hello
+		if wsjson.Read(ctx, c, &hello) != nil || hello.Type != protocol.TypeHello {
+			return
+		}
+		if wsjson.Write(ctx, c, protocol.Exec{Type: protocol.TypeExec, ID: "in-flight"}) != nil {
+			return
+		}
+		_, frame, err := c.Read(ctx)
+		ready <- err == nil && string(frame) == `{"type":"standby_ready"}`
+	}), false)
+	t.Cleanup(next.Silence())
+	srv, plugin, _ := execHandoverHub(t, front, next, devices+1)
+	plugin.RefuseNextStandby.Store(mode == standbyStarting)
+	before := make([]*websocket.Conn, devices)
+	for i := range devices {
+		c, _, err := dial(t, &replica{url: srv.URL}, execRoute, execHandoverToken(i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[i] = c
+		writeJSON(t, c, protocol.Hello{Type: protocol.TypeHello, Version: protocol.Version})
+		if got := readJSON(t, c); got["id"] != "in-flight" {
+			t.Fatalf("carrier request = %v", got)
+		}
+	}
+	close(draining)
+	takeover := time.Now()
+	old.HandOver(next, true)
+	old.RestartConnections()
+	ctx, cancel := context.WithTimeout(t.Context(), 32*time.Second)
+	defer cancel()
+	results := make(chan error, devices+1)
+	go func() { results <- openHandoverExec(ctx, srv.URL, devices) }()
+	for i, c := range before {
+		if _, data, err := c.Read(ctx); websocket.CloseStatus(err) != websocket.StatusGoingAway {
+			t.Errorf("device %d: expected 1001 after single dispatch, got %q, %v", i, data, err)
+		}
+		select {
+		case ok := <-ready:
+			if !ok {
+				t.Errorf("carrier closed before standby_ready")
+			}
+		case <-ctx.Done():
+			t.Fatal("missing carrier result")
+		}
+		if mode == standbyLost {
+			select {
+			case up := <-plugin.Standbys:
+				_ = up.CloseNow()
+			case <-ctx.Done():
+				t.Fatal("missing standby")
+			}
+		}
+		go func() { results <- openHandoverExec(ctx, srv.URL, i) }()
+	}
+	for range devices + 1 {
+		if err := <-results; err != nil {
+			t.Errorf("upgrade during switch: %v", err)
+		}
+	}
+	if t.Failed() {
+		return
+	}
+	want := devices
+	if mode == standbyLost {
+		want = 0
+	}
+	assertSuccessorExecLegs(t, plugin, devices+1, takeover, want)
+}
+
 func TestExecLegsReopenOnSuccessorWhileServiceStillRoutesToCarrier(t *testing.T) {
 	t.Parallel()
 	const devices = 3
@@ -56,7 +248,7 @@ func TestExecLegsReopenOnSuccessorWhileServiceStillRoutesToCarrier(t *testing.T)
 	releaseTickets := next.Silence()
 	t.Cleanup(releaseTickets)
 
-	srv, plugin := execHandoverHub(t, front, next, devices)
+	srv, plugin, _ := execHandoverHub(t, front, next, devices)
 	before := make([]*websocket.Conn, devices)
 	for i := range devices {
 		before[i], _, _ = dial(t, &replica{url: srv.URL}, execRoute, execHandoverToken(i))
@@ -103,7 +295,7 @@ func TestExecLegsReopenOnSuccessorWhileServiceStillRoutesToCarrier(t *testing.T)
 	if t.Failed() {
 		return
 	}
-	assertSuccessorExecLegs(t, plugin, devices, takeover)
+	assertSuccessorExecLegs(t, plugin, devices, takeover, 0)
 }
 
 func TestExecRequestWaitsForServiceToReachSuccessorWithoutHint(t *testing.T) {
@@ -122,7 +314,7 @@ func TestExecRequestWaitsForServiceToReachSuccessorWithoutHint(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusForbidden)
 	}), false)
-	srv, plugin := execHandoverHub(t, front, next, 1)
+	srv, plugin, _ := execHandoverHub(t, front, next, 1)
 	old.HandOver(next, false)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 24*time.Second)
@@ -149,10 +341,10 @@ func TestExecRequestWaitsForServiceToReachSuccessorWithoutHint(t *testing.T) {
 	if err := <-result; err != nil {
 		t.Fatal(err)
 	}
-	assertSuccessorExecLegs(t, plugin, 1, ready)
+	assertSuccessorExecLegs(t, plugin, 1, ready, 0)
 }
 
-func execHandoverHub(t *testing.T, front *gatewaytest.Front, next *gatewaytest.Gateway, devices int) (*httptest.Server, *devicetest.Plugin) {
+func execHandoverHub(t *testing.T, front *gatewaytest.Front, next *gatewaytest.Gateway, devices int) (*httptest.Server, *devicetest.Plugin, *service.Service) {
 	t.Helper()
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -178,7 +370,7 @@ func execHandoverHub(t *testing.T, front *gatewaytest.Front, next *gatewaytest.G
 	srv := httptest.NewServer(dev.Handler())
 	t.Cleanup(srv.Close)
 	t.Cleanup(dev.Drain)
-	return srv, plugin
+	return srv, plugin, svc
 }
 
 func execHandoverToken(i int) string { return fmt.Sprintf("fixture-device-token-%d", i) }
@@ -215,29 +407,42 @@ func openHandoverExec(ctx context.Context, base string, i int) error {
 	if resume.Type != protocol.TypeResume {
 		return fmt.Errorf("unexpected resume: %q", resume.Type)
 	}
+	if err := wsjson.Write(ctx, ws, protocol.Ping{Type: protocol.TypePing, Seq: 42}); err != nil {
+		return err
+	}
+	var pong protocol.Ping
+	if err := wsjson.Read(ctx, ws, &pong); err != nil {
+		return err
+	}
+	if pong.Type != protocol.TypePong || pong.Seq != 42 {
+		return fmt.Errorf("expected pong after resume without replay, got %v", pong)
+	}
 	return nil
 }
 
-func assertSuccessorExecLegs(t *testing.T, plugin *devicetest.Plugin, devices int, ready time.Time) {
+func assertSuccessorExecLegs(t *testing.T, plugin *devicetest.Plugin, devices int, ready time.Time, standbys int) {
 	t.Helper()
-	seen := map[string]bool{}
+	seen := map[string]*devicetest.Conn{}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	for range devices {
 		select {
 		case c := <-plugin.Connected:
-			seen[c.Claims.DeviceID] = true
+			seen[c.Claims.DeviceID] = c
 		case <-ctx.Done():
 			t.Fatal("exec returned without registering on the successor")
 		}
 	}
 	for i := range devices {
-		if !seen[fmt.Sprintf("device-%d", i)] {
+		c := seen[fmt.Sprintf("device-%d", i)]
+		if c == nil {
 			t.Errorf("successor is missing device %d", i)
+		} else if c.Standby != (i < standbys) {
+			t.Errorf("device %d: standby=%t", i, c.Standby)
 		}
 	}
 	elapsed := time.Since(ready).Round(time.Millisecond)
-	t.Logf("all %d successor exec legs open in %s", devices, elapsed)
+	t.Logf("all %d successor exec legs open in %s (%d preconnected)", devices, elapsed, standbys)
 	if elapsed >= 5*time.Second {
 		t.Errorf("all legs opened in %s; want under 5s", elapsed)
 	}

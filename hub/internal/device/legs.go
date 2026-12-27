@@ -69,11 +69,13 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, d hub.Device, leg
 		return
 	}
 	var up *websocket.Conn
+	var exec execHop
 	var err error
 	if legName == assertion.LegExec {
-		up, err = s.dialExec(r.Context(), d, base+path)
+		exec, err = s.dialExec(r.Context(), d, base+path)
+		up = exec.up
 	} else {
-		up, _, err = s.dialLeg(r.Context(), dialTimeout, d, legName, path, base+path, nil)
+		up, _, err = s.dialLeg(r.Context(), dialTimeout, d, legName, path, base+path, nil, nil)
 	}
 	if errors.Is(err, errAssertionSign) {
 		s.log.Error("sign assertion", "error", err.Error())
@@ -100,6 +102,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, d hub.Device, leg
 	down.SetReadLimit(maxMessage)
 	l := s.newLeg(r.Context(), d, legName, down, up)
 	s.log.Info("device leg open", "leg", legName, "device", d.ID, "backend", d.BackendID)
+	l.exec = exec
 	carry(l)
 }
 
@@ -133,6 +136,7 @@ type leg struct {
 	// helloSeen is set by the device-to-backend pump once it looked at the
 	// first device message.
 	helloSeen bool
+	exec      execHop
 	// closed is how the leg ended, set once by finish.
 	closed legClose
 }
@@ -273,15 +277,24 @@ func (l *leg) ended(err error, fromDevice bool) {
 	}
 }
 
+func (l *leg) readExec(src *websocket.Conn, fromDevice bool) (websocket.MessageType, []byte, error) {
+	if !fromDevice && l.exec.first != nil {
+		frame := <-l.exec.first
+		l.exec.first = nil
+		return frame.typ, frame.data, frame.err
+	}
+	return src.Read(l.ctx)
+}
+
 // pump copies messages from src to dst unchanged until either fails.
 func (l *leg) pump(src, dst *websocket.Conn, fromDevice bool) {
 	for {
-		typ, data, err := src.Read(l.ctx)
+		typ, data, err := l.readExec(src, fromDevice)
 		if err != nil {
 			l.ended(err, fromDevice)
 			return
 		}
-		if fromDevice && l.takeDisk(typ, data) {
+		if fromDevice && (typ == websocket.MessageText && string(data) == standbyReady || l.takeDisk(typ, data)) {
 			continue
 		}
 		if err := dst.Write(l.ctx, typ, data); err != nil {
@@ -290,6 +303,9 @@ func (l *leg) pump(src, dst *websocket.Conn, fromDevice bool) {
 		}
 		if fromDevice && !l.helloSeen {
 			l.helloSeen = true
+			if l.exec.changed != nil {
+				go l.watchExec()
+			}
 			l.recordHello(typ, data)
 		}
 	}

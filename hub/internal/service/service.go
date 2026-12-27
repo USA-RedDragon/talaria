@@ -1233,7 +1233,7 @@ type backend struct {
 	client             *gateway.Client
 	lastErr            string
 	execSuccessor      gateway.SuccessorReady
-	execSuccessorOwner *gateway.Client
+	execChanged        chan struct{}
 	execSuccessorUntil time.Time
 	// handed are the connections whose gateway handed over to the next
 	// one (see handover): a session on one moves without a new snapshot.
