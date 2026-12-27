@@ -82,7 +82,7 @@ func contract() map[string][]string {
 			"request_id=identity, payload=payload, gate=gate,",
 		},
 		"gateway/session_authority.py":        {"input_id=row['request_id'], text=text,", "'voice_turn', 'display_kind', 'title_preview', 'injected_kind', 'turn_author'"},
-		"gateway/session_completion_notes.py": {"_ALWAYS_NOTED = frozenset({'cron', 'plugin-card'})"},
+		"gateway/session_completion_notes.py": {"_ALWAYS_NOTED = frozenset({'cron', 'plugin-card'"},
 		"gateway/session_events.py": {
 			"'type': event_type, 'session_id': self._key,", "'payload': deepcopy(payload), 'replay_epoch': self.epoch}}",
 			"frame['params']['carried_from'] = dict(self.origin)",
@@ -284,7 +284,8 @@ func contract() map[string][]string {
 			`entries = [entry for entry in await live_entries(self.authority, self.actor)
                    if entry.row.get('source') not in INTERNAL_LISTING_SOURCES and not entry.closed
                    and (params.get('include_hidden') or not (entry.row.get('hidden') or entry.row.get('archived')))]`,
-			"'source': row.get('source'), 'started_at': row.get('started_at'),",
+			"'source': row.source if row is not None else None,",
+			"'started_at': row.started_at if row is not None else None,",
 		},
 		// The device gateway leg's allowlist (internal/device gatewayRules): where the gateway registers
 		// every method it lets through. TestClientMethodsAgainstSource in internal/device checks the
@@ -385,7 +386,8 @@ func contract() map[string][]string {
 			`if kind == 'subagents':
         return partial(_finished_roster, authority, target,
                        [subagent_row(record) for record in records], params)`,
-			`finished, total, after = stored_value(authority, ('finished', target, active, limit, cursor), load)
+			"kept = finished_subagents(store, list(conversation), active, scope=target, limit=limit, after=cursor)",
+			`finished, total, after = kept
     return {'subagents': rows, 'delegations': [], 'finished': finished, 'finished_total': total, 'finished_next': after}`,
 			`return partial(_retained_rows, authority, physical_target(authority, ref), keys, owners, rows, params)`,
 			`page, total, more = retained_page(keys, owners, subagents, limit=params['finished_limit'], after=after)`,
@@ -443,13 +445,21 @@ func contract() map[string][]string {
         authority = self.authority
         live = getattr(authority, 'sessions', {}).get(ref.session_id)
         if live is not None and live.source is not None:
-            generation = authority_persistence(authority).sessions.read_generation()
+            sessions = authority_persistence(authority).sessions
+            generation = sessions.read_generation()
+            source, route = live.source, live.route
+            await authority.aauthorize(self.actor, ref, 'session:read')
             if live.info_generation == generation:
-                await authority.aauthorize(self.actor, ref, 'session:read')
-            else:
-                await authority.resolve(self.actor, ref)
+                return await snapshot_info(authority, ref, generation=generation)`,
+			`info = await snapshot_info(authority, ref, generation=generation, check_row=True)
+            stable = generation == sessions.read_generation()`,
+			`if (row is None or authority.sessions.get(ref.session_id) is not live
+                        or live.source is not source or live.route != route):
+                    raise AuthorityRefusal('not_found')`,
+			`await authority.aauthorize(self.actor, ref, 'session:read')
+            if stable:
                 live.info_generation = generation
-            return await snapshot_info(authority, ref, generation=generation)
+            return info
         else:
             await authority.resolve(self.actor, ref)
         return await snapshot_info(authority, ref, reuse=False)`,
