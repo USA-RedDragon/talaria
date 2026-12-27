@@ -193,6 +193,10 @@ class StoreReads:
             found = {sid: self.store.sessions.get_title(sid) for sid in ids}
         return {str(sid): title for sid, title in found.items() if isinstance(title, str) and title}
 
+    def chat_facts(self, chat_ids: Iterable[str]) -> Optional[dict[str, tuple[str, str]]]:
+        tip_titles = getattr(self.store.lineage, "tip_titles", None)
+        return tip_titles(list(chat_ids)) if tip_titles is not None else None
+
     def compression_tip(self, session_id: str) -> str:
         return self.store.lineage.tip(session_id) or session_id
 

@@ -85,6 +85,79 @@ class SessionStoreTests(unittest.TestCase):
         self.assertEqual(leftovers._session_chat(leftovers._db(), "sub"), "sub")
         self.assertEqual(leftovers._session_chat(None, "tip"), "tip")
 
+    @unittest.skipUnless(STORAGE_INTERFACE, "this Hermes has no storage interface")
+    def test_leftovers_facts_under_live_writes(self):
+        from collections import Counter
+        from concurrent.futures import ThreadPoolExecutor
+        from contextlib import contextmanager
+        import sqlite3
+        from threading import Barrier
+        from time import thread_time_ns
+
+        reads = sessionstore.reads()
+        if not callable(getattr(reads.store.lineage, 'tip_titles', None)):
+            self.skipTest('this Hermes does not expose batched compression tips and titles')
+        holder = reads.store.lineage._store.holder()
+        groups = [[f"perf-{i}-{j}" for j in range(30 if i < 40 else 1)] for i in range(637)]
+        expected = {group[0]: (group[-1], group[-1]) for group in groups}
+        holder._execute_write(lambda conn: conn.executemany(
+            "INSERT INTO sessions (id, parent_session_id, source, started_at, ended_at, end_reason, title) "
+            "VALUES (?, ?, 'cli', ?, ?, ?, ?)",
+            [(sid, chain[j - 1] if j else None, 10000.0 + j, 20000.0 if j < len(chain) - 1 else None,
+              'compression' if j < len(chain) - 1 else None, sid if j == len(chain) - 1 else None)
+             for chain in groups for j, sid in enumerate(chain)],
+        ))
+        roots = list(expected)
+        self.assertEqual(leftovers._chats_facts(reads, roots), expected)
+        writers, rounds = 20, 8
+        barrier = Barrier(writers + 1, timeout=30)
+
+        def write(i):
+            with sqlite3.connect(holder.db_path, timeout=20) as conn:
+                for tick in range(rounds):
+                    barrier.wait()
+                    with conn:
+                        conn.execute('UPDATE sessions SET last_activity_at = ? WHERE id = ?',
+                                     (30000 + tick, groups[i][-1]))
+                        conn.execute("INSERT INTO messages (session_id, role, content, timestamp) "
+                                     "VALUES (?, 'assistant', 'synthetic', ?)", (groups[i][-1], 30000 + tick))
+                    barrier.wait()
+
+        samples = []
+        with ThreadPoolExecutor(max_workers=writers) as pool:
+            futures = [pool.submit(write, i) for i in range(writers)]
+            for _ in range(rounds):
+                barrier.wait()
+                start = thread_time_ns()
+                got = leftovers._chats_facts(reads, roots)
+                samples.append(thread_time_ns() - start)
+                barrier.wait()
+                self.assertEqual(got, expected)
+            for future in futures:
+                future.result()
+        sql = Counter()
+        original = type(holder)._read_ctx
+
+        @contextmanager
+        def trace(self, *args, **kwargs):
+            with original(self, *args, **kwargs) as conn:
+                if self is not holder or conn is None:
+                    yield conn
+                    return
+                conn.set_trace_callback(lambda query: sql.update((query.split(None, 1)[0].upper(),)))
+                try:
+                    yield conn
+                finally:
+                    conn.set_trace_callback(None)
+
+        with mock.patch.object(type(holder), '_read_ctx', trace):
+            self.assertEqual(leftovers._chats_facts(reads, roots), expected)
+        typical_ms = sorted(samples)[rounds // 2] / 1e6
+        print(f'facts: {typical_ms:.2f} ms CPU, {dict(sql)} per call ({len(roots)} chats)')
+        self.assertEqual(sql['WITH'], 0)
+        self.assertLessEqual(sum(sql.values()), 5)
+        self.assertLess(typical_ms, 10)
+
     def test_titles_of_many_sessions_in_one_read(self):
         reads = sessionstore.reads()
         with mock.patch.object(type(reads), "get_session", side_effect=AssertionError("full session read")):

@@ -94,7 +94,15 @@ def _chat_facts(db, chat: str) -> tuple[str, str]:
 
 
 def _chats_facts(db, chats: list[str]) -> dict[str, tuple[str, str]]:
-    """:func:`_chat_facts` of every chat in ``chats``, the titles of all of them in one read."""
+    """:func:`_chat_facts` of every chat in ``chats``, batched when supported by the store."""
+    read_facts = getattr(db, "chat_facts", None)
+    if read_facts is not None:
+        try:
+            facts = read_facts(chats)
+        except Exception:
+            facts = None
+        if facts is not None:
+            return facts
     titles_of = getattr(db, "titles", None)
     if titles_of is None:
         return {chat: _chat_facts(db, chat) for chat in chats}
