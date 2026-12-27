@@ -99,9 +99,6 @@ type Options struct {
 	// SteerSettle is how long StopAndSend waits for a stopped turn to give
 	// back the steer it held.
 	SteerSettle time.Duration
-	// CommandsTTL is how long the hub keeps a backend's command catalog.
-	// Default 5m.
-	CommandsTTL time.Duration
 	// Views keeps the hub's copy of each backend's chat list and chats for
 	// every replica. Nil: each replica keeps its own in memory.
 	Views hub.ViewCache
@@ -252,9 +249,6 @@ func New(cfgs []config.Backend, dir Directory, opts Options) *Service {
 	}
 	if opts.SteerWindow == 0 {
 		opts.SteerWindow = 3 * time.Second
-	}
-	if opts.CommandsTTL == 0 {
-		opts.CommandsTTL = 5 * time.Minute
 	}
 	if opts.ListFast == 0 {
 		opts.ListFast = defaultListFast
@@ -1271,11 +1265,9 @@ type backend struct {
 	// obs keeps what the backend's usage events said.
 	obs *observer
 
-	// cmds is the backend's command catalog as the hub runs it, read at
-	// cmdsAt.
-	cmdMu  sync.Mutex
-	cmds   []hub.Command
-	cmdsAt time.Time
+	cmdMu      sync.Mutex
+	cmdCatalog gateway.CatalogResult
+	cmds       []hub.Command
 
 	// listMu guards the last session list that worked, served while the
 	// backend restarts, the copy of it in the store (listSaved) and the

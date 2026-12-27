@@ -186,8 +186,8 @@ type CatalogCategory struct {
 type CatalogResult struct {
 	Categories []CatalogCategory `json:"categories"`
 	// Skills are the skill commands by "/name".
-	Skills map[string]json.RawMessage `json:"skills"`
-	Pairs  [][2]string                `json:"pairs"`
+	Skills map[string]struct{} `json:"skills"`
+	Pairs  [][2]string         `json:"pairs"`
 	// Canon maps each "/name" and alias, in lower case, to the command's
 	// own "/name".
 	Canon map[string]string `json:"canon"`

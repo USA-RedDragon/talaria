@@ -434,7 +434,16 @@ func (g *Gateway) hCatalog(_ *conn, p map[string]any) (any, string, func()) {
 	if !onlyKeys(p, kProfile, kSessionID) {
 		return nil, errInvalidParams, nil
 	}
+	if g.commandCatalog != nil {
+		return g.commandCatalog, "", nil
+	}
 	return Catalog(), "", nil
+}
+
+func (g *Gateway) SetCommandCatalog(catalog map[string]any) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.commandCatalog = catalog
 }
 
 // hSlashExec follows gateway/session_commands.py for a few commands:

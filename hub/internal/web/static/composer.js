@@ -165,7 +165,7 @@ window.HubComposer = (ctx) => {
   // Suggestions: commands and saved prompts after a leading "/", only
   // prompts after "/prompt:", files after "@".
   const sug = { kind: null, items: [], hints: [], sel: 0, q: "", touched: false };
-  const commands = new Map();
+  let commands = null;
   const folders = new Map();
   const saved = { at: 0, p: null };
   const promptTag = "prompt:";
@@ -193,14 +193,12 @@ window.HubComposer = (ctx) => {
   }
 
   function loadCommands(chat) {
-    const key = chat.backend;
-    if (commands.has(key)) return commands.get(key);
-    const p = api("GET", chat.base + "/commands").then((l) => {
-      const list = Array.isArray(l) ? l : [];
-      commands.set(key, Promise.resolve(list));
-      return list;
-    }, () => { commands.delete(key); return []; });
-    commands.set(key, p);
+    if (commands?.base === chat.base) return commands.p;
+    const p = api("GET", chat.base + "/commands").then((l) => Array.isArray(l) ? l : [], () => {
+      if (commands?.p === p) commands = null;
+      return [];
+    });
+    commands = { base: chat.base, p };
     return p;
   }
 
@@ -224,6 +222,12 @@ window.HubComposer = (ctx) => {
   }
 
   function closePop() {
+    commands = null;
+    seq++;
+    clearPop();
+  }
+
+  function clearPop() {
     pop.hidden = true;
     pop.replaceChildren();
     sug.kind = null;
@@ -250,6 +254,7 @@ window.HubComposer = (ctx) => {
     const args = !slash && !at && before.match(/^\/([^\s/.]+)[ \t]([^\n]*)$/);
     const my = ++seq;
     if (args && chat) { await suggestArgs(chat, my, args[1], args[2]); return; }
+    if (!slash) commands = null;
     if (!slash && !at) { closePop(); return; }
     if (slash) {
       const q = slash[1].toLowerCase();
@@ -368,7 +373,7 @@ window.HubComposer = (ctx) => {
   // show draws the suggestions; with none it closes, unless empty says
   // why there are none.
   function show(kind, items, q, head, empty, hints) {
-    if (!items.length && !empty && !(hints && hints.length)) { closePop(); return; }
+    if (!items.length && !empty && !(hints && hints.length)) { clearPop(); return; }
     sug.empty = empty || "";
     sug.hints = hints || [];
     if (sug.kind !== kind || sug.q !== q) { sug.sel = 0; sug.touched = false; }

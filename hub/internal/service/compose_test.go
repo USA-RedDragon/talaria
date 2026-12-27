@@ -306,11 +306,46 @@ func TestCommandsCatalog(t *testing.T) {
 	if _, err := e.svc.Commands(ctx, userAlice, backendPC, sLive); err != nil {
 		t.Fatal(err)
 	}
-	if n := calls(e, gateway.MethodCommandsCatalog); n != 1 {
-		t.Fatalf("catalog calls = %d, want 1 (cached)", n)
+	if n := calls(e, gateway.MethodCommandsCatalog); n != 2 {
+		t.Fatalf("catalog calls = %d, want 2 (revalidated)", n)
 	}
 	if _, err := e.svc.Commands(ctx, userBob, backendPC, sLive); !errors.Is(err, hub.ErrForbidden) {
 		t.Fatalf("bob = %v", err)
+	}
+}
+
+func TestCommandsCatalogRefreshes(t *testing.T) {
+	t.Parallel()
+	e := setup(t, service.Options{})
+	const name = "/fresh-skill"
+	lookup := func() string {
+		t.Helper()
+		cmds, err := e.svc.Commands(t.Context(), userAlice, backendPC, sLive)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, cmd := range cmds {
+			if cmd.Name == name {
+				return cmd.Description
+			}
+		}
+		return ""
+	}
+	if got := lookup(); got != "" {
+		t.Fatalf("before create: %q", got)
+	}
+	for _, want := range []string{"Fresh skill", "Edited skill", ""} {
+		if want == "" {
+			e.gw.SetCommandCatalog(nil)
+		} else {
+			catalog := gatewaytest.Catalog()
+			catalog["pairs"] = [][]string{{name, want}}
+			catalog["skills"] = map[string]any{name: map[string]any{}}
+			e.gw.SetCommandCatalog(catalog)
+		}
+		if got := lookup(); got != want {
+			t.Fatalf("%s description = %q, want %q", name, got, want)
+		}
 	}
 }
 

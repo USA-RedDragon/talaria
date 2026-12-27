@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -658,17 +659,11 @@ func backgroundCommands() []hub.Command {
 }
 
 // Commands lists the slash commands a session can run from the hub: those
-// of commands.catalog that slash.exec runs, and /bg and /background. The
-// catalog is cached per backend for CommandsTTL.
+// of commands.catalog that slash.exec runs, and /bg and /background.
 func (s *Service) Commands(ctx context.Context, user, backendID, _ string) ([]hub.Command, error) {
 	b, err := s.backend(ctx, user, backendID)
 	if err != nil {
 		return nil, err
-	}
-	b.cmdMu.Lock()
-	defer b.cmdMu.Unlock()
-	if b.cmds != nil && time.Since(b.cmdsAt) < s.opts.CommandsTTL {
-		return slices.Clone(b.cmds), nil
 	}
 	c, err := b.conn(ctx)
 	if err != nil {
@@ -680,7 +675,11 @@ func (s *Service) Commands(ctx context.Context, user, backendID, _ string) ([]hu
 	if err := c.Call(cctx, gateway.MethodCommandsCatalog, map[string]any{}, &res); err != nil {
 		return nil, refusal(err)
 	}
-	b.cmds, b.cmdsAt = catalogCommands(res), time.Now()
+	b.cmdMu.Lock()
+	defer b.cmdMu.Unlock()
+	if b.cmds == nil || !reflect.DeepEqual(b.cmdCatalog, res) {
+		b.cmdCatalog, b.cmds = res, catalogCommands(res)
+	}
 	return slices.Clone(b.cmds), nil
 }
 

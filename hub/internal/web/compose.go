@@ -490,6 +490,7 @@ func (s *Server) handleCommands(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, cmds)
 }
 

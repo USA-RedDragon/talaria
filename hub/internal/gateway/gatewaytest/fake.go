@@ -313,6 +313,7 @@ type Gateway struct {
 	orphanBranches  bool
 	commands        []string
 	skills          map[string]func(string) string
+	commandCatalog  map[string]any
 	compressed      []string
 	compressGate    chan struct{}
 	compressHandoff string
