@@ -53,7 +53,7 @@ telegram:
   existingSecret: ""
 
 images:
-  hub: ghcr.io/usa-reddragon/talaria-hub:v0.26.223@sha256:c8ba98913fb4b803c129b1aadb30991e6f651e6e23f013b81a05e36d7a336b9a
+  hub: ghcr.io/usa-reddragon/talaria-hub:v0.26.224@sha256:0e09983fec44daa2f02b526b2980dfd907f4bb5600c4d6b0ced52b43ec2e9800
   # -- Talaria Hermes: Hermes Agent with the Talaria patches (https://usa-reddragon.github.io/talaria/deploy/images.html)
   hermes: ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t204@sha256:50b62605f91f435946a17caea35b0a59ee11229f20bc15b918455b0e2413d376
   device: ghcr.io/usa-reddragon/talaria:v0.32.79@sha256:2cb7f9211118cf4dad3d300a67df3a61691efed308e2f858406c8760a7ec08df
