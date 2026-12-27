@@ -580,9 +580,12 @@ def verify_move(session_id: str, device_id: str, directory: str, token: Any) -> 
 
 # --- process handle ---------------------------------------------------------------------------
 
+_PIPE_OUTPUT_LIMIT = 16 << 20
+_PIPE_WRITE_SIZE = 64 << 10
+
+
 class _PipeWriter:
-    """One daemon thread for the whole process that finishes writing the output of every device command whose
-    reader has not emptied its pipe yet. A command whose pipe takes its output at once never reaches it."""
+    """One daemon thread writes the output pipes of all device commands."""
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -599,17 +602,14 @@ class _PipeWriter:
                 self._selector.register(self._wake_r, selectors.EVENT_READ)
                 threading.Thread(target=self._run, name="device-pipe-writer", daemon=True).start()
             self._waiting[fd] = proc
-        try:
-            os.write(self._wake_w, b"x")
-        except BlockingIOError:
-            pass
+        self._wake()
 
     def forget(self, proc: "DeviceProcess", fd: int) -> None:
-        """``proc`` is about to close ``fd``: the writer no longer waits on it."""
         with self._lock:
-            if self._waiting.get(fd) is not proc:
-                return
-            del self._waiting[fd]
+            if self._waiting.get(fd) is proc:
+                del self._waiting[fd]
+
+    def _wake(self) -> None:
         try:
             os.write(self._wake_w, b"x")
         except BlockingIOError:
@@ -631,10 +631,7 @@ class _PipeWriter:
                 self._selector.register(fd, selectors.EVENT_WRITE)
                 registered[fd] = proc
             except (KeyError, ValueError, OSError):
-                with self._lock:
-                    if self._waiting.get(fd) is proc:
-                        del self._waiting[fd]
-                proc._writable()
+                proc._pipe_failed()
 
     def _run(self) -> None:
         registered: dict[int, DeviceProcess] = {}
@@ -642,27 +639,18 @@ class _PipeWriter:
             self._sync(registered)
             for key, _ in self._selector.select():
                 if key.fd == self._wake_r:
-                    try:
-                        os.read(self._wake_r, 4096)
-                    except BlockingIOError:
-                        pass
+                    os.read(self._wake_r, 4096)
                     continue
-                proc = registered.get(key.fd)
-                if proc is not None and proc._writable():
-                    with self._lock:
-                        if self._waiting.get(key.fd) is proc:
-                            del self._waiting[key.fd]
+                registered[key.fd]._writable()
 
 
 _PIPE_WRITER = _PipeWriter()
 
 
 class DeviceProcess:
-    """ProcessHandle for one command running on a device. Output arrives from the WebSocket
-    thread through :meth:`feed` and goes into a pipe in order, so the base class's wait reads it as it
-    streams; :meth:`exit_fileno` lets that wait block on the exit too. Output the pipe cannot take yet waits
-    in memory for the process-wide :class:`_PipeWriter`; no command has a thread of its own. With
-    ``capture`` there is no pipe: the output is kept for :meth:`captured`.
+    """ProcessHandle for one command running on a device. The shared writer feeds output into a
+    pipe in order; :meth:`exit_fileno` lets the terminal wait block on exit too. With ``capture``
+    there is no pipe: the output is kept for :meth:`captured`.
 
     Hermes's process registry can adopt it as a background process (section 8.4). It has no
     host process, so ``pid`` is None, and it has no stdin or stderr pipe."""
@@ -686,7 +674,9 @@ class DeviceProcess:
             read_fd, self._write_fd = os.pipe()
             os.set_blocking(self._write_fd, False)
             self._stdout = os.fdopen(read_fd, "r", encoding="utf-8", errors="replace")
-        self._unwritten: "collections.deque[bytes]" = collections.deque()
+        self._unwritten: collections.deque[bytes | bytearray] = collections.deque()
+        self._queued_bytes = 0
+        self._write_offset = 0
         self._exit: Optional[int] = None
         self._returncode: Optional[int] = None
         self._done = threading.Event()
@@ -703,33 +693,54 @@ class DeviceProcess:
         self._lock = threading.Lock()
         self._exit_writers: list[int] = []
 
-    def feed(self, data: str) -> None:
+    def feed(self, data: str) -> bool:
+        """Queue output, or report that admitting it would exceed the command's backlog limit."""
         if not data:
-            return
+            return True
         with self._lock:
             if self._finished:
-                return
+                return True
             if self._capture is not None:
                 self._capture.append(data)
-                return
-            self._unwritten.append(data.encode("utf-8", errors="replace"))
-            self._flush_locked()
+            elif self._write_fd >= 0:
+                chunk = data.encode("utf-8", errors="replace")
+                if self._queued_bytes + len(chunk) > _PIPE_OUTPUT_LIMIT:
+                    return False
+                self._enqueue_locked(chunk)
+            return True
 
-    def feed_at(self, data: str, offset: Any) -> None:
+    def _enqueue_locked(self, chunk: bytes) -> None:
+        if self._write_fd < 0:
+            return
+        idle = not self._unwritten
+        for offset in range(0, len(chunk), _PIPE_WRITE_SIZE):
+            part = chunk[offset:offset + _PIPE_WRITE_SIZE]
+            tail = self._unwritten[-1] if len(self._unwritten) > 1 else None
+            if isinstance(tail, bytearray) and len(tail) + len(part) <= _PIPE_WRITE_SIZE:
+                tail.extend(part)
+            else:
+                self._unwritten.append(bytearray(part) if len(part) < _PIPE_WRITE_SIZE else part)
+        self._queued_bytes += len(chunk)
+        if idle:
+            _PIPE_WRITER.watch(self, self._write_fd)
+
+    def feed_at(self, data: str, offset: Any) -> bool:
         """Feed a version 3 output chunk that starts at byte ``offset`` of the command's output:
         skip bytes already received, and note bytes the device no longer had."""
         raw = data.encode("utf-8", errors="surrogatepass")
         if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
             offset = self.received
         if offset > self.received:
-            self.feed(f"\n[talaria: {offset - self.received} bytes of output were lost while the device "
-                      f"was disconnected]\n")
+            if not self.feed(f"\n[talaria: {offset - self.received} bytes of output were lost while the device "
+                             f"was disconnected]\n"):
+                return False
         elif offset < self.received:
             raw = raw[self.received - offset:]
             offset = self.received
-        if raw:
-            self.feed(raw.decode("utf-8", errors="replace"))
+        if raw and not self.feed(raw.decode("utf-8", errors="replace")):
+            return False
         self.received = max(self.received, offset + len(raw))
+        return True
 
     def finish(self, code: int, note: str = "") -> None:
         with self._lock:
@@ -740,31 +751,22 @@ class DeviceProcess:
                 if self._capture is not None:
                     self._capture.append(note)
                 else:
-                    self._unwritten.append(note.encode("utf-8", errors="replace"))
+                    self._enqueue_locked(note.encode("utf-8", errors="replace"))
             self._finished = True
             self._exit = int(code)
-            writers = self._flush_locked()
+            writers = self._complete_locked()
         self._close_writers(writers)
 
-    def _flush_locked(self) -> list[int]:
-        """Write what the pipe takes now; on a full pipe hand the rest to the shared writer. Returns the exit
-        fds to close once the command is done (the caller closes them outside the lock)."""
-        while self._unwritten and self._capture is None:
-            data = self._unwritten[0]
-            try:
-                n = os.write(self._write_fd, data)
-            except BlockingIOError:
-                _PIPE_WRITER.watch(self, self._write_fd)
-                return []
-            except OSError:
-                self._unwritten.clear()
-                break
-            if n < len(data):
-                self._unwritten[0] = data[n:]
-            else:
-                self._unwritten.popleft()
-        if not self._finished or self._done.is_set():
+    def _complete_locked(self) -> list[int]:
+        if self._unwritten or not self._finished or self._done.is_set():
             return []
+        self._close_pipe_locked()
+        self._returncode = self._exit
+        self._done.set()
+        writers, self._exit_writers = self._exit_writers, []
+        return writers
+
+    def _close_pipe_locked(self) -> None:
         if self._write_fd >= 0:
             _PIPE_WRITER.forget(self, self._write_fd)
             try:
@@ -772,20 +774,39 @@ class DeviceProcess:
             except OSError:
                 pass
             self._write_fd = -1
-        self._returncode = self._exit
-        self._done.set()
-        writers, self._exit_writers = self._exit_writers, []
-        return writers
 
-    def _writable(self) -> bool:
-        """The shared writer's call: the pipe takes more. True when nothing is left to write."""
+    def _pipe_failed(self) -> None:
         with self._lock:
-            if self._write_fd < 0:
-                return True
-            writers = self._flush_locked()
-            left = bool(self._unwritten) and self._write_fd >= 0
+            self._unwritten.clear()
+            self._queued_bytes = 0
+            self._close_pipe_locked()
+            writers = self._complete_locked()
         self._close_writers(writers)
-        return not left
+
+    def _writable(self) -> None:
+        with self._lock:
+            if not self._unwritten:
+                return
+            fd = self._write_fd
+            data = self._unwritten[0]
+            offset = self._write_offset
+        try:
+            n = os.write(fd, memoryview(data)[offset:offset + _PIPE_WRITE_SIZE])
+        except BlockingIOError:
+            return
+        except OSError:
+            self._pipe_failed()
+            return
+        with self._lock:
+            self._write_offset += n
+            self._queued_bytes -= n
+            if self._write_offset == len(data):
+                self._unwritten.popleft()
+                self._write_offset = 0
+            if not self._unwritten:
+                _PIPE_WRITER.forget(self, fd)
+            writers = self._complete_locked()
+        self._close_writers(writers)
 
     @staticmethod
     def _close_writers(writers: list[int]) -> None:
@@ -1265,10 +1286,10 @@ class Hub:
         if procs:
             logger.warning("device: %s did not reconnect in time; %d commands lost", device_id, len(procs))
 
-    @staticmethod
-    def _fail_pending(conn: DeviceConn, note: str) -> None:
-        with conn.lock:
+    def _fail_pending(self, conn: DeviceConn, note: str) -> None:
+        with self._lock, conn.lock:
             procs = list(conn.pending.values())
+            self._killed.difference_update(conn.pending)
             conn.pending.clear()
         for proc in procs:
             proc.finish(EXIT_LOST, note)
@@ -1367,6 +1388,27 @@ class Hub:
                               + ", ".join(sorted(c.device_id for c in matches)))
         raise DeviceError(f"no connected device is named {name_or_id!r}")
 
+    def _stop_output_overflow(self, conn: DeviceConn, proc: DeviceProcess) -> None:
+        rid = proc.request_id
+        with self._lock, conn.lock:
+            if conn.pending.get(rid) is not proc:
+                return
+            self._killed.add(rid)
+        proc.error = "output backlog limit exceeded"
+        proc.finish(EXIT_LOST, f"\n[talaria: {proc.error}; device command stop requested]")
+
+        async def kill() -> None:
+            try:
+                await asyncio.wait_for(conn.send_text(json.dumps({"type": TYPE_KILL, "id": rid})), SEND_TIMEOUT_S)
+            except Exception:
+                logger.debug("device: could not stop command %s after output overflow", rid, exc_info=True)
+
+        task = kill()
+        try:
+            asyncio.run_coroutine_threadsafe(task, conn.loop)
+        except RuntimeError:
+            task.close()
+
     def on_message(self, conn: DeviceConn, msg: dict) -> None:
         kind, rid = msg.get("type"), msg.get("id", "")
         if kind in (TYPE_BROWSER_RESULT, TYPE_BROWSER_STATUS):
@@ -1404,18 +1446,18 @@ class Hub:
         if kind == TYPE_OUTPUT:
             data = msg.get("data")
             data = data if isinstance(data, str) else ""
-            if conn.version >= RESUME_VERSION:
-                proc.feed_at(data, msg.get("offset"))
-            else:
-                proc.feed(data)
+            accepted = proc.feed_at(data, msg.get("offset")) if conn.version >= RESUME_VERSION else proc.feed(data)
+            if not accepted:
+                self._stop_output_overflow(conn, proc)
             return
         error = msg.get("error") if isinstance(msg.get("error"), str) else ""
         try:
             code = int(msg.get("code", 1))
         except (TypeError, ValueError):
             code = 1
-        proc.refused = bool(error) and code == EXIT_REFUSED
-        proc.error = error
+        if not proc.error:
+            proc.refused = bool(error) and code == EXIT_REFUSED
+            proc.error = error
         if proc.refused and proc.cwd:
             self._forget_sandbox_dir(conn, proc.cwd)
         # A device's report of the paths that appeared while the command ran ("created") is never kept: inotify

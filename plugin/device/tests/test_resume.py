@@ -189,6 +189,27 @@ class HubResumeTests(unittest.TestCase):
         self.assertEqual(proc.wait(1), core.EXIT_KILLED)
         output(proc)
 
+    def test_failed_overflow_kill_is_tracked_until_the_leg_reconnects(self):
+        first = self.device()
+        self.hub.attach(first.conn)
+        proc = self.start()
+        self.addCleanup(proc.stdout.close)
+        attempted = threading.Event()
+
+        async def fail(_text):
+            attempted.set()
+            raise OSError("cannot send kill")
+
+        with mock.patch.object(first.conn, "send_text", fail), mock.patch.object(core, "_PIPE_OUTPUT_LIMIT", 1):
+            self.hub.on_message(first.conn, {"type": "output", "id": proc.request_id, "data": "overflow", "offset": 0})
+            self.assertTrue(attempted.wait(2))
+            self.assertIs(first.conn.pending.get(proc.request_id), proc)
+            self.hub.detach(first.conn, resumable=True)
+            second = self.device()
+            self.assertEqual(self.hub.attach(second.conn), [])
+        self.assertEqual(proc.wait(1), core.EXIT_LOST)
+        self.assertIn("output backlog limit exceeded", output(proc))
+
     def test_stale_grace_timer_does_not_expire_a_newer_park(self):
         self.cfg["grace_seconds"] = 30
         first = self.device()
@@ -298,15 +319,51 @@ class RouteResumeTests(unittest.TestCase):
         self.assertEqual(proc.wait(5), 0)
         self.assertEqual(output(proc), "one\ntwo\n")
 
+    def test_output_overflow_stops_only_the_command_whose_stdout_is_stalled(self):
+        with mock.patch.object(core, "_PIPE_OUTPUT_LIMIT", 1 << 20, create=True):
+            ws = self.connect()
+            ws.receive_json()
+            ws.receive_json()
+            slow = self.hub.start("d_8f2c", cmd="slow", cwd=str(self.root), login=False, timeout=60, stdin=None)
+            self.addCleanup(slow.stdout.close)
+            self.assertEqual(ws.receive_json()["id"], slow.request_id)
+            fast = self.hub.start("d_8f2c", cmd="fast", cwd=str(self.root), login=False, timeout=60, stdin=None)
+            self.addCleanup(fast.stdout.close)
+            self.assertEqual(ws.receive_json()["id"], fast.request_id)
+            first = "x" * (1 << 20)
+            ws.send_json({"type": "output", "id": slow.request_id, "data": first, "offset": 0})
+            ws.send_json({"type": "output", "id": slow.request_id, "data": "y" * (256 << 10), "offset": len(first)})
+            ws.send_json({"type": "output", "id": fast.request_id, "data": "ok\n", "offset": 0})
+            ws.send_json({"type": "exit", "id": fast.request_id, "code": 4})
+            self.assertEqual(fast.wait(2), 4, "the blocked command must not stall the device leg")
+            self.assertEqual(output(fast), "ok\n")
+            self.assertEqual(ws.receive_json(), {"type": "kill", "id": slow.request_id})
+            self.assertIsNone(slow.poll())
+            ws.close(code=core.CLOSE_SERVICE_RESTART)
+            self.wait_detached()
+            received = []
+            reader = threading.Thread(target=lambda: received.append(output(slow)), daemon=True)
+            reader.start()
+            reader.join(5)
+            self.assertEqual(received, [first + "\n[talaria: output backlog limit exceeded; device command stop requested]\n"])
+            self.assertEqual(slow.wait(1), core.EXIT_LOST)
+
     def test_service_restart_fails_this_device_at_once(self):
         ws = self.connect()
         ws.receive_json()
         ws.receive_json()
         proc = self.hub.start("d_8f2c", cmd="make", cwd=str(self.root), login=False, timeout=60, stdin=None)
         ws.receive_json()
+        first = "x" * (1 << 20)
+        ws.send_json({"type": "output", "id": proc.request_id, "data": first, "offset": 0})
         ws.close(code=core.CLOSE_SERVICE_RESTART)
-        self.assertEqual(proc.wait(5), core.EXIT_LOST)
-        self.assertIn("disconnected", output(proc))
+        self.wait_detached()
+        got = []
+        reader = threading.Thread(target=lambda: got.append(output(proc)), daemon=True)
+        reader.start()
+        reader.join(5)
+        self.assertEqual(got, [first + "[device disconnected; command lost]\n"])
+        self.assertEqual(proc.wait(1), core.EXIT_LOST)
         ws2 = self.connect()
         ws2.receive_json()
         self.assertEqual(ws2.receive_json(), {"type": "resume", "commands": []})

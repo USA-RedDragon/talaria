@@ -115,6 +115,20 @@ class HubHandoffTests(unittest.TestCase):
         self.assertEqual(new_proc.wait(5), 0)
         self.assertEqual(output(new_proc), "two\n")
 
+    def test_overflowed_command_is_not_handed_off_before_stdout_drains(self):
+        first = self.leg()
+        self.hub.attach(first.conn)
+        proc = self.start()
+        chunk = "x" * (1 << 20)
+        with mock.patch.object(core, "_PIPE_OUTPUT_LIMIT", len(chunk)):
+            self.hub.on_message(first.conn, {"type": "output", "id": proc.request_id, "data": chunk, "offset": 0})
+            self.hub.on_message(first.conn, {"type": "output", "id": proc.request_id, "data": chunk, "offset": len(chunk)})
+        self.assertIsNone(proc.poll())
+        handoff.prepare()
+        self.assertIsNone(handoff.detach(session_of(proc)))
+        self.assertIn("output backlog limit exceeded", output(proc))
+        self.assertEqual(proc.wait(1), core.EXIT_LOST)
+
     def test_old_grace_expiry_does_not_fail_handed_off(self):
         self.cfg["grace_seconds"] = 0.2
         first = self.leg()

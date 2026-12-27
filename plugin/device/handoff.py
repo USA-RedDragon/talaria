@@ -111,6 +111,8 @@ def attach(hub: Any, conn: Any) -> Optional[list[dict]]:
 def _take(hub: Any, rid: str, proc: Any) -> Optional[str]:
     """Remove ``proc`` from the hub and return its device id."""
     with hub._lock:
+        if rid in hub._killed:
+            return None
         for device_id, procs in list(hub._parked.items()):
             if procs.get(rid) is not proc:
                 continue

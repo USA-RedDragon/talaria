@@ -1,8 +1,8 @@
-"""A device command costs no thread of its own on the server: output goes into its pipe from the thread that
-receives it, and one shared writer takes over only a pipe its reader has not emptied. Run inside the Hermes
-runtime with scripts/test-plugin.sh."""
+"""One shared writer feeds device command output without blocking the gateway or starting a thread
+per command. Run inside the Hermes runtime with scripts/test-plugin.sh."""
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 import threading
@@ -78,6 +78,73 @@ class ProcessTests(unittest.TestCase):
         self.assertEqual(out, ["".join(parts)])
         self.assertEqual(proc.wait(2), 0)
 
+    def test_full_pipe_does_not_stall_the_gateway_loop(self):
+        proc = core.DeviceProcess("slow", lambda: True)
+        self.addCleanup(proc.stdout.close)
+        prefix = bytearray()
+        while True:
+            try:
+                prefix.extend(b"p" * os.write(proc._write_fd, b"p" * 4096))
+            except BlockingIOError:
+                break
+        os.set_blocking(proc._write_fd, True)
+        self.assertTrue(prefix)
+        parts = ["first\n", "second é\n", "third\n"]
+        resumed = threading.Event()
+        out = []
+
+        def read_later():
+            resumed.wait(0.25)
+            resumed.set()
+            out.append(proc.stdout.read())
+
+        reader = threading.Thread(target=read_later, daemon=True)
+
+        async def run():
+            loop = asyncio.get_running_loop()
+            hub = core.Hub()
+            conn = core.DeviceConn("d_slow", "slow", None, loop, [], "", version=core.RESUME_VERSION)
+            conn.pending[proc.request_id] = proc
+            lags = []
+
+            async def heartbeat():
+                while not resumed.is_set():
+                    deadline = loop.time() + 0.005
+                    await asyncio.sleep(0.005)
+                    lags.append(loop.time() - deadline)
+
+            beat = asyncio.create_task(heartbeat())
+            await asyncio.sleep(0)
+            reader.start()
+            offset = 0
+            for part in parts:
+                hub.on_message(conn, {"type": "output", "id": proc.request_id, "offset": offset, "data": part})
+                offset += len(part.encode())
+            hub.on_message(conn, {"type": "exit", "id": proc.request_id, "code": 7, "error": "done"})
+            await beat
+            return lags
+
+        lags = asyncio.run(run())
+        reader.join(2)
+        self.assertEqual(out, [prefix.decode() + "".join(parts) + "[done]\n"])
+        self.assertEqual(proc.wait(2), 7)
+        self.assertLess(max(lags), 0.05, f"max heartbeat lag: {max(lags) * 1000:.1f} ms")
+        self.assertGreaterEqual(len(lags), 10)
+
+    def test_output_already_written_to_the_pipe_releases_queue_capacity(self):
+        proc = core.DeviceProcess("capacity", lambda: True)
+        self.addCleanup(proc.stdout.close)
+        first = b"x" * (1 << 20)
+        with mock.patch.object(core, "_PIPE_OUTPUT_LIMIT", len(first)):
+            self.assertTrue(proc.feed(first.decode()))
+            received = bytearray()
+            while len(received) < (128 << 10):
+                received.extend(os.read(proc.stdout.fileno(), 128 << 10))
+            self.assertTrue(proc.feed("tail\n"))
+            proc.finish(0)
+        self.assertEqual(received + proc.stdout.read().encode(), first + b"tail\n")
+        self.assertEqual(proc.wait(1), 0)
+
     def test_closed_reader_still_exits(self):
         proc = core.DeviceProcess("gone", lambda: True)
         proc.stdout.close()
@@ -86,7 +153,7 @@ class ProcessTests(unittest.TestCase):
         proc.finish(3)
         self.assertEqual(proc.wait(2), 3)
 
-    def test_output_written_by_the_feeding_thread_releases_the_writer(self):
+    def test_draining_output_releases_the_writer(self):
         proc = core.DeviceProcess("race", lambda: True)
         proc.feed("q" * 100000)
         self.assertIn(proc, list(core._PIPE_WRITER._waiting.values()))
