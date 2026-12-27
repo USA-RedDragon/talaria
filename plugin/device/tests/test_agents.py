@@ -471,6 +471,137 @@ class ToolTest(unittest.TestCase):
             self.assertTrue(agents.offered())
 
 
+class AlertToolTest(unittest.TestCase):
+    def test_subscribe_uses_host_session_and_default_delivery(self):
+        ctx = mock.Mock()
+        with mock.patch.object(agents, "install_cron_hooks"), mock.patch.object(agents, "_LIFECYCLE", None):
+            agents.register(ctx, types.SimpleNamespace(valid_hooks=lambda: frozenset()))
+        registered = {call.args[0]: call.args[1:] for call in ctx.register_tool.call_args_list}
+        self.assertIn("alert_subscribe", registered)
+        toolset, schema, handler = registered["alert_subscribe"]
+        self.assertEqual(toolset, agents.TOOLSET)
+        self.assertEqual(schema["parameters"]["required"], ["matchers"])
+        self.assertNotIn("session_id", schema["parameters"]["properties"])
+
+        bus = agents.Bus()
+        bus.take(0)
+        with mock.patch.object(agents, "BUS", bus), mock.patch.object(agents, "_registry", return_value=[]):
+            hub = hub_answers(bus, lambda req: {"result": {"op": req["op"], "args": req["args"],
+                                                           "session_id": req["caller"]["session_id"]}})
+            result = json.loads(handler({"matchers": "", "session_id": "untrusted"}, session_id="chat-1"))
+            hub.join(2)
+        self.assertEqual(result, {"op": "alert_subscribe", "args": {"matchers": "", "delivery": "wake"},
+                                  "session_id": "chat-1"})
+
+    def test_subscribe_forwards_options_without_rewriting_matchers(self):
+        bus = agents.Bus()
+        bus.take(0)
+        handler = agents.HANDLERS.get("alert_subscribe")
+        self.assertIsNotNone(handler)
+        properties = agents.SCHEMAS["alert_subscribe"]["parameters"]["properties"]
+        self.assertEqual(properties["matchers"]["type"], "string")
+        self.assertEqual(properties["min_severity"]["enum"], ["info", "warning", "critical"])
+        self.assertEqual(properties["delivery"]["enum"], ["wake", "queue"])
+        self.assertEqual(properties["delivery"]["default"], "wake")
+        with mock.patch.object(agents, "BUS", bus), mock.patch.object(agents, "_registry", return_value=[]):
+            for matchers in ("{}", '{alertname="RequestSlow", service=~"api,worker"}', 'service!="api"'):
+                with self.subTest(matchers=matchers):
+                    args = {"matchers": matchers, "min_severity": "warning", "delivery": "queue", "name": "API"}
+                    hub = hub_answers(bus, lambda req: {"result": req["args"]})
+                    result = json.loads(handler(args, session_id="chat-1"))
+                    hub.join(2)
+                    self.assertEqual(result, args)
+
+    def test_subscribe_rejects_invalid_options_before_the_bus(self):
+        bus = mock.Mock(**{"call.return_value": {}})
+        handler = agents.HANDLERS.get("alert_subscribe")
+        self.assertIsNotNone(handler)
+        invalid = ({}, {"matchers": []}, {"matchers": "", "min_severity": "debug"},
+                   {"matchers": "", "delivery": "later"}, {"matchers": "", "name": 3})
+        with mock.patch.object(agents, "BUS", bus):
+            for args in invalid:
+                with self.subTest(args=args):
+                    self.assertEqual(json.loads(handler(args, session_id="chat-1")).get("code"), "bad_arguments")
+        bus.call.assert_not_called()
+
+    def test_subscribe_refuses_non_chat_callers_before_the_bus(self):
+        lifecycle = FakeLifecycle([snapshot("sa-0-child", "child-1", owner="chat-1")])
+        bus = mock.Mock(**{"call.return_value": {}})
+        handler = agents.HANDLERS["alert_subscribe"]
+        with mock.patch.object(agents, "BUS", bus), mock.patch.object(agents, "_LIFECYCLE", lifecycle):
+            for sid in ("child-1", "cron_0123456789ab_20261227_100000"):
+                with self.subTest(session_id=sid):
+                    result = json.loads(handler({"matchers": "{}", "session_id": "chat-1"}, session_id=sid))
+                    self.assertEqual(result.get("code"), "chat_only")
+        bus.call.assert_not_called()
+
+    def test_subscribe_refuses_automation_context_without_caller_metadata(self):
+        from agent.delegation_context import delegated_child_context
+        from gateway.session_context import _VAR_MAP
+
+        bus = mock.Mock(**{"call.return_value": {}})
+        handler = agents.HANDLERS["alert_subscribe"]
+        with mock.patch.object(agents, "BUS", bus), mock.patch.object(agents, "_registry", return_value=[]):
+            with self.subTest(caller="child"), delegated_child_context():
+                result = json.loads(handler({"matchers": "{}"}, session_id="chat-1"))
+                self.assertEqual(result.get("code"), "chat_only")
+            cron_scope = _VAR_MAP["HERMES_CRON_SESSION"]
+            token = cron_scope.set("1")
+            try:
+                with self.subTest(caller="cron"):
+                    result = json.loads(handler({"matchers": "{}"}, session_id="chat-1"))
+                    self.assertEqual(result.get("code"), "chat_only")
+            finally:
+                cron_scope.reset(token)
+        bus.call.assert_not_called()
+
+    def test_list_scopes_request_to_the_current_host_session(self):
+        bus = agents.Bus()
+        bus.take(0)
+        handler = agents.HANDLERS.get("alert_subscriptions")
+        self.assertIsNotNone(handler)
+        self.assertEqual(agents.SCHEMAS["alert_subscriptions"]["parameters"]["properties"], {})
+        expected = {"subscriptions": [{"id": "subscription-1"}]}
+        with mock.patch.object(agents, "BUS", bus), mock.patch.object(agents, "_registry", return_value=[]):
+            seen = []
+            hub = hub_answers(bus, lambda req: seen.append(req) or {"result": expected})
+            token = core.SESSION_OVERRIDE.set("chat-2")
+            try:
+                result = json.loads(handler({"session_id": "untrusted", "name": "untrusted"}))
+            finally:
+                core.SESSION_OVERRIDE.reset(token)
+            hub.join(2)
+        self.assertEqual(result, expected)
+        self.assertEqual([(req["op"], req["args"], req["caller"]["session_id"]) for req in seen],
+                         [("alert_subscriptions", {}, "chat-2")])
+
+    def test_unsubscribe_uses_only_subscription_id(self):
+        bus = agents.Bus()
+        bus.take(0)
+        handler = agents.HANDLERS.get("alert_unsubscribe")
+        self.assertIsNotNone(handler)
+        self.assertEqual(agents.SCHEMAS["alert_unsubscribe"]["parameters"]["required"], ["id"])
+        seen = []
+        with mock.patch.object(agents, "BUS", bus), mock.patch.object(agents, "_registry", return_value=[]):
+            error = {"code": "not_found", "message": "subscription not found"}
+            hub = hub_answers(bus, lambda req: seen.append(req) or {"error": error})
+            result = json.loads(handler({"id": "subscription-1", "session_id": "untrusted"}, session_id="chat-1"))
+            hub.join(2)
+        self.assertEqual(result, {"code": "not_found", "error": "subscription not found"})
+        self.assertEqual([(req["op"], req["args"], req["caller"]["session_id"]) for req in seen],
+                         [("alert_unsubscribe", {"id": "subscription-1"}, "chat-1")])
+
+    def test_unsubscribe_rejects_invalid_ids_before_the_bus(self):
+        bus = mock.Mock(**{"call.return_value": {}})
+        handler = agents.HANDLERS.get("alert_unsubscribe")
+        self.assertIsNotNone(handler)
+        with mock.patch.object(agents, "BUS", bus):
+            for args in ({}, {"id": 42}, {"id": "  "}):
+                with self.subTest(args=args):
+                    self.assertEqual(json.loads(handler(args, session_id="chat-1")).get("code"), "bad_arguments")
+        bus.call.assert_not_called()
+
+
 class CronToolsetsTest(unittest.TestCase):
     def wrap(self, listed, setting=None):
         core = types.SimpleNamespace(settings=lambda: {} if setting is None else {"cron_agents": setting})

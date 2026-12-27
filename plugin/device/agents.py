@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import secrets
 import sys
 import threading
@@ -50,6 +51,12 @@ OP_PEERS = "peers"
 OP_SEND = "send"
 OP_NAME = "name"
 OP_UNDELIVERED = "undelivered"
+OP_ALERT_SUBSCRIBE = "alert_subscribe"
+OP_ALERT_UNSUBSCRIBE = "alert_unsubscribe"
+OP_ALERT_SUBSCRIPTIONS = "alert_subscriptions"
+ALERT_SEVERITIES = ("info", "warning", "critical")
+ALERT_DELIVERIES = ("wake", "queue")
+CRON_SESSION_RE = re.compile(r"^cron_[0-9a-f]{6,64}_[0-9]{8}_[0-9]{6}")
 
 
 class HubUnavailable(Exception):
@@ -342,12 +349,31 @@ def _err(message: str, code: str) -> str:
     return json.dumps({"error": message, "code": code}, ensure_ascii=False)
 
 
-def _run(op: str, args: dict, session_id: str) -> str:
+def _alert_automation_context() -> bool:
+    try:
+        from agent.delegation_context import is_delegated_child_context
+    except ImportError:
+        pass
+    else:
+        if is_delegated_child_context():
+            return True
+    try:
+        from gateway.session_context import bound_session_env
+    except ImportError:
+        return False
+    return bound_session_env("HERMES_CRON_SESSION") == "1"
+
+
+def _run(op: str, args: dict, session_id: str, *, chat_only: bool = False) -> str:
     sid = _current_session(session_id)
     if not sid:
         return _err("this tool call has no session", "no_session")
     try:
-        result = BUS.call(op, caller_of(sid), args)
+        caller = caller_of(sid)
+        if chat_only and (caller.get("subagent_id") or caller.get("cron_job")
+                          or CRON_SESSION_RE.match(sid) or _alert_automation_context()):
+            return _err("alert subscription tools can only be used in chats", "chat_only")
+        result = BUS.call(op, caller, args)
     except HubUnavailable as exc:
         return _err(str(exc), "unavailable")
     except HubRefused as exc:
@@ -384,6 +410,39 @@ def _name(args: dict, task_id: str = "", session_id: str = "", **_kwargs) -> str
     if not isinstance(name, str):
         return _err("name must be a string; an empty string removes the name", "bad_arguments")
     return _run(OP_NAME, {"name": name.strip()[:MAX_NAME * 2]}, session_id)
+
+
+def _alert_subscribe(args: dict, task_id: str = "", session_id: str = "", **_kwargs) -> str:
+    args = args if isinstance(args, dict) else {}
+    matchers = args.get("matchers")
+    min_severity = args.get("min_severity")
+    delivery = args.get("delivery", "wake")
+    name = args.get("name")
+    if not isinstance(matchers, str):
+        return _err("matchers must be a string", "bad_arguments")
+    if min_severity is not None and min_severity not in ALERT_SEVERITIES:
+        return _err("min_severity must be info, warning or critical", "bad_arguments")
+    if delivery not in ALERT_DELIVERIES:
+        return _err("delivery must be wake or queue", "bad_arguments")
+    if name is not None and not isinstance(name, str):
+        return _err("name must be a string", "bad_arguments")
+    out = {"matchers": matchers, "delivery": delivery}
+    if min_severity is not None:
+        out["min_severity"] = min_severity
+    if name is not None:
+        out["name"] = name
+    return _run(OP_ALERT_SUBSCRIBE, out, session_id, chat_only=True)
+
+
+def _alert_unsubscribe(args: dict, task_id: str = "", session_id: str = "", **_kwargs) -> str:
+    subscription_id = args.get("id") if isinstance(args, dict) else None
+    if not isinstance(subscription_id, str) or not subscription_id.strip():
+        return _err("id must be a non-empty subscription id", "bad_arguments")
+    return _run(OP_ALERT_UNSUBSCRIBE, {"id": subscription_id}, session_id, chat_only=True)
+
+
+def _alert_subscriptions(args: dict, task_id: str = "", session_id: str = "", **_kwargs) -> str:
+    return _run(OP_ALERT_SUBSCRIPTIONS, {}, session_id, chat_only=True)
 
 
 SCHEMAS = {
@@ -431,9 +490,42 @@ SCHEMAS = {
         "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"],
                        "additionalProperties": False},
     },
+    OP_ALERT_SUBSCRIBE: {
+        "name": OP_ALERT_SUBSCRIBE,
+        "description": "Subscribe this chat to matching alerts through the Talaria hub.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "matchers": {"type": "string", "description": (
+                    'Comma-separated label matchers, e.g. alertname="ProbeFailed", service="api". '
+                    "Braces are optional; an empty string or {} matches all alerts.")},
+                "min_severity": {"type": "string", "enum": list(ALERT_SEVERITIES),
+                                 "description": "Only deliver alerts at this severity or higher."},
+                "delivery": {"type": "string", "enum": list(ALERT_DELIVERIES), "default": "wake", "description": (
+                    "Wake the chat for matching alerts, or queue them for its next turn.")},
+                "name": {"type": "string", "description": "Optional subscription name."},
+            },
+            "required": ["matchers"],
+            "additionalProperties": False,
+        },
+    },
+    OP_ALERT_UNSUBSCRIBE: {
+        "name": OP_ALERT_UNSUBSCRIBE,
+        "description": "Remove an alert subscription from this chat.",
+        "parameters": {"type": "object", "properties": {"id": {"type": "string", "description": (
+            "The subscription id from alert_subscribe or alert_subscriptions.")}}, "required": ["id"],
+            "additionalProperties": False},
+    },
+    OP_ALERT_SUBSCRIPTIONS: {
+        "name": OP_ALERT_SUBSCRIPTIONS,
+        "description": "List this chat's alert subscriptions.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
 }
 
-HANDLERS = {"agent_peers": _peers, "agent_send": _send, "agent_set_name": _name}
+HANDLERS = {"agent_peers": _peers, "agent_send": _send, "agent_set_name": _name,
+            OP_ALERT_SUBSCRIBE: _alert_subscribe, OP_ALERT_UNSUBSCRIBE: _alert_unsubscribe,
+            OP_ALERT_SUBSCRIPTIONS: _alert_subscriptions}
 
 
 def enabled() -> bool:
