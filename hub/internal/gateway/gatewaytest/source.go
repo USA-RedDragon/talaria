@@ -14,10 +14,9 @@ import (
 
 // HermesSource returns the Hermes checkout named by HERMES_AGENT_SRC (default
 // ~/.hermes/hermes-agent) for the tests that check Hermes source lines. The
-// checkout must contain marker and be at HERMES_AGENT_VERSION, which defaults
-// to gateway.HermesVersion, a release that also accepts its talaria-agent tags;
-// set it to a tag such as v0.23.5-t5 to check that build exactly, or to a newer
-// Hermes before an upgrade.
+// checkout must contain marker and be at HERMES_AGENT_REVISION if set, otherwise
+// at HERMES_AGENT_VERSION. The default version is gateway.HermesVersion, which
+// also accepts its talaria-agent tags. Use an exact tag to check a candidate.
 // Without HERMES_AGENT_SRC, a missing checkout skips the test. With it, a
 // checkout that lacks marker fails, so a Hermes release that moves the file
 // cannot pass by skipping.
@@ -34,6 +33,16 @@ func HermesSource(t *testing.T, marker string) string {
 			t.Fatalf("Hermes checkout at %s has no %s: %v", src, marker, err)
 		}
 		t.Skipf("no Hermes checkout at %s", src)
+	}
+	if want := os.Getenv("HERMES_AGENT_REVISION"); want != "" {
+		out, err := exec.CommandContext(t.Context(), "git", "-C", src, "rev-parse", "--verify", "HEAD").Output()
+		if err != nil {
+			t.Fatalf("read Hermes checkout revision at %s: %v", src, err)
+		}
+		if have := strings.TrimSpace(string(out)); have != want {
+			t.Fatalf("Hermes checkout at %s is %s, want %s", src, have, want)
+		}
+		return src
 	}
 	want := os.Getenv("HERMES_AGENT_VERSION")
 	if want == "" {

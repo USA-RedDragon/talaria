@@ -54,13 +54,27 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           image=$(bash ../scripts/hermes-image.sh "$VERSION")
-          VERSION=${image##*/talaria-hermes:}
-          VERSION=${VERSION%%@*}
-          git clone --quiet --depth 1 --branch "$VERSION" -c advice.detachedHead=false \
-            https://github.com/USA-RedDragon/talaria-agent "$RUNNER_TEMP/talaria-agent"
-          echo "HERMES_AGENT_SRC=$RUNNER_TEMP/talaria-agent" >> "$GITHUB_ENV"
+          src="$RUNNER_TEMP/talaria-agent"
+          repo=https://github.com/USA-RedDragon/talaria-agent
+          if [[ -n "$VERSION" ]]; then
+            git clone --quiet --depth 1 --branch "$VERSION" -c advice.detachedHead=false "$repo" "$src"
+          else
+            VERSION=${image##*/talaria-hermes:}
+            VERSION=${VERSION%%@*}
+            config=$(docker buildx imagetools inspect "$image" --format '{{json .Image}}')
+            revision=$(jq -er --arg version "$VERSION" --arg repo "$repo" '
+              .config.Labels
+              | select(."org.opencontainers.image.version" == $version and ."org.opencontainers.image.source" == $repo)
+              | ."org.opencontainers.image.revision" | select(test("^[a-f0-9]{40}$"))
+            ' <<< "$config")
+            git init --quiet "$src"
+            git -C "$src" fetch --quiet --depth 1 "$repo" "$revision"
+            git -C "$src" checkout --quiet --detach FETCH_HEAD
+            echo "HERMES_AGENT_REVISION=$revision" >> "$GITHUB_ENV"
+          fi
+          echo "HERMES_AGENT_SRC=$src" >> "$GITHUB_ENV"
           echo "HERMES_AGENT_VERSION=$VERSION" >> "$GITHUB_ENV"
-          echo "talaria-agent $VERSION" >> "$GITHUB_STEP_SUMMARY"
+          echo "talaria-agent $VERSION ($(git -C "$src" rev-parse HEAD))" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Contract tests
         shell: bash
