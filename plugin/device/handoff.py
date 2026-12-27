@@ -70,6 +70,10 @@ def _path(hub: Any) -> Optional[Path]:
     return hub._state_path.with_name(FILE_NAME) if hub._state_path else None
 
 
+def replacements_ready() -> bool:
+    return all(conn.standby_until > conn.loop.time() for conn in _core().hub().devices())
+
+
 def prepare() -> None:
     global handing_off
     core = _core()
@@ -79,7 +83,15 @@ def prepare() -> None:
     with hub._lock:
         handing_off = True
     # The links that served this gateway's device legs to the next gateway end first (relay.py).
-    core._load_sibling("hermes_device_relay", "relay.py").stop()
+    relay = core._load_sibling("hermes_device_relay", "relay.py")
+    carrying = relay._target is not None
+    relay.stop()
+    if carrying and any(conn.pending for conn in hub.devices()):
+        return
+    _close_legs(hub)
+
+
+def _close_legs(hub: Any) -> None:
     closed: set[str] = set()
     deadline = time.monotonic() + PREPARE_TIMEOUT_S
     while True:
@@ -170,6 +182,14 @@ def detach(session: Any) -> Optional[dict]:
 
 
 def commit() -> None:
+    try:
+        _publish_commands()
+    finally:
+        if handing_off:
+            _close_legs(_core().hub())
+
+
+def _publish_commands() -> None:
     with _lock:
         entries = list(_handed)
     path = _path(_core().hub())

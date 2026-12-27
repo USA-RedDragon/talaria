@@ -260,6 +260,23 @@ class CarryRelayTests(_TwoGateways):
         self.assertIsNone(self.old_hub.device(DEVICE))
         self.assertFalse((Path(self.root) / "device" / relay.KEY_NAME).exists())
 
+    def test_signed_standby_answers_control_ping_and_waits_for_device_hello(self):
+        from test_routes import Signer
+        from websockets.sync.client import connect
+
+        signer = Signer()
+        self.cfg["hub_public_key_env"] = "TEST_HUB_KEY"
+        headers = {"X-Hermes-Device-Assertion": signer.sign(device_id=DEVICE), "X-Talaria-Standby": "1"}
+        with mock.patch.dict(os.environ, {"TEST_HUB_KEY": signer.public_b64}), connect(
+                f"ws://127.0.0.1:{self.new.port}{core.PLUGIN_EXEC_PATH}", additional_headers=headers) as ws:
+            self.assertEqual(json.loads(ws.recv(timeout=2)), {"type": "standby"})
+            self.assertTrue(ws.ping().wait(1))
+            self.assertIsNone(self.new_hub.device(DEVICE))
+            self.assertEqual(self.finish(self.start(self.old_hub, "echo old")), (0, "old\n"))
+            ws.send(json.dumps({"type": "hello", "version": 2, "max_version": 3}))
+            self.assertEqual(json.loads(ws.recv(timeout=2))["type"], "welcome")
+            self.assertEqual(json.loads(ws.recv(timeout=2)), {"type": "resume", "commands": []})
+
     def test_a_kill_from_the_next_gateway_reaches_the_device(self):
         handoff.carry_released(("127.0.0.1", self.new.port))
         self.wait(lambda: self.new_hub.device(DEVICE) is not None, "the device on the next gateway", timeout=5)
@@ -275,8 +292,7 @@ class CarryRelayTests(_TwoGateways):
         handoff.carry_released(("127.0.0.1", self.new.port))
         time.sleep(1.0)
         self.assertIsNone(self.new_hub.device(DEVICE))
-        # The refused link ended the leg (the device reconnects to the old gateway here); no new link meanwhile.
-        relay._target = None
+        relay.stop()
         time.sleep(0.5)
         from websockets.sync.client import connect
         self.alive = True
@@ -303,6 +319,15 @@ class CarryRelayLostSuccessorTests(_TwoGateways):
         dead.bind(("127.0.0.1", 0))
         self.dead = dead.getsockname()[1]
         dead.close()  # nothing listens here: the address of a successor that exited
+
+    def test_a_refused_link_observes_the_same_grace_as_an_unreachable_one(self):
+        self.alive = False
+        self.port = self.new.port
+        began = time.monotonic()
+        handoff.carry_released(("127.0.0.1", self.new.port))
+        self.wait(lambda: self.new_hub.device(DEVICE) is not None, "the replacement leg", timeout=5)
+        self.assertGreaterEqual(time.monotonic() - began, relay.CONNECT_WINDOW_S)
+        self.assertEqual(self.device.legs, 2)
 
     def test_an_idle_leg_moves_to_the_gateway_that_owns_the_profile(self):
         self.port = self.new.port  # the hub's route: the current owner of the profile

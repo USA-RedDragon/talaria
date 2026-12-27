@@ -761,7 +761,10 @@ async def device_socket(ws: WebSocket) -> None:
             await _close(ws, core.CLOSE_ASSERTION_REFUSED, "assertion refused")
             return
     try:
-        text = await _receive_text(ws, core.HELLO_TIMEOUT_S)
+        standby = claims is not None and _header(ws, "X-Talaria-Standby") == b"1"
+        if standby:
+            await ws.send_json({"type": "standby"})
+        text = await _receive_text(ws, 35.0 if standby else core.HELLO_TIMEOUT_S)
         hello = json.loads(text) if text else None
     except _Gone:
         return
@@ -902,7 +905,9 @@ async def device_socket(ws: WebSocket) -> None:
             if not isinstance(msg, dict):
                 continue
             kind = msg.get("type")
-            if kind == core.TYPE_PING:
+            if claims is not None and text == '{"type":"standby_ready"}':
+                conn.standby_until = loop.time() + 25.0
+            elif kind == core.TYPE_PING:
                 await send_text(json.dumps({"type": core.TYPE_PONG, "seq": msg.get("seq")}))
             elif kind in (core.TYPE_OUTPUT, core.TYPE_EXIT, core.TYPE_BROWSER_RESULT, core.TYPE_BROWSER_STATUS,
                           core.TYPE_MCP_RESULT, core.TYPE_FILE_RESULT, core.TYPE_TRACE):

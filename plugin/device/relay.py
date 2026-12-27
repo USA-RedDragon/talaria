@@ -39,7 +39,7 @@ KEY_NAME = "carrier.json"
 KEY_VERSION = 1
 CLOSE_HANDOFF = 1001
 # How long a link tries to reach the next gateway, at its start and after a drop; then an idle leg ends (_give_up).
-CONNECT_WINDOW_S = 4.0
+CONNECT_WINDOW_S = 15.0
 CONNECT_TIMEOUT_S = 5.0
 SEND_TIMEOUT_S = 5.0
 # Device messages for the next gateway kept while its link reconnects; output past this is dropped
@@ -342,17 +342,12 @@ class Link:
             while not self.ended:
                 try:
                     ws = await self._connect()
-                except _Refused as exc:
-                    logger.warning("device: the next gateway refused the link of %s: %s", self.conn.device_id, exc)
-                    if await self._give_up("the next gateway refused the link"):
-                        return
-                    await asyncio.sleep(CONNECT_WINDOW_S / 4)
-                    continue
                 except Exception as exc:
                     if loop.time() >= deadline:
                         logger.warning("device: could not reach the next gateway for %s: %s (%s)", self.conn.device_id,
                                        exc, type(exc).__name__)
-                        if await self._give_up("the next gateway is not reachable"):
+                        why = "the next gateway refused the link" if isinstance(exc, _Refused) else "the next gateway is not reachable"
+                        if await self._give_up(why):
                             return
                         deadline = loop.time() + CONNECT_WINDOW_S
                     await asyncio.sleep(delay)

@@ -288,6 +288,47 @@ class RouteHandoffTests(unittest.TestCase):
                 ws.receive_json()
         return ctx.exception
 
+    def test_reserved_socket_authenticates_without_replacing_the_running_leg(self):
+        live = self.connect()
+        live.receive_json()
+        live.receive_json()
+        old = self.hub.device("d_8f2c")
+        headers = {"X-Hermes-Device-Assertion": self.signer.sign(), "X-Talaria-Standby": "1"}
+        with self.client.websocket_connect(PATH, headers=headers) as standby:
+            self.assertEqual(standby.receive_json(), {"type": "standby"})
+            self.assertIs(self.hub.device("d_8f2c"), old)
+            self.assertFalse(handoff.replacements_ready())
+            live.send_json({"type": "standby_ready"})
+            live.send_json({"type": "ping", "seq": 1})
+            self.assertEqual(live.receive_json()["type"], "pong")
+            self.assertTrue(handoff.replacements_ready())
+            standby.send_json({"type": "hello", "version": 2, "max_version": 3})
+            self.assertEqual(standby.receive_json()["type"], "welcome")
+            self.assertEqual(standby.receive_json(), {"type": "resume", "commands": []})
+            self.assertFalse(handoff.replacements_ready())
+        with self.client.websocket_connect(PATH, headers=headers) as replay:
+            self.assertEqual(self.close_of(replay).code, core.CLOSE_ASSERTION_REFUSED)
+
+    def test_carrier_publishes_pending_commands_before_releasing_the_reserved_leg(self):
+        ws = self.connect()
+        ws.receive_json()
+        ws.receive_json()
+        proc = self.hub.start("d_8f2c", cmd="make", cwd=str(self.root), login=False, timeout=60, stdin=None)
+        self.addCleanup(proc.stdout.close)
+        rid = ws.receive_json()["id"]
+        ws.send_json({"type": "standby_ready"})
+        ws.send_json({"type": "ping", "seq": 1})
+        self.assertEqual(ws.receive_json()["type"], "pong")
+        relay = core._load_sibling("hermes_device_relay", "relay.py")
+        with mock.patch.object(relay, "_target", ("127.0.0.1", 9120)):
+            handoff.prepare()
+            ws.send_json({"type": "ping", "seq": 2})
+            self.assertEqual(ws.receive_json(), {"type": "pong", "seq": 2})
+            self.assertEqual(handoff.detach(session_of(proc))["rid"], rid)
+            handoff.commit()
+            self.assertEqual(self.close_of(ws).code, 1001)
+            self.assertEqual(json.loads(handoff._path(self.hub).read_text())["commands"][0]["rid"], rid)
+
     def test_handoff_over_the_route(self):
         ws = self.connect()
         ws.receive_json()

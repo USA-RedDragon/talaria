@@ -927,6 +927,7 @@ class DeviceConn:
     file_ops: dict = field(default_factory=dict)
     connected_at: float = field(default_factory=time.time)
     conn_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    standby_until: float = 0.0
     pending: dict[str, DeviceProcess] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
