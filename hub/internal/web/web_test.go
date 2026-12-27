@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/config"
+	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
 	"github.com/USA-RedDragon/talaria/hub/internal/service"
@@ -443,7 +444,12 @@ func readEvents(t *testing.T, r *bufio.Reader, until string) []sse {
 
 func stream(t *testing.T, c *http.Client, u, lastID string) (*bufio.Reader, func()) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
+	return streamContext(context.Background(), t, c, u, lastID)
+}
+
+func streamContext(ctx context.Context, t *testing.T, c *http.Client, u, lastID string) (*bufio.Reader, func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(ctx)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if lastID != "" {
 		req.Header.Set("Last-Event-ID", lastID)
@@ -452,9 +458,12 @@ func stream(t *testing.T, c *http.Client, u, lastID string) (*bufio.Reader, func
 	sc.Timeout = 0
 	resp, err := sc.Do(req)
 	if err != nil {
+		cancel()
 		t.Fatal(err)
 	}
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" {
+		cancel()
+		_ = resp.Body.Close()
 		t.Fatalf("stream = %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
 	return bufio.NewReader(resp.Body), func() { cancel(); _ = resp.Body.Close() }
@@ -505,9 +514,8 @@ func TestEventStreamAndResume(t *testing.T) {
 	stop3()
 }
 
-// firstFrame reads the next "data:" line of a stream, as the page's
-// EventSource would hand it over.
-func firstFrame(t *testing.T, r *bufio.Reader) (kind, fp string) {
+// firstFrame reads the next chat frame of a stream, skipping backend notices.
+func firstFrame(t *testing.T, r *bufio.Reader) (kind, fp string, provisional bool) {
 	t.Helper()
 	for {
 		line, err := r.ReadString('\n')
@@ -519,13 +527,14 @@ func firstFrame(t *testing.T, r *bufio.Reader) (kind, fp string) {
 			continue
 		}
 		var f struct {
-			Kind string `json:"kind"`
-			FP   string `json:"fp"`
+			Kind        string `json:"kind"`
+			FP          string `json:"fp"`
+			Provisional bool   `json:"provisional"`
 		}
-		if json.Unmarshal([]byte(d), &f) != nil || f.Kind == "" {
+		if json.Unmarshal([]byte(d), &f) != nil || f.Kind == "" || f.Kind == hub.KindBackendStatus {
 			continue
 		}
-		return f.Kind, f.FP
+		return f.Kind, f.FP, f.Provisional
 	}
 }
 
@@ -538,21 +547,40 @@ func TestReconnectToAnotherReplicaGetsNoSecondSnapshot(t *testing.T) {
 	e := setup(t)
 	c := client(t)
 	login(t, e, c)
-	r, stop := stream(t, c, e.url+"/api/sessions/pc/s1/events", "")
-	kind, fp := firstFrame(t, r)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if err := e.store.SaveView(ctx, "pc", hub.ViewSnapshotKey("s1"), []byte(`{"session_id":"s1","backend_id":"pc","title":"Held","messages":[]}`), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	release := e.gw.StallNext(gateway.MethodSessionResume)
+	defer release()
+	events := e.url + "/api/sessions/pc/s1/events?push=0"
+	r, stop := streamContext(ctx, t, c, events, "")
+	defer stop()
+	if kind, fp, provisional := firstFrame(t, r); kind != hub.KindSnapshot || !provisional || fp != "" {
+		t.Fatalf("held frame = %q provisional %t fp %q", kind, provisional, fp)
+	}
+	release()
+	kind, fp, provisional := firstFrame(t, r)
 	stop()
-	if kind != "snapshot" || fp == "" {
-		t.Fatalf("first frame = %q fp %q: an idle chat's snapshot names its transcript", kind, fp)
+	if kind != hub.KindSnapshot || provisional || fp == "" {
+		t.Fatalf("fresh frame = %q provisional %t fp %q: an idle chat's snapshot names its transcript", kind, provisional, fp)
 	}
-	r2, stop2 := stream(t, c, e.url+"/api/sessions/pc/s1/events?since=otherreplica.9&fp="+fp, "")
+	e.front.to(e.replica(t))
+	reconnect := events + "&since=otherreplica.9&fp="
+	r2, stop2 := streamContext(ctx, t, c, reconnect+fp, "")
 	defer stop2()
-	if kind, _ := firstFrame(t, r2); kind != "snapshot.same" {
-		t.Fatalf("a reconnect that shows the same transcript got %q", kind)
+	if kind, gotFP, provisional := firstFrame(t, r2); kind != "snapshot.same" || provisional || gotFP != fp {
+		t.Fatalf("a reconnect that shows the same transcript got %q provisional %t fp %q", kind, provisional, gotFP)
 	}
-	r3, stop3 := stream(t, c, e.url+"/api/sessions/pc/s1/events?since=otherreplica.9&fp=stale", "")
+	r3, stop3 := streamContext(ctx, t, c, reconnect+"stale", "")
 	defer stop3()
-	if kind, _ := firstFrame(t, r3); kind != "snapshot" {
-		t.Fatalf("a reconnect that shows another transcript got %q", kind)
+	if kind, gotFP, provisional := firstFrame(t, r3); kind != hub.KindSnapshot || provisional || gotFP != fp {
+		t.Fatalf("a reconnect that shows another transcript got %q provisional %t fp %q", kind, provisional, gotFP)
+	}
+	e.gw.Publish("s1", hub.KindMessageDelta, map[string]any{kText: "after reconnect"})
+	if kind, _, _ := firstFrame(t, r2); kind != hub.KindMessageDelta {
+		t.Fatalf("after snapshot.same, got %q before the new delta", kind)
 	}
 }
 
