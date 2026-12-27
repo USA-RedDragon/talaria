@@ -28,12 +28,19 @@ type metricsShadow struct {
 	Port     *uint16 `json:"port"      toml:"port"      yaml:"port"`
 }
 
+type alertsShadow struct {
+	Enabled    *bool     `json:"enabled"    toml:"enabled"    yaml:"enabled"`
+	Port       *uint16   `json:"port"       toml:"port"       yaml:"port"`
+	Identities *[]string `json:"identities" toml:"identities" yaml:"identities"`
+}
+
 type hTTPShadow struct {
 	IPV4Host  *string        `json:"ipv4_host"  toml:"ipv4_host"  yaml:"ipv4_host"`
 	IPV6Host  *string        `json:"ipv6_host"  toml:"ipv6_host"  yaml:"ipv6_host"`
 	Port      *uint16        `json:"port"       toml:"port"       yaml:"port"`
 	PublicURL *string        `json:"public_url" toml:"public_url" yaml:"public_url"`
 	Metrics   *metricsShadow `json:"metrics"    toml:"metrics"    yaml:"metrics"`
+	Alerts    *alertsShadow  `json:"alerts"     toml:"alerts"     yaml:"alerts"`
 }
 
 type oIDCShadow struct {
@@ -266,6 +273,15 @@ func configApplyDefaults(cfg *Config, sep string, set configulator.SetOrigin) er
 	set("http.metrics.ipv6_host", configulator.LayerDefault, "default tag")
 	cfg.HTTP.Metrics.Port = uint16(8081)
 	set("http.metrics.port", configulator.LayerDefault, "default tag")
+	cfg.HTTP.Alerts.Enabled = false
+	set("http.alerts.enabled", configulator.LayerDefault, "default tag")
+	cfg.HTTP.Alerts.Port = uint16(8082)
+	set("http.alerts.port", configulator.LayerDefault, "default tag")
+	{
+		lst := impl.SplitList("system:serviceaccount:monitoring:metrics-actioner", sep)
+		cfg.HTTP.Alerts.Identities = lst
+		set("http.alerts.identities", configulator.LayerDefault, "default tag")
+	}
 	{
 		lst := impl.SplitList("openid,profile,email", sep)
 		cfg.OIDC.Scopes = lst
@@ -407,6 +423,20 @@ func (s *configShadow) applyTo(cfg *Config, _ string, set configulator.SetOrigin
 			if s.HTTP.Metrics.Port != nil {
 				cfg.HTTP.Metrics.Port = *s.HTTP.Metrics.Port
 				set("http.metrics.port", configulator.LayerFile, file)
+			}
+		}
+		if s.HTTP.Alerts != nil {
+			if s.HTTP.Alerts.Enabled != nil {
+				cfg.HTTP.Alerts.Enabled = *s.HTTP.Alerts.Enabled
+				set("http.alerts.enabled", configulator.LayerFile, file)
+			}
+			if s.HTTP.Alerts.Port != nil {
+				cfg.HTTP.Alerts.Port = *s.HTTP.Alerts.Port
+				set("http.alerts.port", configulator.LayerFile, file)
+			}
+			if s.HTTP.Alerts.Identities != nil {
+				cfg.HTTP.Alerts.Identities = *s.HTTP.Alerts.Identities
+				set("http.alerts.identities", configulator.LayerFile, file)
 			}
 		}
 	}
@@ -1092,6 +1122,37 @@ func configApplyEnv(cfg *Config, ec configulator.EnvContext, set configulator.Se
 		cfg.HTTP.Metrics.Port = uint16(p)
 		set("http.metrics.port", configulator.LayerEnv, n)
 	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "http", "alerts", "enabled"); ok {
+		p, err := strconv.ParseBool(v)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "http.alerts.enabled",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.HTTP.Alerts.Enabled = p
+		set("http.alerts.enabled", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "http", "alerts", "port"); ok {
+		p, err := strconv.ParseUint(v, 10, 16)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "http.alerts.port",
+				Source: n,
+				Value:  v,
+			}
+		}
+		cfg.HTTP.Alerts.Port = uint16(p)
+		set("http.alerts.port", configulator.LayerEnv, n)
+	}
+	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "http", "alerts", "identities"); ok {
+		lst := impl.SplitList(v, ec.ArraySeparator)
+		cfg.HTTP.Alerts.Identities = lst
+		set("http.alerts.identities", configulator.LayerEnv, n)
+	}
 	if n, v, ok := impl.LookupEnv(ec.Getenv, ec.Opts.Prefix, ec.Opts.Separator, "oidc", "issuer_url"); ok {
 		cfg.OIDC.IssuerURL = v
 		set("oidc.issuer_url", configulator.LayerEnv, n)
@@ -1724,6 +1785,9 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 		"http" + o.Separator + "metrics" + o.Separator + "ipv4_host",
 		"http" + o.Separator + "metrics" + o.Separator + "ipv6_host",
 		"http" + o.Separator + "metrics" + o.Separator + "port",
+		"http" + o.Separator + "alerts" + o.Separator + "enabled",
+		"http" + o.Separator + "alerts" + o.Separator + "port",
+		"http" + o.Separator + "alerts" + o.Separator + "identities",
 		"oidc" + o.Separator + "issuer_url",
 		"oidc" + o.Separator + "client_id",
 		"oidc" + o.Separator + "client_secret",
@@ -1835,94 +1899,98 @@ func configRegisterPFlags(fs *pflag.FlagSet, o *cpflag.Options) error {
 	fs.String(names[6], "127.0.0.1", "Metrics server IPv4 host")
 	fs.String(names[7], "::1", "Metrics server IPv6 host")
 	fs.Uint16(names[8], 8081, "Metrics server port")
-	fs.String(names[9], "", "OIDC issuer URL, such as https://auth.example.com/realms/home. Required in auth.mode oidc; setting it makes oidc the default mode")
-	fs.String(names[10], "", "OIDC client ID. Required in auth.mode oidc")
-	fs.String(names[11], "", "OIDC client secret. Required in auth.mode oidc unless client_secret_file is set")
-	fs.String(names[12], "", "File that holds oidc.client_secret. Wins over client_secret")
-	fs.StringSlice(names[13], nil, "Scopes to request. Add the scope that carries groups_claim if the provider needs one (such as groups)")
-	fs.Lookup(names[13]).DefValue = "[openid,profile,email]"
-	fs.String(names[14], "preferred_username", "ID token claim shown as the user's name. Display only: identity is always the sub claim")
-	fs.String(names[15], "groups", "ID token claim that holds the group names that backends[].groups and oidc.allowed_groups list")
-	fs.String(names[16], "email", "ID token claim with the user's email address, for oidc.allowed_domains and accounts an admin made by email. Used only when email_verified is true")
-	fs.Bool(names[17], false, "Make an account at the first login of a sub that is not in users[], when its verified email is in allowed_domains or it is in one of allowed_groups. Off: only subs in users[] and accounts an admin made log in")
-	fs.StringSlice(names[18], nil, "With auto_create: email domains whose verified addresses get an account, such as example.com. * allows any verified email")
-	fs.StringSlice(names[19], nil, "With auto_create: groups (groups_claim) whose members get an account")
-	fs.String(names[20], "", "Key for the session and login cookies, at least 32 characters. Empty with no secret_file: the hub makes one and keeps it in its database")
-	fs.String(names[21], "", "File that holds session.secret. Wins over secret")
-	fs.Duration(names[22], time.Duration(int64(604800000000000)), "How long a login lasts")
-	fs.StringSlice(names[23], nil, "Default backend per user, as user=backend pairs. A user without one gets their first backend")
-	fs.String(names[24], "", "IANA time zone of the times on the Scheduled page, such as Europe/Berlin. Default: the server's zone (the TZ environment variable, else /etc/localtime), else UTC")
-	fs.String(names[25], "", "How Talaria was installed, so the web UI shows commands that fit: compose, helm, aio, unraid or truenas. The install files set it. Empty: commands in a generic form")
-	fs.String(names[26], "sqlite", "Database: sqlite (a file, for one replica only) or postgres (for one or more replicas). It holds Telegram links, link tokens, users' last seen groups, the Telegram bot's state and paired devices")
-	fs.String(names[27], "/data/hermes-hub.db", "Path of the SQLite database (store.driver sqlite)")
-	fs.String(names[28], "", "PostgreSQL connection string (store.driver postgres), such as postgres://hub:password@db.example.com:5432/hub. Connect to the database directly, not through a PgBouncer pool in transaction mode: the Telegram leader lock needs its own session")
-	fs.String(names[29], "", "File that holds store.dsn. Wins over dsn")
-	fs.String(names[30], "", "With store.driver postgres: an SQLite database of an earlier hub to copy into PostgreSQL at startup. The copy runs once; a missing file is skipped")
-	fs.Duration(names[31], time.Duration(int64(5000000000)), "How long the hub keeps serving after SIGTERM while /readyz fails, so load balancers stop sending it requests")
-	fs.Duration(names[32], time.Duration(int64(20000000000)), "How long the hub then waits for open requests and the Telegram bot to stop. Keep drain_delay plus timeout below the pod's termination grace period")
-	fs.Duration(names[33], time.Duration(int64(600000000000)), "How long the hub holds a message while its Hermes backend is restarting or cannot be reached. After that the user is told the message was not sent. 0 is the default")
-	fs.String(names[34], "", "Base URL of a Prometheus query API, such as http://prometheus:9090, that scrapes the metrics of ollama-priority-proxy in front of the local GPU's Ollama. The Usage page then shows how long the GPU was busy. Empty: it does not")
-	fs.String(names[35], "", "How people log in: local (accounts in the hub's database, with a setup page that makes the first one), proxy (a reverse proxy in front of the hub passes on who the user is) or oidc (an OpenID Connect provider). Default: oidc when oidc.issuer_url is set, else local")
-	fs.StringSlice(names[36], nil, "Hub user names that are admins besides accounts marked admin in Settings > Users: admins manage people and connect models (Settings > Models; models.admins can limit that per backend). The first local account is an admin")
-	fs.StringSlice(names[37], nil, "CIDRs or addresses of the reverse proxies in front of the hub, such as 10.0.0.0/8 or 127.0.0.1. In proxy mode the hub reads the user header only on requests from them. In every mode the hub takes the client address for login limits from their X-Forwarded-For")
-	fs.Var(impl.NewInt(5), names[38], "Wrong passwords in a row that lock an account. 0 is the default")
-	fs.Duration(names[39], time.Duration(int64(900000000000)), "How long a locked account stays locked. An admin can unlock it sooner by setting a new password. 0 is the default")
-	fs.String(names[40], "Remote-User", "Header that holds the user's identity: Remote-User (Authelia, Authentik), X-Auth-Request-User or X-Forwarded-User (oauth2-proxy), Tailscale-User-Login (tailscale serve). Not used with proxy.jwt.jwks_url")
-	fs.String(names[41], "Remote-Name", "Header with the user's display name. Not used with proxy.jwt.jwks_url")
-	fs.String(names[42], "Remote-Email", "Header with the user's email address. Not used with proxy.jwt.jwks_url")
-	fs.String(names[43], "Remote-Groups", "Header with the user's groups, separated by commas or |, for backends[].groups. Not used with proxy.jwt.jwks_url")
-	fs.Bool(names[44], false, "Make an account for each new identity the proxy sends. Off: only identities in users[] and accounts an admin made log in")
-	fs.String(names[45], "", "Where Log out sends the browser after the hub's own logout, such as the proxy's logout page. Empty: the hub's start page")
-	fs.String(names[46], "", "URL of the JSON Web Key Set that signs the proxy's tokens, such as https://<team>.cloudflareaccess.com/cdn-cgi/access/certs or the jwks_uri of the identity provider. Set: the hub reads the user from a verified token instead of user_header")
-	fs.String(names[47], "", "Header that holds the token: Authorization (Bearer), Cf-Access-Jwt-Assertion (Cloudflare Access) or the header an Envoy Gateway SecurityPolicy forwards the ID token in. Default Authorization when cookie is empty")
-	fs.String(names[48], "", "Cookie that holds the token, such as CF_Authorization. Read when header has none")
-	fs.String(names[49], "", "Token issuer (iss) to require. Required with jwks_url")
-	fs.StringSlice(names[50], nil, "Audiences (aud) the hub accepts: the OIDC client ID, or the application AUD tag of Cloudflare Access. Empty: any audience")
-	fs.String(names[51], "sub", "Claim that holds the user's identity, such as sub or email")
-	fs.String(names[52], "preferred_username", "Claim with the user's display name")
-	fs.String(names[53], "email", "Claim with the user's email address")
-	fs.String(names[54], "groups", "Claim with the user's groups, for backends[].groups")
-	fs.String(names[55], "", "Base URL of a Hermes Webapp listener, such as http://hermes:9120. Set: the hub adds a backend with id hermes that every hub user may use, in front of backends[]")
-	fs.String(names[56], "Hermes", "Display name of that backend")
-	fs.String(names[57], "", "Hermes dashboard user name of that backend. Required with url")
-	fs.String(names[58], "", "Hermes dashboard password of that backend. Required with url unless password_file is set")
-	fs.String(names[59], "", "File that holds hermes.password. Wins over password")
-	fs.Bool(names[60], false, "Let users pair talaria computers with that backend, as backends[].devices")
-	fs.Bool(names[61], false, "Run the Telegram bot")
-	fs.String(names[62], "", "Telegram bot token from BotFather. Required with enabled unless token_file is set")
-	fs.String(names[63], "", "File that holds telegram.token. Wins over token")
-	fs.String(names[64], "https://api.telegram.org", "Telegram Bot API base URL")
-	fs.StringSlice(names[65], nil, "Default backend per hub user, as user=backend pairs. A user without one gets their first backend")
-	fs.Int64Slice(names[66], nil, "Group chat IDs the bot answers in. The bot ignores every other group")
-	fs.Duration(names[67], time.Duration(int64(50000000000)), "Long poll timeout for getUpdates")
-	fs.Duration(names[68], time.Duration(int64(1500000000)), "Minimum time between edits of one live message")
-	fs.Var(impl.NewInt(5), names[69], "Retries of a Bot API call that Telegram answers with 429")
-	fs.Duration(names[70], time.Duration(int64(2000000000)), "With store.driver postgres, only one hub replica runs the bot. This is how often each other replica checks whether the bot has no leader and takes over")
-	fs.Duration(names[71], time.Duration(int64(20000000000)), "How often the bot reads the chats of each linked group to add topics for new chats, rename topics and follow the chats that run")
-	fs.String(names[72], "collapsed", "How the status line of a turn shows its steps and thinking: collapsed (a quote that opens on a tap), expanded, or off")
-	fs.Bool(names[73], true, "In private chats, stream each turn into a draft (sendMessageDraft) that shows what runs and the reply as it is written, instead of editing the status line")
-	fs.Bool(names[74], false, "Serve the talaria device API under /api/device/ and the pairing page /device/pair. Backends also need backends[].devices")
-	fs.String(names[75], "", "Ed25519 private key that signs the hub's device assertions: a PEM PRIVATE KEY block (openssl genpkey -algorithm ed25519) or the 32-byte seed in base64. Required with device.enabled unless signing_key_file is set")
-	fs.String(names[76], "", "File that holds device.signing_key. Wins over signing_key")
-	fs.Duration(names[77], time.Duration(int64(600000000000)), "How long a pairing code from talaria setup or talaria login stays valid")
-	fs.Duration(names[78], time.Duration(int64(5000000000)), "How often a device may poll while it waits for the user to confirm pairing")
-	fs.Duration(names[79], time.Duration(int64(10000000000)), "How often the hub checks that each open device connection's device is not revoked and that its user may still use its backend. A revoke closes the device's connections on the replica that served it at once, and on other replicas within this time")
-	fs.Var(impl.NewInt(5), names[80], "The chat pages warn that a computer is almost out of disk space when the file system that holds its home, command spool or chat folders has less free space than this percentage of its size, or less than disk_warn_free_gb, whichever is larger. 0 turns this part off. From 0 to 100")
-	fs.Var(impl.NewInt(20), names[81], "The free space in GB below which the chat pages warn that a computer is almost out of disk space (see disk_warn_percent). 0 turns this part off")
-	fs.StringSlice(names[82], nil, "CIDRs of proxies in front of the hub, such as 10.0.0.0/8. For a request from one of them the hub takes the device's address from X-Forwarded-For. Empty: the address of the TCP peer")
-	fs.String(names[83], "", "Web Push (VAPID) private key: a P-256 key as a PEM block (openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt) or the raw 32 bytes in base64url. Empty with no vapid_private_key_file: no Web Push. Keep it: a new key ends every browser's subscription")
-	fs.String(names[84], "", "File that holds notify.vapid_private_key. Wins over vapid_private_key")
-	fs.String(names[85], "", "How push services can reach the hub's operator: a mailto: or https: URL. Default http.public_url when that is https. With neither, the hub logs a warning and runs without Web Push")
-	fs.Duration(names[86], time.Duration(int64(300000000000)), "How long an approval or question waits before the hub reminds its person once. 0 is the default")
-	fs.Duration(names[87], time.Duration(int64(15000000000)), "How often the hub looks for running chats that nobody has open, to see their approvals and questions. 0 is the default")
-	fs.Duration(names[88], time.Duration(int64(60000000000)), "How often the hub reads each backend's scheduled jobs for their results and failures. 0 is the default")
-	fs.StringSlice(names[89], nil, "Who may sign the Claude accounts of a backend in from the hub, as user=backend pairs. They see the sign-in controls and get the sign-in notices; the backend's other users see only usage. Empty: nobody")
-	fs.String(names[90], "", "IANA time zone of the reset times of Claude usage windows and of the days of Claude Code usage. Default: ui.time_zone")
-	fs.StringSlice(names[91], nil, "Who may connect models to a backend's Hermes from the hub (Settings > Models, Connect a model), as user=backend pairs, the same form as claude.admins. Once set, only these pairs may, also for hub admins. Empty: the hub's admins (auth.admins and accounts marked admin), on every backend they use")
-	fs.StringSlice(names[92], nil, "Who may change a backend's agent from the hub (Settings > Agent, Skills and tools, Diagnostics, and the switches in a chat), as user=backend pairs, the same form as models.admins. Once set, only these pairs may, also for hub admins. Empty: the hub's admins, on every backend they use")
-	fs.StringSlice(names[93], nil, "Agent settings the install owns, shown read-only in Settings with \"Set in the deployment config\": approvals.mode, compression.enabled, compression.threshold, timezone, soul (the personality), tools.<toolset>, skills.<skill> or mcp_servers.<name>. A key also locks the keys under it. The Helm chart sets the keys of hermes.config here")
-	fs.Bool(names[94], true, "Check Talaria's public releases once a day (read only) and show admins a banner when the hub, the agent or a computer is behind. Members never see it")
-	fs.String(names[95], "", "Releases feed to check, in the GitHub releases API form. Empty: Talaria's own repository")
+	fs.Bool(names[9], false, "Serve Alertmanager webhooks on the dedicated internal listener")
+	fs.Uint16(names[10], 8082, "Internal alert port; never route this port through a gateway")
+	fs.StringSlice(names[11], nil, "Kubernetes identities allowed to forward alerts with audience talaria-hub")
+	fs.Lookup(names[11]).DefValue = "[system:serviceaccount:monitoring:metrics-actioner]"
+	fs.String(names[12], "", "OIDC issuer URL, such as https://auth.example.com/realms/home. Required in auth.mode oidc; setting it makes oidc the default mode")
+	fs.String(names[13], "", "OIDC client ID. Required in auth.mode oidc")
+	fs.String(names[14], "", "OIDC client secret. Required in auth.mode oidc unless client_secret_file is set")
+	fs.String(names[15], "", "File that holds oidc.client_secret. Wins over client_secret")
+	fs.StringSlice(names[16], nil, "Scopes to request. Add the scope that carries groups_claim if the provider needs one (such as groups)")
+	fs.Lookup(names[16]).DefValue = "[openid,profile,email]"
+	fs.String(names[17], "preferred_username", "ID token claim shown as the user's name. Display only: identity is always the sub claim")
+	fs.String(names[18], "groups", "ID token claim that holds the group names that backends[].groups and oidc.allowed_groups list")
+	fs.String(names[19], "email", "ID token claim with the user's email address, for oidc.allowed_domains and accounts an admin made by email. Used only when email_verified is true")
+	fs.Bool(names[20], false, "Make an account at the first login of a sub that is not in users[], when its verified email is in allowed_domains or it is in one of allowed_groups. Off: only subs in users[] and accounts an admin made log in")
+	fs.StringSlice(names[21], nil, "With auto_create: email domains whose verified addresses get an account, such as example.com. * allows any verified email")
+	fs.StringSlice(names[22], nil, "With auto_create: groups (groups_claim) whose members get an account")
+	fs.String(names[23], "", "Key for the session and login cookies, at least 32 characters. Empty with no secret_file: the hub makes one and keeps it in its database")
+	fs.String(names[24], "", "File that holds session.secret. Wins over secret")
+	fs.Duration(names[25], time.Duration(int64(604800000000000)), "How long a login lasts")
+	fs.StringSlice(names[26], nil, "Default backend per user, as user=backend pairs. A user without one gets their first backend")
+	fs.String(names[27], "", "IANA time zone of the times on the Scheduled page, such as Europe/Berlin. Default: the server's zone (the TZ environment variable, else /etc/localtime), else UTC")
+	fs.String(names[28], "", "How Talaria was installed, so the web UI shows commands that fit: compose, helm, aio, unraid or truenas. The install files set it. Empty: commands in a generic form")
+	fs.String(names[29], "sqlite", "Database: sqlite (a file, for one replica only) or postgres (for one or more replicas). It holds Telegram links, link tokens, users' last seen groups, the Telegram bot's state and paired devices")
+	fs.String(names[30], "/data/hermes-hub.db", "Path of the SQLite database (store.driver sqlite)")
+	fs.String(names[31], "", "PostgreSQL connection string (store.driver postgres), such as postgres://hub:password@db.example.com:5432/hub. Connect to the database directly, not through a PgBouncer pool in transaction mode: the Telegram leader lock needs its own session")
+	fs.String(names[32], "", "File that holds store.dsn. Wins over dsn")
+	fs.String(names[33], "", "With store.driver postgres: an SQLite database of an earlier hub to copy into PostgreSQL at startup. The copy runs once; a missing file is skipped")
+	fs.Duration(names[34], time.Duration(int64(5000000000)), "How long the hub keeps serving after SIGTERM while /readyz fails, so load balancers stop sending it requests")
+	fs.Duration(names[35], time.Duration(int64(20000000000)), "How long the hub then waits for open requests and the Telegram bot to stop. Keep drain_delay plus timeout below the pod's termination grace period")
+	fs.Duration(names[36], time.Duration(int64(600000000000)), "How long the hub holds a message while its Hermes backend is restarting or cannot be reached. After that the user is told the message was not sent. 0 is the default")
+	fs.String(names[37], "", "Base URL of a Prometheus query API, such as http://prometheus:9090, that scrapes the metrics of ollama-priority-proxy in front of the local GPU's Ollama. The Usage page then shows how long the GPU was busy. Empty: it does not")
+	fs.String(names[38], "", "How people log in: local (accounts in the hub's database, with a setup page that makes the first one), proxy (a reverse proxy in front of the hub passes on who the user is) or oidc (an OpenID Connect provider). Default: oidc when oidc.issuer_url is set, else local")
+	fs.StringSlice(names[39], nil, "Hub user names that are admins besides accounts marked admin in Settings > Users: admins manage people and connect models (Settings > Models; models.admins can limit that per backend). The first local account is an admin")
+	fs.StringSlice(names[40], nil, "CIDRs or addresses of the reverse proxies in front of the hub, such as 10.0.0.0/8 or 127.0.0.1. In proxy mode the hub reads the user header only on requests from them. In every mode the hub takes the client address for login limits from their X-Forwarded-For")
+	fs.Var(impl.NewInt(5), names[41], "Wrong passwords in a row that lock an account. 0 is the default")
+	fs.Duration(names[42], time.Duration(int64(900000000000)), "How long a locked account stays locked. An admin can unlock it sooner by setting a new password. 0 is the default")
+	fs.String(names[43], "Remote-User", "Header that holds the user's identity: Remote-User (Authelia, Authentik), X-Auth-Request-User or X-Forwarded-User (oauth2-proxy), Tailscale-User-Login (tailscale serve). Not used with proxy.jwt.jwks_url")
+	fs.String(names[44], "Remote-Name", "Header with the user's display name. Not used with proxy.jwt.jwks_url")
+	fs.String(names[45], "Remote-Email", "Header with the user's email address. Not used with proxy.jwt.jwks_url")
+	fs.String(names[46], "Remote-Groups", "Header with the user's groups, separated by commas or |, for backends[].groups. Not used with proxy.jwt.jwks_url")
+	fs.Bool(names[47], false, "Make an account for each new identity the proxy sends. Off: only identities in users[] and accounts an admin made log in")
+	fs.String(names[48], "", "Where Log out sends the browser after the hub's own logout, such as the proxy's logout page. Empty: the hub's start page")
+	fs.String(names[49], "", "URL of the JSON Web Key Set that signs the proxy's tokens, such as https://<team>.cloudflareaccess.com/cdn-cgi/access/certs or the jwks_uri of the identity provider. Set: the hub reads the user from a verified token instead of user_header")
+	fs.String(names[50], "", "Header that holds the token: Authorization (Bearer), Cf-Access-Jwt-Assertion (Cloudflare Access) or the header an Envoy Gateway SecurityPolicy forwards the ID token in. Default Authorization when cookie is empty")
+	fs.String(names[51], "", "Cookie that holds the token, such as CF_Authorization. Read when header has none")
+	fs.String(names[52], "", "Token issuer (iss) to require. Required with jwks_url")
+	fs.StringSlice(names[53], nil, "Audiences (aud) the hub accepts: the OIDC client ID, or the application AUD tag of Cloudflare Access. Empty: any audience")
+	fs.String(names[54], "sub", "Claim that holds the user's identity, such as sub or email")
+	fs.String(names[55], "preferred_username", "Claim with the user's display name")
+	fs.String(names[56], "email", "Claim with the user's email address")
+	fs.String(names[57], "groups", "Claim with the user's groups, for backends[].groups")
+	fs.String(names[58], "", "Base URL of a Hermes Webapp listener, such as http://hermes:9120. Set: the hub adds a backend with id hermes that every hub user may use, in front of backends[]")
+	fs.String(names[59], "Hermes", "Display name of that backend")
+	fs.String(names[60], "", "Hermes dashboard user name of that backend. Required with url")
+	fs.String(names[61], "", "Hermes dashboard password of that backend. Required with url unless password_file is set")
+	fs.String(names[62], "", "File that holds hermes.password. Wins over password")
+	fs.Bool(names[63], false, "Let users pair talaria computers with that backend, as backends[].devices")
+	fs.Bool(names[64], false, "Run the Telegram bot")
+	fs.String(names[65], "", "Telegram bot token from BotFather. Required with enabled unless token_file is set")
+	fs.String(names[66], "", "File that holds telegram.token. Wins over token")
+	fs.String(names[67], "https://api.telegram.org", "Telegram Bot API base URL")
+	fs.StringSlice(names[68], nil, "Default backend per hub user, as user=backend pairs. A user without one gets their first backend")
+	fs.Int64Slice(names[69], nil, "Group chat IDs the bot answers in. The bot ignores every other group")
+	fs.Duration(names[70], time.Duration(int64(50000000000)), "Long poll timeout for getUpdates")
+	fs.Duration(names[71], time.Duration(int64(1500000000)), "Minimum time between edits of one live message")
+	fs.Var(impl.NewInt(5), names[72], "Retries of a Bot API call that Telegram answers with 429")
+	fs.Duration(names[73], time.Duration(int64(2000000000)), "With store.driver postgres, only one hub replica runs the bot. This is how often each other replica checks whether the bot has no leader and takes over")
+	fs.Duration(names[74], time.Duration(int64(20000000000)), "How often the bot reads the chats of each linked group to add topics for new chats, rename topics and follow the chats that run")
+	fs.String(names[75], "collapsed", "How the status line of a turn shows its steps and thinking: collapsed (a quote that opens on a tap), expanded, or off")
+	fs.Bool(names[76], true, "In private chats, stream each turn into a draft (sendMessageDraft) that shows what runs and the reply as it is written, instead of editing the status line")
+	fs.Bool(names[77], false, "Serve the talaria device API under /api/device/ and the pairing page /device/pair. Backends also need backends[].devices")
+	fs.String(names[78], "", "Ed25519 private key that signs the hub's device assertions: a PEM PRIVATE KEY block (openssl genpkey -algorithm ed25519) or the 32-byte seed in base64. Required with device.enabled unless signing_key_file is set")
+	fs.String(names[79], "", "File that holds device.signing_key. Wins over signing_key")
+	fs.Duration(names[80], time.Duration(int64(600000000000)), "How long a pairing code from talaria setup or talaria login stays valid")
+	fs.Duration(names[81], time.Duration(int64(5000000000)), "How often a device may poll while it waits for the user to confirm pairing")
+	fs.Duration(names[82], time.Duration(int64(10000000000)), "How often the hub checks that each open device connection's device is not revoked and that its user may still use its backend. A revoke closes the device's connections on the replica that served it at once, and on other replicas within this time")
+	fs.Var(impl.NewInt(5), names[83], "The chat pages warn that a computer is almost out of disk space when the file system that holds its home, command spool or chat folders has less free space than this percentage of its size, or less than disk_warn_free_gb, whichever is larger. 0 turns this part off. From 0 to 100")
+	fs.Var(impl.NewInt(20), names[84], "The free space in GB below which the chat pages warn that a computer is almost out of disk space (see disk_warn_percent). 0 turns this part off")
+	fs.StringSlice(names[85], nil, "CIDRs of proxies in front of the hub, such as 10.0.0.0/8. For a request from one of them the hub takes the device's address from X-Forwarded-For. Empty: the address of the TCP peer")
+	fs.String(names[86], "", "Web Push (VAPID) private key: a P-256 key as a PEM block (openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt) or the raw 32 bytes in base64url. Empty with no vapid_private_key_file: no Web Push. Keep it: a new key ends every browser's subscription")
+	fs.String(names[87], "", "File that holds notify.vapid_private_key. Wins over vapid_private_key")
+	fs.String(names[88], "", "How push services can reach the hub's operator: a mailto: or https: URL. Default http.public_url when that is https. With neither, the hub logs a warning and runs without Web Push")
+	fs.Duration(names[89], time.Duration(int64(300000000000)), "How long an approval or question waits before the hub reminds its person once. 0 is the default")
+	fs.Duration(names[90], time.Duration(int64(15000000000)), "How often the hub looks for running chats that nobody has open, to see their approvals and questions. 0 is the default")
+	fs.Duration(names[91], time.Duration(int64(60000000000)), "How often the hub reads each backend's scheduled jobs for their results and failures. 0 is the default")
+	fs.StringSlice(names[92], nil, "Who may sign the Claude accounts of a backend in from the hub, as user=backend pairs. They see the sign-in controls and get the sign-in notices; the backend's other users see only usage. Empty: nobody")
+	fs.String(names[93], "", "IANA time zone of the reset times of Claude usage windows and of the days of Claude Code usage. Default: ui.time_zone")
+	fs.StringSlice(names[94], nil, "Who may connect models to a backend's Hermes from the hub (Settings > Models, Connect a model), as user=backend pairs, the same form as claude.admins. Once set, only these pairs may, also for hub admins. Empty: the hub's admins (auth.admins and accounts marked admin), on every backend they use")
+	fs.StringSlice(names[95], nil, "Who may change a backend's agent from the hub (Settings > Agent, Skills and tools, Diagnostics, and the switches in a chat), as user=backend pairs, the same form as models.admins. Once set, only these pairs may, also for hub admins. Empty: the hub's admins, on every backend they use")
+	fs.StringSlice(names[96], nil, "Agent settings the install owns, shown read-only in Settings with \"Set in the deployment config\": approvals.mode, compression.enabled, compression.threshold, timezone, soul (the personality), tools.<toolset>, skills.<skill> or mcp_servers.<name>. A key also locks the keys under it. The Helm chart sets the keys of hermes.config here")
+	fs.Bool(names[97], true, "Check Talaria's public releases once a day (read only) and show admins a banner when the hub, the agent or a computer is behind. Members never see it")
+	fs.String(names[98], "", "Releases feed to check, in the GitHub releases API form. Empty: Talaria's own repository")
 	return nil
 }
 
@@ -2034,6 +2102,42 @@ func configApplyPFlags(cfg *Config, fs *pflag.FlagSet, o *cpflag.Options, _ stri
 		}
 		cfg.HTTP.Metrics.Port = v
 		set("http.metrics.port", configulator.LayerCLI, "--"+n)
+	}
+	if n := "http" + o.Separator + "alerts" + o.Separator + "enabled"; fs.Changed(n) {
+		v, err := fs.GetBool(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "http.alerts.enabled",
+				Source: "--" + n,
+			}
+		}
+		cfg.HTTP.Alerts.Enabled = v
+		set("http.alerts.enabled", configulator.LayerCLI, "--"+n)
+	}
+	if n := "http" + o.Separator + "alerts" + o.Separator + "port"; fs.Changed(n) {
+		v, err := fs.GetUint16(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "http.alerts.port",
+				Source: "--" + n,
+			}
+		}
+		cfg.HTTP.Alerts.Port = v
+		set("http.alerts.port", configulator.LayerCLI, "--"+n)
+	}
+	if n := "http" + o.Separator + "alerts" + o.Separator + "identities"; fs.Changed(n) {
+		v, err := fs.GetStringSlice(n)
+		if err != nil {
+			return &configulator.ParseError{
+				Err:    err,
+				Path:   "http.alerts.identities",
+				Source: "--" + n,
+			}
+		}
+		cfg.HTTP.Alerts.Identities = v
+		set("http.alerts.identities", configulator.LayerCLI, "--"+n)
 	}
 	if n := "oidc" + o.Separator + "issuer_url"; fs.Changed(n) {
 		v, err := fs.GetString(n)
@@ -3606,6 +3710,25 @@ func (s *hTTPShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 				}
 				s.Metrics = &sub
 			}
+		case "alerts":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginObject {
+					return configJSONError(path+".alerts", open, fmt.Errorf("expected an object, got %v", open.Kind()))
+				}
+				var sub alertsShadow
+				if err := sub.decodeJSON(dec, path+".alerts"); err != nil {
+					return err
+				}
+				s.Alerts = &sub
+			}
 		default:
 			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
 				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
@@ -3687,6 +3810,92 @@ func (s *metricsShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
 				s.Port = &num
 			default:
 				return configJSONError(path+".port", v, fmt.Errorf("expected a number, got %v", v.Kind()))
+			}
+		default:
+			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
+				return &configulator.UnknownKeyError{Path: path + "." + configQuoteKey(key)}
+			}
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// decodeJSON decodes the members of an object whose opening brace has
+// been read. path is the object's dotted path.
+func (s *alertsShadow) decodeJSON(dec *jsontext.Decoder, path string) error {
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if tok.Kind() == jsontext.KindEndObject {
+			return nil
+		}
+		switch key := tok.String(); key {
+		case "enabled":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindTrue, jsontext.KindFalse:
+				b := v.Bool()
+				s.Enabled = &b
+			default:
+				return configJSONError(path+".enabled", v, fmt.Errorf("expected a bool, got %v", v.Kind()))
+			}
+		case "port":
+			v, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			switch v.Kind() {
+			case jsontext.KindNull:
+			case jsontext.KindNumber:
+				raw, err := v.Uint()
+				if err != nil {
+					return configJSONError(path+".port", v, err)
+				}
+				if raw > math.MaxUint16 {
+					return configJSONError(path+".port", v, fmt.Errorf("%d overflows uint16", raw))
+				}
+				num := uint16(raw)
+				s.Port = &num
+			default:
+				return configJSONError(path+".port", v, fmt.Errorf("expected a number, got %v", v.Kind()))
+			}
+		case "identities":
+			if dec.PeekKind() == jsontext.KindNull {
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+			} else {
+				open, err := dec.ReadToken()
+				if err != nil {
+					return err
+				}
+				if open.Kind() != jsontext.KindBeginArray {
+					return configJSONError(path+".identities", open, fmt.Errorf("expected an array, got %v", open.Kind()))
+				}
+				out := []string{}
+				for dec.PeekKind() != jsontext.KindEndArray {
+					v, err := dec.ReadToken()
+					if err != nil {
+						return err
+					}
+					if v.Kind() != jsontext.KindString {
+						return configJSONError(path+".identities"+"["+strconv.Itoa(len(out))+"]", v, fmt.Errorf("expected a string, got %v", v.Kind()))
+					}
+					el := v.String()
+					out = append(out, el)
+				}
+				if _, err := dec.ReadToken(); err != nil {
+					return err
+				}
+				s.Identities = &out
 			}
 		default:
 			if reject, _ := json.GetOption(dec.Options(), json.RejectUnknownMembers); reject {
@@ -6198,6 +6407,9 @@ func (c *Config) PrintConfig() string {
 	fmt.Fprintf(&b, "http.metrics.ipv4_host = %v\n", c.HTTP.Metrics.IPV4Host)
 	fmt.Fprintf(&b, "http.metrics.ipv6_host = %v\n", c.HTTP.Metrics.IPV6Host)
 	fmt.Fprintf(&b, "http.metrics.port = %v\n", c.HTTP.Metrics.Port)
+	fmt.Fprintf(&b, "http.alerts.enabled = %v\n", c.HTTP.Alerts.Enabled)
+	fmt.Fprintf(&b, "http.alerts.port = %v\n", c.HTTP.Alerts.Port)
+	fmt.Fprintf(&b, "http.alerts.identities = %v\n", c.HTTP.Alerts.Identities)
 	fmt.Fprintf(&b, "oidc.issuer_url = %v\n", c.OIDC.IssuerURL)
 	fmt.Fprintf(&b, "oidc.client_id = %v\n", c.OIDC.ClientID)
 	b.WriteString("oidc.client_secret = (redacted)\n")

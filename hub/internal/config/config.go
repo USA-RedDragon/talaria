@@ -31,6 +31,13 @@ type HTTP struct {
 	Port      uint16  `name:"port" default:"8080" description:"HTTP server port"`
 	PublicURL string  `name:"public_url" required:"true" description:"Public base URL of the hub, such as https://hub.example.com. Sets the OIDC redirect URI (<public_url>/auth/callback), the only allowed Origin and whether cookies are Secure"`
 	Metrics   Metrics `name:"metrics"`
+	Alerts    Alerts  `name:"alerts"`
+}
+
+type Alerts struct {
+	Enabled    bool     `name:"enabled" default:"false" description:"Serve Alertmanager webhooks on the dedicated internal listener"`
+	Port       uint16   `name:"port" default:"8082" description:"Internal alert port; never route this port through a gateway"`
+	Identities []string `name:"identities" default:"system:serviceaccount:monitoring:metrics-actioner" description:"Kubernetes identities allowed to forward alerts with audience talaria-hub"`
 }
 
 // OIDC configures login through an OpenID Connect provider (auth.mode oidc).

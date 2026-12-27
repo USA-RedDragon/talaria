@@ -50,6 +50,17 @@ func New(cfg *config.HTTP, ui http.Handler, reg prometheus.Registerer) *Server {
 	return s
 }
 
+func (s *Server) Alerts(h http.Handler) {
+	if !s.cfg.Alerts.Enabled {
+		return
+	}
+	mux := http.NewServeMux()
+	mux.Handle("POST /internal/alerts/v1", h)
+	for i, host := range []string{s.cfg.IPV4Host, s.cfg.IPV6Host} {
+		s.add([]string{"Alerts IPv4", "Alerts IPv6"}[i], &http.Server{Addr: net.JoinHostPort(host, strconv.Itoa(int(s.cfg.Alerts.Port))), Handler: mux, ReadHeaderTimeout: defTimeout, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute})
+	}
+}
+
 func (s *Server) add(name string, srv *http.Server) {
 	s.names = append(s.names, name)
 	s.servers = append(s.servers, srv)

@@ -19,6 +19,13 @@ http:
     ipv6_host: "::1"
     # Metrics server port
     port: 8081
+  alerts:
+    # Serve Alertmanager webhooks on the dedicated internal listener
+    enabled: false
+    # Internal alert port; never route this port through a gateway
+    port: 8082
+    # Kubernetes identities allowed to forward alerts with audience talaria-hub
+    identities: ["system:serviceaccount:monitoring:metrics-actioner"]
 oidc:
   # OIDC issuer URL, such as https://auth.example.com/realms/home. Required in auth.mode oidc; setting it makes oidc the default mode
   # issuer_url: ""
