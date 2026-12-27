@@ -1228,10 +1228,13 @@ type backend struct {
 	dialer   Dialer
 	log      *slog.Logger
 
-	dialMu  sync.Mutex
-	mu      sync.Mutex
-	client  *gateway.Client
-	lastErr string
+	dialMu             sync.Mutex
+	mu                 sync.Mutex
+	client             *gateway.Client
+	lastErr            string
+	execSuccessor      gateway.SuccessorReady
+	execSuccessorOwner *gateway.Client
+	execSuccessorUntil time.Time
 	// handed are the connections whose gateway handed over to the next
 	// one (see handover): a session on one moves without a new snapshot.
 	handed map[*gateway.Client]bool

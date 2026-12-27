@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/config"
+	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
 	"github.com/USA-RedDragon/talaria/protocol"
 	"github.com/coder/websocket"
@@ -66,8 +67,9 @@ type Options struct {
 	Sessions Sessions
 	Backends []config.Backend
 	// Dialers by backend id. A backend without one gets none of the legs.
-	Dialers map[string]Dialer
-	Key     ed25519.PrivateKey
+	Dialers       map[string]Dialer
+	ExecSuccessor func(backendID string) (gateway.SuccessorReady, bool)
+	Key           ed25519.PrivateKey
 	// PublicURL is the hub's base URL, for the pairing link.
 	PublicURL string
 	Config    config.Device

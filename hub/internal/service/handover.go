@@ -57,7 +57,16 @@ func (b *backend) onEventFrom(c *gateway.Client, ev gateway.Event) {
 	if ev.Type == gateway.SuccessorReadyEvent {
 		if c != nil {
 			var to gateway.SuccessorReady
-			_ = json.Unmarshal(ev.Payload, &to)
+			if len(ev.Payload) != 0 && json.Unmarshal(ev.Payload, &to) != nil {
+				return
+			}
+			b.mu.Lock()
+			if !b.closed && b.client == c && !b.handed[c] {
+				b.execSuccessor = to
+				b.execSuccessorOwner = c
+				b.execSuccessorUntil = time.Now().Add(30 * time.Second)
+			}
+			b.mu.Unlock()
 			go b.handover(c, to)
 		}
 		return
@@ -74,6 +83,19 @@ func (b *backend) onEventFrom(c *gateway.Client, ev gateway.Event) {
 	if ls != nil {
 		ls.handleFrom(c, ev)
 	}
+}
+
+func (s *Service) DeviceExecSuccessor(backendID string) (gateway.SuccessorReady, bool) {
+	b := s.backends[backendID]
+	if b == nil {
+		return gateway.SuccessorReady{}, false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || b.execSuccessorOwner != b.client || !alive(b.client) || !time.Now().Before(b.execSuccessorUntil) {
+		return gateway.SuccessorReady{}, false
+	}
+	return b.execSuccessor, true
 }
 
 func (b *backend) isHanded(c *gateway.Client) bool {
@@ -104,6 +126,7 @@ func (b *backend) handover(old *gateway.Client, to gateway.SuccessorReady) {
 	ctx, cancel := context.WithTimeout(context.Background(), b.svc.opts.CallTimeout)
 	onEvent, set := b.events()
 	c, err := sd.DialSuccessor(ctx, to.Host, to.Port, onEvent)
+	direct := err == nil && to.Host != "" && to.Port > 0
 	if err != nil && to.Host != "" {
 		b.log.Warn("dial the gateway that took over at its address, trying the backend URL", "error", err.Error())
 		onEvent, set = b.events()
@@ -127,6 +150,9 @@ func (b *backend) handover(old *gateway.Client, to gateway.SuccessorReady) {
 	}
 	if b.handed == nil {
 		b.handed = map[*gateway.Client]bool{}
+	}
+	if direct && b.execSuccessorOwner == old && b.execSuccessor == to {
+		b.execSuccessorOwner = c
 	}
 	b.client, b.lastErr = c, ""
 	b.handed[old] = true

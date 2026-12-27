@@ -295,7 +295,7 @@ func newDevices(cfg *config.Config, st *store.Store, svc *service.Service, diale
 		}
 	}
 	srv, err := device.New(device.Options{Store: st, Access: svc, Sessions: svc, Backends: backends, Dialers: ds, Key: key,
-		PublicURL: cfg.HTTP.PublicURL, Config: cfg.Device})
+		ExecSuccessor: svc.DeviceExecSuccessor, PublicURL: cfg.HTTP.PublicURL, Config: cfg.Device})
 	if err != nil {
 		return nil, err
 	}

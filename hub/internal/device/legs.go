@@ -68,19 +68,23 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, d hub.Device, leg
 		apiError(w, http.StatusServiceUnavailable, codeBackendUnavailable, "the hub is shutting down")
 		return
 	}
-	tok, err := s.Sign(d, legName, path)
-	if err != nil {
+	var up *websocket.Conn
+	var err error
+	if legName == assertion.LegExec {
+		up, err = s.dialExec(r.Context(), d, base+path)
+	} else {
+		up, _, err = s.dialLeg(r.Context(), dialTimeout, d, legName, path, base+path, nil)
+	}
+	if errors.Is(err, errAssertionSign) {
 		s.log.Error("sign assertion", "error", err.Error())
 		apiError(w, http.StatusInternalServerError, codeInternal, "")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), dialTimeout)
-	defer cancel()
-	h := http.Header{}
-	h.Set(assertion.Header, tok)
-	up, resp, err := websocket.Dial(ctx, base+path, &websocket.DialOptions{HTTPHeader: h})
-	if resp != nil && resp.Body != nil {
-		_ = resp.Body.Close()
+	if r.Context().Err() != nil {
+		if up != nil {
+			_ = up.CloseNow()
+		}
+		return
 	}
 	if err != nil {
 		s.log.Warn("dial backend leg", "leg", legName, "device", d.ID, "backend", d.BackendID, "error", err.Error())
