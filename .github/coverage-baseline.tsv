@@ -1,4 +1,4 @@
-assertion/assertion.go	106	89
+assertion/assertion.go	106	88
 cmd/acp.go	29	1
 cmd/acphost.go	57	23
 cmd/autoupdate.go	69	52
@@ -31,7 +31,7 @@ extension/embed.go	70	61
 internal/acpbridge/acpbridge.go	472	410
 internal/acpbridge/inline.go	38	35
 internal/acpbridge/place.go	141	130
-internal/acphost/acphost.go	274	215
+internal/acphost/acphost.go	274	214
 internal/acphost/proc_unix.go	3	1
 internal/acphost/rewrite.go	260	237
 internal/acphost/sweep.go	30	28
@@ -75,7 +75,7 @@ internal/claudeusage/timeline.go	96	86
 internal/config/config.go	113	100
 internal/config/load.go	18	17
 internal/daemonstate/daemonstate.go	17	13
-internal/device/device.go	856	754
+internal/device/device.go	856	753
 internal/device/disk.go	42	40
 internal/device/files.go	202	147
 internal/device/files_unix.go	5	4
@@ -139,7 +139,7 @@ internal/setup/system.go	45	7
 internal/setup/task.go	66	58
 internal/setup/update.go	79	68
 internal/setup/windows.go	76	63
-internal/splice/conn.go	297	255
+internal/splice/conn.go	297	256
 internal/splice/resolve.go	122	106
 internal/splice/rpc.go	97	83
 internal/splice/splice.go	220	196
