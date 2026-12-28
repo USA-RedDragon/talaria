@@ -57,7 +57,7 @@ TALARIA_SEARXNG=1
 
 # --- Images ---
 # Another agent image, such as one you built or loaded (the default is pinned by digest)
-# TALARIA_HERMES_IMAGE=ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t207
+# TALARIA_HERMES_IMAGE=ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t209
 
 # --- Time zone of schedules and the agent's clock (IANA name, such as Europe/Berlin). Empty: UTC
 TZ=
@@ -99,7 +99,7 @@ type: application
 version: 0.4.1
 # The talaria-hub release that images.hub pins, without its v (deploy/hack/check-sync.sh checks it; deploy/hack/pin.sh
 # and the release workflows move both)
-appVersion: "0.26.225"
+appVersion: "0.26.226"
 home: https://github.com/USA-RedDragon/talaria
 sources:
   - https://github.com/USA-RedDragon/talaria
@@ -174,9 +174,9 @@ telegram:
   existingSecret: ""
 
 images:
-  hub: ghcr.io/usa-reddragon/talaria-hub:v0.26.225@sha256:3ad784f41052c1fffb898bc01f545ed4cbc0ff7cd09856a2fbcc4c0943d4040f
+  hub: ghcr.io/usa-reddragon/talaria-hub:v0.26.226@sha256:dbb4265ca02690d476b5805d83663486d9f21a838fa76f4a1dc6d2dfda328979
   # -- Talaria Hermes: Hermes Agent with the Talaria patches (https://usa-reddragon.github.io/talaria/deploy/images.html)
-  hermes: ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t207@sha256:ff1f39ae094e3a47e57ecd88f1a1b8d33fb40a6c51f322207b9bc57afe0a5673
+  hermes: ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t209@sha256:d43a09add3a8e5a86a6c2810605f26002c7f3f82f3f4051e163e3fdbf68f86d8
   device: ghcr.io/usa-reddragon/talaria:v0.32.80@sha256:2df1446d103be578fbbc2c38de67bb847961a2c7ca62d84b47f95a2ca31f0e0e
   # -- The binary's file name at the root of the device image, for the image volume; "hermes-device" before v0.26.0
   deviceBinary: talaria
@@ -322,8 +322,8 @@ Every install pulls these, pinned by digest. [Images](images.md) says what each 
 docker.io/library/caddy:2.10-alpine
 docker.io/ollama/ollama:0.40.16
 docker.io/searxng/searxng:2026.11.13-8a53a6aa5
-ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t207
-ghcr.io/usa-reddragon/talaria-hub:v0.26.225
+ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t209
+ghcr.io/usa-reddragon/talaria-hub:v0.26.226
 ghcr.io/usa-reddragon/talaria-sandbox:v0.32.80
 ghcr.io/usa-reddragon/talaria:v0.32.80
 ```
