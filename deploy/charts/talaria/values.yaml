@@ -55,11 +55,11 @@ telegram:
 images:
   hub: ghcr.io/usa-reddragon/talaria-hub:v0.26.227@sha256:87d299535160bede3d153ee134cab75e76a04e06ba8cc4335110a690c3f70d1a
   # -- Talaria Hermes: Hermes Agent with the Talaria patches (https://usa-reddragon.github.io/talaria/deploy/images.html)
-  hermes: ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t212@sha256:bf9ec8d34022e9378a09f08ab379091feaff410abe1a7afd01d31e656b8c4066
-  device: ghcr.io/usa-reddragon/talaria:v0.32.81@sha256:18f941e37b59ba082301eed77c62e8c091c13c6106fc74790ad1734b9b41b561
+  hermes: ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t215@sha256:a5754afb42ab269d760e224e9c155d2d10266607eeb34d5b8f239436b04f9cc6
+  device: ghcr.io/usa-reddragon/talaria:v0.32.82@sha256:7b27eb92b53c473af0c44d84efd4f88d395d6753385f714b5a5dd7374626b718
   # -- The binary's file name at the root of the device image, for the image volume; "hermes-device" before v0.26.0
   deviceBinary: talaria
-  sandbox: ghcr.io/usa-reddragon/talaria-sandbox:v0.32.81@sha256:a23fc1be5203c9e73b373e4d0dc8f36b0960ad4546986a77d3ea08c4194db873
+  sandbox: ghcr.io/usa-reddragon/talaria-sandbox:v0.32.82@sha256:5937d4e9aaa921d84a230db5a6dbbcbcc2136b715f87c174d5acf38c65316ae0
   # -- SearXNG, the agent's web search (searxng below)
   searxng: docker.io/searxng/searxng:2026.11.13-8a53a6aa5@sha256:82b222dd1854c43241874874fbc985006556230804dc819ef2a639eeb574d0e2
   pullPolicy: IfNotPresent
