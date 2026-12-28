@@ -113,7 +113,7 @@ func (l *leg) fromBackend(token string) {
 	}
 }
 
-func (l *leg) checkPromotion(ctx context.Context, token string) string {
+func (l *leg) checkPromotion() string {
 	l.routeMu.Lock()
 	supported, closing := l.canHandoff, l.closing
 	l.routeMu.Unlock()
@@ -125,6 +125,10 @@ func (l *leg) checkPromotion(ctx context.Context, token string) string {
 	case l.s.opts.ExecSuccessor == nil:
 		return "no successor source"
 	}
+	return ""
+}
+
+func (l *leg) checkPromotionIdentity(ctx context.Context, token string) string {
 	d, ok := l.s.serviceDevice(token)
 	if !l.dev.Service {
 		var err error
@@ -146,16 +150,19 @@ func (l *leg) promote(token string) execHop {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(l.ctx, protocol.HelloTimeout)
 	defer cancel()
-	if reason := l.checkPromotion(ctx, token); reason != "" {
+	if reason := l.checkPromotion(); reason != "" {
 		l.s.standbyFailure(l.dev, "promote", reason, started)
 		return execHop{}
 	}
-	_, changed := l.s.opts.ExecSuccessor(l.dev.BackendID)
-	hop := l.s.takeStandby(ctx, l.dev, changed, true)
+	hop := l.s.waitStandby(ctx, l.dev)
 	if hop.up == nil {
 		return execHop{}
 	}
-	if reason := l.switchExec(ctx, hop); reason != "" {
+	reason := l.checkPromotionIdentity(ctx, token)
+	if reason == "" {
+		reason = l.switchExec(ctx, hop)
+	}
+	if reason != "" {
 		_ = hop.up.CloseNow()
 		l.s.standbyFailure(l.dev, "promote", reason, started)
 		return execHop{}
@@ -170,6 +177,12 @@ func (l *leg) switchExec(ctx context.Context, hop execHop) string {
 	if l.closing {
 		l.routeMu.Unlock()
 		return "leg closed"
+	}
+	select {
+	case <-hop.changed:
+		l.routeMu.Unlock()
+		return superseded
+	default:
 	}
 	l.up, l.pending = hop.up, boundary
 	l.routeMu.Unlock()

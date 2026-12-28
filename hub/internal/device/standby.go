@@ -47,10 +47,53 @@ func (s *Server) standbyFailure(d hub.Device, stage, reason string, started time
 }
 
 func (s *Server) takeStandby(ctx context.Context, d hub.Device, changed <-chan struct{}, expected bool) execHop {
-	started := time.Now()
 	s.mu.Lock()
 	offer := s.standbys[standbyFor(d, changed)]
 	s.mu.Unlock()
+	return s.claimStandby(ctx, d, changed, offer, expected)
+}
+
+func (s *Server) waitStandby(ctx context.Context, d hub.Device) execHop {
+	wait, cancel := context.WithTimeout(ctx, execAttemptTimeout)
+	defer cancel()
+	started := time.Now()
+	for wait.Err() == nil {
+		_, changed := s.opts.ExecSuccessor(d.BackendID)
+		s.mu.Lock()
+		offer := s.standbys[standbyFor(d, changed)]
+		if offer != nil {
+			s.mu.Unlock()
+			hop := s.claimStandby(ctx, d, changed, offer, true)
+			if hop.up != nil {
+				return hop
+			}
+			select {
+			case <-changed:
+				continue
+			default:
+				return execHop{}
+			}
+		}
+		if s.standbyAdded == nil {
+			s.standbyAdded = make(chan struct{})
+		}
+		added := s.standbyAdded
+		s.mu.Unlock()
+		select {
+		case <-added:
+		case <-changed:
+		case <-wait.Done():
+		case <-s.stopped:
+			s.standbyFailure(d, "promote", "hub stopped", started)
+			return execHop{}
+		}
+	}
+	s.standbyFailure(d, "promote", "no offer", started)
+	return execHop{}
+}
+
+func (s *Server) claimStandby(ctx context.Context, d hub.Device, changed <-chan struct{}, offer <-chan execHop, expected bool) execHop {
+	started := time.Now()
 	if offer == nil {
 		if expected {
 			s.standbyFailure(d, "promote", "no offer", started)
@@ -142,6 +185,10 @@ func (l *leg) offerStandby(target, addr string, changed <-chan struct{}) {
 		return
 	}
 	s.standbys[key] = offer
+	if s.standbyAdded != nil {
+		close(s.standbyAdded)
+		s.standbyAdded = nil
+	}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()

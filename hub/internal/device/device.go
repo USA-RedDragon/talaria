@@ -116,9 +116,10 @@ type Server struct {
 	// binding of their own, for Places.
 	resolved resolvedCache
 
-	mu       sync.Mutex
-	legs     map[string]map[*leg]struct{}
-	standbys map[standbyKey]chan execHop
+	mu           sync.Mutex
+	legs         map[string]map[*leg]struct{}
+	standbys     map[standbyKey]chan execHop
+	standbyAdded chan struct{}
 	// disks are the latest disk reports of the devices with an exec leg
 	// open on this replica, by device id.
 	disks map[string]diskEntry

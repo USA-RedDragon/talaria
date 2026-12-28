@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -176,6 +177,86 @@ func TestExecRechecksPairingAtHandoff(t *testing.T) {
 func TestExecSwitchesOnOriginalDeviceSocket(t *testing.T) {
 	t.Parallel()
 	switchInPlace(t, 3, false)
+}
+
+func TestExecPromotesWhenSuccessorHintFollowsCarrierClose(t *testing.T) {
+	t.Parallel()
+	e := setup(t, nil)
+	next := gatewaytest.New(hubUser, "pw")
+	t.Cleanup(next.Close)
+	pub, _ := e.key.Public().(ed25519.PublicKey)
+	plugin := devicetest.NewPlugin(next, backendID, pub)
+	addr, ok := next.Server.Listener.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatal("successor has no TCP address")
+	}
+	initial, current := make(chan struct{}), make(chan struct{})
+	entered := make(chan struct{}, 1)
+	cut := new(atomic.Bool)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	b := e.backend()
+	dev, err := device.New(device.Options{Access: e.access, Backends: []config.Backend{b}, Key: e.key,
+		Dialers: map[string]device.Dialer{backendID: gateway.NewDialer(gateway.Credentials{BaseURL: b.URL})},
+		ExecSuccessor: func(string) (gateway.SuccessorReady, <-chan struct{}) {
+			select {
+			case <-initial:
+				return gateway.SuccessorReady{Host: addr.IP.String(), Port: addr.Port}, current
+			default:
+			}
+			if cut.Load() {
+				entered <- struct{}{}
+				select {
+				case <-initial:
+				case <-ctx.Done():
+				}
+			}
+			return gateway.SuccessorReady{}, initial
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(dev.Handler())
+	t.Cleanup(srv.Close)
+	t.Cleanup(dev.Drain)
+	c, _, err := dial(t, &replica{url: srv.URL}, execRoute, sandboxDevKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello := protocol.Hello{Type: protocol.TypeHello, Version: protocol.Version, Capabilities: []string{protocol.CapabilityExecHandoff}}
+	writeJSON(t, c, hello)
+	for _, want := range []string{protocol.TypeWelcome, protocol.TypeResume} {
+		if readJSON(t, c)["type"] != want {
+			t.Fatalf("missing %s", want)
+		}
+	}
+	select {
+	case carrier := <-e.plugin.Connected:
+		cut.Store(true)
+		go carrier.Close(websocket.StatusGoingAway, "gateway handoff")
+	case <-ctx.Done():
+		t.Fatal("carrier did not register the device")
+	}
+	select {
+	case <-entered:
+		close(initial)
+	case <-ctx.Done():
+		t.Fatal("promotion did not look up successor after carrier close")
+	}
+	var boundary protocol.ExecHandoff
+	if err := wsjson.Read(ctx, c, &boundary); err != nil || boundary.Type != protocol.TypeExecHandoff || boundary.ID == "" {
+		t.Fatalf("want handoff on the original device socket, got %v: %v", boundary, err)
+	}
+	hello.HandoffID = boundary.ID
+	writeJSON(t, c, hello)
+	for _, want := range []string{protocol.TypeWelcome, protocol.TypeResume} {
+		if readJSON(t, c)["type"] != want {
+			t.Fatalf("missing successor %s", want)
+		}
+	}
+	if active := plugin.Conn(sandboxID); active == nil || !active.Standby || active.Hello.HandoffID != boundary.ID {
+		t.Fatal("the standby did not register the device's boundary hello")
+	}
 }
 
 func TestExecReopensAfterFailedRenewal(t *testing.T) {
