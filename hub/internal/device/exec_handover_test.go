@@ -21,12 +21,16 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 	"github.com/USA-RedDragon/talaria/hub/internal/service"
+	"github.com/USA-RedDragon/talaria/hub/internal/store"
 	"github.com/USA-RedDragon/talaria/protocol"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
 
-const execRoute = "/api/device/exec"
+const (
+	execRoute  = "/api/device/exec"
+	standbyAck = `{"type":"standby_ready"}`
+)
 
 func TestExecRejectsSupersededDialBeforeDeviceHello(t *testing.T) {
 	t.Parallel()
@@ -113,6 +117,185 @@ func TestExecPromotesAfterSuccessorHintExpires(t *testing.T) {
 	runStandbySwitch(t, 3, standbyCarried)
 }
 
+func TestExecRechecksPairingAtHandoff(t *testing.T) {
+	t.Parallel()
+	stores(t, func(t *testing.T, st *store.Store) {
+		e := setup(t, st)
+		next := gatewaytest.New(hubUser, "pw")
+		t.Cleanup(next.Close)
+		pub, _ := e.key.Public().(ed25519.PublicKey)
+		plugin := devicetest.NewPlugin(next, backendID, pub)
+		if _, err := e.svc.Sessions(t.Context(), userAlice); err != nil {
+			t.Fatal(err)
+		}
+		b := e.backend()
+		dev, err := device.New(device.Options{Store: st, Access: e.access, Backends: []config.Backend{b}, Key: e.key,
+			Dialers: map[string]device.Dialer{backendID: gateway.NewDialer(gateway.Credentials{BaseURL: b.URL})}, ExecSuccessor: e.svc.DeviceExecSuccessor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(dev.Handler())
+		t.Cleanup(srv.Close)
+		t.Cleanup(dev.Drain)
+		tok, id := e.pair(e.a)
+		c, _, err := dial(t, &replica{url: srv.URL}, execRoute, tok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeJSON(t, c, protocol.Hello{Type: protocol.TypeHello, Version: protocol.Version, Capabilities: []string{protocol.CapabilityExecHandoff}})
+		for _, want := range []string{protocol.TypeWelcome, protocol.TypeResume} {
+			if readJSON(t, c)["type"] != want {
+				t.Fatalf("missing %s", want)
+			}
+		}
+		carrier := e.plugin.Conn(id)
+		e.gw.HandOver(next, true)
+		select {
+		case msg := <-carrier.Messages:
+			if string(msg) != standbyAck {
+				t.Fatal("wrong standby ack")
+			}
+		case <-time.After(4 * time.Second):
+			t.Fatal("missing standby ack")
+		}
+		if ok, err := st.RevokeDevice(t.Context(), userAlice, id); !ok || err != nil {
+			t.Fatalf("revoke: %v", err)
+		}
+		go carrier.Close(websocket.StatusGoingAway, "gateway handoff")
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		if _, _, err := c.Read(ctx); websocket.CloseStatus(err) != websocket.StatusGoingAway {
+			t.Errorf("revoked device was offered a handoff: %v", err)
+		}
+		if plugin.Conn(id) != nil {
+			t.Error("revoked device attached")
+		}
+	})
+}
+
+func TestExecSwitchesOnOriginalDeviceSocket(t *testing.T) {
+	t.Parallel()
+	switchInPlace(t, 3, false)
+}
+
+func TestExecReopensAfterFailedRenewal(t *testing.T) {
+	t.Parallel()
+	switchInPlace(t, 1, true)
+}
+
+func renewingCarrier(old *gatewaytest.Gateway, devices int) (<-chan struct{}, chan struct{}) {
+	ready := make(chan struct{}, devices)
+	cut := make(chan struct{})
+	old.Handle("GET "+protocol.PluginExecPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.Close(websocket.StatusGoingAway, "gateway handoff") }()
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		defer cancel()
+		var h protocol.Hello
+		if wsjson.Read(ctx, c, &h) != nil || h.Type != protocol.TypeHello {
+			return
+		}
+		for range 4 {
+			_, frame, err := c.Read(ctx)
+			if err != nil || string(frame) != standbyAck {
+				return
+			}
+		}
+		ready <- struct{}{}
+		select {
+		case <-cut:
+		case <-ctx.Done():
+		}
+	}), false)
+	return ready, cut
+}
+
+func switchInPlace(t *testing.T, devices int, replace bool) {
+	t.Helper()
+	old := gatewaytest.New(hubUser, "pw")
+	t.Cleanup(old.Close)
+	next := gatewaytest.New(hubUser, "pw")
+	t.Cleanup(next.Close)
+	front := gatewaytest.NewFront(old)
+	t.Cleanup(front.Close)
+	ready, cut := renewingCarrier(old, devices)
+	out, err := os.CreateTemp(t.TempDir(), "standby")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = out.Close() })
+	srv, plugin, _ := execHandoverHub(t, front, next, devices, slog.New(slog.NewTextHandler(out, nil)), new(atomic.Bool))
+	if !replace {
+		plugin.DelaySecondRenew = 1100 * time.Millisecond
+	}
+	hello := protocol.Hello{Type: protocol.TypeHello, Version: protocol.Version, Capabilities: []string{protocol.CapabilityExecHandoff}}
+	sockets := make([]*websocket.Conn, devices)
+	for i := range devices {
+		c, _, err := dial(t, &replica{url: srv.URL}, execRoute, execHandoverToken(i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sockets[i] = c
+		writeJSON(t, c, hello)
+	}
+	old.HandOver(next, true)
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	if replace {
+		select {
+		case up := <-plugin.Standbys:
+			plugin.RefuseStandbys.Store(5)
+			_ = up.CloseNow()
+		case <-ctx.Done():
+			t.Fatal("no standby")
+		}
+	}
+	for range devices {
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			t.Fatal("missing third renewal")
+		}
+	}
+	start := time.Now()
+	close(cut)
+	for i, c := range sockets {
+		var boundary protocol.ExecHandoff
+		if err := wsjson.Read(ctx, c, &boundary); err != nil || boundary.Type != protocol.TypeExecHandoff || boundary.ID == "" {
+			t.Fatalf("expected boundary, got %v: %v", boundary, err)
+		}
+		writeJSON(t, c, protocol.Hello{Type: protocol.TypeHello, Version: protocol.Version, HandoffID: "stale"})
+		writeJSON(t, c, protocol.Exit{Type: protocol.TypeExit, ID: "old"})
+		hello.HandoffID = boundary.ID
+		writeJSON(t, c, hello)
+		for _, want := range []string{protocol.TypeWelcome, protocol.TypeResume} {
+			if got := readJSON(t, c); got["type"] != want {
+				t.Fatalf("want %s, got %v", want, got)
+			}
+		}
+		if active := plugin.Conn(fmt.Sprintf("device-%d", i)); active == nil || active.Hello.HandoffID != boundary.ID {
+			t.Fatal("stale session reached successor")
+		}
+	}
+	if gap := time.Since(start); gap >= 200*time.Millisecond {
+		t.Errorf("handoff took %s", gap)
+	}
+	assertSuccessorExecLegs(t, plugin, devices, start, devices)
+	logs, err := os.ReadFile(out.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replace && !strings.Contains(string(logs), `stage=renew reason=`) {
+		t.Errorf("missing renewal failure: %s", logs)
+	}
+	if got := len(plugin.Standbys); got != devices {
+		t.Errorf("opened %d standbys; want %d", got, devices)
+	}
+}
+
 func TestExecRedialsDeadStandbyBeforeUpgrade(t *testing.T) {
 	t.Parallel()
 	runStandbySwitch(t, 1, standbyLost)
@@ -160,7 +343,7 @@ func carrierFixture(t *testing.T, old *gatewaytest.Gateway, devices, calls int, 
 			}
 		}
 		_, frame, err := c.Read(ctx)
-		ready <- err == nil && string(frame) == `{"type":"standby_ready"}`
+		ready <- err == nil && string(frame) == standbyAck
 		if mode == standbyCarried {
 			for i := range calls {
 				var exit protocol.Exit
@@ -179,7 +362,7 @@ func carrierFixture(t *testing.T, old *gatewaytest.Gateway, devices, calls int, 
 				}
 			}
 			_, frame, err = c.Read(ctx)
-			if err != nil || string(frame) != `{"type":"standby_ready"}` {
+			if err != nil || string(frame) != standbyAck {
 				t.Error("no standby refresh after carry")
 			}
 		}
@@ -209,7 +392,9 @@ func runStandbySwitch(t *testing.T, devices int, mode standbyMode) {
 	}
 	t.Cleanup(func() { _ = out.Close() })
 	srv, plugin, _ := execHandoverHub(t, front, next, devices+1, slog.New(slog.NewTextHandler(out, nil)), expired)
-	plugin.RefuseNextStandby.Store(mode == standbyStarting)
+	if mode == standbyStarting {
+		plugin.RefuseStandbys.Store(1)
+	}
 	before := make([]*websocket.Conn, devices)
 	for i := range devices {
 		c, _, err := dial(t, &replica{url: srv.URL}, execRoute, execHandoverToken(i))
@@ -281,6 +466,9 @@ func runStandbySwitch(t *testing.T, devices int, mode standbyMode) {
 	logs, err := os.ReadFile(out.Name())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if mode == standbyLost && !strings.Contains(string(logs), `stage=promote reason="probe transport"`) {
+		t.Errorf("missing failed probe reason: %s", logs)
 	}
 	for event, count := range map[string]int{"exec preconnect start": devices, "exec standby open": devices, "exec standby promote": want} {
 		if got := strings.Count(string(logs), `level=INFO msg="`+event+`"`); got != count {

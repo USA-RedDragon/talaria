@@ -2,6 +2,7 @@ package device
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -13,7 +14,10 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
-const standbyReady = `{"type":"standby_ready"}`
+const (
+	standbyReady = `{"type":"standby_ready"}`
+	superseded   = "superseded"
+)
 
 type execHop struct {
 	up      *websocket.Conn
@@ -38,24 +42,46 @@ func standbyFor(d hub.Device, changed <-chan struct{}) standbyKey {
 	return standbyKey{backend: d.BackendID, user: d.User, id: d.ID, name: d.Name, service: d.Service, created: d.CreatedAt, changed: changed}
 }
 
-func (s *Server) takeStandby(ctx context.Context, d hub.Device, changed <-chan struct{}) execHop {
+func (s *Server) standbyFailure(d hub.Device, stage, reason string, started time.Time) {
+	s.log.Info("exec standby failed", "backend", d.BackendID, "device", d.Name, "stage", stage, "reason", reason, "took", time.Since(started).Round(time.Millisecond))
+}
+
+func (s *Server) takeStandby(ctx context.Context, d hub.Device, changed <-chan struct{}, expected bool) execHop {
+	started := time.Now()
 	s.mu.Lock()
 	offer := s.standbys[standbyFor(d, changed)]
 	s.mu.Unlock()
-	if offer != nil {
-		select {
-		case hop := <-offer:
-			if hop.up != nil {
-				if hop.alive(ctx) {
-					return hop
-				}
-				_ = hop.up.CloseNow()
-			}
-		case <-ctx.Done():
-		case <-changed:
-		case <-s.stopped:
+	if offer == nil {
+		if expected {
+			s.standbyFailure(d, "promote", "no offer", started)
 		}
+		return execHop{}
 	}
+	var reason string
+	select {
+	case hop, ok := <-offer:
+		if !ok {
+			reason = "offer withdrawn"
+			break
+		}
+		reason = hop.probe(ctx, execDirectTimeout)
+		if reason == "" {
+			select {
+			case <-changed:
+				reason = superseded
+			default:
+				return hop
+			}
+		}
+		_ = hop.up.CloseNow()
+	case <-ctx.Done():
+		reason = "offer wait canceled"
+	case <-changed:
+		reason = superseded
+	case <-s.stopped:
+		reason = "hub stopped"
+	}
+	s.standbyFailure(d, "promote", reason, started)
 	return execHop{}
 }
 
@@ -64,15 +90,27 @@ func readStandby(ctx context.Context, up *websocket.Conn, changed <-chan struct{
 	first := make(chan execFrame, 1)
 	go func() {
 		typ, data, err := up.Read(context.WithoutCancel(ctx))
+		if err != nil {
+			_ = up.CloseNow()
+		}
 		first <- execFrame{typ: typ, data: data, err: err}
 	}()
 	return execHop{up: up, changed: changed, first: first}
 }
 
-func (h execHop) alive(ctx context.Context) bool {
-	pctx, cancel := context.WithTimeout(ctx, execDirectTimeout)
+func (h execHop) probe(ctx context.Context, timeout time.Duration) string {
+	pctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return h.up.Ping(pctx) == nil
+	if err := h.up.Ping(pctx); err != nil {
+		if errors.Is(pctx.Err(), context.DeadlineExceeded) {
+			return "pong timeout"
+		}
+		if ctx.Err() != nil {
+			return "probe canceled"
+		}
+		return "probe transport"
+	}
+	return ""
 }
 
 func (l *leg) watchExec() {
@@ -111,20 +149,24 @@ func (l *leg) offerStandby(target, addr string, changed <-chan struct{}) {
 		close(offer)
 		s.mu.Unlock()
 	}()
+	budget := execAttemptTimeout
 	for {
 		started := time.Now()
 		s.log.Info("exec preconnect start", "backend", key.backend, "device", key.name)
-		up, renew := l.openStandby(target, addr, changed)
+		up, renew, reason := l.openStandby(target, addr, changed, budget)
 		if up == nil {
+			s.standbyFailure(l.dev, "open", reason, started)
 			return
 		}
 		s.log.Info("exec standby open", "backend", key.backend, "device", key.name, "took", time.Since(started).Round(time.Millisecond))
 		hop := readStandby(l.ctx, up, changed)
-		go l.signalStandby()
-		if l.reserve(hop, offer, renew) {
+		carrier := l.upstream()
+		go l.signalStandby(carrier)
+		if l.reserve(hop, offer, renew, carrier) {
 			return
 		}
 		_ = up.CloseNow()
+		budget = execWaitBudget / 2
 		current, generation := s.execRoute(l.dev.BackendID, target)
 		if l.ctx.Err() != nil || generation != changed || current != addr || s.isClosed() {
 			return
@@ -132,7 +174,7 @@ func (l *leg) offerStandby(target, addr string, changed <-chan struct{}) {
 	}
 }
 
-func (l *leg) reserve(hop execHop, offer chan<- execHop, renew bool) bool {
+func (l *leg) reserve(hop execHop, offer chan<- execHop, renew bool, carrier *websocket.Conn) bool {
 	interval := execWaitBudget
 	if renew {
 		interval = min(l.s.opts.PingInterval, execWaitBudget/2)
@@ -155,24 +197,32 @@ func (l *leg) reserve(hop execHop, offer chan<- execHop, renew bool) bool {
 		case <-expired:
 			return false
 		case <-tick.C:
-			if !renew || !hop.refresh(context.WithoutCancel(l.ctx)) {
+			if !renew {
+				return false
+			}
+			started := time.Now()
+			if reason := hop.refresh(context.WithoutCancel(l.ctx), min(l.s.opts.PingTimeout, execWaitBudget/2)); reason != "" {
+				l.s.standbyFailure(l.dev, "renew", reason, started)
 				return false
 			}
 			if done != nil {
-				go l.signalStandby()
+				go l.signalStandby(carrier)
 			}
 		}
 	}
 }
 
-func (h execHop) refresh(ctx context.Context) bool {
-	ctx, cancel := context.WithTimeout(ctx, execAttemptTimeout)
+func (h execHop) refresh(ctx context.Context, timeout time.Duration) string {
+	wctx, cancel := context.WithTimeout(ctx, execAttemptTimeout)
 	defer cancel()
-	return h.up.Write(ctx, websocket.MessageText, []byte(`{"type":"standby_renew"}`)) == nil && h.alive(ctx)
+	if err := h.up.Write(wctx, websocket.MessageText, []byte(`{"type":"standby_renew"}`)); err != nil {
+		return "renew write"
+	}
+	return h.probe(ctx, timeout)
 }
 
-func (l *leg) openStandby(target, addr string, changed <-chan struct{}) (*websocket.Conn, bool) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(l.ctx), execAttemptTimeout)
+func (l *leg) openStandby(target, addr string, changed <-chan struct{}, budget time.Duration) (*websocket.Conn, bool, string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(l.ctx), budget)
 	defer cancel()
 	client := execClientAt(addr)
 	for {
@@ -183,25 +233,32 @@ func (l *leg) openStandby(target, addr string, changed <-chan struct{}) (*websoc
 				protocol.Envelope
 				Renew bool `json:"renew"`
 			}
-			if wsjson.Read(ctx, up, &reply) == nil && reply.Type == "standby" {
-				return up, reply.Renew
+			rctx, stop := context.WithTimeout(ctx, execAttemptTimeout)
+			err = wsjson.Read(rctx, up, &reply)
+			stop()
+			if err == nil && reply.Type == "standby" {
+				return up, reply.Renew, ""
 			}
 			_ = up.CloseNow()
-			return nil, false
+			if !errors.Is(err, context.DeadlineExceeded) {
+				return nil, false, "invalid standby reply"
+			}
+		} else if !retryExec(resp, err) {
+			return nil, false, "dial refused"
 		}
-		if !retryExec(resp, err) || !l.s.waitExecRetry(ctx, changed) {
-			return nil, false
+		if !l.s.waitExecRetry(ctx, changed) {
+			return nil, false, "retry stopped"
 		}
-		select {
-		case <-changed:
-			return nil, false
-		default:
+		current, generation := l.s.execRoute(l.dev.BackendID, target)
+		if generation != changed || current != addr {
+			return nil, false, superseded
 		}
 	}
 }
 
-func (l *leg) signalStandby() {
-	if err := l.up.Write(l.ctx, websocket.MessageText, []byte(standbyReady)); err != nil && l.ctx.Err() == nil {
-		l.s.log.Warn("exec standby acknowledgement failed", "backend", l.dev.BackendID, "device", l.dev.Name)
+func (l *leg) signalStandby(carrier *websocket.Conn) {
+	started := time.Now()
+	if err := carrier.Write(l.ctx, websocket.MessageText, []byte(standbyReady)); err != nil && l.ctx.Err() == nil {
+		l.s.standbyFailure(l.dev, "ack", "carrier write", started)
 	}
 }

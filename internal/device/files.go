@@ -299,9 +299,7 @@ func (s *session) serveFileRead(connCtx, ctx context.Context, req protocol.FileR
 func (s *session) sendBinary(ctx context.Context, data []byte) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	wctx, cancel := context.WithTimeout(ctx, writeTimeout)
-	defer cancel()
-	return s.conn.Write(wctx, websocket.MessageBinary, data)
+	return s.writeFrame(ctx, websocket.MessageBinary, data)
 }
 
 // isLoop reports whether err is what O_NOFOLLOW gives for a symbolic link.

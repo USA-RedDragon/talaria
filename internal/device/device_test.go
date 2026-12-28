@@ -230,7 +230,7 @@ func TestHelloFields(t *testing.T) {
 	want := protocol.Hello{
 		Type: protocol.TypeHello, Version: 2, MaxVersion: 3, Roots: []string{resolved}, TempDir: "/home/alice/.cache/talaria/tmp",
 		Home: "/home/alice", Hostname: testName, OS: runtime.GOOS, Arch: runtime.GOARCH, Shell: "bash", ClientVersion: "v0.2.0",
-		Capabilities: []string{protocol.CapabilityDetach, protocol.CapabilityFileRead, protocol.CapabilityFileRemove},
+		Capabilities: []string{protocol.CapabilityDetach, protocol.CapabilityFileRead, protocol.CapabilityFileRemove, protocol.CapabilityExecHandoff},
 	}
 	if !reflect.DeepEqual(hello, want) {
 		t.Errorf("hello = %+v, want %+v", hello, want)
@@ -720,6 +720,57 @@ func readResumed(ctx context.Context, t *testing.T, conn *websocket.Conn, id str
 				return r
 			}
 		}
+	}
+}
+
+func TestHandoffResumesOnSameConnection(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	finished := make(chan struct{})
+	f := &fakeHub{grace: 30, handler: func(ctx context.Context, conn *websocket.Conn, hello protocol.Hello) {
+		defer close(finished)
+		ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		if !slices.Contains(hello.Capabilities, protocol.CapabilityExecHandoff) {
+			t.Error("missing handoff capability")
+		}
+		writeJSON(ctx, conn, protocol.Exec{Type: protocol.TypeExec, ID: "1", Timeout: 60, Cwd: root, Cmd: "echo first; while [ ! -e gate ]; do sleep 0.02; done; echo resumed; exit 7"})
+		waitOutput(ctx, t, conn, "1", "first\n")
+		writeJSON(ctx, conn, protocol.ExecHandoff{Type: protocol.TypeExecHandoff, ID: "fixture"})
+		for {
+			kind, data, err := readMsg(ctx, conn)
+			if err != nil {
+				t.Errorf("new hello: %v", err)
+				return
+			}
+			if kind != protocol.TypeHello {
+				continue
+			}
+			var h struct {
+				ID string `json:"handoff_id"`
+			}
+			if json.Unmarshal(data, &h) != nil || h.ID != "fixture" {
+				t.Error("wrong handoff")
+			}
+			break
+		}
+		writeJSON(ctx, conn, protocol.Welcome{Type: protocol.TypeWelcome, Version: protocol.Version, Name: testName, GraceSeconds: 30})
+		writeJSON(ctx, conn, protocol.Resume{Type: protocol.TypeResume, Commands: []protocol.ResumeCommand{{ID: "1", Offset: 6}}})
+		if err := os.WriteFile(filepath.Join(root, "gate"), nil, 0o600); err != nil {
+			t.Error(err)
+		}
+		got := readResumed(ctx, t, conn, "1")
+		if len(got.outputs) != 1 || got.outputs[0].Offset != 6 || got.outputs[0].Data != "resumed\n" || got.exit.Code != 7 {
+			t.Errorf("resume: %+v", got)
+		}
+	}}
+	srv := serve(t, f)
+	opts := options(t, srv.URL, root)
+	opts.MinBackoff = time.Second
+	start(t, opts)
+	wait(t, finished)
+	if got := f.conns.Load(); got != 1 {
+		t.Errorf("%d connections", got)
 	}
 }
 

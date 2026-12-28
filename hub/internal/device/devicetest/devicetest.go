@@ -106,9 +106,10 @@ type Plugin struct {
 	// of protocol.md section 8.10; "" is fallback local.
 	sandbox, sandboxRoot string
 	// Connected is sent every new exec connection.
-	Connected         chan *Conn
-	Standbys          chan *websocket.Conn
-	RefuseNextStandby atomic.Bool
+	Connected        chan *Conn
+	Standbys         chan *websocket.Conn
+	RefuseStandbys   atomic.Int32
+	DelaySecondRenew time.Duration
 	// Refused counts refused assertions.
 	refused int
 	// uploads are the files the upload route wrote, by device path.
@@ -632,7 +633,7 @@ func negotiate(h protocol.Hello) (int, bool) {
 
 func (p *Plugin) exec(w http.ResponseWriter, r *http.Request) {
 	standby := r.Header.Get("X-Talaria-Standby") == "1"
-	if standby && p.RefuseNextStandby.Swap(false) {
+	if standby && p.RefuseStandbys.Load() > 0 && p.RefuseStandbys.Add(-1) >= 0 {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -657,7 +658,10 @@ func (p *Plugin) exec(w http.ResponseWriter, r *http.Request) {
 	}
 	hctx, cancel := context.WithTimeout(ctx, protocol.HelloTimeout)
 	_, data, err := ws.Read(hctx)
-	for standby && err == nil && string(data) == `{"type":"standby_renew"}` {
+	for renew := 1; standby && err == nil && string(data) == `{"type":"standby_renew"}`; renew++ {
+		if renew == 2 && p.DelaySecondRenew > 0 {
+			time.Sleep(p.DelaySecondRenew)
+		}
 		_, data, err = ws.Read(hctx)
 	}
 	cancel()

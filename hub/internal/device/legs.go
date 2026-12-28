@@ -56,14 +56,14 @@ func (s *Server) handleACP(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusNotImplemented, codeNoEditorBridge, "editor access is not set up on this server (the backend has no acp_url); ask the hub admin to set it up")
 		return
 	}
-	s.proxy(w, r, d, assertion.LegACP, gateway.WebSocketURL(b.cfg.ACPURL), protocol.ACPHostPath, func(l *leg) {
+	s.proxy(w, r, d, assertion.LegACP, gateway.WebSocketURL(b.cfg.ACPURL), protocol.ACPHostPath, func(l *leg, _ string) {
 		newACPGuard(s, b, d, l).run()
 	})
 }
 
 // proxy dials the backend with a fresh assertion and, once that upgrade
 // worked, accepts the device's and runs carry on the leg until it ends.
-func (s *Server) proxy(w http.ResponseWriter, r *http.Request, d hub.Device, legName, base, path string, carry func(*leg)) {
+func (s *Server) proxy(w http.ResponseWriter, r *http.Request, d hub.Device, legName, base, path string, carry func(*leg, string)) {
 	if s.isClosed() {
 		apiError(w, http.StatusServiceUnavailable, codeBackendUnavailable, "the hub is shutting down")
 		return
@@ -107,13 +107,12 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, d hub.Device, leg
 	if exec.first != nil {
 		s.log.Info("exec standby promote", "backend", d.BackendID, "device", d.Name, "took", time.Since(started).Round(time.Millisecond))
 	}
-	carry(l)
+	carry(l, bearer(r))
 }
 
-// copyBoth copies messages unchanged both ways until the leg ends.
-func (l *leg) copyBoth() {
-	go l.pump(l.down, l.up, true)
-	go l.pump(l.up, l.down, false)
+func (l *leg) copyBoth(token string) {
+	go l.fromDevice()
+	go l.fromBackend(token)
 	l.run()
 }
 
@@ -136,11 +135,12 @@ type leg struct {
 	once   sync.Once
 	done   chan struct{}
 	// id is unique to the leg, for the store's record of its close.
-	id string
-	// helloSeen is set by the device-to-backend pump once it looked at the
-	// first device message.
-	helloSeen bool
-	exec      execHop
+	id         string
+	exec       execHop
+	routeMu    sync.Mutex
+	closing    bool
+	canHandoff bool
+	pending    *execBoundary
 	// closed is how the leg ended, set once by finish.
 	closed legClose
 }
@@ -174,7 +174,7 @@ func (s *Server) newLeg(ctx context.Context, d hub.Device, name string, down, up
 // run pings both hops and rechecks the device until the leg ends.
 func (l *leg) run() {
 	go l.ping(l.ctx, l.down, true)
-	go l.ping(l.ctx, l.up, false)
+	go l.ping(l.ctx, l.upstream(), false)
 	if !l.dev.Service {
 		go l.recheck(l.ctx)
 	}
@@ -208,18 +208,22 @@ func (l *leg) finish(by string, downCode, upCode websocket.StatusCode, reason st
 	l.once.Do(func() {
 		reason = truncateUTF8(strings.ToValidUTF8(reason, ""), maxCloseReason)
 		l.closed = legClose{code: downCode, upCode: upCode, reason: reason, by: by}
+		l.routeMu.Lock()
+		l.closing = true
+		up := l.up
+		l.routeMu.Unlock()
 		var wg sync.WaitGroup
 		wg.Go(func() { _ = l.down.Close(downCode, reason) })
-		wg.Go(func() { _ = l.up.Close(upCode, reason) })
+		wg.Go(func() { _ = up.Close(upCode, reason) })
 		go func() {
 			t := time.AfterFunc(5*time.Second, func() {
 				_ = l.down.CloseNow()
-				_ = l.up.CloseNow()
+				_ = up.CloseNow()
 			})
 			wg.Wait()
 			t.Stop()
 			_ = l.down.CloseNow()
-			_ = l.up.CloseNow()
+			_ = up.CloseNow()
 			l.cancel()
 			close(l.done)
 		}()
@@ -278,40 +282,6 @@ func (l *leg) ended(err error, fromDevice bool) {
 		l.finish(by, websocket.StatusGoingAway, websocket.StatusGoingAway, "device connection lost")
 	default:
 		l.finish(by, protocol.CloseBackendUnavailable, websocket.StatusGoingAway, "backend connection lost")
-	}
-}
-
-func (l *leg) readExec(src *websocket.Conn, fromDevice bool) (websocket.MessageType, []byte, error) {
-	if !fromDevice && l.exec.first != nil {
-		frame := <-l.exec.first
-		l.exec.first = nil
-		return frame.typ, frame.data, frame.err
-	}
-	return src.Read(l.ctx)
-}
-
-// pump copies messages from src to dst unchanged until either fails.
-func (l *leg) pump(src, dst *websocket.Conn, fromDevice bool) {
-	for {
-		typ, data, err := l.readExec(src, fromDevice)
-		if err != nil {
-			l.ended(err, fromDevice)
-			return
-		}
-		if fromDevice && (typ == websocket.MessageText && string(data) == standbyReady || l.takeDisk(typ, data)) {
-			continue
-		}
-		if err := dst.Write(l.ctx, typ, data); err != nil {
-			l.ended(err, !fromDevice)
-			return
-		}
-		if fromDevice && !l.helloSeen {
-			l.helloSeen = true
-			if l.exec.changed != nil {
-				go l.watchExec()
-			}
-			l.recordHello(typ, data)
-		}
 	}
 }
 
@@ -400,11 +370,14 @@ func (l *leg) ping(ctx context.Context, c *websocket.Conn, device bool) {
 			return
 		case <-t.C:
 		}
+		if !device {
+			c = l.upstream()
+		}
 		pctx, cancel := context.WithTimeout(ctx, l.s.opts.PingTimeout)
 		err := c.Ping(pctx)
 		timedOut := errors.Is(pctx.Err(), context.DeadlineExceeded)
 		cancel()
-		if err == nil {
+		if err == nil || (!device && l.name == assertion.LegExec && (!timedOut || c != l.upstream())) {
 			continue
 		}
 		if ctx.Err() == nil && timedOut {

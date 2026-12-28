@@ -340,6 +340,9 @@ func (c *Client) Hello() protocol.Hello {
 		h.Capabilities = append(h.Capabilities, protocol.CapabilityMCP)
 		h.MCPServers = c.opts.MCP.Names()
 	}
+	if h.MaxVersion >= protocol.ResumeVersion {
+		h.Capabilities = append(h.Capabilities, protocol.CapabilityExecHandoff)
+	}
 	return h
 }
 
@@ -444,18 +447,20 @@ func resumable(err error) bool {
 }
 
 type session struct {
-	c        *Client
-	conn     *websocket.Conn
-	ctx      context.Context //nolint:containedctx // the connection's lifetime, for writes from command goroutines
-	cancel   context.CancelFunc
-	name     string
-	version  int
-	lastSeen atomic.Int64
-	pingSeq  atomic.Int64
-	wmu      sync.Mutex
-	pmu      sync.Mutex
-	pings    map[int64]uint64
-	wg       sync.WaitGroup
+	c         *Client
+	conn      *websocket.Conn
+	ctx       context.Context //nolint:containedctx // the connection's lifetime, for writes from command goroutines
+	cancel    context.CancelFunc
+	name      string
+	version   int
+	lastSeen  atomic.Int64
+	pingSeq   atomic.Int64
+	wmu       sync.Mutex
+	retired   bool
+	handoffID string
+	pmu       sync.Mutex
+	pings     map[int64]uint64
+	wg        sync.WaitGroup
 	// browser is true when the leg negotiated protocol.CapabilityBrowser.
 	// calls holds the cancel function of each browser request in flight.
 	browser bool
@@ -486,18 +491,22 @@ func (s *session) write(ctx context.Context, v any) error {
 	if err != nil {
 		return err
 	}
-	wctx, cancel := context.WithTimeout(ctx, writeTimeout)
-	defer cancel()
-	return s.conn.Write(wctx, websocket.MessageText, data)
+	return s.writeFrame(ctx, websocket.MessageText, data)
 }
 
-// sendRaw writes an encoded message.
+func (s *session) writeFrame(ctx context.Context, typ websocket.MessageType, data []byte) error {
+	if s.retired {
+		return context.Canceled
+	}
+	wctx, cancel := context.WithTimeout(ctx, writeTimeout)
+	defer cancel()
+	return s.conn.Write(wctx, typ, data)
+}
+
 func (s *session) sendRaw(ctx context.Context, data []byte) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	wctx, cancel := context.WithTimeout(ctx, writeTimeout)
-	defer cancel()
-	return s.conn.Write(wctx, websocket.MessageText, data)
+	return s.writeFrame(ctx, websocket.MessageText, data)
 }
 
 func (s *session) send(ctx context.Context, v any) error {
@@ -574,16 +583,33 @@ func (c *Client) serveOnce(ctx context.Context) (time.Duration, error) {
 	}
 	defer func() { _ = conn.CloseNow() }()
 
+	var total time.Duration
+	var handoffID string
+	for {
+		s := &session{c: c, conn: conn, pings: map[int64]uint64{},
+			calls: map[string]context.CancelFunc{}, mcpCalls: map[string]context.CancelFunc{},
+			fileCalls: map[string]context.CancelFunc{}}
+		up, err := s.serve(ctx, handoffID)
+		total += up
+		if s.handoffID == "" || ctx.Err() != nil {
+			return total, err
+		}
+		handoffID = s.handoffID
+	}
+}
+
+func (s *session) serve(ctx context.Context, handoffID string) (time.Duration, error) {
+	c, conn := s.c, s.conn
 	connCtx, cancel := context.WithCancel(ctx)
-	s := &session{c: c, conn: conn, ctx: connCtx, cancel: cancel, pings: map[int64]uint64{},
-		calls: map[string]context.CancelFunc{}, mcpCalls: map[string]context.CancelFunc{},
-		fileCalls: map[string]context.CancelFunc{}}
+	s.ctx, s.cancel = connCtx, cancel
 	defer func() {
 		cancel()
 		s.wg.Wait()
 	}()
 
-	if err := s.send(connCtx, c.Hello()); err != nil {
+	hello := c.Hello()
+	hello.HandoffID = handoffID
+	if err := s.send(connCtx, hello); err != nil {
 		return 0, fmt.Errorf("hello: %w", err)
 	}
 	welcome, err := s.readWelcome(connCtx)
@@ -658,7 +684,13 @@ func (c *Client) serveOnce(ctx context.Context) (time.Duration, error) {
 	s.wg.Go(func() { s.appPings(connCtx) })
 	err = s.readLoop(connCtx)
 	up := time.Since(connected)
-	_ = conn.CloseNow()
+	if s.handoffID == "" {
+		_ = conn.CloseNow()
+	} else {
+		s.wmu.Lock()
+		s.retired = true
+		s.wmu.Unlock()
+	}
 	cancel()
 	s.wg.Wait()
 	switch {
@@ -737,6 +769,15 @@ func (s *session) readResume(ctx context.Context) (*protocol.Resume, error) {
 	}
 }
 
+func (s *session) beginHandoff(data []byte) bool {
+	var boundary protocol.ExecHandoff
+	if s.version < protocol.ResumeVersion || json.Unmarshal(data, &boundary) != nil || boundary.ID == "" {
+		return false
+	}
+	s.handoffID = boundary.ID
+	return true
+}
+
 func (s *session) readLoop(ctx context.Context) error {
 	for {
 		_, data, err := s.conn.Read(ctx)
@@ -753,6 +794,10 @@ func (s *session) readLoop(ctx context.Context) error {
 			continue
 		}
 		switch env.Type {
+		case protocol.TypeExecHandoff:
+			if s.beginHandoff(data) {
+				return nil
+			}
 		case protocol.TypeTraceAck:
 			var ack protocol.TraceAck
 			if s.lateTraceAck && json.Unmarshal(data, &ack) == nil {

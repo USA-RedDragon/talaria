@@ -23,12 +23,13 @@ const ResumeVersion = 3
 
 // Exec leg message types.
 const (
-	TypeHello   = "hello"
-	TypeWelcome = "welcome"
-	TypeExec    = "exec"
-	TypeKill    = "kill"
-	TypeOutput  = "output"
-	TypeExit    = "exit"
+	TypeHello       = "hello"
+	TypeExecHandoff = "exec_handoff"
+	TypeWelcome     = "welcome"
+	TypeExec        = "exec"
+	TypeKill        = "kill"
+	TypeOutput      = "output"
+	TypeExit        = "exit"
 	// TypeTrace is the late file tracking report of a command that already
 	// exited (section 4.12), on a leg that negotiated CapabilityLateTrace.
 	TypeTrace    = "trace"
@@ -100,7 +101,8 @@ const (
 	// it names in Hello.MCPServers.
 	CapabilityMCP = "mcp"
 	// CapabilityDetach: the device serves TypeDetach.
-	CapabilityDetach = "detach"
+	CapabilityDetach      = "detach"
+	CapabilityExecHandoff = TypeExecHandoff
 	// CapabilityFileRead: the device serves TypeFileStat and TypeFileRead.
 	CapabilityFileRead = "file_read"
 	// CapabilityCreated is retired: devices from v0.32.24 never offer it.
@@ -279,10 +281,16 @@ type Envelope struct {
 	Type string `json:"type"`
 }
 
+type ExecHandoff struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+}
+
 // Hello is the first message from the device. Version is the oldest
 // protocol version the device speaks and MaxVersion the newest (0 means
 // Version), so a plugin that reads only Version still finds one it knows.
 type Hello struct {
+	HandoffID     string   `json:"handoff_id,omitempty"`
 	Type          string   `json:"type"`
 	Version       int      `json:"version"`
 	MaxVersion    int      `json:"max_version,omitempty"`

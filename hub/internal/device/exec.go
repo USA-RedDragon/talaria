@@ -52,7 +52,7 @@ func (s *Server) dialExec(ctx context.Context, d hub.Device, target string) (exe
 
 func (s *Server) tryExec(ctx context.Context, d hub.Device, target string, client *http.Client) (execHop, *http.Response, error) {
 	addr, changed := s.execRoute(d.BackendID, target)
-	if hop := s.takeStandby(ctx, d, changed); hop.up != nil {
+	if hop := s.takeStandby(ctx, d, changed, addr != ""); hop.up != nil {
 		return hop, nil, nil
 	}
 	if addr != "" {
