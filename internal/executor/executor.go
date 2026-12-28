@@ -6,6 +6,7 @@ package executor
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -39,12 +40,13 @@ const (
 
 // Request is one command to run.
 type Request struct {
-	Cmd     string
-	Cwd     string
-	Login   bool
-	Timeout time.Duration
-	Stdin   *string
-	Env     []string
+	Cmd         string
+	Cwd         string
+	Login       bool
+	Timeout     time.Duration
+	Stdin       *string
+	StreamStdin bool
+	Env         []string
 	// Argv, when set, builds the command line instead of <shell> [-l] -c
 	// <cmd>, as for a Windows shell (internal/winshell).
 	Argv func(cmd string, login bool, cwd string) []string
@@ -116,6 +118,7 @@ func (p *Process) ForgetLateWatch() { p.spooled.forgetLateWatch() }
 // Process is a running command.
 type Process struct {
 	done     chan struct{}
+	stdin    io.WriteCloser
 	killOnce sync.Once
 	mu       sync.Mutex
 	killed   bool
@@ -143,6 +146,10 @@ func Start(shell string, req Request, out func([]byte)) (*Process, error) {
 }
 
 func start(shell string, req Request, out func([]byte), grace time.Duration) (*Process, error) {
+	return startOwned(shell, req, out, grace, nil)
+}
+
+func startOwned(shell string, req Request, out func([]byte), grace time.Duration, recordOwner func(string, Owner)) (*Process, error) {
 	argv := []string{shell}
 	if req.Login {
 		argv = append(argv, "-l")
@@ -172,8 +179,19 @@ func start(shell string, req Request, out func([]byte), grace time.Duration) (*P
 	}
 	cmd.Stdout = pw
 	cmd.Stderr = pw
-	if req.Stdin != nil {
+	var stdin io.WriteCloser
+	if req.StreamStdin {
+		stdin, err = cmd.StdinPipe()
+		if err != nil {
+			_ = pr.Close()
+			_ = pw.Close()
+			return nil, err
+		}
+	} else if req.Stdin != nil {
 		cmd.Stdin = strings.NewReader(*req.Stdin)
+	}
+	if recordOwner != nil {
+		recordOwner(unit, req.Owner)
 	}
 	if err := cmd.Start(); err != nil {
 		_ = pr.Close()
@@ -188,7 +206,7 @@ func start(shell string, req Request, out func([]byte), grace time.Duration) (*P
 		return nil, err
 	}
 
-	p := &Process{done: make(chan struct{}), scope: req.Scope, unit: unit, pid: cmd.Process.Pid,
+	p := &Process{done: make(chan struct{}), stdin: stdin, scope: req.Scope, unit: unit, pid: cmd.Process.Pid,
 		terminate: tree.Terminate, hardKill: tree.Kill, releaseTree: tree.Release}
 	readDone := make(chan struct{})
 	go func() {
@@ -248,6 +266,9 @@ func start(shell string, req Request, out func([]byte), grace time.Duration) (*P
 	}()
 	return p, nil
 }
+
+// Stdin is the input pipe for a streaming request, closed when the child exits.
+func (p *Process) Stdin() io.WriteCloser { return p.stdin }
 
 func exitCode(err error) int {
 	if err == nil {

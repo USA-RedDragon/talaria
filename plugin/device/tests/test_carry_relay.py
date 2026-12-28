@@ -71,6 +71,7 @@ class Device(threading.Thread):
     def _exec(self, msg: dict) -> None:
         rid = msg["id"]
         p = subprocess.Popen(["bash", "-c", msg["cmd"]], cwd=msg["cwd"], stdout=subprocess.PIPE,
+                             stdin=subprocess.PIPE if msg.get("kernel_input") else subprocess.DEVNULL,
                              stderr=subprocess.STDOUT, start_new_session=True)
         with self.lock:
             self.cmds[rid] = {"proc": p, "log": []}
@@ -79,6 +80,8 @@ class Device(threading.Thread):
             data = line.decode()
             self._emit(rid, {"type": "output", "id": rid, "data": data, "offset": offset})
             offset += len(line)
+        if p.stdin:
+            p.stdin.close()
         self._emit(rid, {"type": "exit", "id": rid, "code": p.wait()})
 
     def _browser(self, msg: dict, ws, leg: int) -> None:
@@ -103,7 +106,7 @@ class Device(threading.Thread):
             ws.send(json.dumps({"type": "hello", "version": 2, "max_version": 3, "roots": [self.root],
                                 "tmp_dir": self.root, "home": self.root, "hostname": "desk", "os": "linux",
                                 "arch": "amd64", "client_version": "v0.0.0-test", "name": DEVICE, "token": "t",
-                                "capabilities": ["browser"]}))
+                                "capabilities": ["browser", "kernel_input"]}))
             try:
                 welcome = json.loads(ws.recv(timeout=5))
                 if welcome.get("type") != "welcome":
@@ -141,6 +144,11 @@ class Device(threading.Thread):
                 elif msg["type"] == "exec":
                     self.execs.append(msg["cmd"])
                     threading.Thread(target=self._exec, args=(msg,), daemon=True).start()
+                elif msg["type"] == "kernel_input":
+                    with self.lock:
+                        pipe = self.cmds[msg["id"]]["proc"].stdin
+                    pipe.write(msg["data"].encode())
+                    pipe.flush()
                 elif msg["type"] == "browser":
                     self.browser_ops.append((leg, msg["op"]))
                     threading.Thread(target=self._browser, args=(msg, ws, leg), daemon=True).start()
@@ -227,6 +235,35 @@ class _TwoGateways(unittest.TestCase):
 
 
 class CarryRelayTests(_TwoGateways):
+    def test_kernel_input_survives_carrier_to_direct_handoff(self):
+        def start(hub):
+            self.assertIn("kernel_input", hub.device(DEVICE).capabilities)
+            proc = hub.start(DEVICE, cmd='echo ready; read -r a; echo "$a"; read -r b; echo "$a:$b"',
+                             cwd=self.root, login=False, timeout=0, stdin=None, kernel_input=True)
+            reader = Reader(proc)
+            self.wait(lambda: "ready" in reader.text(), "runner ready")
+            return reader
+
+        def send(hub, reader, value):
+            hub.device(DEVICE).send({"type": "kernel_input", "id": reader.proc.request_id, "data": value + "\n"})
+
+        old = start(self.old_hub)
+        send(self.old_hub, old, "carried")
+        handoff.carry_released(("127.0.0.1", self.new.port))
+        self.wait(lambda: self.new_hub.device(DEVICE) is not None, "relay ready")
+        new = start(self.new_hub)
+        send(self.new_hub, new, "relayed")
+        self.wait(lambda: "relayed" in new.text(), "first response on relay")
+        send(self.old_hub, old, "done")
+        self.assertEqual(self.finish(old), (0, "ready\ncarried\ncarried:done\n"))
+        self.port = self.new.port
+        handoff.prepare()
+        handoff.handing_off = False
+        self.wait(lambda: self.device.legs >= 2, "direct leg resumed")
+        send(self.new_hub, new, "direct")
+        self.assertEqual(self.finish(new), (0, "ready\nrelayed\nrelayed:direct\n"))
+        self.assertEqual(len(self.device.execs), 2)
+
     def test_the_next_gateway_runs_commands_while_the_old_one_carries_a_foreground_command(self):
         # The carried turn's foreground command, on the old gateway.
         carried = self.start(self.old_hub, 'for i in $(seq 1 40); do echo "old $i"; sleep 0.05; done; exit 7')

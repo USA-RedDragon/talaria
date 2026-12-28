@@ -182,7 +182,21 @@ func (sp *Spool) Start(id, shell string, req Request, out func([]byte)) (*Proces
 	return sp.start(id, shell, req, out, TimeoutGrace)
 }
 
+func (sp *Spool) recordCommandOwner(unit string, owner Owner) {
+	if unit == "" || owner == (Owner{}) {
+		return
+	}
+	if err := sp.RecordOwner(unit, owner); err != nil {
+		slog.Warn("Could not record the owner of a command", "unit", unit, "error", err)
+	}
+	sp.sweepOwners()
+}
+
 func (sp *Spool) start(id, shell string, req Request, out func([]byte), grace time.Duration) (*Process, error) {
+	if req.StreamStdin {
+		req.Scope = sp.Scope
+		return startOwned(shell, req, out, grace, sp.recordCommandOwner)
+	}
 	argv := []string{shell}
 	if req.Login {
 		argv = append(argv, "-l")
@@ -207,13 +221,7 @@ func (sp *Spool) start(id, shell string, req Request, out func([]byte), grace ti
 		unit = scopeUnit()
 	}
 	spec := holdSpec{V: spoolV, ID: id, Argv: argv, Cwd: req.Cwd, Stdin: req.Stdin != nil, Unit: unit, Gate: sp.Tracer != nil && unit != "", Owner: req.Owner}
-	if unit != "" && req.Owner != (Owner{}) {
-		// Before the holder starts: no process of the scope runs without its owner on record.
-		if err := sp.RecordOwner(unit, req.Owner); err != nil {
-			slog.Warn("Could not record the owner of a command", "unit", unit, "error", err)
-		}
-		sp.sweepOwners()
-	}
+	sp.recordCommandOwner(unit, req.Owner)
 	if req.Stdin != nil {
 		if err := writeFileSpace(filepath.Join(dir, stdinFile), []byte(*req.Stdin), 0o600); err != nil {
 			return fail(err)

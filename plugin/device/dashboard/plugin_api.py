@@ -816,6 +816,8 @@ async def device_socket(ws: WebSocket) -> None:
     offered = hello.get("capabilities")
     capabilities = frozenset(c for c in offered if isinstance(c, str) and c in core.CAPABILITIES) \
         if isinstance(offered, list) else frozenset()
+    if version < core.RESUME_VERSION:
+        capabilities = capabilities - {core.CAPABILITY_KERNEL_INPUT}
     conn = core.DeviceConn(
         device_id=device_id, name=display, send_text=send_text, loop=asyncio.get_running_loop(), roots=roots,
         tmp_dir=text_field("tmp_dir"), home=text_field("home"), hostname=text_field("hostname"),

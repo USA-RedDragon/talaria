@@ -343,5 +343,10 @@ class InsightRouteTests(unittest.TestCase):
             self.assertEqual((r.status_code, r.json()["error"]), (429, "busy"))
 
     def test_rewound_route(self):
-        r = self.client.get("/api/plugins/device/sessions/missing/rewound")
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        seed = (StoreSeed if STORAGE_INTERFACE else LegacySeed)(Path(home.name))
+        self.addCleanup(seed.close)
+        with mock.patch.object(insights._sessionstore(), "handle", return_value=seed.db):
+            r = self.client.get("/api/plugins/device/sessions/missing/rewound")
         self.assertEqual((r.status_code, r.json()["error"]), (404, "unknown_session"))

@@ -2,7 +2,9 @@
 the tool, its created-paths probes) on a bound session. Run inside the Hermes runtime with scripts/test-plugin.sh."""
 from __future__ import annotations
 
+import importlib.util
 import json
+import time
 import sys
 import weakref
 from pathlib import Path
@@ -92,6 +94,42 @@ class ToolRoundTripTests(Base):
             out = json.loads(self.dispatch(tool, dict(args), task_id="t", session_id=self.session))
         mine = [m for m in self.device.execs[before:] if core.is_under(m["cwd"], str(self.base))]
         return out, len(mine), births.per_command()
+
+    def test_kernel_round_trips(self):
+        from tools import code_execution_tool, code_kernel_remote
+        self.addCleanup(code_kernel_remote.shutdown_all_remote_kernels)
+        self.device.conn.version = 3
+        code = ("from hermes_tools import read_file\n"
+                "n = globals().get('n', 0) + 1\n"
+                "print(n, [read_file('f.txt')['content'] for _ in range(3)])")
+        samples = []
+        supports = importlib.util.find_spec("tools.code_kernel_channel") is not None
+        with mock.patch.object(code_execution_tool, "_load_config", return_value={"timeout": 30}):
+            for channel in ((False, True) if supports else (False,)):
+                self.device.conn.capabilities = frozenset({"kernel_input"} if channel else ())
+                code_kernel_remote.shutdown_all_remote_kernels()
+                results = []
+                for cell in range(3):
+                    started = time.process_time_ns()
+                    before = len(self.device.execs)
+                    out = json.loads(self.dispatch("execute_code", {"code": code}, task_id="t",
+                                                   session_id=self.session, enabled_tools=["execute_code", "read_file"]))
+                    count = sum(core.is_under(msg["cwd"], str(self.base)) for msg in self.device.execs[before:])
+                    cpu = time.process_time_ns() - started
+                    self.assertEqual(out.get("status"), "success", out)
+                    self.assertEqual(out["tool_calls_made"], 3)
+                    self.assertIn("two", out["output"])
+                    self.assertEqual(out["kernel"]["execution_count"], cell + 1)
+                    out.pop("duration_seconds")
+                    results.append((out, count, cpu))
+                samples.append(results)
+        if supports:
+            old, new = samples
+            self.assertEqual([r[0] for r in old], [r[0] for r in new])
+            self.assertGreaterEqual(sum(r[1] for r in old), 5 * sum(r[1] for r in new))
+            self.assertLessEqual(max(r[1] for r in new[1:]), 3)
+            self.assertLess(sum(r[2] for r in new), sum(r[2] for r in old))
+            print("kernel cells (execs, process CPU ns):", [[r[1:] for r in arm] for arm in samples])
 
     def test_terminal(self):
         out, execs, threads = self.call("terminal", {"command": "echo hi"})

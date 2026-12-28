@@ -209,8 +209,9 @@ Dev mode only (section 8.9): with no hub in between, `hello` also carries `"name
 | `id` | Request id, unique per connection (32 hex characters) |
 | `cmd` | Command text, run as `<shell> -c <cmd>` (`<shell> -l -c <cmd>` when `login` is true), in its own process group |
 | `cwd` | Absolute directory on the device. Resolved through symlinks and checked against `roots` before anything runs |
-| `timeout` | Seconds. The plugin enforces it and sends `kill`. The device also kills the command at `timeout + 10s` in case the plugin went away, unless the plugin detached it (section 4.10) |
-| `stdin` | Optional text written to the command's stdin, then closed. Without it stdin is empty |
+| `timeout` | Seconds. The plugin enforces it and sends `kill`. The device also kills the command at `timeout + 10s` in case the plugin went away, unless the plugin detached it (section 4.10) or `kernel_input` is true (section 4.16) |
+| `stdin` | Optional text written to the command's stdin, then closed. Without it stdin is empty unless `kernel_input` is true |
+| `kernel_input` | Open streaming stdin for this command. Only with the `kernel_input` capability on version 3; do not send static `stdin` (section 4.16) |
 | `track` | Retired (section 4.12): ignored by devices from v0.32.24 |
 
 The device answers each `exec` with zero or more `output` and exactly one `exit`.
@@ -239,7 +240,7 @@ Merged stdout and stderr, in order. Each `data` is valid UTF-8: the device never
 | command's own | Normal exit. A command ended by a signal reports `128 + signal` |
 | <!-- docgen:const pkg=protocol name=ExitRefused code=false -->126<!-- /docgen:const --> with `error` | The device refused (cwd outside the roots, missing cwd) or could not start the command. No process ran |
 | <!-- docgen:const pkg=protocol name=ExitKilled code=false -->130<!-- /docgen:const --> with `killed` | Ended by `kill` or the device's own timeout |
-| <!-- docgen:const pkg=protocol name=ExitLost code=false -->255<!-- /docgen:const --> | Set by the plugin when the device disconnected or was replaced while the command ran and no resume brought the command back (section 4.7). The device sends it, with `error`, only in answer to a `resume` that names a command it has no record of |
+| <!-- docgen:const pkg=protocol name=ExitLost code=false -->255<!-- /docgen:const --> | Set by the plugin when the device disconnected or was replaced while the command ran and no resume brought the command back (section 4.7). The device sends it, with `error`, only in answer to a `resume` that names a command it cannot resume |
 
 ### 4.5 kill (plugin to device)
 
@@ -473,6 +474,22 @@ The device tells the hub how full its disks are, so the chat pages can warn befo
 **`disk`** (<!-- docgen:const pkg=protocol name=TypeDisk code=false -->disk<!-- /docgen:const -->, device to hub): `{"type": "disk", "path": "/home/alice", "free": 3200000000, "total": 1800000000000}`. The device measures the file systems that hold its home (`hello.home`), its command spool (`<state>/commands`, when it has one) and its allowed roots (`hello.roots`), counts each file system once (by device id on Unix, by volume on Windows), and reports the one with the lowest share of free space: `path` is the first path measured on it, `free` the bytes its user can use (quotas count on Windows) and `total` its size. A path it cannot measure and a file system of size 0 are skipped; with nothing measured it sends nothing. It sends the report right after the `welcome` (and the `resume`), and again every ping interval (<!-- docgen:const pkg=protocol name=PingInterval print=config -->`25s`<!-- /docgen:const -->).
 
 The hub keeps the latest report of each paired device's exec leg in memory, shows it to the user's pages on `GET /api/computers` as `disk` (`free`, `total`, `path`, `at`) while the device is online, and forgets it when the leg ends. It does not forward the message: the plugin never sees it. A hub from before this section forwards it to the plugin, which ignores message types it does not know (`Hub.on_message`), so a new device works with an older hub and plugin. The warning itself is the page's: it compares `free` with `max(total * device.disk_warn_percent / 100, device.disk_warn_free_gb GB)`, both given on `GET /api/me` as `disk_warn`.
+
+### 4.16 Streaming kernel input (capability `kernel_input`)
+
+The device offers `kernel_input` when it supports exec protocol version 3. The plugin MUST negotiate version 3 and echo the capability in `welcome.capabilities` before starting an `exec` with `"kernel_input": true`. The device refuses that `exec` with exit 126 if the capability was not negotiated, the ID is empty, or static `stdin` is also set. Ordinary commands keep their existing stdin behavior.
+
+After `exec`, the plugin sends WebSocket text messages with the same command ID:
+
+```json
+{"type":"kernel_input","id":"4b1e…","data":"{\"op\":\"ping\"}\n"}
+```
+
+The device writes the decoded UTF-8 bytes to the command's stdin in order. It does not append a newline, interpret the payload, or send an input acknowledgment. The plugin and kernel supply their own JSON line boundaries. The kernel must flush its replies to stdout; the daemon sends the usual `output` and `exit` without waiting for a whole line. Unknown or finished commands, non-streaming commands and commands not owned by that negotiated leg do not accept input.
+
+`data` MUST be at most 4 MiB after decoding, measured in UTF-8 bytes. Each stream queues up to eight waiting frames and up to 8 MiB of data including the write in progress. A writer per stream keeps a blocked stdin pipe from blocking the leg's reader. An oversized frame for an active stream or queue overflow stops that command, discards its queued input and reports the cause in the usual `exit`. Other commands and the exec leg continue.
+
+The command uses the usual cwd checks, owner, scope and `kill`. Its exec timeout is off; the plugin manages request deadlines without imposing a deadline on the whole kernel. The command is not spooled: neither the input stream nor its command is recoverable after a device daemon restart. On a resumable leg drop or in-place handoff, the daemon can keep an existing stream for the usual grace period. Only a successor leg that negotiates `kernel_input` and names the command in `resume` takes ownership. A successor that names it without the capability gets exit 255; a command that is omitted or runs out of grace is killed. The daemon may finish writes it already queued while disconnected; stdin has no offset or replay and the plugin MUST NOT retry input of uncertain delivery automatically. Output resumes with the normal output offset.
 
 ## 5. Gateway leg and the chat splice
 

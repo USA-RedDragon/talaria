@@ -341,7 +341,7 @@ func (c *Client) Hello() protocol.Hello {
 		h.MCPServers = c.opts.MCP.Names()
 	}
 	if h.MaxVersion >= protocol.ResumeVersion {
-		h.Capabilities = append(h.Capabilities, protocol.CapabilityExecHandoff)
+		h.Capabilities = append(h.Capabilities, protocol.CapabilityExecHandoff, protocol.CapabilityKernelInput)
 	}
 	return h
 }
@@ -483,7 +483,8 @@ type session struct {
 	// fileRemove is true when the leg negotiated protocol.CapabilityFileRemove.
 	fileRemove bool
 	// procOwner is true when the leg negotiated protocol.CapabilityProcOwner.
-	procOwner bool
+	procOwner   bool
+	kernelInput bool
 }
 
 func (s *session) write(ctx context.Context, v any) error {
@@ -636,6 +637,7 @@ func (s *session) serve(ctx context.Context, handoffID string) (time.Duration, e
 	grace := min(time.Duration(welcome.GraceSeconds*float64(time.Second)), c.opts.MaxGrace)
 	s.touch()
 	if s.version >= protocol.ResumeVersion {
+		s.kernelInput = slices.Contains(welcome.Capabilities, protocol.CapabilityKernelInput)
 		r, err := s.readResume(connCtx)
 		if err != nil {
 			if !resumable(err) {
@@ -780,7 +782,7 @@ func (s *session) beginHandoff(data []byte) bool {
 
 func (s *session) readLoop(ctx context.Context) error {
 	for {
-		_, data, err := s.conn.Read(ctx)
+		typ, data, err := s.conn.Read(ctx)
 		if err != nil {
 			if se := stopError(err); se != nil {
 				return se
@@ -805,26 +807,8 @@ func (s *session) readLoop(ctx context.Context) error {
 					slog.Warn("Could not acknowledge a late file tracking report", "id", ack.ID, "error", err)
 				}
 			}
-		case protocol.TypeExec:
-			var req protocol.Exec
-			if err := json.Unmarshal(data, &req); err != nil {
-				slog.Warn("Ignoring malformed exec", "error", err)
-				continue
-			}
-			s.c.exec(ctx, s, req)
-		case protocol.TypeKill:
-			var req protocol.Kill
-			if err := json.Unmarshal(data, &req); err == nil {
-				s.c.kill(req.ID)
-				s.cancelBrowser(req.ID)
-				s.cancelMCP(req.ID)
-				s.cancelFile(req.ID)
-			}
-		case protocol.TypeDetach:
-			var req protocol.Detach
-			if err := json.Unmarshal(data, &req); err == nil {
-				s.c.detach(req.ID)
-			}
+		case protocol.TypeExec, protocol.TypeKernelInput, protocol.TypeKill, protocol.TypeDetach:
+			s.commandRequest(ctx, env.Type, typ, data)
 		case protocol.TypeBrowser:
 			if !s.browser {
 				slog.Debug("Ignoring browser request on a leg without the browser capability")
@@ -864,6 +848,35 @@ func (s *session) readLoop(ctx context.Context) error {
 			}
 		default:
 			slog.Debug("Ignoring message", "type", env.Type)
+		}
+	}
+}
+
+func (s *session) commandRequest(ctx context.Context, kind string, typ websocket.MessageType, data []byte) {
+	switch kind {
+	case protocol.TypeExec:
+		var req protocol.Exec
+		if err := json.Unmarshal(data, &req); err != nil {
+			slog.Warn("Ignoring malformed exec", "error", err)
+			return
+		}
+		s.c.exec(ctx, s, req)
+	case protocol.TypeKernelInput:
+		if typ == websocket.MessageText {
+			s.receiveKernelInput(data)
+		}
+	case protocol.TypeKill:
+		var req protocol.Kill
+		if err := json.Unmarshal(data, &req); err == nil {
+			s.c.kill(req.ID)
+			s.cancelBrowser(req.ID)
+			s.cancelMCP(req.ID)
+			s.cancelFile(req.ID)
+		}
+	case protocol.TypeDetach:
+		var req protocol.Detach
+		if err := json.Unmarshal(data, &req); err == nil {
+			s.c.detach(req.ID)
 		}
 	}
 }
@@ -935,7 +948,8 @@ type command struct {
 	id  string
 	max int
 	// cwd is the command's folder, "" for an adopted command.
-	cwd string
+	cwd    string
+	kernel *kernelInput
 
 	mu      sync.Mutex
 	proc    *executor.Process
@@ -982,6 +996,8 @@ func (cmd *command) running() bool {
 	defer cmd.mu.Unlock()
 	return cmd.exit == nil && cmd.proc != nil
 }
+
+func (cmd *command) canResume(s *session) bool { return cmd.kernel == nil || s.kernelInput }
 
 func (cmd *command) onOutput(b []byte) {
 	cmd.mu.Lock()
@@ -1084,6 +1100,9 @@ func (cmd *command) dropLocked(n int) func() {
 func (cmd *command) attach(s *session, offset int64) {
 	cmd.mu.Lock()
 	cmd.link = s
+	if cmd.kernel != nil {
+		cmd.kernel.setLeg(s)
+	}
 	i := 0
 	for i < len(cmd.chunks) && cmd.chunks[i].off+int64(len(cmd.chunks[i].data)) <= offset {
 		cmd.size -= len(cmd.chunks[i].data)
@@ -1108,10 +1127,19 @@ func (cmd *command) unlink(s *session) {
 	defer cmd.mu.Unlock()
 	if cmd.link == s {
 		cmd.link = nil
+		if cmd.kernel != nil {
+			cmd.kernel.setLeg(nil)
+		}
 	}
 }
 
 func (cmd *command) kill() {
+	if cmd.kernel != nil {
+		if p := cmd.kernel.stop(); p != nil {
+			p.Kill()
+		}
+		return
+	}
 	cmd.mu.Lock()
 	p, done := cmd.proc, cmd.exit != nil
 	cmd.mu.Unlock()
@@ -1293,6 +1321,11 @@ func (c *Client) wait(ctx context.Context, cmd *command, p *executor.Process) {
 			return
 		}
 		exit := exitMessage(cmd.id, res)
+		if cmd.kernel != nil {
+			if failure := cmd.kernel.finish(); failure != "" {
+				exit.Error = failure
+			}
+		}
 		if res.Trace != nil {
 			exit.Trace = traceMessage(res.Trace, c.traceContext(cmd.cwd))
 		}
@@ -1390,7 +1423,7 @@ func (c *Client) resume(ctx context.Context, s *session, r *protocol.Resume) {
 	orphans := map[string]*command{}
 	c.mu.Lock()
 	for id, cmd := range held {
-		if _, ok := want[id]; ok {
+		if _, ok := want[id]; ok && cmd.canResume(s) {
 			c.cmds[id] = cmd
 		} else {
 			orphans[id] = cmd
@@ -1404,6 +1437,13 @@ func (c *Client) resume(ctx context.Context, s *session, r *protocol.Resume) {
 			s.sendCmd(ctx, protocol.Exit{
 				Type: protocol.TypeExit, ID: id, Code: protocol.ExitLost,
 				Error: fmt.Sprintf("device %s has no record of this command: its daemon restarted or the resume grace ran out", s.name),
+			})
+			continue
+		}
+		if !cmd.canResume(s) {
+			s.sendCmd(ctx, protocol.Exit{
+				Type: protocol.TypeExit, ID: id, Code: protocol.ExitLost,
+				Error: fmt.Sprintf("device %s could not resume the command: the leg did not negotiate kernel input", s.name),
 			})
 			continue
 		}
@@ -1449,6 +1489,9 @@ func (c *Client) finished(cmd *command, exit protocol.Exit) {
 
 func (c *Client) exec(ctx context.Context, s *session, req protocol.Exec) {
 	cmd := &command{id: req.ID, link: s, max: c.opts.ResumeBuffer}
+	if req.KernelInput {
+		cmd.kernel = &kernelInput{leg: s, wake: make(chan struct{}, 1)}
+	}
 	c.mu.Lock()
 	draining := c.draining.Load()
 	_, dup := c.cmds[req.ID]
@@ -1471,7 +1514,14 @@ func (c *Client) exec(ctx context.Context, s *session, req protocol.Exec) {
 		return
 	}
 	refuse := func(msg string) {
+		if cmd.kernel != nil {
+			cmd.kernel.finish()
+		}
 		c.finished(cmd, protocol.Exit{Type: protocol.TypeExit, ID: req.ID, Code: protocol.ExitRefused, Error: msg})
+	}
+	if req.KernelInput && (!s.kernelInput || req.Stdin != nil || req.ID == "") {
+		refuse(fmt.Sprintf("device %s refused: kernel input requires a negotiated capability, a command id and no static stdin", s.name))
+		return
 	}
 	cwd, err := c.checkCwd(req.Cwd)
 	if err != nil {
@@ -1493,6 +1543,9 @@ func (c *Client) exec(ctx context.Context, s *session, req protocol.Exec) {
 		ereq.Argv, ereq.Env = ws.Argv, append(append([]string(nil), c.opts.Env...), ws.Env()...)
 	}
 	var p *executor.Process
+	if req.KernelInput {
+		ereq.StreamStdin, ereq.Timeout = true, 0
+	}
 	if sp := c.opts.Spool; sp != nil {
 		p, err = sp.Start(req.ID, c.opts.Shell, ereq, cmd.onOutput) //nolint:contextcheck // a command outlives the request
 	} else {
@@ -1506,6 +1559,12 @@ func (c *Client) exec(ctx context.Context, s *session, req protocol.Exec) {
 	cmd.mu.Lock()
 	cmd.proc = p
 	cmd.mu.Unlock()
+	if cmd.kernel != nil {
+		cmd.kernel.mu.Lock()
+		cmd.kernel.proc = p
+		cmd.kernel.mu.Unlock()
+		c.wg.Go(func() { cmd.kernel.writeLoop(p.Stdin()) })
+	}
 	c.wait(ctx, cmd, p)
 }
 

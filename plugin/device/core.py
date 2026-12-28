@@ -51,6 +51,8 @@ TYPE_DISK = "disk"  # Wire constant only: the hub consumes this frame before the
 TYPE_PING = "ping"
 TYPE_PONG = "pong"
 TYPE_RESUME = "resume"
+TYPE_EXEC_HANDOFF = "exec_handoff"
+TYPE_KERNEL_INPUT = "kernel_input"
 TYPE_BROWSER = "browser"
 TYPE_BROWSER_RESULT = "browser_result"
 TYPE_BROWSER_STATUS = "browser_status"
@@ -60,6 +62,7 @@ TYPE_BROWSER_START = "browser_start"
 CAPABILITY_BROWSER = "browser"
 CAPABILITY_MCP = "mcp"
 CAPABILITY_DETACH = "detach"
+CAPABILITY_KERNEL_INPUT = "kernel_input"
 TYPE_DETACH = "detach"
 # Chunked binary file reads (section 4.11): file_stat and file_read, answered by file_result and,
 # for a read, binary frames that start with the 32 ASCII bytes of the request id.
@@ -92,7 +95,7 @@ FILE_FAILED = "failed"
 FILE_CANCELLED = "cancelled"
 CAPABILITIES = frozenset({CAPABILITY_BROWSER, CAPABILITY_MCP, CAPABILITY_DETACH, CAPABILITY_FILE_READ,
                           CAPABILITY_CREATED, CAPABILITY_LATE_TRACE, CAPABILITY_LATE_TRACE_ACK,
-                          CAPABILITY_PROC_OWNER, CAPABILITY_FILE_REMOVE})
+                          CAPABILITY_PROC_OWNER, CAPABILITY_FILE_REMOVE, CAPABILITY_KERNEL_INPUT})
 
 BROWSER_NOT_CONNECTED = "not_connected"
 BROWSER_REFUSED = "refused"
@@ -662,6 +665,7 @@ class DeviceProcess:
     def __init__(self, request_id: str, kill_fn: Callable[[], bool],
                  detach_fn: Optional[Callable[[], bool]] = None, capture: bool = False):
         self.request_id = request_id
+        self.kernel_user: Optional[str] = None
         self._kill_fn = kill_fn
         self._detach_fn = detach_fn
         # Output bytes (UTF-8) received so far; a resume asks the device for the rest.
@@ -1206,6 +1210,9 @@ class Hub:
                         old.pending.clear()
             killed = {rid: carried.pop(rid) for rid in list(carried) if rid in self._killed}
             self._killed.difference_update(killed)
+            rejected = {rid: carried.pop(rid) for rid, proc in list(carried.items())
+                        if proc.kernel_user is not None and (conn.user != proc.kernel_user
+                                                           or CAPABILITY_KERNEL_INPUT not in conn.capabilities)}
             lost = {}
             if conn.version < RESUME_VERSION:
                 lost, carried = carried, {}
@@ -1215,6 +1222,8 @@ class Hub:
             timer[0].cancel()
         for proc in killed.values():
             proc.finish(EXIT_KILLED, "[command killed while the device was disconnected]")
+        for proc in rejected.values():
+            proc.finish(EXIT_LOST, "[kernel device identity or capability changed]")
         for proc in lost.values():
             proc.finish(EXIT_LOST, "[device reconnected with protocol version 2, which cannot resume; command lost]")
         resume = [{"id": rid, "offset": proc.received} for rid, proc in carried.items()]
@@ -1805,7 +1814,7 @@ class Hub:
               send_timeout: float = SEND_TIMEOUT_S,
               late: Optional[Callable[[dict], None]] = None,
               owner: Optional[dict] = None, expected: Optional[DeviceConn] = None,
-              capture: bool = False) -> DeviceProcess:
+              capture: bool = False, kernel_input: bool = False) -> DeviceProcess:
         """Send ``cmd`` to the device. ``note`` is output that comes before the command's own. With ``capture``
         the output is kept for :meth:`DeviceProcess.captured` instead of going into a pipe."""
         conn = self.device(device_id)
@@ -1814,6 +1823,9 @@ class Hub:
                                     not_run=NOT_RUN_DEVICE_OFFLINE)
         if not posixpath.isabs(cwd or ""):
             return finished_process(EXIT_REFUSED, f"[talaria: no device directory for this command ({cwd!r})]")
+        if kernel_input and (conn.version < RESUME_VERSION or CAPABILITY_KERNEL_INPUT not in conn.capabilities
+                             or stdin is not None or capture):
+            raise DeviceError("streaming kernel input requires a negotiated duplex command")
         failed = self._ensure_sandbox_dir(conn, device_id, cwd)
         if failed is not None:
             return failed
@@ -1821,11 +1833,15 @@ class Hub:
         proc = DeviceProcess(rid, lambda: self._kill(device_id, rid), lambda: self._detach_command(device_id, rid),
                              capture=capture)
         proc.cwd = cwd
+        if kernel_input:
+            proc.kernel_user = conn.user
         proc.late = late
         proc.feed(note)
         with conn.lock:
             conn.pending[rid] = proc
         msg = {"type": TYPE_EXEC, "id": rid, "cmd": cmd, "cwd": cwd, "login": bool(login), "timeout": timeout}
+        if kernel_input:
+            msg["kernel_input"] = True
         if stdin is not None:
             msg["stdin"] = stdin
         if late is not None and CAPABILITY_LATE_TRACE in conn.capabilities:
@@ -3758,6 +3774,36 @@ def session_finalize(session_id: Optional[str] = None, **_kwargs) -> None:
         forget_session_shells(str(session_id))
 
 
+class KernelChannel:
+    def __init__(self, router, binding, proc):
+        self.router = router
+        self.binding = binding
+        self.proc = proc
+        self.stdout = proc.stdout
+
+    def poll(self):
+        return self.proc.poll()
+
+    def send(self, data: str, *, timeout: float) -> None:
+        deadline = time.monotonic() + timeout
+        conn = self.router._kernel_connection(self.binding, timeout)
+        rid = self.proc.request_id
+        with conn.lock:
+            if conn.pending.get(rid) is not self.proc:
+                raise DeviceError("kernel command is no longer connected")
+        timeout = deadline - time.monotonic()
+        if timeout <= 0:
+            raise TimeoutError("kernel input deadline passed")
+        conn.send({"type": TYPE_KERNEL_INPUT, "id": rid, "data": data},
+                  timeout=min(timeout, SEND_TIMEOUT_S))
+
+    def close(self) -> None:
+        if not self.stdout.closed:
+            if self.poll() is None:
+                self.proc.kill()
+            self.stdout.close()
+
+
 class DeviceRouterEnvironment(BaseEnvironment):
     """The ``device`` terminal backend (section 8.4). Each command goes to the child that the
     session's binding resolution picks: a device shell for a bound session, a lazily created
@@ -3786,6 +3832,42 @@ class DeviceRouterEnvironment(BaseEnvironment):
 
     def _resolve(self) -> Resolution:
         return resolve_current()
+
+    def kernel_binding(self, timeout=0):
+        res = self._resolve()
+        if res.state != STATE_BOUND:
+            return None
+        b = res.binding
+        conn = hub().device(b.device_id)
+        if conn is None and timeout > 0:
+            hub().await_device(b.device_id, timeout=min(timeout, reconnect_wait_seconds()),
+                               known=True, mark_waited_out=False)
+            return self.kernel_binding()
+        if conn is None or conn.version < RESUME_VERSION or CAPABILITY_KERNEL_INPUT not in conn.capabilities:
+            return None
+        return res.session_id, b.generation, b.device_id, conn.user
+
+    def _kernel_connection(self, binding, timeout=0):
+        conn, _ = hub().await_device(binding[2], timeout=min(timeout, reconnect_wait_seconds()),
+                                     known=True, mark_waited_out=False)
+        if conn is None or self.kernel_binding() != binding:
+            raise DeviceError("kernel device binding changed")
+        return conn
+
+    def open_kernel_channel(self, command: str, binding) -> KernelChannel:
+        res = self._resolve()
+        if res.state != STATE_BOUND or (res.session_id, res.binding.generation, res.binding.device_id) != binding[:3]:
+            raise DeviceError("kernel device binding changed")
+        shell = self._shell(res)
+        if isinstance(shell, dict):
+            raise DeviceError("kernel device is not connected")
+        conn = self._kernel_connection(binding)
+        cwd = shell._safe_cwd()
+        proc = hub().start(conn.device_id, cmd=shell._wrap_command(command, cwd), cwd=cwd,
+                           login=not shell._snapshot_ready and not shell._prefer_nonlogin,
+                           timeout=0, stdin=None, kernel_input=True, expected=conn,
+                           owner=exec_owner(), late=_LATE_RECORDER.get())
+        return KernelChannel(self, binding, proc)
 
     def _local_env(self):
         with self._local_lock:

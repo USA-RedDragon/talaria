@@ -62,6 +62,10 @@ class FakeDevice:
         msg = json.loads(text)
         if msg["type"] == "detach":
             self.detached.append(msg["id"])
+        elif msg["type"] == "kernel_input":
+            p = self.procs[msg["id"]]
+            p.stdin.write(msg["data"].encode())
+            p.stdin.flush()
         elif msg["type"] == "exec":
             self.execs.append(msg)
             threading.Thread(target=self._run, args=(msg,), daemon=True).start()
@@ -88,7 +92,8 @@ class FakeDevice:
             return
         args = ["bash"] + (["-l"] if msg["login"] else []) + ["-c", msg["cmd"]]
         p = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             stdin=subprocess.PIPE if msg.get("stdin") is not None else subprocess.DEVNULL,
+                             env=dict(os.environ, HOME=self.conn.home),
+                             stdin=subprocess.PIPE if msg.get("stdin") is not None or msg.get("kernel_input") else subprocess.DEVNULL,
                              start_new_session=True)
         self.procs[msg["id"]] = p
         if msg.get("stdin") is not None:
@@ -105,6 +110,8 @@ class FakeDevice:
         reader = threading.Thread(target=forward, daemon=True)
         reader.start()
         code = p.wait()
+        if msg.get("kernel_input"):
+            p.stdin.close()
         # The command is done when its shell exits, even while a job it left in the background still
         # holds the output pipe (the real device does not wait for that job).
         reader.join(0.2)
@@ -200,6 +207,95 @@ class Base(unittest.TestCase):
     def env(self, local=None):
         return core.DeviceRouterEnvironment(cwd=str(self.placeholder), timeout=30, task_id="t",
                                             local_factory=local or FakeLocal)
+
+
+class KernelChannelTests(Base):
+    def test_input_waits_for_the_same_pending_command_on_resume(self):
+        self.bind()
+        env = self.env()
+        self.addCleanup(env.cleanup)
+        conn = self.device.conn
+        conn.version = 3
+        conn.capabilities = frozenset({"kernel_input"})
+        channel = env.open_kernel_channel("echo ready; exec cat", env.kernel_binding())
+        self.addCleanup(channel.close)
+        self.assertEqual(channel.stdout.readline(), "ready\n")
+        self.hub.detach(conn, resumable=True)
+        waiting = threading.Event()
+        original = self.hub.await_device
+
+        def observe(*args, **kwargs):
+            waiting.set()
+            return original(*args, **kwargs)
+
+        def resume():
+            if waiting.wait(1):
+                self.hub.attach(conn)
+
+        worker = threading.Thread(target=resume)
+        worker.start()
+        with mock.patch.object(self.hub, "await_device", observe):
+            channel.send("after\n", timeout=2)
+        worker.join(2)
+        self.assertEqual(channel.stdout.readline(), "after\n")
+
+    def test_no_resume_after_principal_or_capability_change(self):
+        self.bind()
+        env = self.env()
+        self.addCleanup(env.cleanup)
+        conn = self.device.conn
+        conn.version = 3
+        for change in ("user", "capability"):
+            with self.subTest(change=change):
+                conn.user = "alice"
+                conn.capabilities = frozenset({"kernel_input"})
+                channel = env.open_kernel_channel("echo ready; exec cat", env.kernel_binding())
+                self.addCleanup(channel.close)
+                self.assertEqual(channel.stdout.readline(), "ready\n")
+                self.hub.detach(conn, resumable=True)
+                if change == "user":
+                    conn.user = "other"
+                else:
+                    conn.capabilities = frozenset()
+                self.assertEqual(self.hub.attach(conn), [])
+                self.assertEqual(channel.proc.wait(1), core.EXIT_LOST)
+
+    def test_hub_refuses_streaming_input_without_negotiation(self):
+        with self.assertRaises(core.DeviceError):
+            self.hub.start("d_pc", cmd="true", cwd=str(self.root), login=False,
+                           timeout=0, stdin=None, kernel_input=True)
+        self.assertEqual(self.device.execs, [])
+
+    def test_stream_bound_to_lane_generation_and_pending_command(self):
+        self.bind()
+        env = self.env()
+        self.addCleanup(env.cleanup)
+        self.assertIsNone(env.kernel_binding())
+        conn = self.device.conn
+        conn.capabilities = frozenset({"kernel_input"})
+        self.assertIsNone(env.kernel_binding())
+        conn.version = 3
+        binding = env.kernel_binding()
+        self.assertIsNotNone(binding)
+        self.assertIn("kernel_input", core.CAPABILITIES)
+        env.execute("export CELL_TEST=ready")
+        channel = env.open_kernel_channel('echo "$CELL_TEST"; exec cat', binding)
+        self.addCleanup(channel.close)
+        self.assertEqual(channel.stdout.readline(), "ready\n")
+        channel.send("one\n", timeout=2)
+        self.assertEqual(channel.stdout.readline(), "one\n")
+        self.store.rows["child"] = self.session
+        self.hub.note_parent("child", self.session)
+        self.session = "child"
+        self.assertNotEqual(env.kernel_binding(), binding)
+        with self.assertRaises(core.DeviceError):
+            channel.send("two\n", timeout=2)
+        self.session = "sess-1"
+        self.bind(directory=self.root / "sub")
+        with self.assertRaises(core.DeviceError):
+            channel.send("three\n", timeout=2)
+        channel.close()
+        self.assertEqual(len(self.device.kills), 1)
 
 
 class EnvironmentTests(Base):

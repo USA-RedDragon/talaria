@@ -27,6 +27,7 @@ const (
 	TypeExecHandoff = "exec_handoff"
 	TypeWelcome     = "welcome"
 	TypeExec        = "exec"
+	TypeKernelInput = "kernel_input"
 	TypeKill        = "kill"
 	TypeOutput      = "output"
 	TypeExit        = "exit"
@@ -103,6 +104,7 @@ const (
 	// CapabilityDetach: the device serves TypeDetach.
 	CapabilityDetach      = "detach"
 	CapabilityExecHandoff = TypeExecHandoff
+	CapabilityKernelInput = TypeKernelInput
 	// CapabilityFileRead: the device serves TypeFileStat and TypeFileRead.
 	CapabilityFileRead = "file_read"
 	// CapabilityCreated is retired: devices from v0.32.24 never offer it.
@@ -345,13 +347,14 @@ const MaxHermesImage = 512
 
 // Exec asks the device to run Cmd with the shell in Cwd.
 type Exec struct {
-	Type    string  `json:"type"`
-	ID      string  `json:"id"`
-	Cmd     string  `json:"cmd"`
-	Cwd     string  `json:"cwd"`
-	Login   bool    `json:"login"`
-	Timeout float64 `json:"timeout"`
-	Stdin   *string `json:"stdin,omitempty"`
+	Type        string  `json:"type"`
+	ID          string  `json:"id"`
+	Cmd         string  `json:"cmd"`
+	Cwd         string  `json:"cwd"`
+	Login       bool    `json:"login"`
+	Timeout     float64 `json:"timeout"`
+	Stdin       *string `json:"stdin,omitempty"`
+	KernelInput bool    `json:"kernel_input,omitempty"`
 	// Track is retired with CapabilityCreated; plugins from v0.32.24 never
 	// send it and devices ignore it.
 	Track []string `json:"track,omitempty"`
@@ -364,6 +367,15 @@ type Exec struct {
 	// session. The device keeps it with the command's scope (section 4.13).
 	Owner *Owner `json:"owner,omitempty"`
 }
+
+// KernelInput delivers bytes to the stdin of a streaming Exec.
+type KernelInput struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	Data string `json:"data"`
+}
+
+const MaxKernelInput = 4 << 20
 
 // Owner is who started a command. Chat is the key every agent of a chat
 // shares, By the subagent id of the agent (or the chat key for the chat's

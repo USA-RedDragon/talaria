@@ -35,6 +35,8 @@ func protocolConstants() []shared {
 		{"TypeHello", protocol.TypeHello, []string{"TYPE_HELLO"}},
 		{"TypeWelcome", protocol.TypeWelcome, []string{"TYPE_WELCOME"}},
 		{"TypeExec", protocol.TypeExec, []string{"TYPE_EXEC"}},
+		{"TypeKernelInput", protocol.TypeKernelInput, []string{"TYPE_KERNEL_INPUT"}},
+		{"CapabilityKernelInput", protocol.CapabilityKernelInput, []string{"CAPABILITY_KERNEL_INPUT"}},
 		{"TypeKill", protocol.TypeKill, []string{"TYPE_KILL"}},
 		{"TypeOutput", protocol.TypeOutput, []string{"TYPE_OUTPUT"}},
 		{"TypeExit", protocol.TypeExit, []string{"TYPE_EXIT"}},
