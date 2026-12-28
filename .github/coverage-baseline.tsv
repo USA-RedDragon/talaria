@@ -1,4 +1,4 @@
-assertion/assertion.go	106	88
+assertion/assertion.go	106	89
 cmd/acp.go	29	1
 cmd/acphost.go	57	23
 cmd/autoupdate.go	69	52
@@ -75,7 +75,7 @@ internal/claudeusage/timeline.go	96	86
 internal/config/config.go	113	100
 internal/config/load.go	18	17
 internal/daemonstate/daemonstate.go	17	13
-internal/device/device.go	856	755
+internal/device/device.go	856	753
 internal/device/disk.go	42	40
 internal/device/files.go	202	147
 internal/device/files_unix.go	5	4
