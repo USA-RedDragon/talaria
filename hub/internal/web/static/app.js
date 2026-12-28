@@ -31,7 +31,7 @@
 
   async function api(method, path, body, meta) {
     // X-Hub-Build names the release this page runs, so the hub tells its pages apart.
-    const opts = { method, headers: { "X-CSRF-Token": csrf, "X-Hub-Build": me.version || "" }, credentials: "same-origin" };
+    const opts = { method, headers: { "X-CSRF-Token": csrf, "X-Hub-Build": me.version || "" }, credentials: "same-origin", signal: meta?.signal };
     if (body instanceof FormData) {
       opts.body = body;
     } else if (body instanceof Blob) {
@@ -50,7 +50,8 @@
     let r;
     try {
       r = await fetch(path, opts);
-    } catch (_) {
+    } catch (err) {
+      if (opts.signal?.aborted) throw err;
       net.failed();
       throw cut();
     }

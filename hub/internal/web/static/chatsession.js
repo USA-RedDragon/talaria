@@ -1389,10 +1389,11 @@ window.HubChatSession = (() => {
       async completedReply() {
         const nodes = Array.from(this.log.querySelectorAll(".msg.assistant"));
         const node = nodes.at(-1);
-        const mark = await this.marker.refresh();
+        const mark = await this.marker.refresh(node && !node.dataset.row ? "tail" : "");
         if (!mark?.next_key || !node || node.dataset.row || !this.shown() || !this.log.contains(node)) return;
         try {
-          const page = await api("GET", this.historyUrl("around=" + encodeURIComponent(mark.next_key) + "&before=0&after=" + pageRows));
+          const page = mark.window?.key === mark.next_key ? mark.window :
+            await api("GET", this.historyUrl("around=" + encodeURIComponent(mark.next_key) + "&before=0&after=" + pageRows));
           if (!page?.found || page.has_after || page.rows[0]?.key !== mark.next_key || !this.shown()) return;
           const replies = page.rows.filter(r => r.role === "assistant" && r.text);
           if (replies.length > nodes.length || replies.at(-1) !== page.rows.at(-1)) return;

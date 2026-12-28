@@ -292,6 +292,17 @@ const page = (rows, more) => ({ rows, has_before: !!(more && more.before), has_a
     await new Promise(resolve => setImmediate(resolve));
     assert.deepStrictEqual(keys(c), hasAfter ? [] : ["k2"], "streamed reply needs a verified tail key");
   }
+  for (const hasAfter of [false, true]) {
+    const { c, asked } = make(async () => null);
+    c.marker = { refresh: async (window) => {
+      assert.equal(window, "tail");
+      return {next_key: "k2", window: {...page(rowsOf(2, 1), { after: hasAfter }), key: "k2"}};
+    }, check() {} };
+    c.event("message.delta", { text: "m2" });
+    await c.completedReply();
+    assert.deepStrictEqual(keys(c), hasAfter ? [] : ["k2"]);
+    assert.deepStrictEqual(asked, [], "the combined read must not reread history");
+  }
   // The read marker starts and stops with the panel, a subagent's too, and refreshes when a turn ends.
   {
     const ev = [];

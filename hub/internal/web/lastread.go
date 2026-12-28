@@ -99,53 +99,23 @@ func (ps pageSource) Page(ctx context.Context, cursor string, latest bool) ([]js
 	return rows, next, err
 }
 
-// openingRows keeps a bounded copy of the raw pages already read for one
-// panel opening. Never fetch more pages just to fill the optional window;
-// an oversized or incomplete window falls back to the usual /history URL.
-type openingRows struct {
-	rows  []json.RawMessage
-	bytes int
-	more  bool
-}
-
-func (o *openingRows) add(rows []json.RawMessage, next string) {
-	const maxOpeningBytes = 4 << 20
-	for _, row := range rows {
-		o.bytes += len(row)
-		if o.bytes > maxOpeningBytes {
-			o.rows = nil
-			return
-		}
-	}
-	o.rows = append(rows, o.rows...)
-	o.more = next != ""
-}
-
-func (o *openingRows) window(st readState) *historyJSON {
-	if st.NextRowID == 0 || len(o.rows) == 0 {
-		return nil
-	}
-	all := historyRows(o.rows)
-	if o.more && olderThan(all, st.NextRowID) < historyDefault {
-		return nil
-	}
-	h := historyWindow(all, o.more, hub.ReadKey{RowID: st.NextRowID, Hash: st.NextHash}, anchorAround, historyDefault, historyDefault)
-	if !h.Found {
-		return nil
-	}
-	return &h
-}
-
-func (s *Server) readSource(t readTarget, opening *openingRows) readpos.Source {
+func (s *Server) readPager(t readTarget, opening *openingRows) *pageSource {
 	pager, ok := s.svc.(hub.RowPager)
 	if !ok {
 		return nil
 	}
-	return readpos.NewSource(pageSource{p: pager, t: t, opening: opening}, maxReadPages)
+	return &pageSource{p: pager, t: t, opening: opening}
+}
+
+func (ps *pageSource) source() readpos.Source {
+	if ps == nil {
+		return nil
+	}
+	return readpos.NewSource(ps, maxReadPages)
 }
 
 // readSnapshot resolves where the user is in the chat and fills a readState.
-func (s *Server) readSnapshot(ctx context.Context, cs hub.ChatStore, t readTarget, src readpos.Source) (readState, error) {
+func (s *Server) readSnapshot(ctx context.Context, cs hub.ChatStore, t readTarget, src readpos.Source, opening *openingRows) (readState, error) {
 	out := readState{BackendID: t.backend, SessionID: t.session, SubagentID: t.sub, State: string(readpos.None)}
 	marks, base, err := cs.ChatMarks(ctx, t.user)
 	if err != nil {
@@ -159,6 +129,9 @@ func (s *Server) readSnapshot(ctx context.Context, cs hub.ChatStore, t readTarge
 	out.Key, out.RowID, out.Hash = formatKey(m.ReadKey), m.ReadKey.RowID, m.ReadKey.Hash
 	if src == nil {
 		return out, nil
+	}
+	if opening != nil {
+		opening.seed(m, base)
 	}
 	pos, err := readpos.Resolve(ctx, src, m, base)
 	if err != nil {
@@ -188,17 +161,21 @@ func (s *Server) handleReadGet(w http.ResponseWriter, r *http.Request) {
 	}
 	t := s.readTargetOf(r)
 	var opening *openingRows
-	if r.URL.Query().Get("window") == "1" {
-		opening = &openingRows{}
+	switch r.URL.Query().Get("window") {
+	case "1":
+		opening = &openingRows{before: historyDefault, after: historyDefault}
+	case "tail":
+		opening = &openingRows{after: 50}
 	}
-	st, err := s.readSnapshot(r.Context(), cs, t, s.readSource(t, opening))
+	pager := s.readPager(t, opening)
+	st, err := s.readSnapshot(r.Context(), cs, t, pager.source(), opening)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	var window *historyJSON
 	if opening != nil {
-		window = opening.window(st)
+		window = opening.window(r.Context(), pager, st)
 	}
 	writeJSON(w, http.StatusOK, struct {
 		readState
@@ -222,7 +199,7 @@ func (s *Server) handleReadPut(w http.ResponseWriter, r *http.Request) {
 	}
 	t := s.readTargetOf(r)
 	ctx := r.Context()
-	src := s.readSource(t, nil)
+	src := s.readPager(t, nil).source()
 	accepted, reason := true, ""
 	switch {
 	case body.Unread != nil && *body.Unread:
@@ -282,7 +259,7 @@ func (s *Server) handleReadPut(w http.ResponseWriter, r *http.Request) {
 		errorJSON(w, http.StatusBadRequest, "send a key, unread or mark")
 		return
 	}
-	st, err := s.readSnapshot(ctx, cs, t, src)
+	st, err := s.readSnapshot(ctx, cs, t, src, nil)
 	if err != nil {
 		s.fail(w, err)
 		return

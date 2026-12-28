@@ -451,7 +451,8 @@ const cases = {
       await a.until(`${a.log()}.scrollTop < 3`, "top of the tall reply");
     }
     await fetch(poke + "/finish?text=" + text);
-    await a.until(`performance.getEntriesByType('resource').some(e => e.name.includes('/history?') && e.name.includes('before=0'))`, "completed reply lookup");
+    await a.until(`performance.getEntriesByType('resource').some(e => e.name.includes('/read?window=tail')) && document.querySelector('#log .msg.assistant[data-row="6"][data-key]')`, "completed reply lookup and key binding");
+    assert.equal(await a.ev(`performance.getEntriesByType('resource').filter(e => e.name.includes('/history?') && e.name.includes('before=0')).length`), 0);
     assert.equal(await a.savedRow(), 2);
     if (!tall) assert(await a.gap() < 3, "short chat at bottom");
     let start = await a.ev(`(() => { prior.style.visibility = ''; return document.timeline.currentTime; })()`);

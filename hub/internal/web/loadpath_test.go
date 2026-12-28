@@ -273,7 +273,7 @@ func TestOpeningReadWindowScope(t *testing.T) {
 		at    int64
 		query string
 		want  bool
-	}{{31, "?window=1", false}, {90, "", false}, {91, "?window=1", true}} {
+	}{{90, "", false}, {91, "?window=1", true}} {
 		k := hub.ReadKey{RowID: tc.at, Hash: readpos.Hash(roleAssistant, loadReply, tc.at)}
 		if _, err := e.store.AdvanceRead(t.Context(), userAlice, "pc", "s2", k, false); err != nil {
 			t.Fatal(err)
@@ -286,6 +286,71 @@ func TestOpeningReadWindowScope(t *testing.T) {
 		if status := apiJSON(t, c, http.MethodGet, u+tc.query, "", nil, &got); status != http.StatusOK || got.NextKey != rowKey(roleAssistant, loadReply, tc.at+1) || (got.Window != nil) != tc.want || transcriptCalls(e)-before != 1 {
 			t.Fatalf("read at %d: status %d, next %q, window %v, calls %d", tc.at, status, got.NextKey, got.Window != nil, transcriptCalls(e)-before)
 		}
+	}
+}
+
+func TestReadExtendsOpeningWindowWithoutRewalking(t *testing.T) {
+	t.Parallel()
+	e := setup(t)
+	msgs := make([]map[string]any, 10*gateway.MaxTranscriptPage+30)
+	for i := range msgs {
+		msgs[i] = map[string]any{kRole: roleAssistant, kText: strings.Repeat(loadReply, 175)}
+	}
+	msgs[30][kText], msgs[31][kText] = loadReply, loadReply
+	e.gw.AddSession(&gatewaytest.Session{ID: "s2", Messages: msgs})
+	c := client(t)
+	login(t, e, c)
+	key := hub.ReadKey{RowID: 31, Hash: readpos.Hash(roleAssistant, loadReply, 31)}
+	if _, err := e.store.AdvanceRead(t.Context(), userAlice, "pc", "s2", key, false); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		readJSON
+		Window *historyJSON `json:"window"`
+	}
+	u := e.url + "/api/sessions/pc/s2/read?window=1"
+	if status := apiJSON(t, c, http.MethodGet, u, "", nil, &got); status != http.StatusOK || got.NextKey != rowKey(roleAssistant, loadReply, 32) {
+		t.Fatalf("read: %d %+v", status, got)
+	}
+	if h := got.Window; h == nil || !h.Found || h.Key != got.NextKey || len(h.Rows) != 61 || h.Rows[0].RowID != 2 || !h.HasBefore || !h.HasAfter {
+		t.Fatalf("opening window = %+v", h)
+	}
+	if n := transcriptCalls(e); n != 11 {
+		t.Fatalf("read walked %d pages, want 11", n)
+	}
+}
+
+func TestCompletedReadReturnsHistoryFromSameWalk(t *testing.T) {
+	t.Parallel()
+	e := setup(t)
+	const next = 2500
+	msgs := make([]map[string]any, 10*gateway.MaxTranscriptPage)
+	for i := range msgs {
+		msgs[i] = map[string]any{kRole: roleUser, kText: strings.Repeat(loadReply, 175)}
+	}
+	for _, i := range []int{0, next - 1, len(msgs) - 1} {
+		msgs[i][kRole], msgs[i][kText] = roleAssistant, loadReply
+	}
+	e.gw.AddSession(&gatewaytest.Session{ID: "s2", Messages: msgs})
+	c := client(t)
+	login(t, e, c)
+	key := hub.ReadKey{RowID: 1, Hash: readpos.Hash(roleAssistant, loadReply, 1)}
+	if _, err := e.store.AdvanceRead(t.Context(), userAlice, "pc", "s2", key, false); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		readJSON
+		Window *historyJSON `json:"window"`
+	}
+	u := e.url + "/api/sessions/pc/s2/read?window=tail"
+	if status := apiJSON(t, c, http.MethodGet, u, "", nil, &got); status != http.StatusOK || got.NextKey != rowKey(roleAssistant, loadReply, next) {
+		t.Fatalf("read: %d %+v", status, got)
+	}
+	if h := got.Window; h == nil || !h.Found || h.Key != got.NextKey || len(h.Rows) != 51 || h.Rows[0].RowID != next || !h.HasBefore || !h.HasAfter {
+		t.Fatalf("tail window = %+v", h)
+	}
+	if n := transcriptCalls(e); n != 10 {
+		t.Fatalf("read walked %d pages, want 10", n)
 	}
 }
 

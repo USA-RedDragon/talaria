@@ -15,7 +15,7 @@ window.HubReadMarker = (() => {
     const url = "/api/sessions/" + encodeURIComponent(backend) + "/" + encodeURIComponent(session) + "/read" +
       (subagent ? "?subagent=" + encodeURIComponent(subagent) : "");
     let generation = 0, active = false, saving = false, frame = 0, mark, pending = [];
-    let events, lastFrame = 0, loading = false;
+    let events, lastFrame = 0, reading;
     const since = new Map();
     function pause() {
       cancelAnimationFrame(frame);
@@ -38,7 +38,7 @@ window.HubReadMarker = (() => {
       for (const name of ["blur", "pagehide"]) window.addEventListener(name, pause, opts);
       for (const name of ["focus", "pageshow"]) window.addEventListener(name, check, opts);
       document.addEventListener("visibilitychange", () => document.hidden ? pause() : check(), opts);
-      return refresh(withWindow);
+      return refresh(withWindow ? "1" : "");
     }
     function visible(node, bounds) {
       if (!node?.isConnected) return false;
@@ -100,29 +100,31 @@ window.HubReadMarker = (() => {
         if (g === generation) { saving = false; since.clear(); check(); }
       }
     }
-    async function refresh(withWindow = false) {
+    async function refresh(window = "") {
       if (!active) return;
       const g = ++generation;
-      loading = true;
+      reading?.abort();
+      const request = reading = new AbortController();
       saving = false;
       try {
-        const result = await api("GET", withWindow ? url + (subagent ? "&" : "?") + "window=1" : url);
+        const result = await api("GET", window ? url + (subagent ? "&" : "?") + "window=" + window : url, undefined, {signal: request.signal});
         if (g !== generation) return;
         const initial = !mark;
-        mark = result;
-        if (initial) await open(mark);
-        // Opening rows are not part of the long-lived read marker.
-        delete result.window;
+        const {window: _, ...state} = result;
+        mark = state;
+        if (initial) await open(window === "1" ? result : state);
         check();
-        return mark;
+        if (g === generation) return result;
       } catch (_) { /* Offline: do not advance an unknown position. */ }
-      finally { if (g === generation) loading = false; }
+      finally { if (reading === request) reading = null; }
     }
     function stop() {
       active = false;
       panels.delete(panel);
       if (focused === panel) focus([...panels].at(-1));
       generation++;
+      reading?.abort();
+      reading = null;
       events?.abort();
       pause();
       mark = null;
@@ -132,7 +134,9 @@ window.HubReadMarker = (() => {
       if (d.backend_id !== backend || d.session_id !== session || (d.subagent_id || "") !== (subagent || "")) return;
       if (d.client_id === client || (mark?.seen_at && d.seen_at && d.seen_at < mark.seen_at)) return;
       generation++;
-      loading = saving = false;
+      reading?.abort();
+      reading = null;
+      saving = false;
       pause();
       const initial = !mark;
       mark = d;
@@ -140,7 +144,7 @@ window.HubReadMarker = (() => {
       if (initial) await open(mark);
       check();
     }
-    const panel = {start, stop, check, refresh, changed, pause, reconnect: () => { if (!loading && !saving) refresh(); }};
+    const panel = {start, stop, check, refresh, changed, pause, reconnect: () => { if (!reading && !saving) refresh(); }};
     return panel;
   }
   marker.changed = d => {

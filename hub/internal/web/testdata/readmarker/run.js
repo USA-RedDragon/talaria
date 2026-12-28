@@ -155,6 +155,30 @@ test("reconnecting refreshes a child's own position, not the main chat", async (
   marker.stop();
 });
 
+test("a read push supersedes an in-flight mobile reconnect read", async () => {
+  const f = fixture(), hub = f.window.HubReadMarker;
+  let reads = 0, signal, finish;
+  const marker = hub({...f.options, api: (method, path, body, meta) => {
+    if (method !== "GET" || ++reads === 1) return f.options.api(method, path, body);
+    signal = meta?.signal;
+    return new Promise(resolve => { finish = resolve; });
+  }});
+  await marker.start();
+  f.document.hidden = true;
+  f.document.dispatchEvent(new Event("visibilitychange"));
+  f.document.hidden = false;
+  f.document.dispatchEvent(new Event("visibilitychange"));
+  hub.reconnect();
+  hub.reconnect();
+  assert.equal(reads, 2, "keep one reconnect walk in flight");
+  hub.changed({...f.mark, client_id: "other", key: "key2", next_key: ""});
+  assert.equal(signal?.aborted, true, "cancel the superseded transcript walk");
+  finish({...f.mark});
+  await f.advance(1300);
+  assert.equal(f.calls.length, 0, "a stale reconnect result must not start another dwell");
+  marker.stop();
+});
+
 test("the focused panel alone advances when parent and child are both visible", async () => {
   const f = fixture();
   const parent = f.window.HubReadMarker(f.options);
