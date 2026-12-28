@@ -303,7 +303,7 @@ window.HubChatView = (() => {
     // reasoning adds to the turn's thinking block. A stored row's thinking
     // (fresh) starts a block of its own when anything came after the last
     // one, so the log keeps the order the steps happened in.
-    reasoning(text, fresh) {
+    reasoning(text, fresh, streamed) {
       const { el } = this.env;
       const tn = this.ensureTurn();
       if (tn.reasoning && fresh && tn.reasoning !== this.lastNode()) tn.reasoning = null;
@@ -314,7 +314,20 @@ window.HubChatView = (() => {
         tn.reasoning = this.add(d);
         tn.text = null;
       }
-      this.follow(() => { tn.reasoning.lastChild.textContent += text; });
+      const block = tn.reasoning;
+      const body = block.lastChild;
+      if (streamed && !this.filling && block.open && body.isConnected && !body.followQueued) {
+        const top = body.scrollTop;
+        const pinned = body.scrollHeight - body.clientHeight - top < 1;
+        body.followQueued = true;
+        requestAnimationFrame(() => {
+          body.followQueued = false;
+          if (pinned && this.turn === tn && tn.reasoning === block && !tn.text && block.open && body.isConnected && body.scrollTop === top) {
+            body.scrollTop = body.scrollHeight;
+          }
+        });
+      }
+      this.follow(() => { body.textContent += text; });
       if (this.answers) this.answers.text("think", text, true);
     }
 
@@ -804,7 +817,7 @@ window.HubChatView = (() => {
     draw(kind, p) {
       const { el } = this.env;
       switch (kind) {
-        case "reasoning.delta": this.reasoning(p.text || ""); return true;
+        case "reasoning.delta": this.reasoning(p.text || "", false, true); return true;
         case "reasoning.available":
           if (!this.ensureTurn().reasoning) { this.reasoning(p.text || ""); this.ui.closeUnlessKept(this.turn.reasoning); }
           return true;
