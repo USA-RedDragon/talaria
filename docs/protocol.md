@@ -491,6 +491,8 @@ The device writes the decoded UTF-8 bytes to the command's stdin in order. It do
 
 The command uses the usual cwd checks, owner, scope and `kill`. Its exec timeout is off; the plugin manages request deadlines without imposing a deadline on the whole kernel. The command is not spooled: neither the input stream nor its command is recoverable after a device daemon restart. On a resumable leg drop or in-place handoff, the daemon can keep an existing stream for the usual grace period. Only a successor leg that negotiates `kernel_input` and names the command in `resume` takes ownership. A successor that names it without the capability gets exit 255; a command that is omitted or runs out of grace is killed. The daemon may finish writes it already queued while disconnected; stdin has no offset or replay and the plugin MUST NOT retry input of uncertain delivery automatically. Output resumes with the normal output offset.
 
+On Linux the plugin can also use a negotiated stream to follow a background job. Only the reader is a streaming command. The job still writes the same log, PID and exit files independently. After a ready line the plugin sends those paths and the last committed byte offset once. The Python 3 reader watches the log with inotify and the wrapper with a pidfd. It emits JSON lines containing the start and end byte offsets, exit code (null while running) and UTF-8 text. It holds back an incomplete character until more bytes arrive or the job exits. Restart stops only the reader; the successor reads from the checkpoint offset. Without the capability, on an unsupported host, or if the reader fails, the gateway resumes ordinary log and status probes without starting the job again.
+
 ## 5. Gateway leg and the chat splice
 
 ### 5.1 Legs

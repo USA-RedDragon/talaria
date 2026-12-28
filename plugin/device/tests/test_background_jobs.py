@@ -96,6 +96,79 @@ class BackgroundJobRestartTests(Base):
         (job,) = [m for m in self.device.execs if m.get("late_trace_durable")]
         self.assertIn("nohup bash", job["cmd"])
 
+    def enable_watch(self):
+        if sys.platform != "linux" or not hasattr(self.pr.ProcessRegistry, "_read_env_watch"):
+            self.skipTest("requires Linux and a registry with process watches")
+        self.device.conn.version = 3
+        self.device.conn.capabilities = frozenset({"kernel_input"})
+
+    def test_a_stuck_watch_falls_back_without_relaunching_the_job(self):
+        self.enable_watch()
+        watcher = core.job_watch
+        with mock.patch.object(watcher, "COMMAND", "exec sleep 20"), \
+                mock.patch.object(watcher, "START_TIMEOUT", 0.25):
+            session = self.spawn(self.registry(), "echo x >> runs; printf tail; exit 7")
+            self.assertTrue(session._completion_event.wait(3))
+        self.assertEqual((session.output_buffer, session.exit_code), ("tail", 7))
+        self.assertEqual((self.root / "runs").read_text(), "x\n")
+        (stream,) = [m for m in self.device.execs if m.get("kernel_input")]
+        self.assertIn(stream["id"], self.device.kills)
+        self.assertTrue(any("kill -0" in m["cmd"] for m in self.device.execs))
+
+    def test_streams_a_live_log_and_exit_without_status_commands(self):
+        self.enable_watch()
+        gate = self.root / "gate"
+        gate.touch()
+        registry = self.registry()
+        session = self.spawn(registry, "printf 'one\\n'; while test -f gate; do sleep .05; done; printf 'hé'; exit 4")
+        try:
+            self.assertTrue(wait_until(lambda: session.output_buffer == "one\n", 4))
+            self.assertFalse(session.exited)
+        finally:
+            gate.unlink()
+        self.assertTrue(session._completion_event.wait(5))
+        self.assertEqual((session.exit_code, session.output_buffer, session.env_offset), (4, "one\nhé", 7))
+        self.assertFalse([m["id"] for m in self.device.execs if "kill -0" in m["cmd"]])
+        self.assertEqual(sum(bool(m.get("kernel_input")) for m in self.device.execs), 1)
+
+    def test_handoff_continues_at_the_last_complete_utf8_byte(self):
+        self.enable_watch()
+        old = self.registry()
+        gate = self.root / "gate"
+        gate.touch()
+        session = self.spawn(old, r"printf 'first\303'; while test -f gate; do sleep .05; done; printf '\251end'; exit 9")
+        try:
+            self.assertTrue(wait_until(lambda: session.output_buffer == "first", 5))
+            self.assertEqual(old.hand_off_for_restart(["device"]), 1)
+            self.assertEqual(json.loads(self.checkpoint.read_text())[0]["reattach"]["offset"], 5)
+            self.assertFalse(session._reader_thread.is_alive())
+            self.assertEqual(len(self.device.kills), 1)
+        finally:
+            gate.unlink()
+        new = self.next_gateway()
+        resumed = new.get(session.id)
+        self.assertTrue(resumed._completion_event.wait(10))
+        self.assertEqual((resumed.output_buffer, resumed.env_offset, resumed.exit_code), ("firstéend", 10, 9))
+        self.assertEqual(self.completions(old), [])
+        self.assertEqual([e["output"] for e in self.completions(new)], ["firstéend"])
+        self.assertFalse([m["id"] for m in self.device.execs if "kill -0" in m["cmd"]])
+
+    def test_a_failed_reader_replays_only_the_uncommitted_tail(self):
+        self.enable_watch()
+        gate = self.root / "gate"
+        gate.touch()
+        session = self.spawn(self.registry(), "printf begin; while test -f gate; do sleep .05; done; printf end; exit 8")
+        try:
+            self.assertTrue(wait_until(lambda: session.output_buffer == "begin", 5))
+            (stream,) = [m for m in self.device.execs if m.get("kernel_input")]
+            self.device.procs[stream["id"]].kill()
+            self.assertTrue(wait_until(lambda: any("kill -0" in m["cmd"] for m in self.device.execs), 5))
+        finally:
+            gate.unlink()
+        self.assertTrue(session._completion_event.wait(5))
+        self.assertEqual((session.output_buffer, session.env_offset, session.exit_code), ("beginend", 8, 8))
+        self.assertEqual(sum("nohup bash" in m["cmd"] for m in self.device.execs), 1)
+
     def test_the_probes_are_not_refused_by_the_device(self):
         """Hermes probes from "/", which is outside the device's roots: no probe may be refused,
         or the job reads as unreachable and then as lost."""

@@ -322,6 +322,7 @@ def _load_sibling(module_name: str, file_name: str):
 
 
 assertion = _load_sibling("hermes_device_assertion", "assertion.py")
+job_watch = _load_sibling("hermes_device_job_watch", "job_watch.py")
 
 
 # --- settings ---------------------------------------------------------------------------------
@@ -696,6 +697,11 @@ class DeviceProcess:
         self.late_durable = False
         self._lock = threading.Lock()
         self._exit_writers: list[int] = []
+        self._output_wake: Optional[Callable[[], None]] = None
+
+    def watch_output(self, wake: Optional[Callable[[], None]]) -> None:
+        with self._lock:
+            self._output_wake = wake
 
     def feed(self, data: str) -> bool:
         """Queue output, or report that admitting it would exceed the command's backlog limit."""
@@ -767,6 +773,8 @@ class DeviceProcess:
         self._close_pipe_locked()
         self._returncode = self._exit
         self._done.set()
+        if self._output_wake is not None:
+            self._output_wake()
         writers, self._exit_writers = self._exit_writers, []
         return writers
 
@@ -802,6 +810,8 @@ class DeviceProcess:
             self._pipe_failed()
             return
         with self._lock:
+            if self._output_wake is not None:
+                self._output_wake()
             self._write_offset += n
             self._queued_bytes -= n
             if self._write_offset == len(data):
@@ -3853,6 +3863,20 @@ class DeviceRouterEnvironment(BaseEnvironment):
         if conn is None or self.kernel_binding() != binding:
             raise DeviceError("kernel device binding changed")
         return conn
+
+    def open_process_watch(self, files, offset, wake):
+        binding = self.kernel_binding()
+        if binding is None:
+            return None
+        conn = self._kernel_connection(binding)
+        if conn.os != "linux":
+            return None
+        channel = self.open_kernel_channel(job_watch.COMMAND, binding)
+        try:
+            return job_watch.JobWatch(channel, files, offset, wake)
+        except Exception:
+            channel.close()
+            raise
 
     def open_kernel_channel(self, command: str, binding) -> KernelChannel:
         res = self._resolve()
