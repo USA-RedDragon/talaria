@@ -272,6 +272,7 @@ type Gateway struct {
 	receiptFences map[string]string
 
 	notReady   bool
+	readyGate  <-chan struct{}
 	loseAnswer bool
 	loseMethod string // the method whose next answer is lost; prompt.submit when empty
 	crash      bool
@@ -1048,6 +1049,23 @@ func (g *Gateway) ExpireLogins() {
 	g.cookies = map[string]bool{}
 }
 
+func waitReadyGate(ctx context.Context, gate <-chan struct{}) {
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+		}
+	}
+}
+
+func (g *Gateway) HoldReady() func() {
+	gate := make(chan struct{})
+	g.mu.Lock()
+	g.readyGate = gate
+	g.mu.Unlock()
+	return sync.OnceFunc(func() { close(gate) })
+}
+
 func (g *Gateway) ws(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Origin") != "http://"+r.Host || r.URL.Query().Get("native_dial") != "browser" {
 		http.Error(w, "native ticket dial from a non-loopback peer", http.StatusForbidden)
@@ -1076,6 +1094,7 @@ func (g *Gateway) ws(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	g.conns[c] = true
 	g.opened++
+	gate := g.readyGate
 	g.mu.Unlock()
 	defer func() {
 		g.mu.Lock()
@@ -1086,6 +1105,7 @@ func (g *Gateway) ws(w http.ResponseWriter, r *http.Request) {
 		g.mu.Unlock()
 		_ = ws.CloseNow()
 	}()
+	waitReadyGate(r.Context(), gate)
 	c.send(r.Context(), map[string]any{kJSONRPC: jsonRPCVersion, kMethod: kEvent, kParams: map[string]any{
 		"type": gateway.ReadyEvent, kPayload: map[string]any{"session_authority": true, kReplayEpoch: "x"}}})
 	for {

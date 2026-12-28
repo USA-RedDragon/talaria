@@ -140,7 +140,7 @@ func (d *Dialer) DialSuccessor(ctx context.Context, host string, port int, onEve
 	if host == "" || port <= 0 {
 		return d.Dial(ctx, onEvent)
 	}
-	return d.At(net.JoinHostPort(host, strconv.Itoa(port))).Dial(ctx, onEvent)
+	return d.At(net.JoinHostPort(host, strconv.Itoa(port))).dial(ctx, onEvent, RestartBudget)
 }
 
 // RestartBudget is the longest a Hermes restart keeps a call from being
@@ -187,12 +187,16 @@ const maxFrame = 64 << 20
 // Webapp's ticket gate, never to its loopback-only native gate. onEvent gets every event notification in the order the gateway
 // sent them, on the connection's reader goroutine.
 func (d *Dialer) Dial(ctx context.Context, onEvent func(Event)) (*Client, error) {
+	return d.dial(ctx, onEvent, readyTimeout)
+}
+
+func (d *Dialer) dial(ctx context.Context, onEvent func(Event), waitReady time.Duration) (*Client, error) {
 	for attempt := 1; ; attempt++ {
 		conn, err := d.dialRaw(ctx, "&"+SuccessorHintQuery)
 		if err != nil {
 			return nil, err
 		}
-		c, err := newClient(ctx, conn, onEvent)
+		c, err := newClient(ctx, conn, onEvent, waitReady)
 		if err == nil || attempt >= maxTicketRedials || !ticketRefused(err) || ctx.Err() != nil {
 			return c, err
 		}
@@ -440,10 +444,10 @@ func (c *Client) SetStallAfter(d time.Duration) {
 	c.stallAfter = d
 }
 
-func newClient(ctx context.Context, conn *websocket.Conn, onEvent func(Event)) (*Client, error) {
+func newClient(ctx context.Context, conn *websocket.Conn, onEvent func(Event), waitReady time.Duration) (*Client, error) {
 	c := &Client{conn: conn, onEvent: onEvent, pending: map[int64]waiter{}, done: make(chan struct{}),
 		stallAfter: DefaultStallAfter}
-	readyCtx, cancel := context.WithTimeout(ctx, readyTimeout)
+	readyCtx, cancel := context.WithTimeout(ctx, waitReady)
 	defer cancel()
 	var ready struct {
 		Type    string `json:"type"`

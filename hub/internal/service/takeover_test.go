@@ -37,6 +37,11 @@ const (
 
 func newTakeover(t *testing.T) *takeover {
 	t.Helper()
+	return takeoverWithOptions(t, service.Options{})
+}
+
+func takeoverWithOptions(t *testing.T, opts service.Options) *takeover {
+	t.Helper()
 	old := gatewaytest.New(hubName, "pw")
 	next := gatewaytest.New(hubName, "pw")
 	front := gatewaytest.NewFront(old)
@@ -59,7 +64,7 @@ func newTakeover(t *testing.T) *takeover {
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(cfg.Backends, groups{}, service.Options{})
+	svc := service.New(cfg.Backends, groups{}, opts)
 	t.Cleanup(svc.Close)
 	return &takeover{old: old, next: next, front: front, svc: svc}
 }
@@ -223,6 +228,48 @@ func TestTakeoverMovesTheStreamWithoutAGapOrASnapshot(t *testing.T) {
 	}
 }
 
+func TestTakeoverWaitsForAuthenticatedSuccessorRecovery(t *testing.T) {
+	t.Parallel()
+	tk := takeoverWithOptions(t, service.Options{CallTimeout: time.Second})
+	release := tk.next.HoldReady()
+	defer release()
+	ch, stop, err := tk.svc.Attach(t.Context(), userAlice, backendPC, sIdle, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	next(t, ch)
+	tk.old.HandOver(tk.next, true)
+	deadline := time.Now().Add(5 * time.Second)
+	for tk.next.Opened() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("no authenticated successor upgrade")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	<-time.After(11 * time.Second)
+	release()
+	deadline = time.Now().Add(5 * time.Second)
+	for tk.old.ConnCount() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("kept carrier instead of promoting authenticated successor")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if tk.old.Opened() != 1 || tk.next.Opened() != 1 {
+		t.Fatal("redialed during recovery")
+	}
+	assertSuccessorEvent(t, tk, ch)
+}
+
+func assertSuccessorEvent(t *testing.T, tk *takeover, ch <-chan hub.Event) {
+	t.Helper()
+	tk.next.Publish(sIdle, "session.updated", map[string]any{"title": "Renamed"})
+	if e := next(t, ch); e.Kind != "session.updated" {
+		t.Fatalf("after recovery got %s", e.Kind)
+	}
+}
+
 // The successor_ready hint names the next pod; the hub dials it there,
 // not through the Service, which still routes to the old pod (whose relay
 // would close the socket again when its window ends).
@@ -244,10 +291,7 @@ func TestTakeoverDialsTheNextGatewayAtItsAddress(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	tk.next.Publish(sIdle, "session.updated", map[string]any{"title": "Renamed"})
-	if e := next(t, ch); e.Kind != "session.updated" {
-		t.Fatalf("after the move got %s", e.Kind)
-	}
+	assertSuccessorEvent(t, tk, ch)
 }
 
 // A gateway that closes the socket instead of hinting (no patch 0155, or

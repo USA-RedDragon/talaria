@@ -132,13 +132,19 @@ func (b *backend) handover(old *gateway.Client, to gateway.SuccessorReady) {
 		return
 	}
 	b.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), b.svc.opts.CallTimeout)
+	budget := b.svc.opts.CallTimeout
+	if to.Host != "" && to.Port > 0 {
+		budget = gateway.RestartBudget
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	onEvent, set := b.events()
 	c, err := sd.DialSuccessor(ctx, to.Host, to.Port, onEvent)
 	if err != nil && to.Host != "" {
 		b.log.Warn("dial the gateway that took over at its address, trying the backend URL", "error", err.Error())
 		onEvent, set = b.events()
-		c, err = sd.DialSuccessor(ctx, "", 0, onEvent)
+		fallback, stop := context.WithTimeout(ctx, b.svc.opts.CallTimeout)
+		c, err = sd.DialSuccessor(fallback, "", 0, onEvent)
+		stop()
 	}
 	cancel()
 	if err != nil {

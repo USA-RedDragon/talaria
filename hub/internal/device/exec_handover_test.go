@@ -5,8 +5,11 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -35,7 +38,7 @@ func TestExecRejectsSupersededDialBeforeDeviceHello(t *testing.T) {
 	t.Cleanup(next.Close)
 	front := gatewaytest.NewFront(old)
 	t.Cleanup(front.Close)
-	srv, plugin, svc := execHandoverHub(t, front, next, 1)
+	srv, plugin, svc := execHandoverHub(t, front, next, 1, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	_, initial := svc.DeviceExecSuccessor(backendID)
@@ -157,7 +160,12 @@ func runStandbySwitch(t *testing.T, devices int, mode standbyMode) {
 		ready <- err == nil && string(frame) == `{"type":"standby_ready"}`
 	}), false)
 	t.Cleanup(next.Silence())
-	srv, plugin, _ := execHandoverHub(t, front, next, devices+1)
+	out, err := os.CreateTemp(t.TempDir(), "handover")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = out.Close() })
+	srv, plugin, _ := execHandoverHub(t, front, next, devices+1, slog.New(slog.NewTextHandler(out, nil)))
 	plugin.RefuseNextStandby.Store(mode == standbyStarting)
 	before := make([]*websocket.Conn, devices)
 	for i := range devices {
@@ -214,6 +222,15 @@ func runStandbySwitch(t *testing.T, devices int, mode standbyMode) {
 		want = 0
 	}
 	assertSuccessorExecLegs(t, plugin, devices+1, takeover, want)
+	logs, err := os.ReadFile(out.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for event, count := range map[string]int{"exec preconnect start": devices, "exec standby open": devices, "exec standby promote": want} {
+		if got := strings.Count(string(logs), `level=INFO msg="`+event+`"`); got != count {
+			t.Errorf("%s: got %d records, want %d", event, got, count)
+		}
+	}
 }
 
 func TestExecLegsReopenOnSuccessorWhileServiceStillRoutesToCarrier(t *testing.T) {
@@ -248,7 +265,7 @@ func TestExecLegsReopenOnSuccessorWhileServiceStillRoutesToCarrier(t *testing.T)
 	releaseTickets := next.Silence()
 	t.Cleanup(releaseTickets)
 
-	srv, plugin, _ := execHandoverHub(t, front, next, devices)
+	srv, plugin, _ := execHandoverHub(t, front, next, devices, nil)
 	before := make([]*websocket.Conn, devices)
 	for i := range devices {
 		before[i], _, _ = dial(t, &replica{url: srv.URL}, execRoute, execHandoverToken(i))
@@ -314,7 +331,7 @@ func TestExecRequestWaitsForServiceToReachSuccessorWithoutHint(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusForbidden)
 	}), false)
-	srv, plugin, _ := execHandoverHub(t, front, next, 1)
+	srv, plugin, _ := execHandoverHub(t, front, next, 1, nil)
 	old.HandOver(next, false)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 24*time.Second)
@@ -344,7 +361,7 @@ func TestExecRequestWaitsForServiceToReachSuccessorWithoutHint(t *testing.T) {
 	assertSuccessorExecLegs(t, plugin, 1, ready, 0)
 }
 
-func execHandoverHub(t *testing.T, front *gatewaytest.Front, next *gatewaytest.Gateway, devices int) (*httptest.Server, *devicetest.Plugin, *service.Service) {
+func execHandoverHub(t *testing.T, front *gatewaytest.Front, next *gatewaytest.Gateway, devices int, logger *slog.Logger) (*httptest.Server, *devicetest.Plugin, *service.Service) {
 	t.Helper()
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -363,7 +380,7 @@ func execHandoverHub(t *testing.T, front *gatewaytest.Front, next *gatewaytest.G
 	}
 	dialer := gateway.NewDialer(gateway.Credentials{BaseURL: b.URL, Provider: b.Provider, Username: b.Username, Password: b.Password})
 	dev, err := device.New(device.Options{Access: svc, Sessions: svc, Backends: backends, Dialers: map[string]device.Dialer{backendID: dialer},
-		ExecSuccessor: svc.DeviceExecSuccessor, Key: key})
+		ExecSuccessor: svc.DeviceExecSuccessor, Key: key, Logger: logger})
 	if err != nil {
 		t.Fatal(err)
 	}

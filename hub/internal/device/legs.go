@@ -69,6 +69,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, d hub.Device, leg
 		return
 	}
 	var up *websocket.Conn
+	started := time.Now()
 	var exec execHop
 	var err error
 	if legName == assertion.LegExec {
@@ -103,6 +104,9 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, d hub.Device, leg
 	l := s.newLeg(r.Context(), d, legName, down, up)
 	s.log.Info("device leg open", "leg", legName, "device", d.ID, "backend", d.BackendID)
 	l.exec = exec
+	if exec.first != nil {
+		s.log.Info("exec standby promote", "backend", d.BackendID, "device", d.Name, "took", time.Since(started).Round(time.Millisecond))
+	}
 	carry(l)
 }
 

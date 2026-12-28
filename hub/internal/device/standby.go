@@ -109,10 +109,13 @@ func (l *leg) offerStandby(target, addr string, changed <-chan struct{}) {
 		s.mu.Unlock()
 	}()
 	for {
+		started := time.Now()
+		s.log.Info("exec preconnect start", "backend", key.backend, "device", key.name)
 		up := l.openStandby(target, addr, changed)
 		if up == nil {
 			return
 		}
+		s.log.Info("exec standby open", "backend", key.backend, "device", key.name, "took", time.Since(started).Round(time.Millisecond))
 		go l.signalStandby()
 		select {
 		case offer <- up:

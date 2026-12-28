@@ -70,8 +70,14 @@ def _path(hub: Any) -> Optional[Path]:
     return hub._state_path.with_name(FILE_NAME) if hub._state_path else None
 
 
+def replacement_counts() -> tuple[int, int]:
+    devices = _core().hub().devices()
+    return sum(conn.standby_until > conn.loop.time() for conn in devices), len(devices)
+
+
 def replacements_ready() -> bool:
-    return all(conn.standby_until > conn.loop.time() for conn in _core().hub().devices())
+    acknowledged, total = replacement_counts()
+    return acknowledged == total
 
 
 def prepare() -> None:
