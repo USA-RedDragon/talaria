@@ -67,8 +67,8 @@ func TestListLookupAgainstSource(t *testing.T) {
 		"gateway/session_controls.py": {"session_ids=params.get('session_ids'))"},
 		"gateway/session_listing.py": {
 			"MAX_SESSION_IDS = " + strconv.Itoa(gateway.MaxSessionIDs),
-			"candidates = _asked_candidates(authority, actor, store, session_ids, rule)",
-			"def _asked_candidates(authority, actor, store, session_ids, rule=None):",
+			"candidates = _asked_candidates(authority, actor, store, session_ids, rule, own_profile=own_profile)",
+			"def _asked_candidates(authority, actor, store, session_ids, rule=None, *, own_profile=None):",
 			"if (params.get('scope') != 'stored' or not isinstance(ids, list) or not 1 <= len(ids) <= MAX_SESSION_IDS",
 			"if any(key in params for key in ('cursor', 'query', 'workspace', 'title')):",
 		},

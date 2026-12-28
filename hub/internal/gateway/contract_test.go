@@ -385,8 +385,9 @@ func contract() map[string][]string {
 			"raise AuthorityRefusal('process_not_found')",
 			`if kind == 'subagents':
         return partial(_finished_roster, authority, target,
-                       [subagent_row(record) for record in records], params)`,
-			"kept = finished_subagents(store, list(conversation), active, scope=target, limit=limit, after=cursor)",
+                       [subagent_row(record) for record in records], params, generation)`,
+			`kept = finished_subagents(store, list(conversation), active, scope=target, limit=limit, after=cursor,
+                                          on_read_error=read_errors.append, cached_rows=read_rows)`,
 			`finished, total, after = kept
     return {'subagents': rows, 'delegations': [], 'finished': finished, 'finished_total': total, 'finished_next': after}`,
 			`return partial(_retained_rows, authority, physical_target(authority, ref), keys, owners, rows, params)`,
