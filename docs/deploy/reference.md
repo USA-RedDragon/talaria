@@ -57,7 +57,7 @@ TALARIA_SEARXNG=1
 
 # --- Images ---
 # Another agent image, such as one you built or loaded (the default is pinned by digest)
-# TALARIA_HERMES_IMAGE=ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t215
+# TALARIA_HERMES_IMAGE=ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t216
 
 # --- Time zone of schedules and the agent's clock (IANA name, such as Europe/Berlin). Empty: UTC
 TZ=
@@ -99,7 +99,7 @@ type: application
 version: 0.4.1
 # The talaria-hub release that images.hub pins, without its v (deploy/hack/check-sync.sh checks it; deploy/hack/pin.sh
 # and the release workflows move both)
-appVersion: "0.26.227"
+appVersion: "0.26.228"
 home: https://github.com/USA-RedDragon/talaria
 sources:
   - https://github.com/USA-RedDragon/talaria
@@ -174,13 +174,13 @@ telegram:
   existingSecret: ""
 
 images:
-  hub: ghcr.io/usa-reddragon/talaria-hub:v0.26.227@sha256:87d299535160bede3d153ee134cab75e76a04e06ba8cc4335110a690c3f70d1a
+  hub: ghcr.io/usa-reddragon/talaria-hub:v0.26.228@sha256:92ab9e36f17fa1785d66391e52015a7d0900e16fc7a88cc4ca3385a0fdefa26e
   # -- Talaria Hermes: Hermes Agent with the Talaria patches (https://usa-reddragon.github.io/talaria/deploy/images.html)
-  hermes: ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t215@sha256:a5754afb42ab269d760e224e9c155d2d10266607eeb34d5b8f239436b04f9cc6
-  device: ghcr.io/usa-reddragon/talaria:v0.32.82@sha256:7b27eb92b53c473af0c44d84efd4f88d395d6753385f714b5a5dd7374626b718
+  hermes: ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t216@sha256:11fc7aa607dd812f6bae3c8662fd0004d8bc36252e4da71a1511dd6c5e9819e1
+  device: ghcr.io/usa-reddragon/talaria:v0.32.83@sha256:3a3de48c904693c82e6735103dc27d6f0d7bb3ff46b46dc507fe2bc16d7ee8b1
   # -- The binary's file name at the root of the device image, for the image volume; "hermes-device" before v0.26.0
   deviceBinary: talaria
-  sandbox: ghcr.io/usa-reddragon/talaria-sandbox:v0.32.82@sha256:5937d4e9aaa921d84a230db5a6dbbcbcc2136b715f87c174d5acf38c65316ae0
+  sandbox: ghcr.io/usa-reddragon/talaria-sandbox:v0.32.83@sha256:d2a7813a0fb0f39d0666e5448a23ca909ff69ee12174b5519a8bb95c8805fdbc
   # -- SearXNG, the agent's web search (searxng below)
   searxng: docker.io/searxng/searxng:2026.11.13-8a53a6aa5@sha256:82b222dd1854c43241874874fbc985006556230804dc819ef2a639eeb574d0e2
   pullPolicy: IfNotPresent
@@ -322,9 +322,9 @@ Every install pulls these, pinned by digest. [Images](images.md) says what each 
 docker.io/library/caddy:2.10-alpine
 docker.io/ollama/ollama:0.40.16
 docker.io/searxng/searxng:2026.11.13-8a53a6aa5
-ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t215
-ghcr.io/usa-reddragon/talaria-hub:v0.26.227
-ghcr.io/usa-reddragon/talaria-sandbox:v0.32.82
-ghcr.io/usa-reddragon/talaria:v0.32.82
+ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t216
+ghcr.io/usa-reddragon/talaria-hub:v0.26.228
+ghcr.io/usa-reddragon/talaria-sandbox:v0.32.83
+ghcr.io/usa-reddragon/talaria:v0.32.83
 ```
 <!-- /docgen:output -->

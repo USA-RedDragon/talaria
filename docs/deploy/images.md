@@ -11,10 +11,10 @@ sandbox or the agent image moves these pins on `main` by itself and publishes a 
 docker.io/library/caddy:2.10-alpine
 docker.io/ollama/ollama:0.40.16
 docker.io/searxng/searxng:2026.11.13-8a53a6aa5
-ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t215
-ghcr.io/usa-reddragon/talaria-hub:v0.26.227
-ghcr.io/usa-reddragon/talaria-sandbox:v0.32.82
-ghcr.io/usa-reddragon/talaria:v0.32.82
+ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t216
+ghcr.io/usa-reddragon/talaria-hub:v0.26.228
+ghcr.io/usa-reddragon/talaria-sandbox:v0.32.83
+ghcr.io/usa-reddragon/talaria:v0.32.83
 ```
 <!-- /docgen:output -->
 
