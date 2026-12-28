@@ -389,23 +389,16 @@ func scriptFlow(ctx context.Context, t *testing.T, b *broker.Broker, tabID int, 
 }
 
 // waitPosts waits until the servers got want POSTs on each of the hosts.
-func waitPosts(ctx context.Context, t *testing.T, rec *recorder, what string, want int, hosts ...string) {
+func waitPosts(ctx context.Context, t *testing.T, rec *recorder, what string, wantOwn, wantCross int) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		ok := true
-		for _, h := range hosts {
-			if rec.postsTo(h) < want {
-				ok = false
-			}
-		}
-		if ok {
+		own, cross := rec.postsTo(loopback), rec.postsTo(crossHost)
+		if own >= wantOwn && cross >= wantCross {
 			return
 		}
 		if time.Now().After(deadline) {
-			for _, h := range hosts {
-				t.Errorf("%s: %d POSTs reached %s, want %d", what, rec.postsTo(h), h, want)
-			}
+			t.Errorf("%s: POSTs own=%d cross=%d, want own=%d cross=%d", what, own, cross, wantOwn, wantCross)
 			return
 		}
 		select {
@@ -438,27 +431,27 @@ func pageWritesFlow(ctx context.Context, t *testing.T, b *broker.Broker, tabID i
 	if !out.Reloaded {
 		t.Error("the page was not loaded again after a read-only script")
 	}
-	waitPosts(ctx, t, rec, "the page posting after it was loaded again", 2, loopback, crossHost)
+	waitPosts(ctx, t, rec, "the page posting after it was loaded again", 2, 2)
 	var snap snapResult
 	call(ctx, t, b, "snapshot", map[string]any{keyTab: tabID}, &snap)
 	call(ctx, t, b, "click", map[string]any{keyTab: tabID, keyRef: refByName(snap.Snapshot, `"send"`)}, nil)
-	waitPosts(ctx, t, rec, "a click after a read-only script", 3, loopback, crossHost)
+	waitPosts(ctx, t, rec, "a click after a read-only script", 3, 3)
 
 	// A read-only script still cannot write: not with fetch, not through
 	// the page's button, not with a timer it leaves behind.
 	own, cross := rec.postsTo(loopback), rec.postsTo(crossHost)
 	mustFail(ctx, t, b, "POST in a read-only script", "NetworkError", "eval", map[string]any{keyTab: tabID,
 		keyScript: `const r = await fetch("/api/post", {method: "POST", body: "x"}); return r.status;`, keyGuard: read})
-	for _, s := range []string{
+	waitPosts(ctx, t, rec, "the page posting after the refused POST", own+1, cross+1)
+	for i, s := range []string{
 		`document.getElementById("send").click(); await new Promise((r) => setTimeout(r, 500)); return 1;`,
 		`window.wrappedJSObject.eval('setTimeout(() => document.getElementById("send").click(), 0)'); return 1;`,
 		`window.wrappedJSObject.eval('setTimeout(() => document.getElementById("send").click(), 150)'); return 1;`,
 	} {
 		call(ctx, t, b, "eval", map[string]any{keyTab: tabID, keyScript: s, keyGuard: read}, nil)
+		waitPosts(ctx, t, rec, "the page posting after each read-only script", own+i+2, cross+i+2)
 	}
 	// Each reload posts on load once more (4 scripts, 4 loads); nothing else may arrive.
-	waitPosts(ctx, t, rec, "the page posting after each read-only script", own+4, loopback)
-	waitPosts(ctx, t, rec, "the page posting after each read-only script", cross+4, crossHost)
 	time.Sleep(500 * time.Millisecond)
 	if g, c := rec.postsTo(loopback)-own, rec.postsTo(crossHost)-cross; g != 4 || c != 4 {
 		t.Errorf("after 4 read-only scripts, %d POSTs reached the page's site and %d another site, want 4 and 4 (the page's loads)", g, c)
