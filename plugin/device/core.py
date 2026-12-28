@@ -3990,6 +3990,8 @@ class DeviceRouterEnvironment(BaseEnvironment):
         if res.state == STATE_BOUND:
             child = self._shell(res)
             result = child if isinstance(child, dict) else child.execute(command, cwd, **kwargs)
+            if _LATE_RECORDER.get() is not None:
+                _LATE_RECORDER.set(None)
             if note and isinstance(result, dict):
                 result = {**result, "output": note + str(result.get("output") or "")}
             return result

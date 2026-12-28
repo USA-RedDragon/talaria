@@ -80,6 +80,22 @@ class BackgroundJobRestartTests(Base):
             self.assertEqual(new.recover_from_checkpoint(), 1)
         return new
 
+    def test_only_the_launch_registers_the_jobs_late_trace(self):
+        registry = self.registry()
+        self.env_.execute("true")
+        self.device.conn.capabilities = frozenset({"late_trace", "late_trace_ack"})
+        late = core.LateRecorder(lambda trace: None, lambda home: {"chat": self.session})
+        launch = core._make_spawn_via_env(self.pr.ProcessRegistry.spawn_via_env)
+        with mock.patch.object(core, "_current_late_recorder", return_value=late):
+            session = launch(registry, self.env_, "sleep 0.6; exit 7", backend="device")
+        self.assertTrue(session._completion_event.wait(10))
+        self.assertEqual(session.exit_code, 7)
+        probes = [m for m in self.device.execs if "kill -0" in m["cmd"]]
+        self.assertTrue(probes)
+        self.assertFalse(any(m.get("late_trace") for m in probes))
+        (job,) = [m for m in self.device.execs if m.get("late_trace_durable")]
+        self.assertIn("nohup bash", job["cmd"])
+
     def test_the_probes_are_not_refused_by_the_device(self):
         """Hermes probes from "/", which is outside the device's roots: no probe may be refused,
         or the job reads as unreachable and then as lost."""
