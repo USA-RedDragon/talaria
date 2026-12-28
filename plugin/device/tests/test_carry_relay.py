@@ -269,8 +269,10 @@ class CarryRelayTests(_TwoGateways):
         headers = {"X-Hermes-Device-Assertion": signer.sign(device_id=DEVICE), "X-Talaria-Standby": "1"}
         with mock.patch.dict(os.environ, {"TEST_HUB_KEY": signer.public_b64}), connect(
                 f"ws://127.0.0.1:{self.new.port}{core.PLUGIN_EXEC_PATH}", additional_headers=headers) as ws:
-            self.assertEqual(json.loads(ws.recv(timeout=2)), {"type": "standby"})
-            self.assertTrue(ws.ping().wait(1))
+            self.assertEqual(json.loads(ws.recv(timeout=2)), {"type": "standby", "renew": True})
+            for _ in range(15):
+                ws.send('{"type":"standby_renew"}')
+                self.assertTrue(ws.ping().wait(1))
             self.assertIsNone(self.new_hub.device(DEVICE))
             self.assertEqual(self.finish(self.start(self.old_hub, "echo old")), (0, "old\n"))
             ws.send(json.dumps({"type": "hello", "version": 2, "max_version": 3}))

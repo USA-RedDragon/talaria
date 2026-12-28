@@ -763,8 +763,10 @@ async def device_socket(ws: WebSocket) -> None:
     try:
         standby = claims is not None and _header(ws, "X-Talaria-Standby") == b"1"
         if standby:
-            await ws.send_json({"type": "standby"})
+            await ws.send_json({"type": "standby", "renew": True})
         text = await _receive_text(ws, 35.0 if standby else core.HELLO_TIMEOUT_S)
+        while standby and text == '{"type":"standby_renew"}':
+            text = await _receive_text(ws, 35.0)
         hello = json.loads(text) if text else None
     except _Gone:
         return

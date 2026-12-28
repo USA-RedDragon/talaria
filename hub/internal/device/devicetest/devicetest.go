@@ -647,7 +647,7 @@ func (p *Plugin) exec(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = ws.CloseNow() }()
 	ctx := r.Context()
 	if standby {
-		if ws.Write(ctx, websocket.MessageText, []byte(`{"type":"standby"}`)) != nil {
+		if ws.Write(ctx, websocket.MessageText, []byte(`{"type":"standby","renew":true}`)) != nil {
 			return
 		}
 		select {
@@ -657,6 +657,9 @@ func (p *Plugin) exec(w http.ResponseWriter, r *http.Request) {
 	}
 	hctx, cancel := context.WithTimeout(ctx, protocol.HelloTimeout)
 	_, data, err := ws.Read(hctx)
+	for standby && err == nil && string(data) == `{"type":"standby_renew"}` {
+		_, data, err = ws.Read(hctx)
+	}
 	cancel()
 	var hello protocol.Hello
 	if err != nil || json.Unmarshal(data, &hello) != nil || hello.Type != protocol.TypeHello {

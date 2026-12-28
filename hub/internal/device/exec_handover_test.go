@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,7 +39,7 @@ func TestExecRejectsSupersededDialBeforeDeviceHello(t *testing.T) {
 	t.Cleanup(next.Close)
 	front := gatewaytest.NewFront(old)
 	t.Cleanup(front.Close)
-	srv, plugin, svc := execHandoverHub(t, front, next, 1, nil)
+	srv, plugin, svc := execHandoverHub(t, front, next, 1, nil, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	_, initial := svc.DeviceExecSuccessor(backendID)
@@ -107,6 +108,11 @@ func TestExecStandbySurvivesCarrierRPCShutdown(t *testing.T) {
 	runStandbySwitch(t, 3, standbyNormal)
 }
 
+func TestExecPromotesAfterSuccessorHintExpires(t *testing.T) {
+	t.Parallel()
+	runStandbySwitch(t, 3, standbyCarried)
+}
+
 func TestExecRedialsDeadStandbyBeforeUpgrade(t *testing.T) {
 	t.Parallel()
 	runStandbySwitch(t, 1, standbyLost)
@@ -123,16 +129,11 @@ const (
 	standbyNormal standbyMode = iota
 	standbyLost
 	standbyStarting
+	standbyCarried
 )
 
-func runStandbySwitch(t *testing.T, devices int, mode standbyMode) {
+func carrierFixture(t *testing.T, old *gatewaytest.Gateway, devices, calls int, mode standbyMode) (chan struct{}, <-chan bool) {
 	t.Helper()
-	old := gatewaytest.New(hubUser, "pw")
-	t.Cleanup(old.Close)
-	next := gatewaytest.New(hubUser, "pw")
-	t.Cleanup(next.Close)
-	front := gatewaytest.NewFront(old)
-	t.Cleanup(front.Close)
 	draining := make(chan struct{})
 	ready := make(chan bool, devices)
 	old.Handle("GET "+protocol.PluginExecPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -147,25 +148,67 @@ func runStandbySwitch(t *testing.T, devices int, mode standbyMode) {
 			return
 		}
 		defer func() { _ = c.Close(websocket.StatusGoingAway, "gateway handoff") }()
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
 		var hello protocol.Hello
 		if wsjson.Read(ctx, c, &hello) != nil || hello.Type != protocol.TypeHello {
 			return
 		}
-		if wsjson.Write(ctx, c, protocol.Exec{Type: protocol.TypeExec, ID: "in-flight"}) != nil {
-			return
+		for i := range calls {
+			if wsjson.Write(ctx, c, protocol.Exec{Type: protocol.TypeExec, ID: fmt.Sprintf("call-%d", i)}) != nil {
+				return
+			}
 		}
 		_, frame, err := c.Read(ctx)
 		ready <- err == nil && string(frame) == `{"type":"standby_ready"}`
+		if mode == standbyCarried {
+			for i := range calls {
+				var exit protocol.Exit
+				if err := wsjson.Read(ctx, c, &exit); err != nil {
+					t.Errorf("missing carried command: %v", err)
+					return
+				}
+				for exit.Type == "standby_ready" {
+					if err := wsjson.Read(ctx, c, &exit); err != nil {
+						t.Errorf("missing carried exit: %v", err)
+						return
+					}
+				}
+				if exit.Type != protocol.TypeExit || exit.ID != fmt.Sprintf("call-%d", i) {
+					t.Errorf("carried exit: %v", exit)
+				}
+			}
+			_, frame, err = c.Read(ctx)
+			if err != nil || string(frame) != `{"type":"standby_ready"}` {
+				t.Error("no standby refresh after carry")
+			}
+		}
 	}), false)
+	return draining, ready
+}
+
+func runStandbySwitch(t *testing.T, devices int, mode standbyMode) {
+	t.Helper()
+	old := gatewaytest.New(hubUser, "pw")
+	t.Cleanup(old.Close)
+	next := gatewaytest.New(hubUser, "pw")
+	t.Cleanup(next.Close)
+	front := gatewaytest.NewFront(old)
+	t.Cleanup(front.Close)
+	calls := 1
+	var expired *atomic.Bool
+	if mode == standbyCarried {
+		calls = 10
+		expired = new(atomic.Bool)
+	}
+	draining, ready := carrierFixture(t, old, devices, calls, mode)
 	t.Cleanup(next.Silence())
 	out, err := os.CreateTemp(t.TempDir(), "handover")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = out.Close() })
-	srv, plugin, _ := execHandoverHub(t, front, next, devices+1, slog.New(slog.NewTextHandler(out, nil)))
+	srv, plugin, _ := execHandoverHub(t, front, next, devices+1, slog.New(slog.NewTextHandler(out, nil)), expired)
 	plugin.RefuseNextStandby.Store(mode == standbyStarting)
 	before := make([]*websocket.Conn, devices)
 	for i := range devices {
@@ -175,8 +218,10 @@ func runStandbySwitch(t *testing.T, devices int, mode standbyMode) {
 		}
 		before[i] = c
 		writeJSON(t, c, protocol.Hello{Type: protocol.TypeHello, Version: protocol.Version})
-		if got := readJSON(t, c); got["id"] != "in-flight" {
-			t.Fatalf("carrier request = %v", got)
+		for j := range calls {
+			if got := readJSON(t, c); got["id"] != fmt.Sprintf("call-%d", j) {
+				t.Fatalf("carrier request = %v", got)
+			}
 		}
 	}
 	close(draining)
@@ -187,17 +232,28 @@ func runStandbySwitch(t *testing.T, devices int, mode standbyMode) {
 	defer cancel()
 	results := make(chan error, devices+1)
 	go func() { results <- openHandoverExec(ctx, srv.URL, devices) }()
-	for i, c := range before {
-		if _, data, err := c.Read(ctx); websocket.CloseStatus(err) != websocket.StatusGoingAway {
-			t.Errorf("device %d: expected 1001 after single dispatch, got %q, %v", i, data, err)
-		}
+	for range devices {
 		select {
 		case ok := <-ready:
 			if !ok {
-				t.Errorf("carrier closed before standby_ready")
+				t.Fatal("carrier closed before standby_ready")
 			}
 		case <-ctx.Done():
 			t.Fatal("missing carrier result")
+		}
+	}
+	if mode == standbyCarried {
+		front.Route(next)
+		expired.Store(true)
+		for _, c := range before {
+			for j := range calls {
+				writeJSON(t, c, protocol.Exit{Type: protocol.TypeExit, ID: fmt.Sprintf("call-%d", j)})
+			}
+		}
+	}
+	for i, c := range before {
+		if _, data, err := c.Read(ctx); websocket.CloseStatus(err) != websocket.StatusGoingAway {
+			t.Errorf("device %d: expected 1001 after carry, got %q, %v", i, data, err)
 		}
 		if mode == standbyLost {
 			select {
@@ -265,7 +321,7 @@ func TestExecLegsReopenOnSuccessorWhileServiceStillRoutesToCarrier(t *testing.T)
 	releaseTickets := next.Silence()
 	t.Cleanup(releaseTickets)
 
-	srv, plugin, _ := execHandoverHub(t, front, next, devices, nil)
+	srv, plugin, _ := execHandoverHub(t, front, next, devices, nil, nil)
 	before := make([]*websocket.Conn, devices)
 	for i := range devices {
 		before[i], _, _ = dial(t, &replica{url: srv.URL}, execRoute, execHandoverToken(i))
@@ -331,7 +387,7 @@ func TestExecRequestWaitsForServiceToReachSuccessorWithoutHint(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusForbidden)
 	}), false)
-	srv, plugin, _ := execHandoverHub(t, front, next, 1, nil)
+	srv, plugin, _ := execHandoverHub(t, front, next, 1, nil, nil)
 	old.HandOver(next, false)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 24*time.Second)
@@ -361,7 +417,7 @@ func TestExecRequestWaitsForServiceToReachSuccessorWithoutHint(t *testing.T) {
 	assertSuccessorExecLegs(t, plugin, 1, ready, 0)
 }
 
-func execHandoverHub(t *testing.T, front *gatewaytest.Front, next *gatewaytest.Gateway, devices int, logger *slog.Logger) (*httptest.Server, *devicetest.Plugin, *service.Service) {
+func execHandoverHub(t *testing.T, front *gatewaytest.Front, next *gatewaytest.Gateway, devices int, logger *slog.Logger, expired *atomic.Bool) (*httptest.Server, *devicetest.Plugin, *service.Service) {
 	t.Helper()
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -379,8 +435,18 @@ func execHandoverHub(t *testing.T, front *gatewaytest.Front, next *gatewaytest.G
 		t.Fatalf("open carrier control socket: %v", err)
 	}
 	dialer := gateway.NewDialer(gateway.Credentials{BaseURL: b.URL, Provider: b.Provider, Username: b.Username, Password: b.Password})
-	dev, err := device.New(device.Options{Access: svc, Sessions: svc, Backends: backends, Dialers: map[string]device.Dialer{backendID: dialer},
-		ExecSuccessor: svc.DeviceExecSuccessor, Key: key, Logger: logger})
+	var ping time.Duration
+	if expired != nil {
+		ping = 250 * time.Millisecond
+	}
+	dev, err := device.New(device.Options{PingInterval: ping, Access: svc, Sessions: svc, Backends: backends, Dialers: map[string]device.Dialer{backendID: dialer},
+		ExecSuccessor: func(id string) (gateway.SuccessorReady, <-chan struct{}) {
+			to, changed := svc.DeviceExecSuccessor(id)
+			if expired != nil && expired.Load() {
+				return gateway.SuccessorReady{}, changed
+			}
+			return to, changed
+		}, Key: key, Logger: logger})
 	if err != nil {
 		t.Fatal(err)
 	}

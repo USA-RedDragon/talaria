@@ -118,7 +118,7 @@ type Server struct {
 
 	mu       sync.Mutex
 	legs     map[string]map[*leg]struct{}
-	standbys map[standbyKey]chan *websocket.Conn
+	standbys map[standbyKey]chan execHop
 	// disks are the latest disk reports of the devices with an exec leg
 	// open on this replica, by device id.
 	disks map[string]diskEntry
@@ -166,7 +166,7 @@ func New(opts Options) (*Server, error) {
 	}
 	s := &Server{opts: opts, log: opts.Logger.With("component", "device"), store: opts.Store, backends: map[string]*backend{},
 		proxies: proxies, pairs: newLimiter(20, 10*time.Minute), polls: newLimiter(400, 10*time.Minute),
-		standbys: make(map[standbyKey]chan *websocket.Conn),
+		standbys: make(map[standbyKey]chan execHop),
 		legs:     map[string]map[*leg]struct{}{}, disks: map[string]diskEntry{}, binds: map[string]bindEntry{}, created: map[string]time.Time{}, stopped: make(chan struct{}),
 		service: map[[32]byte]hub.Device{}, vault: vaultOf(opts.Store)}
 	for _, b := range opts.Backends {

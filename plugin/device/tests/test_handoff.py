@@ -295,7 +295,7 @@ class RouteHandoffTests(unittest.TestCase):
         old = self.hub.device("d_8f2c")
         headers = {"X-Hermes-Device-Assertion": self.signer.sign(), "X-Talaria-Standby": "1"}
         with self.client.websocket_connect(PATH, headers=headers) as standby:
-            self.assertEqual(standby.receive_json(), {"type": "standby"})
+            self.assertEqual(standby.receive_json(), {"type": "standby", "renew": True})
             self.assertIs(self.hub.device("d_8f2c"), old)
             self.assertFalse(handoff.replacements_ready())
             self.assertEqual(handoff.replacement_counts(), (0, 1))
