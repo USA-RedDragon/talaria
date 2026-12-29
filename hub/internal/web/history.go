@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -140,6 +141,16 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	case anchorAfter:
 		wantAfter = max(intParam(r, "limit"), 1)
 	}
+	anchor := gateway.TranscriptKey(key)
+	seek, used, err := s.seekTranscript(r.Context(), t, gateway.TranscriptSeek{Anchor: &anchor, Before: &wantBefore, After: &wantAfter}, nil)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if used {
+		writeJSON(w, http.StatusOK, projectedHistoryWindow(seek, historyRows(seek.Rows), *seek.Matched == 0, mode, wantBefore, wantAfter))
+		return
+	}
 	// Walk back until the page reaches wantBefore rows older than the key.
 	all, more, err := s.walkBack(r.Context(), pager, t, func(all []historyRow) bool { return olderThan(all, key.RowID) >= wantBefore+1 })
 	if err != nil {
@@ -166,7 +177,22 @@ func historyWindow(all []historyRow, more bool, key hub.ReadKey, mode string, wa
 	if at < 0 && len(all) > 0 {
 		at = 0
 	}
-	out := historyJSON{Rows: []json.RawMessage{}, Found: found}
+	return historyWindowAt(all, at, historyJSON{Found: found, HasBefore: more && at >= 0}, mode, wantBefore, wantAfter)
+}
+
+func projectedHistoryWindow(seek gateway.TranscriptSeekResult, rows []historyRow, found bool, mode string, before, after int) historyJSON {
+	at := -1
+	if seek.Next != nil {
+		at = slices.IndexFunc(rows, func(h historyRow) bool {
+			return h.id == seek.Next.RowID && h.row.Hash == seek.Next.Hash
+		})
+	}
+	out := historyJSON{Found: found && at >= 0, HasBefore: seek.HasBefore, HasAfter: seek.HasAfter}
+	return historyWindowAt(rows, at, out, mode, before, after)
+}
+
+func historyWindowAt(all []historyRow, at int, out historyJSON, mode string, wantBefore, wantAfter int) historyJSON {
+	out.Rows = []json.RawMessage{}
 	if at < 0 {
 		return out
 	}
@@ -177,7 +203,7 @@ func historyWindow(all []historyRow, more bool, key hub.ReadKey, mode string, wa
 		lo, hi = max(at-wantBefore, 0), min(at+1+wantAfter, len(all))
 	case anchorBefore:
 		lo, hi = max(at-wantBefore, 0), at
-		if !found {
+		if !out.Found {
 			hi = at + 1
 		}
 	case anchorAfter:
@@ -186,8 +212,8 @@ func historyWindow(all []historyRow, more bool, key hub.ReadKey, mode string, wa
 	for _, h := range all[lo:hi] {
 		out.Rows = append(out.Rows, withKey(h))
 	}
-	out.HasBefore = lo > 0 || more
-	out.HasAfter = hi < len(all)
+	out.HasBefore = out.HasBefore || lo > 0
+	out.HasAfter = out.HasAfter || hi < len(all)
 	return out
 }
 

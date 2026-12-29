@@ -17,6 +17,7 @@ type openingRows struct {
 	edge          []historyRow
 	next          string
 	anchors       []readWindowAnchor
+	direct        *historyJSON
 }
 
 type readWindowAnchor struct {
@@ -138,6 +139,9 @@ func (o *openingRows) trim() {
 }
 
 func (o *openingRows) window(ctx context.Context, p *pageSource, st readState) *historyJSON {
+	if o.direct != nil {
+		return o.direct
+	}
 	if st.NextRowID == 0 {
 		return nil
 	}

@@ -140,7 +140,7 @@ func (g *Gateway) childTranscript(s *Session, p map[string]any, limit int) (any,
 // assistant row with no text is dropped, and calls and results are not
 // sent.
 func childRow(m map[string]any, i int, details bool) map[string]any {
-	r := map[string]any{"row_kind": "message", kRowID: i + 1}
+	r := map[string]any{"row_kind": kMessage, kRowID: i + 1}
 	for k, v := range m {
 		r[k] = v
 	}

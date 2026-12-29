@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/config"
+	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 	"github.com/USA-RedDragon/talaria/hub/internal/readpos"
 	"github.com/USA-RedDragon/talaria/hub/internal/store"
@@ -47,6 +48,12 @@ func TestLastReadOpensAtNewFirefox(t *testing.T) {
 	t.Parallel()
 	lastRead(t, firefoxPath(t), "openAtNew")
 }
+
+func TestLastReadSeekChrome(t *testing.T) {
+	t.Parallel()
+	lastReadWithSeek(t, chromePath(t), "openAtNew", true)
+}
+
 func TestLastReadPagesAboveBelowChrome(t *testing.T) {
 	t.Parallel()
 	lastRead(t, chromePath(t), "pagesAboveBelow")
@@ -141,12 +148,20 @@ func TestLastReadShots(t *testing.T) {
 
 func lastRead(t *testing.T, bin, name string) {
 	t.Helper()
+	lastReadWithSeek(t, bin, name, false)
+}
+
+func lastReadWithSeek(t *testing.T, bin, name string, seek bool) {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is not installed")
 	}
 	ins := &gwInsights{}
 	e := setupWith(t, func(_ *config.Config, opts *web.Options, _ *store.Store) { opts.Insights = ins })
+	if seek {
+		e.gw.SetCapabilities(gateway.CapTranscriptSeek)
+	}
 	ins.gw = e.gw
 	base := 1.7e9
 	ms := make([]map[string]any, 0, 240)
@@ -223,5 +238,13 @@ func lastRead(t *testing.T, bin, name string) {
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
+	}
+	if seek {
+		for _, call := range e.gw.Calls() {
+			if call.Method == gateway.MethodTranscript && call.Params["seek"] != nil {
+				return
+			}
+		}
+		t.Error("opening did not seek the transcript")
 	}
 }

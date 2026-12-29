@@ -101,7 +101,8 @@ type TranscriptParams struct {
 	// ToolDetails asks for tool calls and results, up to that many chars
 	// each (Talaria Hermes patch 0051; only when runtime.describe lists
 	// CapTranscriptToolDetails).
-	ToolDetails int `json:"tool_details,omitempty"`
+	ToolDetails int             `json:"tool_details,omitempty"`
+	Seek        *TranscriptSeek `json:"seek,omitempty"`
 }
 
 // CapTranscriptToolDetails is the runtime.describe capability of a Hermes

@@ -42,7 +42,7 @@ func TestReadPositionMetrics(t *testing.T) {
 		e.gw.AddSession(&gatewaytest.Session{ID: id, Messages: msgs})
 	}
 	rewritten := slices.Clone(msgs)
-	rewritten[count-1] = map[string]any{keyRowKind: "compaction", kRole: "system", kText: "retained handoff"}
+	rewritten[count-1] = map[string]any{keyRowKind: rowKindCompaction, kRole: roleSystem, kText: "retained handoff"}
 	e.gw.AddSession(&gatewaytest.Session{ID: compact, Messages: rewritten})
 	for _, tc := range []struct {
 		id, text string
@@ -140,11 +140,12 @@ func TestMarkReadReadsNewestPageOnce(t *testing.T) {
 }
 
 const (
-	keyRowKind    = "row_kind"
-	loadReply     = "reply"
-	loadWarm      = "warm"
-	laterActivity = "later activity"
-	finalSeq      = "0.5"
+	keyRowKind        = "row_kind"
+	rowKindCompaction = "compaction"
+	loadReply         = "reply"
+	loadWarm          = "warm"
+	laterActivity     = "later activity"
+	finalSeq          = "0.5"
 )
 
 func transcriptCalls(e *hubEnv) int {

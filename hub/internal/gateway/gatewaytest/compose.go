@@ -344,6 +344,9 @@ func (g *Gateway) branch(s *Session, payload, result map[string]any) string {
 // row_kind, paged by an opaque cursor; an empty oldest-order page means
 // caught up.
 func (g *Gateway) hTranscript(_ *conn, p map[string]any) (any, string, func()) {
+	if seek, ok := p[kSeek]; ok {
+		return g.seekTranscript(p, seek)
+	}
 	if !onlyKeys(p, kSessionID, kProfile, "subagent_id", kCursor, kLimit, kOrder, "inline_images", "tool_details") {
 		return nil, errInvalidParams, nil
 	}
@@ -368,23 +371,7 @@ func (g *Gateway) hTranscript(_ *conn, p map[string]any) (any, string, func()) {
 	if _, ok := p["tool_details"]; ok {
 		return nil, errInvalidParams, nil
 	}
-	rows := make([]map[string]any, 0, len(s.Messages))
-	for i, m := range s.Messages {
-		r := map[string]any{"row_kind": "message", kRowID: rowID(m, i)}
-		for k, v := range m {
-			if k != kRowID {
-				r[k] = v
-			}
-		}
-		// A compaction handoff is a row of its own kind: the summary a
-		// reader sees and how many messages it stands for.
-		if n, ok := m["compacted_messages"]; ok {
-			r["row_kind"], r[kRole], r[kText], r["compacted_messages"] = "compaction", "system", m["summary"], n
-			delete(r, "summary")
-			delete(r, "archived")
-		}
-		rows = append(rows, r)
-	}
+	rows := transcriptRows(s)
 	cursor, set := p[kCursor].(string)
 	at, err := strconv.Atoi(cursor)
 	if set && err != nil {
@@ -407,6 +394,27 @@ func (g *Gateway) hTranscript(_ *conn, p map[string]any) (any, string, func()) {
 		next = strconv.Itoa(start)
 	}
 	return map[string]any{kSessionID: s.ID, kRows: rows[start:end], kNextCursor: next, kReset: !set}, "", nil
+}
+
+func transcriptRows(s *Session) []map[string]any {
+	rows := make([]map[string]any, 0, len(s.Messages))
+	for i, m := range s.Messages {
+		r := map[string]any{"row_kind": kMessage, kRowID: rowID(m, i)}
+		for k, v := range m {
+			if k != kRowID {
+				r[k] = v
+			}
+		}
+		// A compaction handoff is a row of its own kind: the summary a
+		// reader sees and how many messages it stands for.
+		if n, ok := m["compacted_messages"]; ok {
+			r["row_kind"], r[kRole], r[kText], r["compacted_messages"] = "compaction", "system", m["summary"], n
+			delete(r, "summary")
+			delete(r, "archived")
+		}
+		rows = append(rows, r)
+	}
+	return rows
 }
 
 // pathCompress is /compress as the catalog names it.

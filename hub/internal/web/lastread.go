@@ -135,10 +135,7 @@ func (s *Server) readSnapshot(ctx context.Context, cs hub.ChatStore, t readTarge
 		obs.outcome = "no_source"
 		return out, nil
 	}
-	if opening != nil {
-		opening.seed(m, base)
-	}
-	pos, err := readpos.Resolve(ctx, src, m, base)
+	pos, err := s.resolveRead(ctx, t, src, m, base, opening, obs)
 	obs.resolved(pos, err)
 	if err != nil {
 		// A transcript too long to look through, or one that cannot be read
@@ -243,7 +240,7 @@ func (s *Server) handleReadPut(w http.ResponseWriter, r *http.Request) {
 			errorJSON(w, http.StatusNotFound, "the hub cannot read rows")
 			return
 		}
-		good, err := readpos.Verify(ctx, src, k)
+		good, more, err := s.verifyRead(ctx, t, src, k, &obs)
 		switch {
 		case err != nil:
 			// Cannot verify: a partial or failed read never advances.
@@ -251,11 +248,6 @@ func (s *Server) handleReadPut(w http.ResponseWriter, r *http.Request) {
 		case !good:
 			accepted, reason = false, "history"
 		default:
-			_, more, nerr := src.FirstReplyAfter(ctx, k.RowID)
-			if nerr != nil {
-				accepted, reason = false, "unverified"
-				break
-			}
 			moved, err := cs.AdvanceRead(ctx, t.user, t.backend, t.storeID(), k, !more)
 			if err != nil {
 				s.fail(w, err)

@@ -400,17 +400,27 @@ func (s *Service) BackgroundTool(ctx context.Context, user, backendID, sessionID
 // capable reports whether runtime.describe on c lists capability. The
 // list is read once per connection; a failed read counts as no.
 func (b *backend) capable(ctx context.Context, c *gateway.Client, capability string) bool {
+	ok, err := b.hasCapability(ctx, c, capability)
+	if err != nil {
+		b.log.Debug(gateway.MethodRuntimeDescribe, "error", err.Error())
+	}
+	return ok
+}
+
+func (b *backend) hasCapability(ctx context.Context, c *gateway.Client, capability string) (bool, error) {
 	b.capsMu.Lock()
 	defer b.capsMu.Unlock()
 	if b.capsOf != c {
 		var d gateway.RuntimeDescription
-		if err := c.Call(ctx, gateway.MethodRuntimeDescribe, map[string]any{}, &d); err != nil {
-			b.log.Debug(gateway.MethodRuntimeDescribe, "error", err.Error())
-			return false
+		if err := c.CallRead(ctx, b.svc.opts.CallTimeout, gateway.MethodRuntimeDescribe, map[string]any{}, &d); err != nil {
+			var rpc *gateway.RPCError
+			if !errors.As(err, &rpc) || rpc.Code != gateway.CodeMethodNotFound {
+				return false, err
+			}
 		}
 		b.capsOf, b.caps = c, d.Capabilities
 	}
-	return slices.Contains(b.caps, capability)
+	return slices.Contains(b.caps, capability), nil
 }
 
 func (ls *live) resume(ctx context.Context, c *gateway.Client, snap *gateway.Snapshot) error {
