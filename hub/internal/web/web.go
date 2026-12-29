@@ -27,6 +27,7 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 //go:embed static
@@ -51,6 +52,7 @@ type Options struct {
 	Tokens  hub.TokenStore
 	Groups  GroupStore
 	Logger  *slog.Logger
+	Metrics prometheus.Registerer
 	// HTTPClient is used for OIDC requests. Default http.DefaultClient.
 	HTTPClient *http.Client
 	// KeepAlive is the interval of SSE comments that keep idle proxies
@@ -221,6 +223,7 @@ type Server struct {
 	backendNames     map[string]string
 	instance         string
 	readSubs         *readSubs
+	readMetrics      *prometheus.HistogramVec
 	relay            Relay
 	agent            *agentcfg.Service
 	agentAdmins      map[string][]string
@@ -308,6 +311,7 @@ func New(cfg *config.Config, opts Options) (*Server, error) {
 		draining:    make(chan struct{}),
 		instance:    uuid.NewString()[:8],
 		readSubs:    newReadSubs(),
+		readMetrics: newReadMetrics(opts.Metrics),
 		relay:       opts.Relay,
 		version:     opts.Version, telegramSteps: telegramSteps(cfg), install: cfg.UI.Install,
 		diskWarnPercent: cfg.Device.DiskWarnPercent, diskWarnFreeGB: cfg.Device.DiskWarnFreeGB,

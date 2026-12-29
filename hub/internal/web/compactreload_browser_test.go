@@ -44,7 +44,7 @@ func compactionSurvivesReload(t *testing.T, bin string) {
 		{kRole: roleAssistant, kText: "Answer 1 before the compaction"},
 		// t90 shape: session.resume holds the handoff as a role assistant row Hermes marks row_kind compaction
 		// (no authorship, no handoff text); the viewer reads the marker, never the words.
-		{kRole: roleAssistant, kText: summary, "row_kind": "compaction", "compacted_messages": count + 4, "summary": summary},
+		{kRole: roleAssistant, kText: summary, keyRowKind: "compaction", "compacted_messages": count + 4, "summary": summary},
 		{kRole: roleUser, kText: "Question 3 after the compaction", keyDisplayMeta: gatewaytest.Authored("user", "")},
 		{kRole: roleAssistant, kText: "Answer 3 after the compaction"},
 	}})

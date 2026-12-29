@@ -85,6 +85,7 @@ type pageSource struct {
 	p       hub.RowPager
 	t       readTarget
 	opening *openingRows
+	obs     *readObservation
 }
 
 func (ps pageSource) Page(ctx context.Context, cursor string, latest bool) ([]json.RawMessage, string, error) {
@@ -92,6 +93,7 @@ func (ps pageSource) Page(ctx context.Context, cursor string, latest bool) ([]js
 	if latest {
 		order = gateway.OrderLatest
 	}
+	ps.obs.pages++
 	rows, next, err := ps.p.TranscriptPage(ctx, ps.t.user, ps.t.backend, ps.t.session, ps.t.sub, cursor, order, readPageRows)
 	if ps.opening != nil && latest && err == nil {
 		ps.opening.add(rows, next)
@@ -99,12 +101,12 @@ func (ps pageSource) Page(ctx context.Context, cursor string, latest bool) ([]js
 	return rows, next, err
 }
 
-func (s *Server) readPager(t readTarget, opening *openingRows) *pageSource {
+func (s *Server) readPager(t readTarget, opening *openingRows, obs *readObservation) *pageSource {
 	pager, ok := s.svc.(hub.RowPager)
 	if !ok {
 		return nil
 	}
-	return &pageSource{p: pager, t: t, opening: opening}
+	return &pageSource{p: pager, t: t, opening: opening, obs: obs}
 }
 
 func (ps *pageSource) source() *readpos.PagedSource {
@@ -115,25 +117,29 @@ func (ps *pageSource) source() *readpos.PagedSource {
 }
 
 // readSnapshot resolves where the user is in the chat and fills a readState.
-func (s *Server) readSnapshot(ctx context.Context, cs hub.ChatStore, t readTarget, src *readpos.PagedSource, opening *openingRows) (readState, error) {
+func (s *Server) readSnapshot(ctx context.Context, cs hub.ChatStore, t readTarget, src *readpos.PagedSource, opening *openingRows, obs *readObservation) (readState, error) {
 	out := readState{BackendID: t.backend, SessionID: t.session, SubagentID: t.sub, State: string(readpos.None)}
 	marks, base, err := cs.ChatMarks(ctx, t.user)
 	if err != nil {
+		obs.outcome = "store_error"
 		return out, err
 	}
 	m := marks[hub.SessionRef{BackendID: t.backend, SessionID: t.storeID()}]
+	obs.mark(m, base)
 	out.Unread = m.Unread
 	if !m.SeenAt.IsZero() {
 		out.SeenAt = m.SeenAt.UnixMilli()
 	}
 	out.Key, out.RowID, out.Hash = formatKey(m.ReadKey), m.ReadKey.RowID, m.ReadKey.Hash
 	if src == nil {
+		obs.outcome = "no_source"
 		return out, nil
 	}
 	if opening != nil {
 		opening.seed(m, base)
 	}
 	pos, err := readpos.Resolve(ctx, src, m, base)
+	obs.resolved(pos, err)
 	if err != nil {
 		// A transcript too long to look through, or one that cannot be read
 		// now, leaves the saved key as it is and opens at the bottom.
@@ -167,8 +173,10 @@ func (s *Server) handleReadGet(w http.ResponseWriter, r *http.Request) {
 	case "tail":
 		opening = &openingRows{after: 50}
 	}
-	pager := s.readPager(t, opening)
-	st, err := s.readSnapshot(r.Context(), cs, t, pager.source(), opening)
+	obs := readObservation{marker: "absent", outcome: "unresolved"}
+	defer s.observeRead(http.MethodGet, &obs)
+	pager := s.readPager(t, opening, &obs)
+	st, err := s.readSnapshot(r.Context(), cs, t, pager.source(), opening, &obs)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -199,7 +207,9 @@ func (s *Server) handleReadPut(w http.ResponseWriter, r *http.Request) {
 	}
 	t := s.readTargetOf(r)
 	ctx := r.Context()
-	src := s.readPager(t, nil).source()
+	obs := readObservation{marker: "absent", outcome: "unresolved"}
+	defer s.observeRead(http.MethodPut, &obs)
+	src := s.readPager(t, nil, &obs).source()
 	accepted, reason := true, ""
 	switch {
 	case body.Unread != nil && *body.Unread:
@@ -259,7 +269,7 @@ func (s *Server) handleReadPut(w http.ResponseWriter, r *http.Request) {
 		errorJSON(w, http.StatusBadRequest, "send a key, unread or mark")
 		return
 	}
-	st, err := s.readSnapshot(ctx, cs, t, src, nil)
+	st, err := s.readSnapshot(ctx, cs, t, src, nil, &obs)
 	if err != nil {
 		s.fail(w, err)
 		return

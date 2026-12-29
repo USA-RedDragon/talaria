@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,63 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/readpos"
 	"github.com/USA-RedDragon/talaria/hub/internal/store"
 	"github.com/USA-RedDragon/talaria/hub/internal/web"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
+
+func TestReadPositionMetrics(t *testing.T) {
+	t.Parallel()
+	reg := prometheus.NewRegistry()
+	e := setupWith(t, func(_ *config.Config, opts *web.Options, _ *store.Store) { opts.Metrics = reg })
+	c := client(t)
+	m := login(t, e, c)
+	const count = readpos.DefaultMaxPages*gateway.MaxTranscriptPage + 1
+	msgs := make([]map[string]any, count)
+	for i := range msgs {
+		msgs[i] = map[string]any{kRole: roleAssistant, kText: loadReply}
+	}
+	const (
+		compact = "compact"
+		near    = "near"
+		far     = "beyond-budget"
+	)
+	for _, id := range []string{near, far, "baseline"} {
+		e.gw.AddSession(&gatewaytest.Session{ID: id, Messages: msgs})
+	}
+	rewritten := slices.Clone(msgs)
+	rewritten[count-1] = map[string]any{keyRowKind: "compaction", kRole: "system", kText: "retained handoff"}
+	e.gw.AddSession(&gatewaytest.Session{ID: compact, Messages: rewritten})
+	for _, tc := range []struct {
+		id, text string
+		key      int64
+	}{{near, loadReply, count}, {compact, loadReply, count - gateway.MaxTranscriptPage}, {compact, loadReply, count}, {far, loadReply, 1}} {
+		k := hub.ReadKey{RowID: tc.key, Hash: readpos.Hash(roleAssistant, tc.text, tc.key)}
+		if _, err := e.store.AdvanceRead(t.Context(), userAlice, "pc", tc.id, k, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{near, compact, far, "baseline"} {
+		if status := apiJSON(t, c, http.MethodGet, e.url+"/api/sessions/pc/"+id+"/read", m.CSRF, nil, nil); status != http.StatusOK {
+			t.Fatal(status)
+		}
+	}
+	if status := putRead(t, c, e.url+"/api/sessions/pc/"+near+"/read", m.CSRF, map[string]bool{fieldUnread: false}, nil); status != http.StatusOK {
+		t.Fatal(status)
+	}
+	w := httptest.NewRecorder()
+	promhttp.HandlerFor(reg, promhttp.HandlerOpts{}).ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
+	for _, want := range []string{
+		`hermes_hub_read_pages_sum{marker="key",method="PUT",outcome="saved"} 1`,
+		`hermes_hub_read_pages_sum{marker="key",method="GET",outcome="saved"} 1`,
+		`hermes_hub_read_pages_sum{marker="key",method="GET",outcome="history"} 2`,
+		`hermes_hub_read_pages_sum{marker="key",method="GET",outcome="budget"} 40`,
+		`hermes_hub_read_pages_sum{marker="baseline",method="GET",outcome="budget"} 40`,
+	} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("metrics missing %s", want)
+		}
+	}
+}
 
 func TestReadPositionFallbackRetainsPageBudget(t *testing.T) {
 	t.Parallel()
@@ -83,6 +140,7 @@ func TestMarkReadReadsNewestPageOnce(t *testing.T) {
 }
 
 const (
+	keyRowKind    = "row_kind"
 	loadReply     = "reply"
 	loadWarm      = "warm"
 	laterActivity = "later activity"
