@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -118,6 +119,96 @@ func TestRunRestartsAfterAnUpdateWhenIdle(t *testing.T) {
 	}
 }
 
+func TestUpdateEscalatesWhenDaemonShutdownStalls(t *testing.T) {
+	t.Parallel()
+	s := setupRun(t, &runHub{}, nil)
+	stopping, unblock := make(chan struct{}), make(chan struct{})
+	expired := make(chan string, 1)
+	s.splice.stop = func() {
+		close(stopping)
+		<-unblock
+	}
+	s.shutdown = updateShutdown{grace: 100 * time.Millisecond, expired: func(tag string) { expired <- tag }}
+	s.au = &autoupdate.Daemon{
+		Version: verNow, Interval: time.Hour,
+		Latest: func(ctx context.Context) (string, error) {
+			select {
+			case <-s.splice.ln:
+				return tagNext, nil
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		},
+		Installed: func(context.Context) (string, error) { return verNext, nil },
+		Sleep:     func(ctx context.Context, _ time.Duration) bool { return ctx.Err() == nil },
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	done := s.start(ctx)
+	defer func() {
+		close(unblock)
+		var restart *restartError
+		if err := waitErr(t, done); !errors.As(err, &restart) || restart.tag != tagNext {
+			t.Errorf("runDaemon = %v", err)
+		}
+	}()
+	select {
+	case <-stopping:
+	case <-ctx.Done():
+		t.Fatal("update never reached daemon shutdown")
+	}
+	select {
+	case tag := <-expired:
+		if tag != tagNext {
+			t.Errorf("shutdown watchdog targeted %q", tag)
+		}
+	case <-ctx.Done():
+		t.Error("shutdown stalled but the restart watchdog did not fire")
+	}
+}
+
+func TestUpdateStopsHeadlessFirefoxBeforeReturning(t *testing.T) {
+	s := setupRun(t, &runHub{}, nil)
+	home, err := os.MkdirTemp("", "talaria-update-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	t.Setenv("HOME", home)
+	s.cfg.Store.StateDir = home
+	s.cfg.Hub.Token = testToken
+	s.cfg.Browser = config.Browser{Enabled: true, Headless: true, FirefoxCommand: "true"}
+	started := make(chan net.Listener, 1)
+	s.splice.ln = started
+	s.au = &autoupdate.Daemon{
+		Version: verNow, Interval: time.Hour,
+		Latest: func(ctx context.Context) (string, error) {
+			select {
+			case <-started:
+				return tagNext, nil
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		},
+		Installed: func(context.Context) (string, error) { return verNext, nil },
+		Sleep:     func(ctx context.Context, _ time.Duration) bool { return ctx.Err() == nil },
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := s.start(ctx)
+	select {
+	case err := <-done:
+		var restart *restartError
+		if !errors.As(err, &restart) || restart.tag != tagNext {
+			t.Errorf("runDaemon = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		cancel()
+		_ = waitErr(t, done)
+		t.Error("headless Firefox kept runDaemon alive after updater requested restart")
+	}
+}
+
 func writeJSONMsg(ctx context.Context, conn *websocket.Conn, v any) {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -151,7 +242,8 @@ func TestDaemonFirstCheckIgnoresTheCacheOfSetup(t *testing.T) {
 	if tag, err := d.Latest(t.Context()); err != nil || tag != "v0.15.0" || requests.Load() != 2 {
 		t.Fatalf("first check = %q, %v after %d requests; want a new lookup", tag, err, requests.Load())
 	}
-	if _, err := d.Latest(t.Context()); err != nil || requests.Load() != 2 {
-		t.Errorf("the next check asked again: %d requests, %v", requests.Load(), err)
+	boot := b.daemonUpdater(cfg)
+	if _, err := boot.Latest(t.Context()); err != nil || requests.Load() != 2 {
+		t.Errorf("another daemon startup did not reuse the recent lookup: %d requests, %v", requests.Load(), err)
 	}
 }

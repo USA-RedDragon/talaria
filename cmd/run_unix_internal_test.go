@@ -36,7 +36,7 @@ func TestRunWritesAndRemovesDaemonState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := daemonstate.State{PID: os.Getpid(), Splice: ln.Addr().String(), ControlSecret: "control-secret", DeviceID: whoID, Hub: s.cfg.Hub.URL, Connected: true}
+	want := daemonstate.State{PID: os.Getpid(), Version: testDaemonVersion, Splice: ln.Addr().String(), ControlSecret: "control-secret", DeviceID: whoID, Hub: s.cfg.Hub.URL, Connected: true}
 	if *st != want {
 		t.Errorf("state = %+v, want %+v", *st, want)
 	}

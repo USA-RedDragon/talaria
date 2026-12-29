@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/USA-RedDragon/talaria/internal/autoupdate"
@@ -63,7 +64,7 @@ func (f *fakeDaemon) daemon(version string) *autoupdate.Daemon {
 func TestScheduleAndJitter(t *testing.T) {
 	t.Parallel()
 	d := (&fakeDaemon{}).daemon(verNow)
-	for r, want := range map[float64]time.Duration{0: 324 * time.Minute, 0.5: 6 * time.Hour, 0.999999: 396 * time.Minute} {
+	for r, want := range map[float64]time.Duration{0: 324 * time.Minute, 0.5: 342 * time.Minute, 0.999999: 360 * time.Minute} {
 		d.Rand = func() float64 { return r }
 		if got := d.NextDelay(); got.Round(time.Minute) != want {
 			t.Errorf("NextDelay at %v = %s, want %s", r, got, want)
@@ -76,8 +77,8 @@ func TestScheduleAndJitter(t *testing.T) {
 	seen := map[time.Duration]bool{}
 	for range 20 {
 		got := d.NextDelay()
-		if got < 324*time.Minute || got > 396*time.Minute {
-			t.Fatalf("NextDelay = %s, outside 6h +-10%%", got)
+		if got < 324*time.Minute || got > 360*time.Minute {
+			t.Fatalf("NextDelay = %s, outside 90–100%% of 6h", got)
 		}
 		seen[got] = true
 	}
@@ -88,6 +89,10 @@ func TestScheduleAndJitter(t *testing.T) {
 
 func TestRunChecksFirstSoonThenOnInterval(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, testRunChecksFirstSoonThenOnInterval)
+}
+
+func testRunChecksFirstSoonThenOnInterval(t *testing.T) {
 	f := &fakeDaemon{latest: tagNow, disk: verNow}
 	d := f.daemon(verNow)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -106,7 +111,7 @@ func TestRunChecksFirstSoonThenOnInterval(t *testing.T) {
 	if tag := d.Run(ctx); tag != "" {
 		t.Fatalf("Run = %q", tag)
 	}
-	want := []time.Duration{3 * time.Minute, 6 * time.Hour, 6 * time.Hour, 6 * time.Hour}
+	want := []time.Duration{3 * time.Minute, 342 * time.Minute, 342 * time.Minute, 342 * time.Minute}
 	if len(f.sleeps) != len(want) {
 		t.Fatalf("sleeps %v, want %v", f.sleeps, want)
 	}
@@ -115,6 +120,31 @@ func TestRunChecksFirstSoonThenOnInterval(t *testing.T) {
 			t.Errorf("sleep %d = %s, want %s", i, f.sleeps[i], want[i])
 		}
 	}
+}
+
+func TestRunDoesNotDelayLookupPastInterval(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeDaemon{disk: verNow}
+		d := f.daemon(verNow)
+		d.Rand = func() float64 { return 0.999999 }
+		d.Sleep = nil
+		var first time.Time
+		d.Latest = func(context.Context) (string, error) {
+			if first.IsZero() {
+				first = time.Now()
+				time.Sleep(30 * time.Minute)
+				return tagNow, nil
+			}
+			if since := time.Since(first); since > d.Interval {
+				t.Errorf("new release discovered after %s, past %s", since, d.Interval)
+			}
+			return tagNext, nil
+		}
+		if tag := d.Run(t.Context()); tag != tagNext {
+			t.Fatalf("Run = %q, want %q", tag, tagNext)
+		}
+	})
 }
 
 func TestCheckInstallsAndRestartsWhenIdle(t *testing.T) {
@@ -131,22 +161,35 @@ func TestCheckInstallsAndRestartsWhenIdle(t *testing.T) {
 	}
 }
 
-func TestCheckDefersWhileBusy(t *testing.T) {
+func TestCheckRestartsAfterBoundedWaitWhileBusy(t *testing.T) {
+	t.Parallel()
+	f := &fakeDaemon{latest: tagNext, disk: strings.TrimPrefix(tagNext, "v"), idleAfter: 1000}
+	d := f.daemon(verNow)
+	d.IdleWait = 25 * time.Second
+	if tag := d.Check(t.Context()); tag != tagNext {
+		t.Fatalf("Check = %q after the quiet-point deadline, want %q", tag, tagNext)
+	}
+	var waited time.Duration
+	for _, delay := range f.sleeps {
+		waited += delay
+	}
+	if waited != d.IdleWait || len(f.installs) != 0 {
+		t.Errorf("waited %v and installed %v; want %v and no reinstall", waited, f.installs, d.IdleWait)
+	}
+}
+
+func TestCheckDoesNotRestartWhenCanceledDuringDrain(t *testing.T) {
 	t.Parallel()
 	f := &fakeDaemon{latest: tagNext, disk: verNow, idleAfter: 1000}
 	d := f.daemon(verNow)
-	if tag := d.Check(t.Context()); tag != "" {
-		t.Fatalf("Check = %q while busy", tag)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d.Sleep = func(context.Context, time.Duration) bool {
+		cancel()
+		return false
 	}
-	if f.drains != 7 {
-		t.Errorf("Drain called %d times in a 1m wait with 10s polls, want 7", f.drains)
-	}
-	f.idleAfter = f.drains
-	if tag := d.Check(t.Context()); tag != tagNext {
-		t.Fatalf("next Check = %q", tag)
-	}
-	if len(f.installs) != 1 {
-		t.Errorf("installed %v; the second check must reuse the installed binary", f.installs)
+	if tag := d.Check(ctx); tag != "" {
+		t.Fatalf("Check = %q after cancellation", tag)
 	}
 }
 

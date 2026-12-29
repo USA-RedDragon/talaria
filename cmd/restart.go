@@ -14,6 +14,25 @@ import (
 // it after it asked for a restart of its unit.
 const restartWait = 15 * time.Second
 
+const updateShutdownGrace = 30 * time.Second
+
+type updateShutdown struct {
+	grace   time.Duration
+	expired func(string)
+}
+
+func (u updateShutdown) arm(ctx context.Context, tag string) {
+	if u.expired == nil {
+		return
+	}
+	t := time.AfterFunc(u.grace, func() {
+		if ctx.Err() == nil {
+			u.expired(tag)
+		}
+	})
+	context.AfterFunc(ctx, func() { t.Stop() })
+}
+
 // restartInto ends the daemon so that the new release tag runs. Under a
 // systemd service it asks systemd to restart its own unit: systemd stops this
 // process (SIGTERM ends ctx) and starts the new binary at once. Exiting with

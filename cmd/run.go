@@ -73,7 +73,11 @@ func newRunCommand(b *base) *cobra.Command {
 			}
 			ctx, stop := signalContext(cmd.Context())
 			defer stop()
-			err = runDaemon(ctx, cfg, b.version, b.userAgent(), newSplice, b.daemonUpdater(cfg))
+			shutdown := updateShutdown{grace: updateShutdownGrace, expired: func(tag string) {
+				slog.Warn("Daemon shutdown stalled; exiting so the service starts the new release", "new", tag)
+				b.exit(exitRestart)
+			}}
+			err = runDaemon(ctx, cfg, b.version, b.userAgent(), newSplice, b.daemonUpdater(cfg), shutdown)
 			var restart *restartError
 			if errors.As(err, &restart) {
 				b.restartInto(ctx, restart.tag)
@@ -175,6 +179,7 @@ type spliceServer interface {
 	Serve(ctx context.Context, ln net.Listener) error
 	ControlSecret() string
 	TUIs() int
+	Drain() bool
 }
 
 func newSplice(opts splice.Options) spliceServer { return splice.New(opts) }
@@ -183,8 +188,10 @@ func newSplice(opts splice.Options) spliceServer { return splice.New(opts) }
 // stops for good. With au it also installs new releases; after an install
 // it waits until the device is idle and returns *restartError.
 func runDaemon(ctx context.Context, cfg *config.Config, version, userAgent string, mkSplice func(splice.Options) spliceServer,
-	au *autoupdate.Daemon,
+	au *autoupdate.Daemon, shutdown updateShutdown,
 ) (err error) {
+	lifetime, disarm := context.WithCancel(ctx)
+	defer disarm()
 	if err := cfg.ForRun(); err != nil {
 		return err
 	}
@@ -219,11 +226,16 @@ func runDaemon(ctx context.Context, cfg *config.Config, version, userAgent strin
 	defer releaseSpool()
 	traceCommands(cfg, version, spool, opts.Scope)
 	opts.Spool = spool
-	br, stopBrowser, err := setupBrowser(ctx, cfg, version, hub, &opts)
+	browserCtx, cancelBrowser := context.WithCancel(ctx)
+	defer cancelBrowser()
+	br, stopBrowser, err := setupBrowser(browserCtx, cfg, version, hub, &opts)
 	if err != nil {
 		return err
 	}
-	defer stopBrowser()
+	defer func() {
+		cancelBrowser()
+		stopBrowser()
+	}()
 	if len(cfg.MCP.Servers) > 0 {
 		mgr := newMCP(cfg, version)
 		defer mgr.Close()
@@ -242,7 +254,7 @@ func runDaemon(ctx context.Context, cfg *config.Config, version, userAgent strin
 	var live atomic.Value
 	if au != nil {
 		var stopUpdater func() string
-		ctx, stopUpdater = startUpdater(ctx, au, dev, &live)
+		ctx, stopUpdater = startUpdater(ctx, au, dev, &live, func(tag string) { shutdown.arm(lifetime, tag) })
 		defer func() {
 			if tag := stopUpdater(); tag != "" && err == nil {
 				err = &restartError{tag: tag}
@@ -286,7 +298,7 @@ func runDaemon(ctx context.Context, cfg *config.Config, version, userAgent strin
 
 	pid := os.Getpid()
 	if err := server.start(stateDir, daemonstate.State{
-		PID: pid, Splice: ln.Addr().String(), ControlSecret: srv.ControlSecret(), DeviceID: deviceID, Hub: cfg.Hub.URL,
+		PID: pid, Version: version, Splice: ln.Addr().String(), ControlSecret: srv.ControlSecret(), DeviceID: deviceID, Hub: cfg.Hub.URL,
 	}); err != nil {
 		return fmt.Errorf("write the daemon state: %w", err)
 	}
@@ -392,19 +404,21 @@ func deviceUsage(cfg *config.Config, stateDir string) *claudeusage.Collector {
 // it holds no work and live holds no splice with an open TUI. It returns
 // the context for the daemon, which ends when au wants a restart, and a
 // function that stops au and returns the tag to restart into, or "".
-func startUpdater(ctx context.Context, au *autoupdate.Daemon, dev *device.Client, live *atomic.Value) (context.Context, func() string) {
+func startUpdater(ctx context.Context, au *autoupdate.Daemon, dev *device.Client, live *atomic.Value, arm func(string)) (context.Context, func() string) {
 	ctx, cancel := context.WithCancel(ctx)
 	au.Drain = func() bool {
-		if s, ok := live.Load().(spliceServer); ok && s.TUIs() > 0 {
-			return false
+		s, ok := live.Load().(spliceServer)
+		if !ok {
+			return dev.Drain(nil)
 		}
-		return dev.Drain()
+		return s.TUIs() == 0 && dev.Drain(s.Drain)
 	}
 	var tag string
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		if tag = au.Run(ctx); tag != "" {
+			arm(tag)
 			cancel()
 		}
 	}()

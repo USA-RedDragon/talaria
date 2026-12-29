@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,13 +26,14 @@ import (
 )
 
 const (
-	testToken   = "hdt_run"
-	testUser    = "alice"
-	testDevice  = "desktop"
-	whoID       = "d_who"
-	pairedID    = "d_1"
-	pairedToken = "hdt_new"
-	pairedName  = "laptop"
+	testToken         = "hdt_run"
+	testDaemonVersion = "v0.2.0"
+	testUser          = "alice"
+	testDevice        = "desktop"
+	whoID             = "d_who"
+	pairedID          = "d_1"
+	pairedToken       = "hdt_new"
+	pairedName        = "laptop"
 )
 
 func writeJSONBody(t *testing.T, w http.ResponseWriter, v any) {
@@ -106,6 +108,7 @@ func (h *runHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type fakeSplice struct {
 	ln     chan net.Listener
 	result error
+	stop   func()
 	tuis   atomic.Int32
 }
 
@@ -115,12 +118,16 @@ func (f *fakeSplice) Serve(ctx context.Context, ln net.Listener) error {
 		return f.result
 	}
 	<-ctx.Done()
+	if f.stop != nil {
+		f.stop()
+	}
 	return nil
 }
 
 func (f *fakeSplice) ControlSecret() string { return "control-secret" }
 
-func (f *fakeSplice) TUIs() int { return int(f.tuis.Load()) }
+func (f *fakeSplice) TUIs() int   { return int(f.tuis.Load()) }
+func (f *fakeSplice) Drain() bool { return f.TUIs() == 0 }
 
 type runSetup struct {
 	cfg      *config.Config
@@ -128,6 +135,7 @@ type runSetup struct {
 	splice   *fakeSplice
 	hub      *runHub
 	au       *autoupdate.Daemon
+	shutdown updateShutdown
 }
 
 func setupRun(t *testing.T, hub *runHub, spliceResult error) *runSetup { //nolint:unparam // kept for splice failure cases
@@ -157,12 +165,12 @@ func setupRun(t *testing.T, hub *runHub, spliceResult error) *runSetup { //nolin
 func (s *runSetup) start(ctx context.Context) chan error {
 	done := make(chan error, 1)
 	go func() {
-		done <- runDaemon(ctx, s.cfg, "v0.2.0", "talaria/test", func(opts splice.Options) spliceServer {
+		done <- runDaemon(ctx, s.cfg, testDaemonVersion, "talaria/test", func(opts splice.Options) spliceServer {
 			if opts.Hub == nil || opts.PingInterval != s.cfg.PingInterval {
 				s.hub.t.Errorf("splice options = %+v", opts)
 			}
 			return s.splice
-		}, s.au)
+		}, s.au, s.shutdown)
 	}()
 	return done
 }
@@ -215,6 +223,9 @@ func TestRunWhoamiOtherErrorContinues(t *testing.T) {
 		st, err := daemonstate.Read(s.stateDir)
 		return err == nil && st.DeviceID == "d_rec"
 	})
+	if got := daemonLine(s.stateDir); !strings.Contains(got, testDaemonVersion) {
+		t.Errorf("status omitted the running daemon version: %s", got)
+	}
 	cancel()
 	if err := waitErr(t, done); err != nil {
 		t.Errorf("runDaemon = %v", err)
@@ -262,10 +273,10 @@ func TestRunNoSpliceWithTokenFile(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- runDaemon(ctx, s.cfg, "v0.2.0", "talaria/test", func(splice.Options) spliceServer {
+		done <- runDaemon(ctx, s.cfg, testDaemonVersion, "talaria/test", func(splice.Options) spliceServer {
 			t.Error("splice started with gateway.splice false")
 			return s.splice
-		}, s.au)
+		}, s.au, s.shutdown)
 	}()
 	waitUntil(t, "the exec leg", func() bool { return s.hub.hellos.Load() >= 1 })
 	if fi, err := os.Stat(s.cfg.Device.TempDir); err != nil || !fi.IsDir() {

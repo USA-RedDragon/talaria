@@ -79,9 +79,10 @@ type Server struct {
 	log           *slog.Logger
 	controlSecret string
 
-	mu     sync.Mutex
-	tokens map[string]*tokenEntry
-	// closed is set once Serve ended; new sockets are refused.
+	mu       sync.Mutex
+	tokens   map[string]*tokenEntry
+	admitted int
+	// closed is set once the splice drains or Serve ends.
 	closed bool
 	// active counts TUI sockets being served.
 	active sync.WaitGroup
@@ -154,6 +155,20 @@ func NewSecret() string {
 func (s *Server) TUIs() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.tuisLocked()
+}
+
+func (s *Server) Drain() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.admitted != 0 {
+		return false
+	}
+	s.closed = true
+	return true
+}
+
+func (s *Server) tuisLocked() int {
 	n := 0
 	for _, te := range s.tokens {
 		n += len(te.conns)
@@ -361,11 +376,19 @@ func (s *Server) handleTUI(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	token, ok := s.matchToken(r.URL.Query().Get("token"))
 	ok = ok && !s.closed
+	if ok {
+		s.admitted++
+	}
 	s.mu.Unlock()
 	if !ok {
 		forbidden(w)
 		return
 	}
+	defer func() {
+		s.mu.Lock()
+		s.admitted--
+		s.mu.Unlock()
+	}()
 	ctx := r.Context()
 	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
 	hub, err := s.opts.Hub.DialLeg(dialCtx, hubapi.PathGatewayLeg)

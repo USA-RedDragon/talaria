@@ -21,6 +21,7 @@ var ErrNotRunning = errors.New("talaria run is not running")
 // State is the content of daemon.json.
 type State struct {
 	PID           int    `json:"pid"`
+	Version       string `json:"version,omitempty"`
 	Splice        string `json:"splice"`
 	ControlSecret string `json:"control_secret"`
 	DeviceID      string `json:"device_id"`

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/USA-RedDragon/talaria/internal/attest"
@@ -150,12 +151,17 @@ func (b *base) daemonUpdater(cfg *config.Config) *autoupdate.Daemon {
 	}
 	lookup := *b.releaseLookup(b.userAgent())
 	lookup.Source, lookup.OwnCacheOnly = sourceDaemon, true
-	rel := &lookup
+	var checked atomic.Bool
 	slog.Info("Auto-update is on", "interval", cfg.Update.Interval, "binary", target)
 	return &autoupdate.Daemon{
-		Version:   b.version,
-		Interval:  cfg.Update.Interval,
-		Latest:    func(ctx context.Context) (string, error) { return rel.Latest(ctx, daemonLookupMaxAge) },
+		Version:  b.version,
+		Interval: cfg.Update.Interval,
+		Latest: func(ctx context.Context) (string, error) {
+			if !checked.Swap(true) {
+				return lookup.Latest(ctx, daemonLookupMaxAge)
+			}
+			return lookup.Latest(ctx, 0)
+		},
 		Installed: func(ctx context.Context) (string, error) { return sys.InstalledVersion(ctx, target) },
 		Install:   func(ctx context.Context, tag string) error { return b.autoInstall(ctx, sys, target, tag) },
 	}

@@ -238,7 +238,7 @@ func TestBusyAndDrain(t *testing.T) {
 	}
 	expect("exec")
 	waitFor(t, "the command to register", c.Busy)
-	if c.Drain() {
+	if c.Drain(nil) {
 		t.Fatal("Drain with a running command")
 	}
 	next <- struct{}{}
@@ -247,13 +247,13 @@ func TestBusyAndDrain(t *testing.T) {
 	next <- struct{}{}
 	expect("mcp")
 	waitFor(t, "the MCP call to start", c.Busy)
-	if c.Drain() {
+	if c.Drain(nil) {
 		t.Fatal("Drain with an MCP call in flight")
 	}
 	next <- struct{}{}
 	expect("mcp done")
 	waitFor(t, "the MCP call to end", func() bool { return !c.Busy() })
-	if !c.Drain() {
+	if !c.Drain(nil) {
 		t.Fatal("Drain refused an idle device")
 	}
 	next <- struct{}{}

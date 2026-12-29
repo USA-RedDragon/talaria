@@ -26,7 +26,8 @@ import (
 )
 
 const (
-	tagNext = "v0.15.0"
+	verNext = "0.15.0"
+	tagNext = "v" + verNext
 	verNow  = "0.14.0"
 )
 
@@ -87,12 +88,12 @@ func autoBase(t *testing.T, version string, verify setup.AttestationVerifier) (*
 	if err := os.Chmod(bin, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	archive := targz(t, setup.BinaryName, "0.15.0")
+	archive := targz(t, setup.BinaryName, verNext)
 	sum := sha256.Sum256(archive)
-	name := setup.ArchiveName("0.15.0", runtime.GOOS, runtime.GOARCH, goarm())
+	name := setup.ArchiveName(verNext, runtime.GOOS, runtime.GOARCH, goarm())
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/r/download/v0.15.0/" + setup.ChecksumsName("0.15.0"):
+		case "/r/download/v0.15.0/" + setup.ChecksumsName(verNext):
 			_, _ = w.Write([]byte(hex.EncodeToString(sum[:]) + "  " + name + "\n"))
 		case "/r/download/v0.15.0/" + name:
 			_, _ = w.Write(archive)
@@ -128,6 +129,40 @@ func defaultConfig(t *testing.T, env map[string]string) *config.Config {
 		t.Fatal(err)
 	}
 	return cfg
+}
+
+func TestDaemonDownloadsAtEarliestScheduledCheck(t *testing.T) {
+	t.Parallel()
+	ok := func(context.Context, string, string, []byte) (string, error) { return "test attestation", nil }
+	b, bin := autoBase(t, verNow, ok)
+	var published atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		tag := "v" + verNow
+		if published.Load() {
+			tag = tagNext
+		}
+		_, _ = w.Write([]byte(`{"tag_name":"` + tag + `"}`))
+	}))
+	t.Cleanup(srv.Close)
+	path := filepath.Join(t.TempDir(), "release.json")
+	now := time.Now()
+	b.releaseLookup = func(string) *autoupdate.Releases {
+		return &autoupdate.Releases{APIURL: srv.URL, Client: srv.Client(), Path: path, Now: func() time.Time { return now }}
+	}
+	updater := b.daemonUpdater(&config.Config{Update: config.Update{Auto: true, Interval: time.Hour}})
+	updater.Rand = func() float64 { return 0 }
+	updater.Drain = func() bool { return true }
+	if tag := updater.Check(t.Context()); tag != "" {
+		t.Fatalf("first check unexpectedly found %q", tag)
+	}
+	published.Store(true)
+	now = now.Add(updater.NextDelay() - time.Second)
+	if tag := updater.Check(t.Context()); tag != tagNext {
+		t.Fatalf("scheduled check did not pick up the newly published release: got %q", tag)
+	}
+	if data, err := os.ReadFile(bin); err != nil || string(data) != strings.TrimPrefix(tagNext, "v") {
+		t.Errorf("installed binary = %q, error = %v", data, err)
+	}
 }
 
 func TestAutoInstallRefusesAReleaseThatRejectsTheConfig(t *testing.T) {
@@ -171,7 +206,7 @@ func TestAutoInstallVerifies(t *testing.T) {
 	if err := b.autoInstall(t.Context(), sys, bin, tagNext); err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := os.ReadFile(bin); string(data) != "0.15.0" || calls.Load() != 1 {
+	if data, _ := os.ReadFile(bin); string(data) != verNext || calls.Load() != 1 {
 		t.Errorf("binary %q after %d verifications", data, calls.Load())
 	}
 	if err := b.autoInstall(t.Context(), sys, bin, tagNext); !errors.Is(err, setup.ErrUpToDate) {

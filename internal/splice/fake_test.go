@@ -113,9 +113,10 @@ type fakeHub struct {
 	// bindFail maps a directory to the hub error code its bind gets.
 	bindFail map[string]string
 	// bindGate, when set, blocks every bind until it is closed.
-	bindGate chan struct{}
-	received []msg
-	legs     []*websocket.Conn
+	bindGate      chan struct{}
+	received      []msg
+	legs          []*websocket.Conn
+	beforeGateway func(context.Context)
 	// stall makes the gateway stop reading, so pings go unanswered.
 	stall chan struct{}
 	// titles maps a session title to its session id for session.list.
@@ -227,6 +228,12 @@ func (h *fakeHub) dropLegs() {
 func (h *fakeHub) gateway(w http.ResponseWriter, r *http.Request) {
 	if !h.authorized(w, r) {
 		return
+	}
+	h.mu.Lock()
+	before := h.beforeGateway
+	h.mu.Unlock()
+	if before != nil {
+		before(r.Context())
 	}
 	ws, err := websocket.Accept(w, r, nil)
 	if err != nil {

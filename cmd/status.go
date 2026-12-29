@@ -85,9 +85,13 @@ func daemonLine(stateDir string) string {
 		return "Daemon: not running"
 	case err != nil:
 		return fmt.Sprintf("Daemon: unknown (%v)", err)
-	case ds.Connected:
-		return fmt.Sprintf("Daemon: connected to %s (pid %d)", ds.Hub, ds.PID)
-	default:
-		return fmt.Sprintf("Daemon: running (pid %d), not connected to %s yet", ds.PID, strings.TrimSpace(ds.Hub))
 	}
+	process := fmt.Sprintf("pid %d", ds.PID)
+	if ds.Version != "" {
+		process += ", version " + ds.Version
+	}
+	if ds.Connected {
+		return fmt.Sprintf("Daemon: connected to %s (%s)", ds.Hub, process)
+	}
+	return fmt.Sprintf("Daemon: running (%s), not connected to %s yet", process, strings.TrimSpace(ds.Hub))
 }

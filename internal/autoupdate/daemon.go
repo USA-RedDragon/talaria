@@ -14,7 +14,7 @@ const (
 	DefaultFirstLatest   = 5 * time.Minute
 	DefaultIdleWait      = 30 * time.Minute
 	DefaultIdlePoll      = 10 * time.Second
-	// Jitter is the most a check moves from the interval, as a fraction.
+	// Jitter is the fraction by which a check can precede its interval.
 	Jitter = 0.1
 )
 
@@ -24,9 +24,8 @@ const (
 type Daemon struct {
 	// Version is the running binary's version.
 	Version string
-	// Interval is the time between checks; each check moves by up to
-	// Jitter of it. The first check comes between FirstMin and FirstMax
-	// after Run starts.
+	// Interval is the maximum gap between check starts. The first check
+	// comes between FirstMin and FirstMax after Run starts.
 	Interval           time.Duration
 	FirstMin, FirstMax time.Duration
 	// Latest returns the latest stable release tag.
@@ -93,24 +92,23 @@ func (d *Daemon) FirstDelay() time.Duration {
 	return lo + time.Duration(d.rand()*float64(hi-lo))
 }
 
-// NextDelay is the wait between checks: Interval, moved by up to Jitter
-// either way.
+// NextDelay is the maximum gap between check starts, jittered earlier.
 func (d *Daemon) NextDelay() time.Duration {
-	return time.Duration(float64(d.Interval) * (1 - Jitter + 2*Jitter*d.rand()))
+	return time.Duration(float64(d.Interval) * (1 - Jitter + Jitter*d.rand()))
 }
 
-// Run checks until ctx ends, and returns "" then. When it installed a
-// release and the device was idle, it returns that release's tag; the
-// device then refuses new work, and the caller must exit.
+// Run checks until ctx ends or returns the installed release's tag so
+// the caller can restart, with a bounded wait for idle work.
 func (d *Daemon) Run(ctx context.Context) string {
 	if !d.sleep(ctx, d.FirstDelay()) {
 		return ""
 	}
 	for {
+		started := time.Now()
 		if tag := d.Check(ctx); tag != "" {
 			return tag
 		}
-		if !d.sleep(ctx, d.NextDelay()) {
+		if !d.sleep(ctx, max(0, d.NextDelay()-time.Since(started))) {
 			return ""
 		}
 	}
@@ -151,11 +149,12 @@ func (d *Daemon) Check(ctx context.Context) string {
 		log.Debug("The installed talaria is newer than the latest release; leaving it", "installed", disk, "latest", latest)
 		return ""
 	}
-	if !d.waitIdle(ctx) {
-		if ctx.Err() == nil {
-			log.Info("Work is running; restarting into the new talaria release at a later check", "new", latest)
-		}
+	idle := d.waitIdle(ctx)
+	if ctx.Err() != nil {
 		return ""
+	}
+	if !idle {
+		log.Warn("Update restart deadline reached; some in-flight work may be interrupted", "old", d.Version, "new", latest)
 	}
 	log.Info("Restarting into the new talaria release", "old", d.Version, "new", latest)
 	return latest
@@ -177,12 +176,18 @@ func (d *Daemon) waitIdle(ctx context.Context) bool {
 	if poll <= 0 {
 		poll = DefaultIdlePoll
 	}
-	for waited := time.Duration(0); ; waited += poll {
+	for waited := time.Duration(0); ctx.Err() == nil; {
 		if d.Drain() {
 			return true
 		}
-		if waited >= wait || !d.sleep(ctx, poll) {
+		if waited >= wait {
 			return false
 		}
+		delay := min(poll, wait-waited)
+		if !d.sleep(ctx, delay) {
+			return false
+		}
+		waited += delay
 	}
+	return false
 }

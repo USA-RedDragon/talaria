@@ -213,16 +213,13 @@ func (c *Client) Busy() bool {
 	return n > 0 || c.calls.Load() > 0
 }
 
-// Drain reports whether the device is idle and, when it is, refuses all
-// new commands, browser operations and MCP calls from then on, so that the
-// daemon can stop without cutting off work. When it returns false nothing
-// changes.
-func (c *Client) Drain() bool {
+// Drain refuses new work when the device and the optional ready gate are idle.
+func (c *Client) Drain(ready func() bool) bool {
 	if c.Busy() {
 		return false
 	}
 	c.draining.Store(true)
-	if c.Busy() {
+	if c.Busy() || (ready != nil && !ready()) {
 		c.draining.Store(false)
 		return false
 	}

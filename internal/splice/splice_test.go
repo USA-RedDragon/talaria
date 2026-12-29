@@ -3,6 +3,7 @@
 package splice_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -807,6 +808,83 @@ func TestControlBrowser(t *testing.T) {
 	}
 	if r := on.control(http.MethodPost, "/control/browser/sign-in", secret); r.StatusCode != http.StatusForbidden {
 		t.Fatalf("old sign-in path: %d", r.StatusCode)
+	}
+}
+
+func TestPendingTUIHandshakeBlocksDrain(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, splice.Options{})
+	entered, release := make(chan struct{}), make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	e.hub.mu.Lock()
+	e.hub.beforeGateway = func(ctx context.Context) {
+		close(entered)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	}
+	e.hub.mu.Unlock()
+	tok := e.newToken()
+	done := make(chan error, 1)
+	go func() {
+		ws, resp, err := websocket.Dial(ctx, "ws://"+e.addr+splice.PathTUI+"?token="+tok, nil)
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		if ws != nil {
+			_ = ws.CloseNow()
+		}
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("TUI did not reach the hub handshake")
+	}
+	if e.splice.Drain() {
+		t.Error("splice drained in the middle of a TUI handshake")
+	}
+	close(release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("TUI handshake: %v", err)
+		}
+	case <-ctx.Done():
+		t.Error("TUI did not finish its handshake")
+	}
+}
+
+func TestSpliceDrainsOnlyAfterItsLastTUI(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, splice.Options{})
+	c := e.dialTUI()
+	tok := e.newToken()
+	if e.splice.Drain() {
+		t.Fatal("drained while a TUI was still open")
+	}
+	_ = c.ws.Close(websocket.StatusNormalClosure, "")
+	deadline := time.Now().Add(time.Second)
+	for !e.splice.Drain() {
+		if time.Now().After(deadline) {
+			t.Fatal("splice did not drain after the TUI closed")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if r := e.control(http.MethodPost, splice.PathControlTokens, e.splice.ControlSecret()); r.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("new TUI registration after drain = HTTP %d", r.StatusCode)
+	}
+	ws, resp, err := websocket.Dial(t.Context(), "ws://"+e.addr+splice.PathTUI+"?token="+tok, nil)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if ws != nil {
+		_ = ws.CloseNow()
+	}
+	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Errorf("an already registered TUI was not refused after drain: %v", err)
 	}
 }
 
