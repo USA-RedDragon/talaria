@@ -53,9 +53,9 @@ telegram:
   existingSecret: ""
 
 images:
-  hub: ghcr.io/usa-reddragon/talaria-hub:v0.26.232@sha256:4c07274ed770011a8565033ecc5910ad234c6611d89347dfec3c3135c99f2879
+  hub: ghcr.io/usa-reddragon/talaria-hub:v0.26.233@sha256:262700e79737c8494d51bfd2cc575883496aff250a1f1bd878e82319da5c8216
   # -- Talaria Hermes: Hermes Agent with the Talaria patches (https://usa-reddragon.github.io/talaria/deploy/images.html)
-  hermes: ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t238@sha256:72b6d1dc17673446a76f890ab7d1cfeed6e73d2d80f5cb4bb990931ec10f95b0
+  hermes: ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t245@sha256:ad30f14dc598edee22bf79dbb5ccb206e5a4677b7ba8310180f24cd2f539855e
   device: ghcr.io/usa-reddragon/talaria:v0.32.85@sha256:a18af6afb919427847189eb942afe9aee528045aeca6a2ba784309b0a8a2e6e0
   # -- The binary's file name at the root of the device image, for the image volume; "hermes-device" before v0.26.0
   deviceBinary: talaria
