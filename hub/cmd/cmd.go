@@ -40,6 +40,7 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/updates"
 	"github.com/USA-RedDragon/talaria/hub/internal/web"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/spf13/cobra"
 )
 
@@ -117,12 +118,14 @@ func run(cmd *cobra.Command, cfg *config.Config) error {
 		return err
 	}
 	svc.SetNotify(notifier.Notify)
+	metrics := prometheus.NewRegistry()
+	metrics.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	webOpts := web.Options{Service: svc, Links: st, Tokens: st, Groups: st, Notices: st, Notifier: notifier, Chats: st, Prompts: st, Partners: st, AgentMessages: st, Accounts: st, SkillShares: st,
-		Version: cmd.Annotations["version"], Started: time.Now(), Agent: newAgent(cfg, svc, dialers), Snapshot: st.Snapshot, Scratch: cfg.Store.ScratchDir(), Metrics: prometheus.DefaultRegisterer}
+		Version: cmd.Annotations["version"], Started: time.Now(), Agent: newAgent(cfg, svc, dialers), Snapshot: st.Snapshot, Scratch: cfg.Store.ScratchDir(), Metrics: metrics}
 	if st.Postgres() {
 		webOpts.Relay = st
 	}
-	broker := newAlerts(cfg, st, svc)
+	broker := newAlerts(cfg, st, svc, metrics)
 	var devices *device.Server
 	if cfg.Device.Enabled {
 		if devices, err = newDevices(cfg, st, svc, dialers); err != nil {
@@ -198,7 +201,7 @@ func run(cmd *cobra.Command, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	srv := server.New(&cfg.HTTP, ui.Handler(), prometheus.DefaultRegisterer)
+	srv := server.New(&cfg.HTTP, ui.Handler(), metrics)
 	startAlerts(ctx, cfg.HTTP.Alerts, st, srv, broker)
 	if err := srv.Start(ctx); err != nil {
 		return fmt.Errorf("failed to start HTTP server: %w", err)

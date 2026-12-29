@@ -14,11 +14,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-func newAlerts(cfg *config.Config, st *store.Store, svc *service.Service) *alerts.Broker {
+func newAlerts(cfg *config.Config, st *store.Store, svc *service.Service, reg prometheus.Registerer) *alerts.Broker {
 	if !cfg.HTTP.Alerts.Enabled {
 		return nil
 	}
-	return alerts.New(st, cfg.Backends, svc, prometheus.DefaultRegisterer)
+	return alerts.New(st, cfg.Backends, svc, reg)
 }
 
 func startAlerts(ctx context.Context, cfg config.Alerts, st *store.Store, srv *server.Server, broker *alerts.Broker) {

@@ -29,7 +29,7 @@ type Server struct {
 }
 
 // New wraps the UI handler with request metrics and builds the listeners.
-func New(cfg *config.HTTP, ui http.Handler, reg prometheus.Registerer) *Server {
+func New(cfg *config.HTTP, ui http.Handler, reg *prometheus.Registry) *Server {
 	requests := promauto.With(reg).NewCounterVec(prometheus.CounterOpts{
 		Name: "hermes_hub_http_requests_total", Help: "HTTP requests by status code and method.",
 	}, []string{"code", "method"})
@@ -43,7 +43,7 @@ func New(cfg *config.HTTP, ui http.Handler, reg prometheus.Registerer) *Server {
 	s.add("HTTP IPv6", mk(cfg.IPV6Host, cfg.Port, handler))
 	if cfg.Metrics.Enabled {
 		mux := http.NewServeMux()
-		mux.Handle("GET /metrics", promhttp.Handler())
+		mux.Handle("GET /metrics", promhttp.InstrumentMetricHandler(reg, promhttp.HandlerFor(reg, promhttp.HandlerOpts{})))
 		s.add("Metrics IPv4", mk(cfg.Metrics.IPV4Host, cfg.Metrics.Port, mux))
 		s.add("Metrics IPv6", mk(cfg.Metrics.IPV6Host, cfg.Metrics.Port, mux))
 	}

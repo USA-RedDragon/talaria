@@ -25,9 +25,11 @@ const historyDefault = 30
 
 // History anchors.
 const (
-	anchorAround = "around"
-	anchorBefore = "before"
-	anchorAfter  = "after"
+	anchorAround  = "around"
+	anchorBefore  = "before"
+	anchorAfter   = "after"
+	historyMarker = "anchor"
+	historyFound  = "found"
 )
 
 func (s *Server) historyRoutes(mux *http.ServeMux) {
@@ -51,12 +53,12 @@ type historyJSON struct {
 // walkBack reads the transcript newest page first until stop says the rows
 // read so far reach far enough back (or the transcript or the budget ends)
 // and returns the rows read, oldest first, and whether older rows exist.
-func (s *Server) walkBack(ctx context.Context, p hub.RowPager, t readTarget, stop func(all []historyRow) bool) ([]historyRow, bool, error) {
+func walkBack(ctx context.Context, p *pageSource, stop func(all []historyRow) bool) ([]historyRow, bool, error) {
 	var all []historyRow
 	cursor := ""
 	more := true
 	for range historyPages {
-		rows, next, err := p.TranscriptPage(ctx, t.user, t.backend, t.session, t.sub, cursor, gateway.OrderLatest, readPageRows)
+		rows, next, err := p.Page(ctx, cursor, true)
 		if err != nil {
 			return nil, false, err
 		}
@@ -141,23 +143,39 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	case anchorAfter:
 		wantAfter = max(intParam(r, "limit"), 1)
 	}
+	obs := readObservation{marker: historyMarker, outcome: "missing"}
+	defer s.observeRead(http.MethodGet, &obs)
 	anchor := gateway.TranscriptKey(key)
-	seek, used, err := s.seekTranscript(r.Context(), t, gateway.TranscriptSeek{Anchor: &anchor, Before: &wantBefore, After: &wantAfter}, nil)
+	seek, used, err := s.seekTranscript(r.Context(), t, gateway.TranscriptSeek{Anchor: &anchor, Before: &wantBefore, After: &wantAfter}, &obs)
 	if err != nil {
+		obs.outcome = readOutcomeError
 		s.fail(w, err)
 		return
 	}
 	if used {
-		writeJSON(w, http.StatusOK, projectedHistoryWindow(seek, historyRows(seek.Rows), *seek.Matched == 0, mode, wantBefore, wantAfter))
+		h := projectedHistoryWindow(seek, historyRows(seek.Rows), *seek.Matched == 0, mode, wantBefore, wantAfter)
+		if h.Found {
+			obs.outcome = historyFound
+		}
+		writeJSON(w, http.StatusOK, h)
 		return
 	}
 	// Walk back until the page reaches wantBefore rows older than the key.
-	all, more, err := s.walkBack(r.Context(), pager, t, func(all []historyRow) bool { return olderThan(all, key.RowID) >= wantBefore+1 })
+	enough := func(all []historyRow) bool { return olderThan(all, key.RowID) >= wantBefore+1 }
+	all, more, err := walkBack(r.Context(), &pageSource{p: pager, t: t, obs: &obs}, enough)
 	if err != nil {
+		obs.outcome = readOutcomeError
 		s.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, historyWindow(all, more, key, mode, wantBefore, wantAfter))
+	h := historyWindow(all, more, key, mode, wantBefore, wantAfter)
+	switch {
+	case more && !enough(all):
+		obs.outcome = "budget"
+	case h.Found:
+		obs.outcome = historyFound
+	}
+	writeJSON(w, http.StatusOK, h)
 }
 
 func historyWindow(all []historyRow, more bool, key hub.ReadKey, mode string, wantBefore, wantAfter int) historyJSON {
