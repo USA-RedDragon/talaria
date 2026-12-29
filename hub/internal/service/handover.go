@@ -274,6 +274,14 @@ func (b *backend) move(ctx context.Context, ls *live, from, c *gateway.Client) e
 	return nil
 }
 
+func (b *backend) logMoveFallback(sessionID string, err error) {
+	if errors.Is(err, errMoveGap) {
+		b.log.Info("taking a new session snapshot after gateway takeover", "session", sessionID, "reason", "snapshot_required")
+		return
+	}
+	b.log.Warn("move without a new snapshot failed, taking one", "session", sessionID, "error", err.Error())
+}
+
 // handleFrom passes a frame of connection c on (see handle): one of the
 // connection a move subscribes on waits for the cut, and one of the
 // connection a session moved off is dropped.

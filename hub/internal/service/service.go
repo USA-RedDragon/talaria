@@ -2042,7 +2042,7 @@ func (b *backend) ensure(ctx context.Context, ls *live) (*gateway.Client, error)
 		if err == nil {
 			return c, nil
 		}
-		b.log.Warn("move without a new snapshot failed, taking one", "session", ls.id, "error", err.Error())
+		b.logMoveFallback(ls.id, err)
 	}
 	ls.mu.Lock()
 	ls.pending, ls.early, ls.stale = true, nil, false

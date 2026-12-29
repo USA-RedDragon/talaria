@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -329,7 +330,8 @@ func containsKind(list []string, k string) bool {
 // back to a new snapshot.
 func TestTakeoverFallsBackToASnapshotWhenTheReplayIsGone(t *testing.T) {
 	t.Parallel()
-	tk := newTakeover(t)
+	logs := make(takeoverLogs, 2)
+	tk := takeoverWithOptions(t, service.Options{Logger: slog.New(slog.NewTextHandler(logs, nil))})
 	tk.next.ReplayMax = 4
 	ctx := context.Background()
 	ch, stop, err := tk.svc.Attach(ctx, userAlice, backendPC, sCarried, 0)
@@ -346,10 +348,40 @@ func TestTakeoverFallsBackToASnapshotWhenTheReplayIsGone(t *testing.T) {
 	}
 	tk.old.Notify(tk.next, true)
 	evs := until(t, ch, hub.KindSnapshot)
-	if evs[len(evs)-1].Kind != hub.KindSnapshot {
-		t.Fatal("no snapshot")
+	var snap hub.Snapshot
+	if err := json.Unmarshal(evs[len(evs)-1].Data, &snap); err != nil || snap.SessionID != sCarried || len(snap.Messages) != 1 {
+		t.Fatalf("fallback snapshot = %+v, %v", snap, err)
 	}
 	// Served by the gateway that took over from here.
-	tk.next.FinishReply(sCarried, "0123456789")
-	until(t, ch, hub.KindMessageComplete)
+	const reply = "0123456789"
+	tk.next.FinishReply(sCarried, reply)
+	evs = until(t, ch, hub.KindMessageComplete)
+	if containsKind(kinds(evs), hub.KindSnapshot) {
+		t.Fatal("received a second replacement snapshot")
+	}
+	var complete struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(evs[len(evs)-1].Data, &complete); err != nil || complete.Text != reply {
+		t.Fatalf("completed reply = %q, %v", complete.Text, err)
+	}
+	if n := len(logs); n != 1 {
+		t.Fatalf("got %d fallback logs, want one", n)
+	}
+	if line := <-logs; !strings.Contains(line, "level=INFO") || !strings.Contains(line, "reason=snapshot_required") {
+		t.Fatalf("expected an informational snapshot_required fallback, got %s", line)
+	}
+}
+
+type takeoverLogs chan string
+
+func (logs takeoverLogs) Write(p []byte) (int, error) {
+	line := string(p)
+	if strings.Contains(line, "reason=snapshot_required") || strings.Contains(line, "cannot replay the session from its start") {
+		select {
+		case logs <- line:
+		default:
+		}
+	}
+	return len(p), nil
 }
