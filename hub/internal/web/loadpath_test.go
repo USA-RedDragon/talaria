@@ -19,6 +19,69 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/web"
 )
 
+func TestReadPositionFallbackRetainsPageBudget(t *testing.T) {
+	t.Parallel()
+	e := setup(t)
+	msgs := make([]map[string]any, (readpos.DefaultMaxPages+1)*gateway.MaxTranscriptPage)
+	for i := range msgs {
+		msgs[i] = map[string]any{kRole: roleUser, kText: loadReply}
+	}
+	msgs[0][kRole] = roleAssistant
+	e.gw.AddSession(&gatewaytest.Session{ID: "s2", Messages: msgs})
+	c := client(t)
+	m := login(t, e, c)
+	key := hub.ReadKey{RowID: 1, Hash: readpos.Hash(roleAssistant, loadReply, 1)}
+	if _, err := e.store.AdvanceRead(t.Context(), userAlice, "pc", "s2", key, true); err != nil {
+		t.Fatal(err)
+	}
+	u := e.url + "/api/sessions/pc/s2/read"
+	for _, method := range []string{http.MethodGet, http.MethodPut} {
+		before := transcriptCalls(e)
+		var got readJSON
+		var status int
+		if method == http.MethodGet {
+			status = apiJSON(t, c, method, u, "", nil, &got)
+		} else {
+			status = putRead(t, c, u, m.CSRF, map[string]bool{fieldUnread: false}, &got)
+		}
+		if status != http.StatusOK || got.Key != rowKey(roleAssistant, loadReply, 1) || got.NextKey != "" || got.Unread || got.State != string(readpos.Saved) {
+			t.Fatalf("%s: %d %+v", method, status, got)
+		}
+		if calls := transcriptCalls(e) - before; calls != readpos.DefaultMaxPages {
+			t.Errorf("%s spent %d pages, want %d", method, calls, readpos.DefaultMaxPages)
+		}
+	}
+}
+
+func TestMarkReadReadsNewestPageOnce(t *testing.T) {
+	t.Parallel()
+	e := setup(t)
+	msgs := make([]map[string]any, (readpos.DefaultMaxPages+1)*gateway.MaxTranscriptPage)
+	for i := range msgs {
+		msgs[i] = map[string]any{kRole: roleAssistant, kText: loadReply}
+	}
+	e.gw.AddSession(&gatewaytest.Session{ID: "s2", Messages: msgs})
+	c := client(t)
+	m := login(t, e, c)
+	u := e.url + "/api/sessions/pc/s2/read"
+	var got readJSON
+	before := transcriptCalls(e)
+	if s := putRead(t, c, u, m.CSRF, map[string]bool{fieldUnread: false}, &got); s != http.StatusOK ||
+		got.Accepted == nil || !*got.Accepted || got.Key != rowKey(roleAssistant, loadReply, int64(len(msgs))) || got.NextKey != "" || got.Unread {
+		t.Fatalf("mark read: %d %+v", s, got)
+	}
+	if calls := transcriptCalls(e) - before; calls != 1 {
+		t.Fatalf("mark read issued %d transcript calls, want 1", calls)
+	}
+	before = transcriptCalls(e)
+	if s := apiJSON(t, c, http.MethodGet, u, "", nil, &got); s != http.StatusOK || got.Key == "" || got.NextKey != "" || got.Unread {
+		t.Fatalf("read after mark: %d %+v", s, got)
+	}
+	if calls := transcriptCalls(e) - before; calls != 1 {
+		t.Fatalf("get read issued %d transcript calls, want 1", calls)
+	}
+}
+
 const (
 	loadReply     = "reply"
 	loadWarm      = "warm"

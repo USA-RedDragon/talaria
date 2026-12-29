@@ -21,23 +21,24 @@ type Pager interface {
 	Page(ctx context.Context, cursor string, latest bool) (rows []json.RawMessage, next string, err error)
 }
 
-// pagedSource is a Source over a Pager. A read of a row near the end of the
+// PagedSource is a Source over a Pager. A read of a row near the end of the
 // chat (where a reader usually is) costs a page or two, however long the chat
 // is: it pages back from the newest row and stops once it passes the row.
-type pagedSource struct {
-	p        Pager
-	maxPages int
-	rows     []Row
-	pages    int
-	cursor   string
-	done     bool
+type PagedSource struct {
+	p           Pager
+	maxPages    int
+	rows        []Row
+	pages       int
+	cursor      string
+	done        bool
+	newestStart int
 }
 
 // NewSource returns a single request's view of a transcript. Verification,
 // trail fallback and next-reply lookup share one walk of at most maxPages
 // pages. Do not share a source between requests or goroutines.
-func NewSource(p Pager, maxPages int) Source {
-	return &pagedSource{p: p, maxPages: maxPages}
+func NewSource(p Pager, maxPages int) *PagedSource {
+	return &PagedSource{p: p, maxPages: maxPages}
 }
 
 type rawRow struct {
@@ -65,30 +66,40 @@ func ToRow(raw json.RawMessage) (Row, bool) {
 // back reads pages from the newest on until reached says the oldest row read
 // is far enough back, or the transcript starts. It returns the rows read,
 // oldest first, and fails with ErrTooFar when the budget ends before either.
-func (s *pagedSource) back(ctx context.Context, reached func(oldest Row) bool) ([]Row, error) {
+func (s *PagedSource) back(ctx context.Context, reached func(oldest Row) bool) ([]Row, error) {
 	for !s.done && (len(s.rows) == 0 || !reached(s.rows[0])) {
-		if s.pages >= s.maxPages {
-			return nil, ErrTooFar
-		}
-		raws, next, err := s.p.Page(ctx, s.cursor, true)
-		if err != nil {
+		if err := s.load(ctx); err != nil {
 			return nil, err
 		}
-		page := make([]Row, 0, len(raws))
-		for _, raw := range raws {
-			if r, ok := ToRow(raw); ok {
-				page = append(page, r)
-			}
-		}
-		s.rows = append(page, s.rows...)
-		s.pages++
-		s.done = next == "" || len(raws) == 0
-		s.cursor = next
 	}
 	return s.rows, nil
 }
 
-func (s *pagedSource) Get(ctx context.Context, id int64) (Row, bool, error) {
+func (s *PagedSource) load(ctx context.Context) error {
+	if s.pages >= s.maxPages {
+		return ErrTooFar
+	}
+	raws, next, err := s.p.Page(ctx, s.cursor, true)
+	if err != nil {
+		return err
+	}
+	page := make([]Row, 0, len(raws))
+	for _, raw := range raws {
+		if r, ok := ToRow(raw); ok {
+			page = append(page, r)
+		}
+	}
+	if s.pages > 0 {
+		s.newestStart += len(page)
+	}
+	s.rows = append(page, s.rows...)
+	s.pages++
+	s.done = next == "" || len(raws) == 0
+	s.cursor = next
+	return nil
+}
+
+func (s *PagedSource) Get(ctx context.Context, id int64) (Row, bool, error) {
 	rows, err := s.back(ctx, func(oldest Row) bool { return oldest.ID <= id })
 	if err != nil {
 		return Row{}, false, err
@@ -101,7 +112,7 @@ func (s *pagedSource) Get(ctx context.Context, id int64) (Row, bool, error) {
 	return Row{}, false, nil
 }
 
-func (s *pagedSource) FirstReplyAfter(ctx context.Context, id int64) (Row, bool, error) {
+func (s *PagedSource) FirstReplyAfter(ctx context.Context, id int64) (Row, bool, error) {
 	rows, err := s.back(ctx, func(oldest Row) bool { return id > 0 && oldest.ID <= id })
 	if err != nil {
 		return Row{}, false, err
@@ -114,7 +125,7 @@ func (s *pagedSource) FirstReplyAfter(ctx context.Context, id int64) (Row, bool,
 	return Row{}, false, nil
 }
 
-func (s *pagedSource) FirstReplyAfterTime(ctx context.Context, t time.Time) (Row, bool, error) {
+func (s *PagedSource) FirstReplyAfterTime(ctx context.Context, t time.Time) (Row, bool, error) {
 	rows, err := s.back(ctx, func(oldest Row) bool { return !oldest.At.IsZero() && !oldest.At.After(t) })
 	if err != nil {
 		return Row{}, false, err
@@ -122,6 +133,19 @@ func (s *pagedSource) FirstReplyAfterTime(ctx context.Context, t time.Time) (Row
 	for _, r := range rows {
 		if r.Reply && r.At.After(t) {
 			return r, true, nil
+		}
+	}
+	return Row{}, false, nil
+}
+func (s *PagedSource) LatestReply(ctx context.Context) (Row, bool, error) {
+	if s.pages == 0 {
+		if err := s.load(ctx); err != nil {
+			return Row{}, false, err
+		}
+	}
+	for i := len(s.rows) - 1; i >= s.newestStart; i-- {
+		if s.rows[i].Reply {
+			return s.rows[i], true, nil
 		}
 	}
 	return Row{}, false, nil

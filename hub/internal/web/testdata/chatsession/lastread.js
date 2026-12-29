@@ -281,6 +281,29 @@ const page = (rows, more) => ({ rows, has_before: !!(more && more.before), has_a
     c.event("snapshot", { messages: rowsOf(1, 6), running: false, pending: [] });
     assert.deepStrictEqual(order(log), ["k1", "k2", "k3", "NEW", "k4", "k5", "k6"]);
   }
+  {
+    const { c } = make(async () => null);
+    const scheduled = new Map();
+    let seq = 0, reads = 0;
+    const set = sandbox.setTimeout, clear = sandbox.clearTimeout;
+    sandbox.setTimeout = fn => { scheduled.set(++seq, fn); return seq; };
+    sandbox.clearTimeout = id => scheduled.delete(id);
+    try {
+      c.marker = { refresh: async () => { reads++; }, stop() {} };
+      c.event("message.complete", {status: "complete"});
+      c.event("message.complete", {status: "complete"});
+      assert.strictEqual(reads, 0, "queue completed reads until the burst settles");
+      for (const [id, run] of scheduled) { scheduled.delete(id); run(); }
+      assert.strictEqual(reads, 1, "one read for a burst of completions");
+      c.event("message.complete", {status: "complete"});
+      c.markerStop();
+      for (const run of scheduled.values()) run();
+      assert.strictEqual(reads, 1, "closing the panel cancels its queued read");
+    } finally {
+      sandbox.setTimeout = set;
+      sandbox.clearTimeout = clear;
+    }
+  }
   // The first reply streamed into a new chat has no row ID until stored.
   // Only bind a completed bubble to a verified tail, never similar old text.
   for (const hasAfter of [false, true]) {
@@ -288,8 +311,8 @@ const page = (rows, more) => ({ rows, has_before: !!(more && more.before), has_a
     c.marker = { refresh: async () => ({next_key: "k2"}), check() {} };
     c.event("message.delta", { text: "m2" });
     assert.deepStrictEqual(keys(c), []);
-    c.event("message.complete", { status: "complete", text: "m2" });
-    await new Promise(resolve => setImmediate(resolve));
+    c.turnEnd({ status: "complete", text: "m2" });
+    await c.completedReply();
     assert.deepStrictEqual(keys(c), hasAfter ? [] : ["k2"], "streamed reply needs a verified tail key");
   }
   for (const hasAfter of [false, true]) {
@@ -303,16 +326,15 @@ const page = (rows, more) => ({ rows, has_before: !!(more && more.before), has_a
     assert.deepStrictEqual(keys(c), hasAfter ? [] : ["k2"]);
     assert.deepStrictEqual(asked, [], "the combined read must not reread history");
   }
-  // The read marker starts and stops with the panel, a subagent's too, and refreshes when a turn ends.
+  // The read marker starts and stops with the panel, a subagent's too.
   {
     const ev = [];
     W.HubReadMarker = (o) => { ev.push("make:" + (o.subagent || "main")); return { start: () => ev.push("start"), stop: () => ev.push("stop"), refresh: () => ev.push("refresh"), check() {} }; };
     const { c } = make(async () => null, { backend: "pc", session: "s1", subagent: "sub9" });
     c.markerStart();
     c.markerStart();
-    c.event("message.complete", { status: "complete", text: "" });
     c.markerStop();
-    assert.deepStrictEqual(ev, ["make:sub9", "start", "start", "refresh", "stop"]);
+    assert.deepStrictEqual(ev, ["make:sub9", "start", "start", "stop"]);
     delete W.HubReadMarker;
   }
   for (const subagent of ["", "child"]) {

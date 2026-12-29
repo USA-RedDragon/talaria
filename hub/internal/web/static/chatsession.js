@@ -172,7 +172,17 @@ window.HubChatSession = (() => {
 
       markerStop() {
         this.finishOpening();
+        clearTimeout(this.completedRead);
+        this.completedRead = null;
         if (this.marker) this.marker.stop();
+      }
+
+      queueCompletedRead() {
+        if (!this.marker || this.completedRead != null) return;
+        this.completedRead = setTimeout(() => {
+          this.completedRead = null;
+          this.completedReply();
+        }, 100);
       }
 
       // attachScroll points the panel's scroller at this chat: Jump to latest shows while rows below
@@ -1438,7 +1448,7 @@ window.HubChatSession = (() => {
             this.clearCmdLines();
             if (p.usage) this.showInfo({ usage: p.usage });
             this.host.replied(this);
-            if (this.marker) this.completedReply();
+            this.queueCompletedRead();
             this.setRunning(false);
             this.host.turnDone(this);
             break;

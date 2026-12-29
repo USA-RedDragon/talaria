@@ -107,7 +107,7 @@ func (s *Server) readPager(t readTarget, opening *openingRows) *pageSource {
 	return &pageSource{p: pager, t: t, opening: opening}
 }
 
-func (ps *pageSource) source() readpos.Source {
+func (ps *pageSource) source() *readpos.PagedSource {
 	if ps == nil {
 		return nil
 	}
@@ -115,7 +115,7 @@ func (ps *pageSource) source() readpos.Source {
 }
 
 // readSnapshot resolves where the user is in the chat and fills a readState.
-func (s *Server) readSnapshot(ctx context.Context, cs hub.ChatStore, t readTarget, src readpos.Source, opening *openingRows) (readState, error) {
+func (s *Server) readSnapshot(ctx context.Context, cs hub.ChatStore, t readTarget, src *readpos.PagedSource, opening *openingRows) (readState, error) {
 	out := readState{BackendID: t.backend, SessionID: t.session, SubagentID: t.sub, State: string(readpos.None)}
 	marks, base, err := cs.ChatMarks(ctx, t.user)
 	if err != nil {
@@ -208,7 +208,7 @@ func (s *Server) handleReadPut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case (body.Unread != nil && !*body.Unread) || body.Mark == "read":
-		k, found, err := s.latestReply(ctx, t)
+		k, found, err := latestReply(ctx, src)
 		if err != nil {
 			s.fail(w, err)
 			return
@@ -271,20 +271,13 @@ func (s *Server) handleReadPut(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
-// latestReply finds the newest reply of the chat from its last page.
-func (s *Server) latestReply(ctx context.Context, t readTarget) (hub.ReadKey, bool, error) {
-	pager, ok := s.svc.(hub.RowPager)
-	if !ok {
+func latestReply(ctx context.Context, src *readpos.PagedSource) (hub.ReadKey, bool, error) {
+	if src == nil {
 		return hub.ReadKey{}, false, nil
 	}
-	rows, _, err := pager.TranscriptPage(ctx, t.user, t.backend, t.session, t.sub, "", gateway.OrderLatest, readPageRows)
+	r, found, err := src.LatestReply(ctx)
 	if err != nil {
 		return hub.ReadKey{}, false, fmt.Errorf("read the newest rows: %w", err)
 	}
-	for i := len(rows) - 1; i >= 0; i-- {
-		if row, ok := readpos.ToRow(rows[i]); ok && row.Reply {
-			return hub.ReadKey{RowID: row.ID, Hash: row.Hash}, true, nil
-		}
-	}
-	return hub.ReadKey{}, false, nil
+	return hub.ReadKey{RowID: r.ID, Hash: r.Hash}, found, nil
 }
