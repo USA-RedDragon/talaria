@@ -54,7 +54,7 @@ internal/device/exec_bridge.go	117	92
 internal/device/files.go	180	140
 internal/device/gateway.go	419	331
 internal/device/leftovers.go	15	15
-internal/device/legs.go	208	188
+internal/device/legs.go	208	189
 internal/device/logingrants.go	68	64
 internal/device/pair.go	52	29
 internal/device/passkeygrants.go	77	70
@@ -126,10 +126,10 @@ internal/origin/fallback.go	76	74
 internal/origin/joined.go	36	33
 internal/origin/origin.go	249	230
 internal/origin/skill.go	27	27
-internal/pdf/pdf.go	185	164
+internal/pdf/pdf.go	185	165
 internal/pdf/pdftest/pdftest.go	32	32
-internal/readpos/readpos.go	38	34
-internal/readpos/source.go	47	45
+internal/readpos/readpos.go	38	35
+internal/readpos/source.go	59	56
 internal/scheduled/client.go	111	90
 internal/scheduled/clock.go	75	66
 internal/scheduled/scheduledtest/scheduledtest.go	183	171
@@ -137,7 +137,7 @@ internal/scheduled/service.go	503	447
 internal/secretbox/secretbox.go	37	31
 internal/server/server.go	46	39
 internal/service/activity.go	240	217
-internal/service/actpush.go	43	42
+internal/service/actpush.go	43	40
 internal/service/agents.go	241	220
 internal/service/attach.go	109	96
 internal/service/claude.go	41	34
@@ -145,7 +145,7 @@ internal/service/cmdq.go	187	140
 internal/service/companion.go	30	26
 internal/service/compose.go	376	331
 internal/service/files.go	118	90
-internal/service/handover.go	193	171
+internal/service/handover.go	193	174
 internal/service/hold.go	277	244
 internal/service/inputs.go	15	14
 internal/service/join.go	73	60
@@ -156,14 +156,14 @@ internal/service/manage.go	202	188
 internal/service/media.go	182	152
 internal/service/modelask.go	24	21
 internal/service/observe.go	61	50
-internal/service/outcome.go	95	90
+internal/service/outcome.go	95	88
 internal/service/page.go	63	57
 internal/service/passkeygrant.go	59	44
 internal/service/pdf.go	74	55
 internal/service/review.go	84	64
 internal/service/rows.go	22	21
 internal/service/seenimages.go	29	21
-internal/service/service.go	1302	1218
+internal/service/service.go	1302	1221
 internal/service/stagecache.go	36	30
 internal/service/stopsend.go	93	77
 internal/service/subagentlog.go	228	199
@@ -177,7 +177,7 @@ internal/store/alerts.go	122	96
 internal/store/answers.go	22	20
 internal/store/chats.go	156	127
 internal/store/claudecode.go	97	79
-internal/store/commands.go	53	43
+internal/store/commands.go	53	42
 internal/store/device.go	202	167
 internal/store/import.go	74	61
 internal/store/lock.go	55	48
@@ -189,9 +189,9 @@ internal/store/questions.go	32	24
 internal/store/relay.go	37	25
 internal/store/settings.go	27	14
 internal/store/skillshares.go	42	36
-internal/store/store.go	87	75
+internal/store/store.go	87	74
 internal/store/storetest/storetest.go	26	20
-internal/store/subagentlog.go	95	76
+internal/store/subagentlog.go	95	77
 internal/store/telegram.go	73	63
 internal/store/views.go	8	8
 internal/subagents/settings.go	30	26
@@ -223,7 +223,7 @@ internal/web/accounts.go	257	194
 internal/web/activity.go	154	104
 internal/web/admin.go	119	81
 internal/web/agent.go	278	197
-internal/web/api.go	377	305
+internal/web/api.go	377	303
 internal/web/assets.go	40	36
 internal/web/auth.go	152	119
 internal/web/authpages.go	44	40
@@ -241,7 +241,7 @@ internal/web/hostrules.go	25	24
 internal/web/inputs.go	9	5
 internal/web/insights.go	95	70
 internal/web/lastanswer.go	86	83
-internal/web/lastread.go	136	105
+internal/web/lastread.go	132	103
 internal/web/leftovers.go	104	85
 internal/web/link.go	38	29
 internal/web/listpush.go	104	97
@@ -265,7 +265,7 @@ internal/web/snapcache.go	53	50
 internal/web/snapsplit.go	65	56
 internal/web/stream.go	32	30
 internal/web/subagents.go	19	17
-internal/web/subagentstream.go	144	120
+internal/web/subagentstream.go	144	121
 internal/web/swrcache.go	71	68
 internal/web/timing.go	24	23
 internal/web/toolout.go	97	87
