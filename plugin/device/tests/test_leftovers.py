@@ -227,6 +227,22 @@ class LeftoversTests(unittest.TestCase):
         self.leftovers._schedule_refresh(cp, [chat])
         self.assertTrue(self.leftovers.wait_refreshed(10))
 
+    def test_refresh_selects_only_changed_paths_in_ledger_order(self):
+        paths = self._many(1000)
+        wanted = {paths[750], paths[3]}
+        found = {paths[750]: {"size": 8192, "dir": True}}
+        cp.load_listing("chat-1")
+        apply = self.leftovers._apply_found
+        with mock.patch.object(self.leftovers, "_apply_found", wraps=apply) as applied:
+            written = self.leftovers._write_found(cp, "chat-1", wanted, found, 2e9)
+        self.assertEqual(list(written), [paths[3], paths[750]])
+        self.assertIsNone(written[paths[3]])
+        self.assertEqual(written[paths[750]][1], 8192)
+        self.assertEqual(len(applied.call_args.args[0]), 2)
+        result = self.leftovers.list_items("chat-1", refresh=False)
+        self.assertEqual(len(result["items"]), 999)
+        self.assertEqual(result["items"][0]["path"], paths[750])
+
     def test_refresh_stats_only_new_or_edited_rows_and_a_bounded_sweep(self):
         """Production stat every tracked path on every refresh (1.97 s of gateway CPU on 20k rows). A refresh now
         stats the rows the ledger added or edited since the last one plus a bounded slice of a rolling sweep, and

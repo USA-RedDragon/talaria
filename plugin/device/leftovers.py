@@ -335,7 +335,9 @@ def _write_found(store, chat: str, wanted: set, found: dict, now: float) -> dict
                 store._save(chat, data)
         return written
     with editing(chat) as edit:
-        return _apply_found(list(store._all_entries(edit.data)), wanted, found, now, edit.row)
+        matching = getattr(store, "_matching_rows", None)
+        entries = matching(edit.ledger, wanted, set()) if matching else list(store._all_entries(edit.data))
+        return _apply_found(entries, wanted, found, now, edit.row)
 
 
 def _apply_found(entries: list, wanted: set, found: dict, now: float, row) -> dict[str, Optional[tuple]]:
