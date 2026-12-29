@@ -610,7 +610,7 @@ func TestPostHostsGoWithTheirLoginHostOnly(t *testing.T) {
 	}
 	// Another login host gets none, and what the caller put in the guard is
 	// dropped: only a signed grant adds a host.
-	if _, err := r.gate.Call(t.Context(), "login", map[string]any{"tab_id": 1, kGuard: map[string]any{
+	if _, err := r.gate.Call(t.Context(), "login", map[string]any{kTab: 1, kGuard: map[string]any{
 		kLogins: []string{hostB}, "post_hosts": map[string][]string{hostB: {"evil.example.org"}}}}); err != nil {
 		t.Fatal(err)
 	}

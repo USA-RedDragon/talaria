@@ -19,21 +19,24 @@ import (
 )
 
 const (
-	pkDevice    = "d_pk"
-	pkGet       = "get"
-	pkPut       = "put"
-	pkVault     = "vault"
-	pkSignin    = "Sign-in"
-	grantAdd    = "add"
-	grantRevoke = "revoke"
-	kLoopHost   = "localhost"
-	kOrigin     = "origin"
-	kActivity   = "activity"
-	kArm        = "arm"
-	kToken      = "token"
-	kRpID       = "rp_id"
-	kVersion    = "version"
-	pkLoop      = "http://localhost:18731"
+	pkDevice        = "d_pk"
+	pkGet           = "get"
+	pkPut           = "put"
+	pkVault         = "vault"
+	pkSignin        = "Sign-in"
+	grantAdd        = "add"
+	grantRevoke     = "revoke"
+	kLoopHost       = "localhost"
+	kPasskeyAccount = "account"
+	kPasskeyCreds   = "creds"
+	kPasskeyResult  = "result"
+	kOrigin         = "origin"
+	kActivity       = "activity"
+	kArm            = "arm"
+	kToken          = "token"
+	kRpID           = "rp_id"
+	kVersion        = "version"
+	pkLoop          = "http://localhost:18731"
 )
 
 // newHubKey returns a fresh Ed25519 pair that plays the hub.
@@ -189,7 +192,7 @@ func TestPasskeyAddListStatusRevoke(t *testing.T) {
 	if !ok || len(gs) != 1 {
 		t.Fatalf("list = %v", list)
 	}
-	st, err := r.op(t, map[string]any{kAction: kStatus, kRpID: pkRp, kOrigin: pkOrigin, "session_ids": []string{"s1"}})
+	st, err := r.op(t, map[string]any{kAction: kStatus, kRpID: pkRp, kOrigin: pkOrigin, kSessions: []string{"s1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +270,7 @@ func TestPasskeyRequestConsumeAndAudit(t *testing.T) {
 	if !ok {
 		t.Fatalf("audit[0] = %v", recs[0])
 	}
-	if first["site"] != pkRp || first["result"] != "refused: no approval" {
+	if first["site"] != pkRp || first[kPasskeyResult] != "refused: no approval" {
 		t.Fatalf("refusal audit = %v", first)
 	}
 }
@@ -282,8 +285,8 @@ func TestPasskeyRequestScopesAndBinding(t *testing.T) {
 		t.Fatalf("unbound tab used a session grant: %v", out)
 	}
 	// Arm the tab for the chat and ask again.
-	if _, err := r.op(t, map[string]any{kAction: kArm, "tab_id": 3, kRpID: pkRp, kOrigin: pkOrigin,
-		"session_ids": []string{"s_chat"}}); err != nil {
+	if _, err := r.op(t, map[string]any{kAction: kArm, kTab: 3, kRpID: pkRp, kOrigin: pkOrigin,
+		kSessions: []string{"s_chat"}}); err != nil {
 		t.Fatal(err)
 	}
 	out, err := r.request(t, map[string]any{kTab: 3, kRpID: pkRp, kOrigin: pkOrigin})
@@ -345,7 +348,7 @@ func TestPasskeyUseAudit(t *testing.T) {
 	}
 	if err := r.gate.PasskeyUse(t.Context(), map[string]any{kRpID: pkRp, kOrigin: pkOrigin,
 		"approval_id": out["approval_id"], "scope": out["scope"], "auth_time": out["auth_time"],
-		"uv": true, "result": "ok"}); err != nil {
+		"uv": true, kPasskeyResult: "ok"}); err != nil {
 		t.Fatal(err)
 	}
 	act, _ := r.op(t, map[string]any{kAction: kActivity})
@@ -357,7 +360,7 @@ func TestPasskeyUseAudit(t *testing.T) {
 	if !ok {
 		t.Fatalf("audit[0] = %v", recs[0])
 	}
-	if rec["result"] != "ok" || rec["site"] != pkRp || rec["action"] != pkSignin || rec["mode"] != "pre-approved, unattended" {
+	if rec[kPasskeyResult] != "ok" || rec["site"] != pkRp || rec["action"] != pkSignin || rec["mode"] != "pre-approved, unattended" {
 		t.Fatalf("use audit = %v", rec)
 	}
 	if rec["grant"] == "" || rec["scope"] != "device" || rec["uv"] != true || rec["auth_time"] == float64(0) {
@@ -367,7 +370,7 @@ func TestPasskeyUseAudit(t *testing.T) {
 	if !ok {
 		t.Fatalf("audit[1] = %v", recs[1])
 	}
-	if pre["result"] != "Permission granted" || pre["action"] != "Pre-approval" {
+	if pre[kPasskeyResult] != "Permission granted" || pre["action"] != "Pre-approval" {
 		t.Fatalf("pre-approval audit = %v", pre)
 	}
 }
@@ -476,22 +479,22 @@ func TestPasskeyCredsForwardsToExtension(t *testing.T) {
 	r := newPkRig(t, nil)
 	r.inner.reply["passkey_creds"] = `{"creds":[{"rp_id":"login.example.com","origin":"https://login.example.com",` +
 		`"account":"jacob","rp_name":"Example","created":1,"last_backup":0,"sync":"synced","last_sync":2,"staged":false}]}`
-	out, err := r.op(t, map[string]any{kAction: "creds"})
+	out, err := r.op(t, map[string]any{kAction: kPasskeyCreds})
 	if err != nil {
 		t.Fatal(err)
 	}
-	creds, ok := out["creds"].([]any)
+	creds, ok := out[kPasskeyCreds].([]any)
 	if !ok || len(creds) != 1 {
 		t.Fatalf("creds = %v", out)
 	}
 	c, _ := creds[0].(map[string]any)
-	if c["account"] != testUser || c["sync"] != "synced" || c["rp_name"] != "Example" {
+	if c[kPasskeyAccount] != testUser || c["sync"] != "synced" || c["rp_name"] != "Example" {
 		t.Fatalf("cred = %v", c)
 	}
 	// Only the listed metadata passes: a stray key field from the
 	// extension never leaves the daemon.
 	r.inner.reply["passkey_creds"] = `{"creds":[{"rp_id":"a.example","pkcs8":"SECRET","id":"cid"}]}`
-	out, err = r.op(t, map[string]any{kAction: "creds"})
+	out, err = r.op(t, map[string]any{kAction: kPasskeyCreds})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -541,13 +544,13 @@ func TestPasskeyUseAuditCarriesAccount(t *testing.T) {
 	t.Parallel()
 	r := newPkRig(t, nil)
 	if err := r.gate.PasskeyUse(t.Context(), map[string]any{kRpID: pkRp, kOrigin: pkOrigin,
-		"result": "ok", "account": testUser}); err != nil {
+		kPasskeyResult: "ok", kPasskeyAccount: testUser}); err != nil {
 		t.Fatal(err)
 	}
 	act, _ := r.op(t, map[string]any{kAction: kActivity})
 	recs, _ := act["audit"].([]any)
 	rec, _ := recs[0].(map[string]any)
-	if rec["account"] != testUser {
+	if rec[kPasskeyAccount] != testUser {
 		t.Fatalf("audit = %v", rec)
 	}
 }

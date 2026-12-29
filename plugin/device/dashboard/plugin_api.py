@@ -77,6 +77,18 @@ def _browser():
     return _core()._load_sibling("hermes_device_browser", "browser.py")
 
 
+@router.get("/devices/{device_id}/passkey-bindings")
+def passkey_bindings(device_id: str):
+    core, browser = _core(), _browser()
+    conn = core.hub().device(device_id)
+    if conn is None or not conn.user or conn.user == core.SERVICE_USER or core.CAPABILITY_BROWSER not in conn.capabilities:
+        return _error(409, "not_connected", "the user's computer is not connected with browser control")
+    try:
+        return {"sessions": browser.passkey_bound_sessions(conn)}
+    except (browser.Unavailable, OSError):
+        return _error(503, "state_unavailable", "the browser device choices cannot be read")
+
+
 async def _grants_call(device_id: str, req: dict, key: str, extra: Optional[dict] = None):
     core, browser = _core(), _browser()
     conn = core.hub().device(device_id)
@@ -119,6 +131,9 @@ async def _passkey_grants_call(device_id: str, req: dict, key: str, extra: Optio
         return _error(502, exc.code or "failed", str(exc))
     out = dict(extra or {})
     out[key] = res.get(key)
+    if key == "creds":
+        out["locked"] = res.get("locked") is True
+        out["selectable"] = res.get("selectable") is True
     return out
 
 
@@ -130,9 +145,12 @@ async def passkey_grants_list(device_id: str):
     out = await _passkey_grants_call(device_id, {"action": "list"}, "grants", {"device_id": device_id})
     if not isinstance(out, dict) or "grants" not in out:
         return out
-    for action, key in (("activity", "audit"), ("creds", "creds")):
-        more = await _passkey_grants_call(device_id, {"action": action}, key)
-        out[key] = more.get(key) or [] if isinstance(more, dict) else []
+    activity = await _passkey_grants_call(device_id, {"action": "activity"}, "audit")
+    creds = await _passkey_grants_call(device_id, {"action": "creds"}, "creds")
+    activity = activity if isinstance(activity, dict) else {}
+    creds = creds if isinstance(creds, dict) else {}
+    out.update(audit=activity.get("audit") or [], creds=creds.get("creds") or [],
+               locked=creds.get("locked", False), selectable=creds.get("selectable", False))
     return out
 
 
@@ -155,18 +173,28 @@ async def passkey_open(device_id: str, rp_id: str, request: Request):
 @router.post("/devices/{device_id}/passkey-grants")
 async def passkey_grants_add(device_id: str, request: Request):
     body = await _json_body(request)
-    token = body.get("token") if isinstance(body, dict) else None
+    token = body.get("token") if isinstance(body, dict) and set(body) == {"token"} else None
     if not isinstance(token, str) or not token:
         return _error(400, "bad_request", 'the body must be {"token": <string>}')
     return await _passkey_grants_call(device_id, {"action": "add", "token": token}, "grant")
 
 
 @router.delete("/devices/{device_id}/passkey-grants/{rp_id}")
-async def passkey_grants_revoke(device_id: str, rp_id: str, origin: str = ""):
+async def passkey_grants_revoke(device_id: str, rp_id: str, origin: str = "", grant_id: Optional[str] = None):
+    if grant_id is not None:
+        return _error(400, "bad_request", "exact revocation requires the selected grant route")
     req = {"action": "revoke", "rp_id": rp_id.lower()}
     if origin:
         req["origin"] = origin
     return await _passkey_grants_call(device_id, req, "revoked")
+
+
+@router.delete("/devices/{device_id}/passkey-grants/{rp_id}/selected")
+async def passkey_grants_revoke_selected(device_id: str, rp_id: str, origin: str = "", grant_id: str = ""):
+    if not origin or not grant_id:
+        return _error(400, "bad_request", "exact revocation requires origin and grant_id")
+    return await _passkey_grants_call(device_id, {"action": "revoke_selected", "rp_id": rp_id.lower(),
+                                                  "origin": origin, "grant_id": grant_id}, "revoked")
 
 
 @router.get("/devices/{device_id}/login-grants")

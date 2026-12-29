@@ -22,6 +22,7 @@ import (
 const (
 	sessionCookie = "hub_session"
 	loginCookie   = "hub_login"
+	loginNextKey  = "next"
 )
 
 // oidcClient discovers the provider on first use, so the hub starts even
@@ -84,9 +85,14 @@ func redirectNext(w http.ResponseWriter, r *http.Request, next string) {
 // handleLogin starts a login: the OIDC redirect, the proxy's identity, or
 // the hub's own login page.
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	fresh := r.URL.Query().Get("fresh") == "1"
 	switch s.mode {
 	case config.AuthLocal:
-		http.Redirect(w, r, "/login?next="+url.QueryEscape(safeNext(r.URL.Query().Get("next"))), http.StatusFound)
+		q := url.Values{loginNextKey: {safeNext(r.URL.Query().Get(loginNextKey))}}
+		if fresh {
+			q.Set("fresh", "1")
+		}
+		http.Redirect(w, r, "/login?"+q.Encode(), http.StatusFound)
 		return
 	case config.AuthProxy:
 		s.handleProxyLogin(w, r)
@@ -99,7 +105,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l := login{State: randomToken(), Nonce: randomToken(), Verifier: oauth2.GenerateVerifier(),
-		Next: safeNext(r.URL.Query().Get("next")), Expires: time.Now().Add(loginTTL).Unix()}
+		Next: safeNext(r.URL.Query().Get(loginNextKey)), Expires: time.Now().Add(loginTTL).Unix()}
 	v, err := s.logins.seal(l)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -107,9 +113,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.setCookie(w, loginCookie, v, loginTTL)
 	opts := []oauth2.AuthCodeOption{oidc.Nonce(l.Nonce), oauth2.S256ChallengeOption(l.Verifier)}
-	if r.URL.Query().Get("fresh") == "1" {
+	if fresh {
 		// A passkey card's re-sign-in: the provider must ask for the credentials again.
-		opts = append(opts, oauth2.SetAuthURLParam("prompt", "login"))
+		opts = append(opts, oauth2.SetAuthURLParam("prompt", "login"), oauth2.SetAuthURLParam("max_age", "0"))
 	}
 	http.Redirect(w, r, oc.AuthCodeURL(l.State, opts...), http.StatusFound)
 }
@@ -144,6 +150,7 @@ type identity struct {
 	sub, display, next, email string
 	emailVerified             bool
 	groups                    []string
+	verifiedAt                int64
 }
 
 func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
@@ -159,7 +166,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ident := auth.Identity{ID: id.sub, Display: id.display, Email: id.email, EmailVerified: id.emailVerified, Groups: id.groups}
-	if !s.finishIdentity(w, r, config.AuthOIDC, ident, s.oidcAuto) {
+	if !s.finishIdentity(w, r, config.AuthOIDC, ident, s.oidcAuto, id.verifiedAt) {
 		return
 	}
 	http.Redirect(w, r, id.next, http.StatusFound)
@@ -167,7 +174,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 
 // finishIdentity starts the session of an identity from the OIDC provider
 // or the proxy, or answers that it may not log in.
-func (s *Server) finishIdentity(w http.ResponseWriter, r *http.Request, kind string, id auth.Identity, autoCreate bool) bool {
+func (s *Server) finishIdentity(w http.ResponseWriter, r *http.Request, kind string, id auth.Identity, autoCreate bool, verifiedAt int64) bool {
 	sess, ok, err := s.resolve(r.Context(), kind, id, autoCreate)
 	if err != nil {
 		s.log.Error("login", "identity", id.ID, "error", err.Error())
@@ -186,6 +193,7 @@ func (s *Server) finishIdentity(w http.ResponseWriter, r *http.Request, kind str
 			return false
 		}
 	}
+	sess.VerifiedAt = verifiedAt
 	if err := s.startSession(w, sess); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return false
@@ -203,10 +211,10 @@ func (s *Server) handleProxyLogin(w http.ResponseWriter, r *http.Request) {
 		s.renderProxyError(w, r)
 		return
 	}
-	if !s.finishIdentity(w, r, config.AuthProxy, id, s.proxyAuto) {
+	if !s.finishIdentity(w, r, config.AuthProxy, id, s.proxyAuto, 0) {
 		return
 	}
-	redirectNext(w, r, r.URL.Query().Get("next"))
+	redirectNext(w, r, r.URL.Query().Get(loginNextKey))
 }
 
 // finishLogin checks the callback against the login cookie, exchanges the
@@ -254,6 +262,12 @@ func (s *Server) finishLogin(r *http.Request) (identity, error) {
 	if err := idt.Claims(&cl); err != nil {
 		return fail("claims: %w", err)
 	}
+	var authentication struct {
+		At int64 `json:"auth_time"`
+	}
+	if err := idt.Claims(&authentication); err != nil || authentication.At > time.Now().Unix() {
+		authentication.At = 0
+	}
 	if _, ok := cl[s.groupsClaim]; !ok || cl.str(s.displayClaim) == "" {
 		if info, err := provider.UserInfo(ctx, oauth2.StaticTokenSource(tok)); err == nil && info.Subject == idt.Subject {
 			var extra claims
@@ -268,7 +282,7 @@ func (s *Server) finishLogin(r *http.Request) (identity, error) {
 	}
 	verified, _ := cl["email_verified"].(bool)
 	return identity{sub: idt.Subject, display: cl.str(s.displayClaim), groups: cl.list(s.groupsClaim), next: l.Next,
-		email: cl.str(s.emailClaim), emailVerified: verified}, nil
+		email: cl.str(s.emailClaim), emailVerified: verified, verifiedAt: authentication.At}, nil
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, _ *http.Request) {

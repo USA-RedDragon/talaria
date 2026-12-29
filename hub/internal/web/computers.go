@@ -3,9 +3,11 @@ package web
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
+	"github.com/USA-RedDragon/talaria/hub/internal/config"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
 	"github.com/USA-RedDragon/talaria/passkeygrant"
 )
@@ -250,12 +252,26 @@ func (s *Server) handlePasskeyGrants(w http.ResponseWriter, r *http.Request) {
 		errorJSON(w, http.StatusNotFound, msgNoComputers)
 		return
 	}
-	l, err := s.passkeyGrants.PasskeyGrants(r.Context(), userFrom(r), r.PathValue("device"))
+	user, deviceID := userFrom(r), r.PathValue("device")
+	l, err := s.passkeyGrants.PasskeyGrants(r.Context(), user, deviceID)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, l)
+	out := struct {
+		hub.PasskeyGrantList
+		Targets            []passkeygrant.Target `json:"targets"`
+		TargetsUnavailable bool                  `json:"targets_unavailable,omitempty"`
+	}{PasskeyGrantList: l, Targets: []passkeygrant.Target{}}
+	if l.Selectable {
+		targets, err := s.passkeyTargets(r.Context(), user, deviceID)
+		if err != nil {
+			out.TargetsUnavailable = true
+		} else if targets != nil {
+			out.Targets = targets
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // handleRevokePasskeyGrant takes back the passkey grants of a site on one of
@@ -265,8 +281,31 @@ func (s *Server) handleRevokePasskeyGrant(w http.ResponseWriter, r *http.Request
 		errorJSON(w, http.StatusNotFound, msgNoComputers)
 		return
 	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		errorJSON(w, http.StatusBadRequest, "bad passkey permission query")
+		return
+	}
+	for key, values := range q {
+		if (key != "origin" && key != "grant_id") || len(values) != 1 {
+			errorJSON(w, http.StatusBadRequest, "bad passkey permission query")
+			return
+		}
+	}
+	if ids, exact := q["grant_id"]; exact {
+		if ids[0] == "" || q.Get("origin") == "" {
+			errorJSON(w, http.StatusBadRequest, "choose one permission for its exact site")
+			return
+		}
+		if r.Header.Get("Origin") != s.origin {
+			s.crossOrigin(w)
+			return
+		}
+		s.handleRevokeSelectedPasskey(w, r, q.Get("origin"), ids[0])
+		return
+	}
 	revoked, err := s.passkeyGrants.RevokePasskeyGrant(r.Context(), userFrom(r), r.PathValue("device"),
-		r.PathValue("rp"), r.URL.Query().Get("origin"))
+		r.PathValue("rp"), q.Get("origin"))
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -302,7 +341,8 @@ func (s *Server) handleOpenPasskeyWindow(w http.ResponseWriter, r *http.Request)
 // verify an approval.
 func (s *Server) handlePasskeyVerification(w http.ResponseWriter, r *http.Request) {
 	at := hub.AnsweredAt(r.Context())
-	fresh := at != 0 && at <= time.Now().Unix() &&
-		time.Now().Unix()-at <= int64(passkeygrant.AuthFreshWindow/time.Second)
-	writeJSON(w, http.StatusOK, map[string]any{"signed_in_at": at, "fresh": fresh})
+	now := time.Now()
+	writeJSON(w, http.StatusOK, map[string]any{"signed_in_at": at, "fresh": freshPasskeyAuth(at, now),
+		"settings_fresh":     freshPasskeyAuth(settingsVerifiedAt(r.Context()), now),
+		"settings_supported": s.mode != config.AuthProxy})
 }

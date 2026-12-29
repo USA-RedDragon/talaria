@@ -77,10 +77,11 @@ type Options struct {
 type Gate struct {
 	o Options
 
-	mu    sync.Mutex
-	seen  map[string][]string
-	timer *time.Timer
-	pk    map[int]pkBinding
+	mu     sync.Mutex
+	seen   map[string][]string
+	timer  *time.Timer
+	pk     map[int]pkBinding
+	pkUses []pkUseReceipt
 }
 
 // NewGate returns a gate and sends the merged lists to the extension.

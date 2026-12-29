@@ -144,5 +144,5 @@ func (p *Plugin) revokeLoginGrant(w http.ResponseWriter, r *http.Request) {
 	p.lg.revoked[id] = append(p.lg.revoked[id], r.PathValue("host"))
 	p.lg.revokedPost[id] = append(p.lg.revokedPost[id], r.URL.Query().Get("post_host"))
 	p.mu.Unlock()
-	answer(w, map[string]any{"revoked": true})
+	answer(w, map[string]any{keyRevoked: true})
 }

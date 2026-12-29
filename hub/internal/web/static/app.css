@@ -2243,6 +2243,38 @@ pre.diff.tool-box { tab-size: 4; }
 .set-grants.pk .pkfacts { gap: 10px 12px; padding: 14px 0; margin: 16px 0; }
 .set-grants.pk strong.warn { color: #8c5000; }
 @media (prefers-color-scheme: dark) { .set-grants.pk strong.warn { color: #ffca78; } }
+.pk-title { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .45rem; }
+.set-grants.pk .pk-title .pkbrand { margin: 0; }
+.set-grants.pk .pk-title button, .set-grants.pk .pkbody .acts .primary { min-height: 44px; background: #2864c8; border-color: #2864c8; color: #fff; }
+.set-grants.pk .pkbody { display: grid; gap: .65rem; min-width: 0; overflow-wrap: anywhere; border-top: 1px solid var(--line); padding-top: .7rem; margin-top: .35rem; }
+.pkbody .intro, .pkbody .choice small { color: var(--muted); font-size: .88rem; }
+.set-grants.pk .pkbody p { margin: 0; }
+.pkfields, .pktargets { display: grid; gap: .65rem; }
+.pkfields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pkfield { display: grid; gap: .25rem; min-width: 0; font-size: .92rem; font-weight: 600; }
+.pkfield :is(input, select) { width: 100%; min-width: 0; }
+.pkfield select { font: inherit; font-weight: 400; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; min-height: 44px; padding: .4rem .55rem; }
+.set-pane .pkfield input { font-weight: 400; min-height: 44px; }
+.pkfield :is(input, select):focus-visible, .pkbody .choice input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pkbody fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.pkbody legend { padding: 0; margin-bottom: .3rem; font-size: .92rem; font-weight: 600; }
+.pkbody .choices { display: grid; gap: .35rem; }
+.pkbody .choice { border: 1px solid var(--line); padding: .42rem .6rem; border-radius: 8px; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: .55rem; align-items: center; min-height: 54px; cursor: pointer; }
+.pkbody .choice:has(:checked) { border-color: var(--accent); }
+.pkbody .choice input[type="checkbox"] { margin: 0; width: 17px; height: 17px; accent-color: var(--accent); }
+.pkbody .choice strong { display: block; font-size: .92rem; font-weight: 600; }
+.pkbody .choice small { display: block; line-height: 1.3; }
+.set-grants.pk .pkbody .acts { margin-top: 0; justify-content: flex-end; }
+.set-grants.pk .pkbody .pkfacts { margin: 0; padding: .65rem 0; }
+.set-grants.pk :is(.pkfacts dd, .set-grant h4, .event) { overflow-wrap: anywhere; }
+@media (min-width: 701px) { .pktargets { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) {
+  .pkfields { grid-template-columns: minmax(0, 1fr); }
+  .pkbody .choice { padding: .3rem .6rem; min-height: 42px; }
+  .pkbody .choice span { display: flex; align-items: center; justify-content: space-between; gap: .2rem; flex-wrap: wrap; }
+  .pkbody .choice small { font-size: .78rem; }
+  .pkbody .choice strong { font-size: .86rem; }
+}
 /* The mockup's phone width: facts stack tightly and the confirm buttons share the row. */
 @media (max-width: 520px) {
   .set-grants.pk .pkfacts, .approval.passkey dl.parts { grid-template-columns: 1fr; gap: 2px; padding: 14px 0; margin: 16px 0; }

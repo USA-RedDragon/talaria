@@ -229,6 +229,11 @@ class Choices:
             self.check()
             return self._sessions.get(session_id)
 
+    def sessions(self) -> dict[str, dict]:
+        with self._lock:
+            self.check()
+            return self._sessions.copy()
+
     def job(self, job_id: str) -> Optional[dict]:
         with self._lock:
             self.check()
@@ -1110,12 +1115,12 @@ def passkey_grants_op(device_id: str, req: dict, in_hook: bool = False) -> dict:
     return res if isinstance(res, dict) else {}
 
 
-def _passkey_status(conn: Any, rp_id: str, origin: str, in_hook: bool = True, job_id: str = "") -> Optional[dict]:
+def _passkey_status(conn: Any, rp_id: str, origin: str, caller: dict) -> Optional[dict]:
     """The device's passkey grant status of a site for this chat or job; None when the device
     cannot tell (an older daemon, not connected, failed)."""
     try:
-        return passkey_grants_op(conn.device_id, {"action": "status", "rp_id": rp_id, "origin": origin, **_caller(job_id)},
-                                 in_hook=in_hook)
+        return passkey_grants_op(conn.device_id, {"action": "status", "rp_id": rp_id, "origin": origin, **caller},
+                                 in_hook=True)
     except PasskeyGrantsUnsupported:
         return None
     except _core().BrowserError as exc:
@@ -1241,6 +1246,57 @@ def _caller(job_id: str = "") -> dict:
     sid = _session("")
     job = job_id or cron_job_id(sid)
     return {"session_ids": chat_sessions(sid), **({"job_id": job} if job else {})}
+
+
+def _passkey_direct_chat(sid: str) -> bool:
+    if not sid:
+        return False
+    core = _core()
+    try:
+        return core.hub()._parent(sid) is None
+    except core.LineageError:
+        return False
+
+
+def _passkey_caller(sid: str) -> dict:
+    caller = {"session_ids": chat_sessions(sid)}
+    job_id = cron_job_id(sid)
+    if job_id:
+        try:
+            from cron.jobs import get_job
+            job = get_job(job_id)
+        except Exception:
+            raise _Refused("browser_passkey was not run: the scheduled job could not be checked") from None
+        if not job or job.get("id") != job_id:
+            raise _Refused("browser_passkey was not run: the scheduled job no longer exists")
+        caller["job_id"] = job_id
+        caller["job_checked"] = True
+    elif _passkey_direct_chat(sid):
+        caller["direct_session_id"] = sid
+    return caller
+
+
+def passkey_bound_sessions(conn: Any) -> list[str]:
+    hub = _core().hub()
+    bindings = {binding.session_id: binding.device_id for binding in hub.bindings()}
+    by_session = choices().sessions()
+    candidates = {sid for sid, device_id in bindings.items() if device_id == conn.device_id}
+    candidates.update(sid for sid, rec in by_session.items()
+                      if rec["device_id"] == conn.device_id and rec["user"] == conn.user)
+    eligible = []
+    for sid in sorted(candidates):
+        rec = by_session.get(sid)
+        if rec is not None and (rec["device_id"] != conn.device_id or rec["user"] != conn.user):
+            continue
+        if not _passkey_direct_chat(sid) or cron_job_id(sid):
+            continue
+        if sid in bindings:
+            owner = hub.device(bindings[sid])
+            if owner is not None and owner.user == conn.user:
+                eligible.append(sid)
+        elif not hub.ever_bound(sid):
+            eligible.append(sid)
+    return eligible
 
 
 _CHAT_GRANTS: dict[tuple[str, str], tuple[str, str, str]] = {}
@@ -1537,7 +1593,30 @@ def eval_script(args: dict) -> tuple[str, str]:
     return prefix + script, ""
 
 
-def _decide_passkey(args: dict, conn: Any, where: str) -> tuple[dict, Optional[dict]]:
+_PASSKEY_DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def passkey_site(value: Any) -> tuple[str, str]:
+    if not isinstance(value, str):
+        return "", ""
+    value = value.strip()
+    if re.search(r"[\x00-\x1f\x7f\s*\\]", value):
+        return "", ""
+    try:
+        u = urlsplit(value)
+        if u.scheme != "https" or not re.fullmatch(r"[a-zA-Z0-9.-]+(?::[0-9]+)?", u.netloc):
+            return "", ""
+        host, port = u.hostname or "", u.port
+    except ValueError:
+        return "", ""
+    labels = host.split(".")
+    if (len(host) > 253 or len(labels) < 2 or port == 0 or re.fullmatch(r"(?:[0-9]+|0x[0-9a-f]*)", labels[-1])
+            or not all(_PASSKEY_DNS_LABEL.fullmatch(label) for label in labels)):
+        return "", ""
+    return host, f"https://{host}" + (f":{port}" if port not in (None, 443) else "")
+
+
+def _decide_passkey(args: dict, conn: Any, sid: str) -> tuple[dict, Optional[dict]]:
     """browser_passkey: answer a site's WebAuthn sign-in prompt with the passkey the extension
     holds. The site must be one the extension holds a passkey for; the chat needs the user's
     passkey grant for it (a person-only card raises when there is none), and a scheduled run
@@ -1551,31 +1630,38 @@ def _decide_passkey(args: dict, conn: Any, where: str) -> tuple[dict, Optional[d
     info = inspect_in_hook(conn, {"tab_id": tab} if tab is not None else {"url": url})
     info = info if isinstance(info, dict) else {}
     shown = str((info.get("url") if tab is not None else url) or "")
-    top = str(info.get("top_host") or "") if tab is not None else str(info.get("url_host") or "")
-    u = urlsplit(shown or "")
-    origin = f"{u.scheme}://{u.netloc}" if u.scheme == "https" else ""
-    rp_id = str(args.get("rp_id") or "").strip() or top or (u.hostname or "")
-    if not origin or not rp_id or urlsplit(origin).hostname != rp_id:
+    top = str(info.get("top_host" if tab is not None else "url_host") or "").strip().lower()
+    rp_id, origin = passkey_site(shown)
+    requested = str(args.get("rp_id") or "").strip().lower()
+    if not origin or (top and top != rp_id) or (requested and requested != rp_id):
         return {}, {"action": "block", "message": (
-            f"browser_passkey: {shown or 'this page'} is not an https page whose site can be named, so no passkey "
-            f"applies there. Report that this sign-in needs the user.")}
+            "browser_passkey: this is not an https page whose site matches an exact passkey origin, so no passkey "
+            "applies there. Report that this sign-in needs the user.")}
     enrolled = call(conn, "passkey_status", {"rp_id": rp_id}, 15)
     enrolled = enrolled if isinstance(enrolled, dict) else {}
     if not enrolled.get("enrolled"):
         return {}, {"action": "block", "message": (
             f"browser_passkey: this computer holds no Talaria passkey for {rp_id}. The user must enroll one from the "
             f"site's own passkey settings in the Talaria extension first; report that this step needs the user.")}
-    status = _passkey_status(conn, rp_id, origin, in_hook=True) or {}
+    try:
+        caller = _passkey_caller(sid)
+    except _Refused as exc:
+        return {}, {"action": "block", "message": str(exc)}
+    status = _passkey_status(conn, rp_id, origin, caller) or {}
     grant = status.get("grant") if isinstance(status.get("grant"), dict) else None
     if grant:
-        # The user allowed this site before, from a hub card: no second question.
-        return {"passkey_site": rp_id, "passkey_origin": origin}, None
+        approved_call = {"passkey_site": rp_id, "passkey_origin": origin, "passkey_caller": caller}
+        if grant.get("scope") == "selected":
+            grant_id = grant.get("grant_id")
+            if not isinstance(grant_id, str) or not grant_id:
+                return {}, {"action": "block", "message": (
+                    "browser_passkey was not run: the computer did not identify the selected passkey permission")}
+            approved_call["passkey_grant_id"] = grant_id
+        return approved_call, None
     if no_user():
         return {}, {"action": "block", "message": (
             f"browser_passkey was not run: the Talaria passkey for {rp_id} is enrolled but this run lacks a grant; "
-            "only the user can allow it. Do not retry. Tell the user to request browser_passkey on that site's "
-            "sign-in tab in an attended chat on the same computer. Choosing 'Always for this site' on the "
-            "passkey card also permits scheduled jobs on that computer to sign in without asking.")}
+            "only the user can allow it. Do not retry. Report that this run needs passkey permission.")}
     card = passkey_grant_card(conn, rp_id, origin, str(enrolled.get("account") or ""), str(enrolled.get("rp_name") or ""))
     return {}, card
 
@@ -1651,7 +1737,8 @@ def _decide_eval(args: dict, conn: Any, where: str) -> tuple[dict, Optional[dict
                               f"without asking. Script:\n{shown}"}
 
 
-def decide(tool_name: str, args: dict, conn: Any, inspected: Optional[dict] = None) -> tuple[dict, Optional[dict]]:
+def decide(tool_name: str, args: dict, conn: Any, inspected: Optional[dict] = None, *, sid: str = ""
+           ) -> tuple[dict, Optional[dict]]:
     """What a browser call needs: ``(grant, approval)``. ``grant`` goes to the handler (and
     from there to the extension as its guard); ``approval`` is the pre_tool_call approve
     request (or a block), or None when nothing needs the approval gate."""
@@ -1661,7 +1748,7 @@ def decide(tool_name: str, args: dict, conn: Any, inspected: Optional[dict] = No
     if tool_name == "browser_login":
         return _decide_login(args, conn, where)
     if tool_name == "browser_passkey":
-        return _decide_passkey(args, conn, where)
+        return _decide_passkey(args, conn, _session(sid))
     if tool_name == "browser_upload":
         return _decide_upload(args, conn, where, inspected)
     if tool_name == "browser_download":
@@ -1947,7 +2034,7 @@ def _pre_tool_call(tool_name: str, args: Optional[dict], session_id: str) -> Opt
         if tool_name == "browser_batch":
             grant, approval = _batch().plan(sys.modules[__name__], args, conn)
         else:
-            grant, approval = decide(tool_name, args, conn)
+            grant, approval = decide(tool_name, args, conn, sid=session_id)
     except core.BrowserError as exc:
         _core().logger.info("device-browser: inspect before %s failed: %s", tool_name, exc)
         return None
@@ -3700,18 +3787,14 @@ def _passkey(args: dict, conn: Any, sid: str) -> str:
     """browser_passkey: arm the tab for the chat (or job), open the site's sign-in page and wait
     for the site's own passkey prompt; the extension answers it under the user's grant. The
     agent then reads the page to see whether the sign-in landed."""
+    sid = _session(sid)
     tab = _tab_id(args)
     url = str(args.get("url") or "").strip()
-    grant = _take_grant(_grant_key(_session(sid), "browser_passkey", args)) or {}
-    rp_id = str(grant.get("passkey_site") or args.get("rp_id") or "").strip()
+    grant = _take_grant(_grant_key(sid, "browser_passkey", args)) or {}
+    rp_id = str(grant.get("passkey_site") or "").strip()
     origin = str(grant.get("passkey_origin") or "").strip()
     if not rp_id or not origin:
         raise _Refused("browser_passkey needs the user's passkey grant for this site; run it again from a chat")
-    req: dict = {**_caller()}
-    if tab is not None:
-        req["tab_id"] = tab
-    else:
-        req["url"] = url
     # Find the tab the sign-in page lands in, to arm it for this chat.
     target_tab = tab
     if target_tab is None:
@@ -3720,8 +3803,15 @@ def _passkey(args: dict, conn: Any, sid: str) -> str:
         target_tab = _tab_id(opened) if "error" not in opened else None
     if target_tab is None:
         raise _Refused("browser_passkey could not open the sign-in page; report that this step needs the user")
-    armed = passkey_grants_op(conn.device_id, {"action": "arm", "tab_id": target_tab, "rp_id": rp_id,
-                                              "origin": origin, **_caller()}, in_hook=False)
+    caller = _passkey_caller(sid)
+    if caller != grant.get("passkey_caller"):
+        raise _Refused("browser_passkey was not run: the caller changed after the passkey grant check")
+    action = "arm"
+    if grant.get("passkey_grant_id"):
+        action = "arm_selected"
+        caller["grant_id"] = grant["passkey_grant_id"]
+    armed = passkey_grants_op(conn.device_id, {"action": action, "tab_id": target_tab, "rp_id": rp_id,
+                                              "origin": origin, **caller}, in_hook=False)
     armed = armed if isinstance(armed, dict) else {}
     out = {"tab_id": target_tab, "armed": bool(armed.get("armed")), "rp_id": rp_id, "origin": origin}
     if not out["armed"]:

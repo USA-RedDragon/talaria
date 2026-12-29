@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -25,6 +26,8 @@ const Prefix = "pk1."
 
 // Type is the value of the typ field.
 const Type = "talaria-passkey-grant"
+
+const ViaSettings = "settings"
 
 // Scopes of a grant.
 const (
@@ -39,8 +42,21 @@ const (
 	ScopeSession = "session"
 	// ScopeJob allows ceremonies for the scheduled job named by JobID, in
 	// every run of it, until the user revokes the grant.
-	ScopeJob = "job"
+	ScopeJob      = "job"
+	ScopeSelected = "selected"
 )
+
+const (
+	TargetJob  = "job"
+	TargetChat = "chat"
+)
+
+type Target struct {
+	Kind     string `json:"kind"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Schedule string `json:"schedule,omitempty"`
+}
 
 // AuthFreshWindow is how long before the grant's creation a sign-in with
 // Authentik still counts as the user's fresh verification, so ceremonies
@@ -77,10 +93,12 @@ var (
 )
 
 var (
-	deviceIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	jobIDPattern    = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	noncePattern    = regexp.MustCompile(`^[A-Za-z0-9_-]{22,128}$`)
-	hostLabel       = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	deviceIDPattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	jobIDPattern     = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	chatIDPattern    = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
+	selectionPattern = regexp.MustCompile(`^v1\.[A-Za-z0-9_-]{43}$`)
+	noncePattern     = regexp.MustCompile(`^[A-Za-z0-9_-]{22,128}$`)
+	hostLabel        = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 )
 
 // Claims is the signed payload.
@@ -105,10 +123,13 @@ type Claims struct {
 	// AuthTime is when the user signed in with Authentik (unix seconds),
 	// 0 when the approval is not verified. Verified reports whether it was
 	// fresh at the grant's creation.
-	AuthTime int64  `json:"auth_time,omitempty"`
-	IssuedAt int64  `json:"iat"`
-	Expires  int64  `json:"exp"`
-	Nonce    string `json:"nonce"`
+	AuthTime  int64    `json:"auth_time,omitempty"`
+	IssuedAt  int64    `json:"iat"`
+	Expires   int64    `json:"exp"`
+	Nonce     string   `json:"nonce"`
+	Selection string   `json:"selection,omitempty"`
+	Account   string   `json:"account,omitempty"`
+	Targets   []Target `json:"targets,omitempty"`
 }
 
 // Option changes how claims are checked. The only option is
@@ -138,6 +159,9 @@ func ValidRpID(rp string) bool {
 		}
 	}
 	last := labels[len(labels)-1]
+	if hex, ok := strings.CutPrefix(last, "0x"); ok && strings.Trim(hex, "0123456789abcdef") == "" {
+		return false
+	}
 	return strings.Trim(last, "0123456789") != ""
 }
 
@@ -169,14 +193,17 @@ func ValidOrigin(origin string, allowLoopback bool) bool {
 	if u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 		return false
 	}
-	// Only a plain numeric port may follow the host.
-	for _, c := range u.Port() {
-		if c < '0' || c > '9' {
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 || strconv.FormatUint(n, 10) != port || (u.Scheme == "http" && n == 80) {
 			return false
 		}
+		host += ":" + port
 	}
-	return true
+	return origin == u.Scheme+"://"+host
 }
+
+func ValidSelection(selection string) bool { return selectionPattern.MatchString(selection) }
 
 // OriginHost returns the host name of origin, or "" when origin is not an
 // origin ValidOrigin would take.
@@ -218,6 +245,9 @@ func Sign(key ed25519.PrivateKey, c Claims, opts ...Option) (string, error) {
 		return "", err
 	}
 	signed := Prefix + base64.RawURLEncoding.EncodeToString(payload)
+	if len(signed)+1+base64.RawURLEncoding.EncodedLen(ed25519.SignatureSize) > MaxEncodedLen {
+		return "", fmt.Errorf("%w: encoded payload too large", ErrClaims)
+	}
 	return signed + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, []byte(signed))), nil
 }
 
@@ -295,7 +325,7 @@ func checkClaims(c *Claims, opts ...Option) error {
 		return fmt.Errorf("%w: origin", ErrClaims)
 	case OriginHost(c.Origin) != c.RpID:
 		return fmt.Errorf("%w: origin is not rp_id's site", ErrClaims)
-	case c.Scope != ScopeOnce && c.Scope != ScopeDevice && c.Scope != ScopeSession && c.Scope != ScopeJob:
+	case !validScope(c.Scope):
 		return fmt.Errorf("%w: scope", ErrClaims)
 	case c.Scope == ScopeSession && c.SessionID == "":
 		return fmt.Errorf("%w: a session grant needs session_id", ErrClaims)
@@ -309,6 +339,54 @@ func checkClaims(c *Claims, opts ...Option) error {
 		return fmt.Errorf("%w: nonce", ErrClaims)
 	case c.AuthTime < 0 || c.AuthTime > c.IssuedAt:
 		return fmt.Errorf("%w: auth_time", ErrClaims)
+	}
+	if c.Scope == ScopeSelected {
+		return checkSelected(c)
+	}
+	if c.Selection != "" || c.Account != "" || len(c.Targets) != 0 {
+		return fmt.Errorf("%w: selection fields require selected scope", ErrClaims)
+	}
+	return nil
+}
+
+func validScope(scope string) bool {
+	switch scope {
+	case ScopeOnce, ScopeDevice, ScopeSession, ScopeJob, ScopeSelected:
+		return true
+	}
+	return false
+}
+
+func checkSelected(c *Claims) error {
+	switch {
+	case c.Via != ViaSettings || !Verified(c):
+		return fmt.Errorf("%w: selected permissions require recent sign-in in Settings", ErrClaims)
+	case c.SessionID != "" || c.ChatTitle != "":
+		return fmt.Errorf("%w: selected permissions name chats in targets", ErrClaims)
+	case !ValidSelection(c.Selection) || strings.TrimSpace(c.Account) == "" || len(c.Account) > 512:
+		return fmt.Errorf("%w: selected permissions require a passkey and account", ErrClaims)
+	case len(c.Targets) == 0:
+		return fmt.Errorf("%w: selected permissions require at least one target", ErrClaims)
+	}
+	seen := make(map[[2]string]struct{}, len(c.Targets))
+	for _, target := range c.Targets {
+		switch target.Kind {
+		case TargetJob:
+			if !jobIDPattern.MatchString(target.ID) {
+				return fmt.Errorf("%w: invalid scheduled job", ErrClaims)
+			}
+		case TargetChat:
+			if !chatIDPattern.MatchString(target.ID) || target.Schedule != "" {
+				return fmt.Errorf("%w: invalid chat", ErrClaims)
+			}
+		default:
+			return fmt.Errorf("%w: unknown target kind", ErrClaims)
+		}
+		key := [2]string{target.Kind, target.ID}
+		if _, exists := seen[key]; exists || strings.TrimSpace(target.Name) == "" || len(target.Name) > MaxTitleLen*4 {
+			return fmt.Errorf("%w: unnamed or repeated target", ErrClaims)
+		}
+		seen[key] = struct{}{}
 	}
 	return nil
 }

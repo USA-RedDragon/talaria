@@ -52,8 +52,10 @@ type Grant struct {
 // Who is who asks to sign in: the chat whose session lineage is Sessions,
 // or the run of the scheduled job JobID.
 type Who struct {
-	Sessions []string
-	JobID    string
+	Sessions        []string
+	JobID           string
+	DirectSessionID string
+	JobChecked      bool
 }
 
 // For reports whether the grant holds for the caller: a session grant only

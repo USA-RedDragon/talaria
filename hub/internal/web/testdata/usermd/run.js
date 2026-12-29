@@ -48,6 +48,15 @@ vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), sandbox);
 const M = sandbox.window.hubMarkdown;
 assert.ok(M && typeof M.renderUser === "function", "hubMarkdown.renderUser exists");
 
+const setup = "#passkeys?device=d_example&site=https%3A%2F%2Flogin.example.com%3A8443";
+const answer = document.createElement("div");
+M.render(answer, `[Set up passkey permission](${setup})`);
+assert.ok(html(answer).includes(`href="/${setup.replace("&", "&amp;")}"`), "job setup links open the hub form");
+for (const target of [setup + "&job=all", "#passkeys?device=d_example", "#passkeys?device=d_example&site=javascript:alert", "#/scheduled"]) {
+  M.render(answer, `[Not a setup link](${target})`);
+  assert.ok(!html(answer).includes("href="), "other fragments remain plain text");
+}
+
 const draw = (text) => { const n = document.createElement("div"); M.renderUser(n, text); return n; };
 const h = (text) => html(draw(text)).replace(/^<div class="md">|<\/div>$/g, "");
 const eq = (text, want) => assert.strictEqual(h(text), want, JSON.stringify(text));

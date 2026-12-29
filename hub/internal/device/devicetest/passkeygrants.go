@@ -1,10 +1,17 @@
 package devicetest
 
 import (
+	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
 	"slices"
+	"time"
+
+	"github.com/USA-RedDragon/talaria/hub/internal/hub"
+	"github.com/USA-RedDragon/talaria/passkeygrant"
 )
+
+const keyRevoked = "revoked"
 
 // passkeyGrants is the fake plugin's passkey grant state.
 type passkeyGrants struct {
@@ -22,15 +29,34 @@ type passkeyGrants struct {
 	revoked map[string][]string
 	// opened are the windows the open route took, by device id, as
 	// "rp_id window" pairs.
-	opened map[string][]string
+	opened        map[string][]string
+	key           ed25519.PublicKey
+	persist       bool
+	pretendRevoke bool
+	selected      map[string][]hub.PasskeyGrant
+	activity      map[string][]hub.PasskeyAudit
 }
 
-func (p *Plugin) mountPasskeyGrants(base string) {
-	p.pk = passkeyGrants{tokens: map[string][]string{}, lists: map[string]map[string]any{}, revoked: map[string][]string{}, opened: map[string][]string{}}
+func (p *Plugin) mountPasskeyGrants(base string, key ed25519.PublicKey) {
+	p.pk = passkeyGrants{tokens: map[string][]string{}, lists: map[string]map[string]any{}, revoked: map[string][]string{}, opened: map[string][]string{},
+		key: key, selected: map[string][]hub.PasskeyGrant{}, activity: map[string][]hub.PasskeyAudit{}}
 	p.gw.Handle("POST "+base+"/devices/{device}/passkey-grants/{rp}/open", http.HandlerFunc(p.openPasskeyWindow), true)
 	p.gw.Handle("GET "+base+"/devices/{device}/passkey-grants", http.HandlerFunc(p.listPasskeyGrants), true)
 	p.gw.Handle("POST "+base+"/devices/{device}/passkey-grants", http.HandlerFunc(p.addPasskeyGrant), true)
 	p.gw.Handle("DELETE "+base+"/devices/{device}/passkey-grants/{rp}", http.HandlerFunc(p.revokePasskeyGrant), true)
+	p.gw.Handle("DELETE "+base+"/devices/{device}/passkey-grants/{rp}/selected", http.HandlerFunc(p.revokeSelectedPasskeyGrant), true)
+}
+
+func (p *Plugin) PersistSelectedPasskeyGrants() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pk.persist = true
+}
+
+func (p *Plugin) PretendSelectedPasskeyRevoke(pretend bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pk.pretendRevoke = pretend
 }
 
 // PasskeyGrantTokens returns the passkey grants the plugin took for a device,
@@ -107,15 +133,24 @@ func (p *Plugin) listPasskeyGrants(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.mu.Lock()
-	list, ok := p.pk.lists[id]
-	p.mu.Unlock()
-	if !ok {
-		list = map[string]any{"grants": []any{}, "audit": []any{}}
-	}
-	out := map[string]any{"device_id": id}
-	for k, v := range list {
+	out := map[string]any{"device_id": id, "grants": []any{}, "audit": []any{}}
+	for k, v := range p.pk.lists[id] {
 		out[k] = v
 	}
+	if p.pk.persist {
+		grants, _ := out["grants"].([]any)
+		grants = slices.Clone(grants)
+		for _, g := range p.pk.selected[id] {
+			grants = append(grants, g)
+		}
+		audit, _ := out["audit"].([]any)
+		audit = slices.Clone(audit)
+		for _, a := range p.pk.activity[id] {
+			audit = append(audit, a)
+		}
+		out["grants"], out["audit"] = grants, audit
+	}
+	p.mu.Unlock()
 	answer(w, out)
 }
 
@@ -138,6 +173,21 @@ func (p *Plugin) addPasskeyGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tok, _ := body["token"].(string)
+	if p.pk.persist {
+		c, err := passkeygrant.Verify([]ed25519.PublicKey{p.pk.key}, tok, time.Now())
+		if err != nil || c.DeviceID != id {
+			p.mu.Unlock()
+			pluginError(w, http.StatusBadRequest, "refused")
+			return
+		}
+		if c.Scope == passkeygrant.ScopeSelected {
+			g := hub.PasskeyGrant{RpID: c.RpID, Origin: c.Origin, Scope: c.Scope, GrantedAt: time.Now().Unix(), Via: c.Via,
+				User: c.Sub, Selection: c.Selection, GrantID: c.Nonce, Account: c.Account, Targets: c.Targets,
+				AuthTime: c.AuthTime, Verified: passkeygrant.Verified(c)}
+			p.pk.selected[id] = append(p.pk.selected[id], g)
+			p.recordSelectedPasskeyActivity(id, g, "Permission granted")
+		}
+	}
 	p.pk.tokens[id] = append(p.pk.tokens[id], tok)
 	p.mu.Unlock()
 	answer(w, map[string]any{"grant": map[string]any{}})
@@ -152,7 +202,37 @@ func (p *Plugin) revokePasskeyGrant(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	p.pk.revoked[id] = append(p.pk.revoked[id], r.PathValue("rp")+" "+r.URL.Query().Get("origin"))
 	p.mu.Unlock()
-	answer(w, map[string]any{"revoked": true})
+	answer(w, map[string]any{keyRevoked: true})
+}
+
+func (p *Plugin) revokeSelectedPasskeyGrant(w http.ResponseWriter, r *http.Request) {
+	p.record(r, nil)
+	id := r.PathValue("device")
+	if p.passkeyGrantGate(w, id) {
+		return
+	}
+	q := r.URL.Query()
+	revoked := false
+	p.mu.Lock()
+	for i, g := range p.pk.selected[id] {
+		if g.GrantID != q.Get("grant_id") || g.Origin != q.Get("origin") || g.RpID != r.PathValue("rp") {
+			continue
+		}
+		if !p.pk.pretendRevoke {
+			p.pk.selected[id] = slices.Delete(p.pk.selected[id], i, i+1)
+			p.recordSelectedPasskeyActivity(id, g, "Permission revoked")
+		}
+		revoked = true
+		break
+	}
+	p.mu.Unlock()
+	answer(w, map[string]any{keyRevoked: revoked})
+}
+
+func (p *Plugin) recordSelectedPasskeyActivity(id string, g hub.PasskeyGrant, result string) {
+	a := hub.PasskeyAudit{Time: time.Now().UnixMilli(), Site: g.RpID, Origin: g.Origin, Grant: g.GrantID,
+		Scope: g.Scope, Result: result, Action: "Settings", Account: g.Account, Targets: g.Targets, User: g.User}
+	p.pk.activity[id] = append([]hub.PasskeyAudit{a}, p.pk.activity[id]...)
 }
 
 // OpenedPasskeyWindows returns the windows opened on a device, as "rp_id window".

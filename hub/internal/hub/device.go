@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/USA-RedDragon/talaria/passkeygrant"
 )
 
 // Device is a paired talaria client: one computer of one user,
@@ -411,7 +413,10 @@ type PasskeyGrant struct {
 	// Account is the user name or display name the site sent at
 	// registration, as the extension keeps it with the credential. The hub
 	// joins it from the credential list; "" when no credential is known.
-	Account string `json:"account,omitempty"`
+	Account   string                `json:"account,omitempty"`
+	Selection string                `json:"selection,omitempty"`
+	GrantID   string                `json:"grant_id,omitempty"`
+	Targets   []passkeygrant.Target `json:"targets,omitempty"`
 }
 
 // PasskeyAudit is one passkey activity record of a computer, as the device
@@ -430,7 +435,9 @@ type PasskeyAudit struct {
 	Result   string `json:"result"`
 	Action   string `json:"action,omitempty"`
 	// Account is the site's account, joined from the credential list.
-	Account string `json:"account,omitempty"`
+	Account string                `json:"account,omitempty"`
+	Targets []passkeygrant.Target `json:"targets,omitempty"`
+	User    string                `json:"user,omitempty"`
 }
 
 // PasskeyCred is what the extension reports of one credential it holds:
@@ -451,7 +458,8 @@ type PasskeyCred struct {
 	Sync     string `json:"sync"`
 	LastSync int64  `json:"last_sync"`
 	// Staged is true until the site confirms the credential is listed.
-	Staged bool `json:"staged,omitempty"`
+	Staged    bool   `json:"staged,omitempty"`
+	Selection string `json:"selection,omitempty"`
 }
 
 // PasskeyWindows are the extension windows the hub may ask a computer to open.
@@ -460,10 +468,12 @@ func PasskeyWindows() []string { return []string{"backups", "delete"} }
 // PasskeyGrantList is what a computer allows with passkeys, and its recent
 // passkey activity.
 type PasskeyGrantList struct {
-	DeviceID string         `json:"device_id"`
-	Grants   []PasskeyGrant `json:"grants"`
-	Audit    []PasskeyAudit `json:"audit"`
-	Creds    []PasskeyCred  `json:"creds"`
+	DeviceID   string         `json:"device_id"`
+	Grants     []PasskeyGrant `json:"grants"`
+	Audit      []PasskeyAudit `json:"audit"`
+	Creds      []PasskeyCred  `json:"creds"`
+	Locked     bool           `json:"locked"`
+	Selectable bool           `json:"selectable"`
 }
 
 // PasskeyGrants signs passkey grants and keeps them on computers. Every

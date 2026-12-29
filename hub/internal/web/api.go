@@ -160,9 +160,16 @@ func unreachableWords(ue *hub.UnreachableError) string {
 	return strings.Join(out, "; ")
 }
 
-func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+func requireJSON(w http.ResponseWriter, r *http.Request) bool {
 	if r.Header.Get("Content-Type") != "application/json" {
 		errorJSON(w, http.StatusUnsupportedMediaType, "JSON body required")
+		return false
+	}
+	return true
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	if !requireJSON(w, r) {
 		return false
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(v); err != nil {

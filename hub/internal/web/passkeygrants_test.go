@@ -1,9 +1,14 @@
 package web_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"testing"
+	"time"
+
+	"github.com/USA-RedDragon/talaria/hub/internal/hub"
+	"github.com/USA-RedDragon/talaria/passkeygrant"
 )
 
 const (
@@ -98,6 +103,96 @@ func TestPasskeyGrantsAPI(t *testing.T) {
 	}
 }
 
+func TestSettingsPasskeyGrantRequiresBrowserSession(t *testing.T) {
+	t.Parallel()
+	e := setupComputers(t)
+	base := e.url + "/api/computers/" + e.id + "/passkey-grants"
+	c := client(t)
+	if r, _ := post(t, c, base, "", e.url, nil); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anonymous POST status = %d, want 401", r.StatusCode)
+	}
+	m := login(t, e.hubEnv, c)
+	for _, tc := range []struct{ csrf, origin string }{
+		{origin: e.url},
+		{csrf: m.CSRF, origin: "https://other.example"},
+		{csrf: m.CSRF},
+	} {
+		if r, _ := post(t, c, base, tc.csrf, tc.origin, nil); r.StatusCode != http.StatusForbidden {
+			t.Fatalf("invalid browser POST status = %d, want 403", r.StatusCode)
+		}
+	}
+	if n := len(e.plugin.PasskeyGrantTokens(e.id)); n != 0 {
+		t.Fatalf("disallowed requests sent %d grants", n)
+	}
+}
+
+func TestSettingsPasskeyGrantRequiresRecentIdentityVerification(t *testing.T) {
+	t.Parallel()
+	for name, offset := range map[string]time.Duration{
+		"stale":   -6 * time.Minute,
+		"future":  time.Minute,
+		"missing": 0,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := setupComputers(t)
+			var at int64
+			if offset != 0 {
+				at = time.Now().Add(offset).Unix()
+			}
+			e.is.mu.Lock()
+			e.is.authTime = &at
+			e.is.mu.Unlock()
+			c := client(t)
+			m := login(t, e.hubEnv, c)
+			r, text := post(t, c, passkeyListURL(e), m.CSRF, e.url, map[string]any{keyOrigin: pkOrigin})
+			var out struct {
+				Code string `json:"code"`
+			}
+			if err := json.Unmarshal([]byte(text), &out); err != nil || r.StatusCode != http.StatusPreconditionRequired || out.Code != "recent_sign_in_required" {
+				t.Fatalf("verification rejection status/code = %d/%q", r.StatusCode, out.Code)
+			}
+			var status struct {
+				Fresh         bool `json:"fresh"`
+				SettingsFresh bool `json:"settings_fresh"`
+			}
+			if got := apiJSON(t, c, http.MethodGet, e.url+"/api/passkey-verification", "", nil, &status); got != http.StatusOK || !status.Fresh || status.SettingsFresh {
+				t.Fatalf("verification status = %d/%+v", got, status)
+			}
+			if n := len(e.plugin.PasskeyGrantTokens(e.id)); n != 0 {
+				t.Fatalf("unverified settings request sent %d grants", n)
+			}
+		})
+	}
+}
+
+func TestSettingsPasskeyGrantRejectsAnAcknowledgmentWithoutExactReadback(t *testing.T) {
+	t.Parallel()
+	e := setupComputers(t)
+	c := client(t)
+	m := login(t, e.hubEnv, c)
+	e.plugin.SetBinding(pkChat, e.id, homeAlice)
+	selection := syntheticPasskeySelection("A")
+	e.plugin.SetPasskeyGrants(e.id, map[string]any{
+		keyPKSelectable: true,
+		keyPKCreds:      []hub.PasskeyCred{{RpID: pkSite, Origin: pkOrigin, Account: pkAccount, Selection: selection}},
+		keyGrants: []any{hub.PasskeyGrant{
+			RpID: pkSite, Origin: pkOrigin, Account: pkAccount, Scope: passkeygrant.ScopeSelected,
+			GrantID: "earlier-synthetic-handle", Selection: selection,
+			Targets: []passkeygrant.Target{{Kind: passkeygrant.TargetChat, ID: pkChat, Name: titleFirst}},
+		}},
+	})
+	form := selectedPasskeyForm(" HTTPS://LOGIN.EXAMPLE.COM:00443/sign-in?from=test#section ", selection,
+		hub.PasskeyTargetRef{Kind: passkeygrant.TargetChat, ID: pkChat})
+	r, _ := post(t, c, passkeyListURL(e), m.CSRF, e.url, form)
+	if r.StatusCode != http.StatusBadGateway {
+		t.Fatalf("readback failure status = %d, want 502", r.StatusCode)
+	}
+	if n := len(e.plugin.PasskeyGrantTokens(e.id)); n != 1 {
+		t.Fatalf("signed grant did not reach fake plugin exactly once: got %d", n)
+	}
+}
+
 // The card's "Sign in with Authentik" step asks the provider for a new
 // sign-in (prompt=login), so a session the provider already holds cannot pass
 // as a fresh verification. A plain login does not ask.
@@ -114,6 +209,9 @@ func TestFreshLoginAsksForANewSignIn(t *testing.T) {
 		}
 		if got := loc.Query().Get("prompt"); got != want {
 			t.Fatalf("%s: prompt = %q, want %q (%s)", next, got, want, loc)
+		}
+		if val, present := loc.Query()["max_age"]; want != "" && (!present || len(val) != 1 || val[0] != "0") || want == "" && present {
+			t.Fatalf("%s: incorrect max_age request", next)
 		}
 	}
 }

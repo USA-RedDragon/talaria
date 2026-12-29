@@ -26,9 +26,11 @@ import threading
 import time
 from concurrent.futures import Future
 from typing import Any, Callable, Optional
+from urllib.parse import urlencode
 
 DEVICE_ARG = "device"
 DIR_ARG = "device_dir"
+PASSKEY_SITE_ARG = "passkey_site"
 NONE_WORDS = frozenset({"none", "sandbox", "default", "off"})
 ALLOW_TOOL = "browser_allow_site"
 RULE_RE = re.compile(r"browser:(visit|submit|script|script-write|login|click|upload|download):[a-z0-9][a-z0-9.-]{0,252}")
@@ -232,6 +234,37 @@ def _merge(result: Any, **extra: Any) -> Any:
     return json.dumps(data, ensure_ascii=False)
 
 
+def _passkey_setup(result: Any, site: Any, kw: dict) -> Any:
+    br = _br()
+    _, origin = br.passkey_site(site)
+    if not origin or not isinstance(result, str):
+        return result
+    try:
+        data = json.loads(result)
+        if not isinstance(data, dict) or data.get("success") is not True:
+            return result
+        job = data.get("job")
+        job_id = data.get("job_id") or (job.get("id") if isinstance(job, dict) else None)
+        if not isinstance(job_id, str) or not job_id:
+            return result
+        sid, res = br.resolve(_session(kw))
+        if br.cron_job_id(sid):
+            return result
+        user = br._need_user(br._session_user(res))
+        br._check_job_owner(job_id, user)
+        rec = br.choices().job(job_id)
+        if not rec or rec["user"] != user:
+            return result
+        conn = _core().hub().device(rec["device_id"])
+        if conn is None or conn.user != user or _core().CAPABILITY_BROWSER not in conn.capabilities:
+            return result
+    except (br.Unavailable, OSError, ValueError):
+        return result
+    url = "#passkeys?" + urlencode({"device": conn.device_id, "site": origin})
+    data["passkey_setup"] = {"label": "Set up passkey permission", "url": url}
+    return json.dumps(data, ensure_ascii=False)
+
+
 def make_handler(original: Callable) -> Callable:
     """cronjob_manage with ``device`` and ``device_dir``: Hermes's handler for everything else,
     and the job's device recorded only when Hermes's create or update succeeded."""
@@ -239,14 +272,16 @@ def make_handler(original: Callable) -> Callable:
         if not isinstance(args, dict):
             return original(args, **kw)
         action = str(args.get("action") or "").strip().lower()
-        rest = {k: v for k, v in args.items() if k not in (DEVICE_ARG, DIR_ARG)}
+        rest = {k: v for k, v in args.items() if k not in (DEVICE_ARG, DIR_ARG, PASSKEY_SITE_ARG)}
         if action == "create":
-            return _create(original, args, rest, kw)
-        if action == "update" and wants_device(args):
-            return _update(original, args, rest, kw)
-        if action == "list":
+            result = _create(original, args, rest, kw)
+        elif action == "update":
+            result = _update(original, args, rest, kw) if wants_device(args) else original(rest, **kw)
+        elif action == "list":
             return _list(original(rest, **kw))
-        return original(rest, **kw)
+        else:
+            return original(rest, **kw)
+        return _passkey_setup(result, args.get(PASSKEY_SITE_ARG), kw)
     return cronjob_with_device
 
 
@@ -559,6 +594,9 @@ SCHEMA_PROPS = {
     DIR_ARG: {"type": "string", "description": (
         "For create/update with a device: absolute directory on that computer the runs start in. Default: this "
         "chat's directory, else the device's home.")},
+    PASSKEY_SITE_ARG: {"type": "string", "description": (
+        "For create/update only: optional exact HTTPS sign-in URL explicitly known to need a saved passkey. "
+        "If passkey_setup is returned, offer its Settings link to the user. This never grants permission.")},
 }
 
 

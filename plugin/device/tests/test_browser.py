@@ -2643,6 +2643,56 @@ class BrowserDeviceTests(BrowserBase):
     def create_job_unbound(self, job_id):
         browser._make_create_job(lambda **kw: {"id": job_id, **kw})(prompt="p", schedule="in 2m")
 
+    def test_job_setup_hint_prefills_only_device_and_exact_site(self):
+        job_id = "fixture-job"
+        original = mock.Mock(return_value=json.dumps({"success": True, "job_id": job_id}))
+
+        def create(args, **kw):
+            browser._make_create_job(lambda: {"id": job_id})()
+            return original(args, **kw)
+
+        setup = browser._jobs().make_handler(create)
+        args = {"action": "create", "device": "d_pc", "schedule": "every 1h", "prompt": "Fixture prompt",
+                "passkey_site": " HTTPS://LOGIN.EXAMPLE.COM:443/signin?fixture=ignored#step "}
+        with mock.patch.object(browser, "_job_exists", return_value=True):
+            out = json.loads(setup(args, session_id=self.session))
+        self.assertTrue(out["success"])
+        self.assertEqual(out["passkey_setup"]["url"], "#passkeys?device=d_pc&site=https%3A%2F%2Flogin.example.com")
+        self.assertEqual(out["passkey_setup"]["label"], "Set up passkey permission")
+        self.assertNotIn("passkey_site", original.call_args.args[0])
+        self.assertFalse(any(r["op"] == "passkey_grants" for r in self.fake.requests))
+
+    def test_job_setup_hint_uses_current_binding_on_nondevice_update(self):
+        self.create_job()
+        browser.choices().set_job("job1", {"device_id": "d_pc", "user": "alice", "name": "pc"})
+        original = mock.Mock(return_value=json.dumps({"success": True, "job": {"id": "job1"}}))
+        setup = browser._jobs().make_handler(original)
+        out = json.loads(setup({"action": "update", "job_id": "job1", "prompt": "Fixture prompt",
+                                "passkey_site": "https://login.example.com:8443/signin"}, session_id=self.session))
+        self.assertEqual(out["passkey_setup"]["url"], "#passkeys?device=d_pc&site=https%3A%2F%2Flogin.example.com%3A8443")
+        self.assertNotIn("passkey_site", original.call_args.args[0])
+
+    def test_no_passkey_hint_outside_explicit_successful_job_setup(self):
+        self.create_job()
+        browser.choices().set_job("job1", {"device_id": "d_pc", "user": "alice", "name": "pc"})
+        original = mock.Mock()
+        setup = browser._jobs().make_handler(original)
+        for action, site, job_id, success in (("run", "https://login.example.com", "job1", True),
+                                              ("create", "https://login.example.com", "job1", False),
+                                              ("update", None, "job1", True),
+                                              ("update", "https://login.example.com", "sandbox-job", True),
+                                              ("update", "https://foo@login.example.com", "job1", True)):
+            with self.subTest(action=action, site=site, job_id=job_id, success=success):
+                original.return_value = json.dumps({"success": success, "job_id": job_id})
+                args = {"action": action, "job_id": job_id, "prompt": "Use https://login.example.com"}
+                if site is not None:
+                    args["passkey_site"] = site
+                out = json.loads(setup(args, session_id=self.session))
+                self.assertIs(out["success"], success)
+                self.assertNotIn("passkey_setup", out)
+                self.assertNotIn("passkey_site", original.call_args.args[0])
+        self.assertFalse(any(r["op"] == "passkey_grants" for r in self.fake.requests))
+
     def test_schedule_gate_never_waits_for_the_user(self):
         """Hermes runs pre_tool_call under plugins.hook_callback_timeout and, while one call of a
         callback is past it, blocks every tool call that callback sees. The prompt must come from
@@ -3915,24 +3965,184 @@ class PasskeyTests(BrowserBase):
         self.assertEqual(arm["origin"], "https://login.example.com")
         self.assertEqual(self.last("tab_open")["args"]["guard"], {"visit_hosts": ["login.example.com"]})
 
+    def test_passkey_normalizes_exact_https_origin_for_status_and_arm(self):
+        rp = "login.example.com"
+        for suffix, want in ((":443", ""), (":8443", ":8443"), (":00443", "")):
+            with self.subTest(suffix=suffix):
+                origin = "https://" + rp + want
+                self.fake.requests.clear()
+                self._site(rp, origin)
+                self.fake.passkey_grants[(rp, origin)] = {"rp_id": rp, "origin": origin, "scope": "device"}
+                self.answer = False
+                out = self.run_tool("browser_passkey", url="HTTPS://LOGIN.EXAMPLE.COM" + suffix + "/signin?from=fixture")
+                self.assertIs(out.get("armed"), True)
+                for action in ("status", "arm"):
+                    (req,) = self._passkey_requests(action)
+                    self.assertEqual((req["rp_id"], req["origin"]), (rp, origin))
+
+    def test_passkey_invalid_origin_never_gets_to_the_daemon(self):
+        self._site()
+        self.answer = False
+        for url in ("https://demo@login.example.com", "https://login.example.com:",
+                    "https://login.example.com:65536", "http://login.example.com", "https://127.0.0.1",
+                    "https://login.example.com\\other.example", "https://*.example.com", "https://localhost",
+                    "https://fixture.0x1", "https://login.example.com/*", "https://login.example.com/\u00a0signin"):
+            with self.subTest(url=url):
+                out = self.run_tool("browser_passkey", url=url)
+                self.assertIn("not an https page", out["error"])
+        self.assertEqual(self._passkey_requests("status"), [])
+        self.assertEqual(self._passkey_requests("arm"), [])
+
+    def _passkey_requests(self, action):
+        return [r["args"] for r in self.fake.requests if r["op"] == "passkey_grants" and r["args"]["action"] == action]
+
+    def _selected_site(self, kind, target_id):
+        self._site()
+        handle = "fixture-selected"
+        self.fake.passkey_grants[("login.example.com", "https://login.example.com")] = {
+            "rp_id": "login.example.com", "origin": "https://login.example.com", "scope": "selected",
+            "grant_id": handle, "targets": [{"kind": kind, "id": target_id}]}
+        original = self.fake.passkey_grants_op
+
+        def daemon(args):
+            action = args["action"]
+            if action in {"status", "arm_selected"}:
+                field = "direct_session_id" if kind == "chat" else "job_id"
+                if args.get(field) != target_id:
+                    return {"ok": True, "result": {"grant": None} if action == "status" else {"armed": False}}
+            if action == "arm_selected":
+                return {"ok": True, "result": {"armed": args.get("grant_id") == handle}}
+            return original(args)
+
+        self.fake.passkey_grants_op = daemon
+        return handle
+
+    def test_selected_chat_is_sent_as_the_exact_direct_caller(self):
+        handle = self._selected_site("chat", self.session)
+        self.answer = False
+        out = self.run_tool("browser_passkey", tab_id=7, job_id="fixture-spoof", direct_session_id="fixture-spoof",
+                            grant_id="fixture-spoof")
+        self.assertIs(out.get("armed"), True)
+        self.assertIsNone(self.decision)
+        for action in ("status", "arm_selected"):
+            (req,) = self._passkey_requests(action)
+            self.assertEqual(req.get("direct_session_id"), self.session)
+            self.assertNotIn("job_id", req)
+        self.assertNotIn("grant_id", self._passkey_requests("status")[0])
+        self.assertEqual(self._passkey_requests("arm_selected")[0].get("grant_id"), handle)
+        self.assertEqual(self._passkey_requests("arm"), [])
+        self.assertNotIn("grant_id", out)
+
+    def test_selected_chat_can_arm_from_runtime_context_without_dispatch_session_kwarg(self):
+        self._selected_site("chat", self.session)
+        args = {"tab_id": 7}
+        decision = browser.pre_tool_call(tool_name="browser_passkey", args=args, task_id="t")
+        self.assertIsNone(decision)
+        self.registry.dispatch("browser_passkey", args, task_id="t")
+        self.assertEqual([req["direct_session_id"] for req in self._passkey_requests("arm_selected")], [self.session])
+
+    def test_subagent_does_not_inherit_selected_chat(self):
+        self._selected_site("chat", self.session)
+        root = self.session
+        self.session = "fixture-helper"
+        self.store.rows[self.session] = root
+        self.answer = False
+        out = self.run_tool("browser_passkey", tab_id=7, direct_session_id=root)
+        self.assertIn("error", out)
+        (req,) = self._passkey_requests("status")
+        self.assertIn(root, req["session_ids"])
+        self.assertNotIn("direct_session_id", req)
+        self.assertEqual(self._passkey_requests("arm_selected") + self._passkey_requests("arm"), [])
+
+    def test_selected_status_without_a_handle_cannot_fall_back_at_arm(self):
+        self._selected_site("chat", self.session)
+        for row in self.fake.passkey_grants.values():
+            row.pop("grant_id")
+        out = self.run_tool("browser_passkey", tab_id=7)
+        self.assertIn("did not identify the selected passkey permission", out["error"])
+        self.assertEqual(self._passkey_requests("arm_selected") + self._passkey_requests("arm"), [])
+
+    def test_selected_arm_cannot_downgrade_to_legacy_action(self):
+        original = self.fake.passkey_grants_op
+        self._selected_site("chat", self.session)
+        args = {"tab_id": 7}
+        decision = browser.pre_tool_call(tool_name="browser_passkey", args=args, task_id="t", session_id=self.session)
+        self.assertIsNone(decision)
+        self.fake.passkey_grants_op = original
+        self.registry.dispatch("browser_passkey", args, task_id="t", session_id=self.session)
+        self.assertEqual(self._passkey_requests("arm"), [])
+        self.assertEqual(len(self._passkey_requests("arm_selected")), 1)
+
+    def _bind_cron(self, run=None):
+        from cron.jobs import create_job, use_cron_store
+        from gateway import session_cron
+        store = use_cron_store(self.base)
+        store.__enter__()
+        self.addCleanup(store.__exit__, None, None, None)
+        job = create_job("Fixture prompt", "every 1h", name="Fixture schedule")
+        browser.choices().set_job(job["id"], {"device_id": self.device.conn.device_id, "user": self.device.conn.user,
+                                              "name": self.device.conn.name, "dir": str(self.root)})
+        token = session_cron.bind_execution(object(), run or self.session, job["id"], "fixture-fire")
+        self.addCleanup(session_cron._execution.reset, token)
+        return job["id"]
+
+    def test_genuine_selected_job_descendant_uses_only_job_identity(self):
+        run = self.session
+        job_id = self._bind_cron(run)
+        self.session = "fixture-run-helper"
+        self.store.rows[self.session] = run
+        self._selected_site("job", job_id)
+        with mock.patch.object(browser, "no_user", return_value=True):
+            out = self.run_tool("browser_passkey", tab_id=7, job_id="fixture-spoof")
+        self.assertIs(out.get("armed"), True)
+        for action in ("status", "arm_selected"):
+            (req,) = self._passkey_requests(action)
+            self.assertEqual(req.get("job_id"), job_id)
+            self.assertIs(req.get("job_checked"), True)
+            self.assertNotIn("direct_session_id", req)
+
+    def test_deleted_job_cannot_arm_even_after_successful_status(self):
+        from cron.jobs import remove_job
+        job_id = self._bind_cron()
+        self._selected_site("job", job_id)
+        args = {"tab_id": 7}
+        with mock.patch.object(browser, "no_user", return_value=True):
+            decision = browser.pre_tool_call(tool_name="browser_passkey", args=args, task_id="t", session_id=self.session)
+            self.assertIsNone(decision)
+            (req,) = self._passkey_requests("status")
+            self.assertEqual(req.get("job_id"), job_id)
+            self.assertTrue(remove_job(job_id))
+            out = self.registry.dispatch("browser_passkey", args, task_id="t", session_id=self.session)
+        self.assertIn("scheduled job no longer exists", str(out))
+        self.assertEqual(self._passkey_requests("arm_selected") + self._passkey_requests("arm"), [])
+
+    def test_tool_argument_cannot_forge_selected_job(self):
+        self._selected_site("job", "fixture-job")
+        with mock.patch.object(browser, "no_user", return_value=True):
+            out = self.run_tool("browser_passkey", tab_id=7, job_id="fixture-job", job_checked=True)
+        self.assertIn("error", out)
+        (req,) = self._passkey_requests("status")
+        self.assertNotIn("job_id", req)
+        self.assertNotIn("job_checked", req)
+        self.assertEqual(self._passkey_requests("arm_selected") + self._passkey_requests("arm"), [])
+
     def test_unattended_without_grant_is_blocked(self):
         self._site()
         with mock.patch.object(browser, "no_user", return_value=True):
             out = self.run_tool("browser_passkey", url="https://login.example.com/signin")
         self.assertIn("was not run", out["error"])
         self.assertIn("only the user can allow it", out["error"])
-        self.assertIn("Always for this site", out["error"])
-        self.assertIn("browser_passkey", out["error"])
-        self.assertIn("attended chat", out["error"])
+        self.assertNotIn("Always for this site", out["error"])
+        self.assertNotIn("#passkeys?", out["error"])
         self.assertNotIn("None", out["error"])
         self.assertNotIn("arm", [r["args"].get("action") for r in self.fake.requests if r["op"] == "passkey_grants"])
 
     def test_unattended_with_job_grant_arms(self):
         self._site()
+        job_id = self._bind_cron()
         self.fake.passkey_grants[("login.example.com", "https://login.example.com")] = {
-            "rp_id": "login.example.com", "origin": "https://login.example.com", "scope": "job", "job_id": "j1"}
-        with mock.patch.object(browser, "no_user", return_value=True), \
-             mock.patch.object(browser, "_caller", return_value={"session_ids": [], "job_id": "j1"}):
+            "rp_id": "login.example.com", "origin": "https://login.example.com", "scope": "job", "job_id": job_id}
+        with mock.patch.object(browser, "no_user", return_value=True):
             out = self.run_tool("browser_passkey", url="https://login.example.com/signin")
         self.assertTrue(out["armed"])
 
@@ -3951,19 +4161,19 @@ class PasskeyTests(BrowserBase):
 
     def test_unattended_with_an_always_grant_arms(self):
         self._site()
+        self._bind_cron()
         self.fake.passkey_grants[("login.example.com", "https://login.example.com")] = {
             "rp_id": "login.example.com", "origin": "https://login.example.com", "scope": "device"}
-        with mock.patch.object(browser, "no_user", return_value=True), \
-             mock.patch.object(browser, "_caller", return_value={"session_ids": [], "job_id": "j1"}):
+        with mock.patch.object(browser, "no_user", return_value=True):
             out = self.run_tool("browser_passkey", url="https://login.example.com/signin")
         self.assertTrue(out["armed"])
 
     def test_unattended_with_another_jobs_grant_is_blocked(self):
         self._site()
+        self._bind_cron()
         self.fake.passkey_grants[("login.example.com", "https://login.example.com")] = {
             "rp_id": "login.example.com", "origin": "https://login.example.com", "scope": "job", "job_id": "j2"}
-        with mock.patch.object(browser, "no_user", return_value=True), \
-             mock.patch.object(browser, "_caller", return_value={"session_ids": [], "job_id": "j1"}):
+        with mock.patch.object(browser, "no_user", return_value=True):
             out = self.run_tool("browser_passkey", url="https://login.example.com/signin")
         self.assertIn("was not run", out["error"])
         self.assertNotIn("arm", [r.get("args", {}).get("action") for r in self.fake.requests if r["op"] == "passkey_grants"])
@@ -4038,6 +4248,29 @@ class PasskeyGrantRoutes(BrowserBase):
         self.assertEqual(got["audit"][0]["result"], "Permission granted")
         self.assertEqual(got["creds"][0]["account"], "Jacob")
 
+    def test_bindings_only_returns_direct_owned_ids_for_this_browser(self):
+        other = FakeDevice(self.hub, str(self.root), str(self.devtmp), str(self.home), device_id="d_pc2")
+        other.conn.user = "alice"
+        self.addCleanup(other.close)
+        for sid in ("fixture-choice", "fixture-switched", "fixture-foreign", "fixture-cron"):
+            self.store.rows[sid] = None
+        self.store.rows["fixture-child"] = self.session
+        for sid in ("fixture-switched", "fixture-cron", "fixture-child"):
+            self.bind(sid)
+        for sid, device_id, owner in (("fixture-choice", "d_pc", "alice"), ("fixture-switched", "d_pc2", "alice"),
+                                      ("fixture-foreign", "d_pc", "bob"), ("fixture-child", "d_pc", "alice"),
+                                      ("fixture-deleted", "d_pc", "alice")):
+            browser.choices().set_session(sid, {"device_id": device_id, "user": owner})
+        policy = mock.Mock(source="cron", request_json='{"cron_job":{"id":"fixture-job"}}')
+        with mock.patch.object(core, "_live_policy", side_effect=lambda sid: policy if sid == "fixture-cron" else None):
+            r = self.client.get(self.url.removesuffix("passkey-grants") + "passkey-bindings")
+        self.assertEqual((r.status_code, r.json()), (200, {"sessions": ["fixture-choice", self.session]}))
+
+    def test_bindings_rejects_unknown_device_without_list_data(self):
+        r = self.client.get("/api/plugins/device/devices/fixture-unknown/passkey-bindings")
+        self.assertEqual(r.status_code, 409)
+        self.assertNotIn("sessions", r.json())
+
     def test_list_without_creds_support_still_lists_grants(self):
         orig = self.fake.passkey_grants_op
         self.fake.passkey_grants_op = lambda args: (
@@ -4046,6 +4279,80 @@ class PasskeyGrantRoutes(BrowserBase):
         got = self.client.get(self.url).json()
         self.assertEqual(got["creds"], [])
         self.assertEqual(got["grants"], [])
+
+    def test_list_preserves_selection_capability_and_lock_state(self):
+        orig = self.fake.passkey_grants_op
+        selection = "v1." + "A" * 43
+        cred = {"rp_id": "login.example.com", "origin": "https://login.example.com",
+                "account": "Example account", "selection": selection}
+        self.fake.passkey_grants_op = lambda args: (
+            {"ok": True, "result": {"creds": [cred], "locked": False, "selectable": True}}
+            if args.get("action") == "creds" else orig(args))
+        got = self.client.get(self.url).json()
+        self.assertIs(got.get("selectable"), True)
+        self.assertIs(got.get("locked"), False)
+        self.assertTrue(got["creds"][0].get("selection") == selection)
+        self.fake.passkey_grants_op = lambda args: (
+            {"ok": True, "result": {"creds": [], "locked": True, "selectable": True}}
+            if args.get("action") == "creds" else orig(args))
+        got = self.client.get(self.url).json()
+        self.assertIs(got.get("locked"), True)
+        self.assertIs(got.get("selectable"), True)
+        self.assertEqual(got["creds"], [])
+
+    def test_list_defaults_capability_to_unsupported(self):
+        got = self.client.get(self.url).json()
+        self.assertIs(got.get("selectable"), False)
+        self.assertIs(got.get("locked"), False)
+
+    def test_add_only_transports_a_hub_token(self):
+        raw = {"origin": "https://login.example.com", "selection": "v1." + "A" * 43,
+               "targets": [{"kind": "chat", "id": self.session}]}
+        response = self.client.post(self.url, json=raw)
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(any(r["op"] == "passkey_grants" for r in self.fake.requests))
+        response = self.client.post(self.url, json={"token": "fixture-hub-signed-envelope", **raw})
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(any(r["op"] == "passkey_grants" for r in self.fake.requests))
+        response = self.client.post(self.url, json={"token": "fixture-hub-signed-envelope"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.last("passkey_grants")["args"], {"action": "add", "token": "fixture-hub-signed-envelope"})
+
+    def test_revoke_forwards_exact_grant_handle(self):
+        rp, origin, handle = "login.example.com", "https://login.example.com", "fixture-grant"
+        self.fake.passkey_grants[(rp, origin)] = {"scope": "selected", "rp_id": rp, "origin": origin,
+                                                 "grant_id": handle}
+        seen = []
+        orig = self.fake.passkey_grants_op
+
+        def daemon(args):
+            if args.get("action") == "revoke_selected":
+                seen.append(args)
+                return {"ok": True, "result": {"revoked": True}}
+            return orig(args)
+
+        self.fake.passkey_grants_op = daemon
+        r = self.client.delete(f"{self.url}/{rp}/selected", params={"origin": origin, "grant_id": handle})
+        self.assertEqual((r.status_code, r.json()), (200, {"revoked": True}))
+        self.assertEqual(seen, [{"action": "revoke_selected", "rp_id": rp, "origin": origin, "grant_id": handle}])
+
+    def test_revoke_cannot_widen_an_exact_handle_on_a_legacy_daemon(self):
+        rp, origin = "login.example.com", "https://login.example.com"
+        self.fake.passkey_grants[(rp, origin)] = {"scope": "device", "rp_id": rp, "origin": origin}
+        r = self.client.delete(f"{self.url}/{rp}/selected", params={"origin": origin, "grant_id": "fixture-grant"})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn((rp, origin), self.fake.passkey_grants)
+        self.assertEqual([x["args"]["action"] for x in self.fake.requests if x["op"] == "passkey_grants"],
+                         ["revoke_selected"])
+
+    def test_legacy_revoke_rejects_exact_handle_instead_of_widening(self):
+        rp, origin = "login.example.com", "https://login.example.com"
+        self.fake.passkey_grants[(rp, origin)] = {"scope": "device", "rp_id": rp, "origin": origin}
+        r = self.client.delete(f"{self.url}/{rp}", params={"origin": origin, "grant_id": "fixture-grant"})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn((rp, origin), self.fake.passkey_grants)
+        self.assertFalse(any(x["args"].get("action") == "revoke" for x in self.fake.requests
+                             if x["op"] == "passkey_grants"))
 
     def test_open_asks_the_extension_for_its_own_window(self):
         self.fake.passkey_creds["login.example.com"] = True

@@ -542,9 +542,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/computers/{device}/login-grants", s.api(s.handleLoginGrants))
 	mux.Handle("DELETE /api/computers/{device}/login-grants/{host}", s.api(s.handleRevokeLoginGrant))
 	mux.Handle("GET /api/computers/{device}/passkey-grants", s.api(s.handlePasskeyGrants))
+	mux.Handle("POST /api/computers/{device}/passkey-grants", s.authenticatedAPI(s.settingsPasskeyWrite(s.handleGrantSelectedPasskey), true))
 	mux.Handle("DELETE /api/computers/{device}/passkey-grants/{rp}", s.api(s.handleRevokePasskeyGrant))
 	mux.Handle("POST /api/computers/{device}/passkey-grants/{rp}/open", s.api(s.handleOpenPasskeyWindow))
-	mux.Handle("GET /api/passkey-verification", s.api(s.handlePasskeyVerification))
+	mux.Handle("GET /api/passkey-verification", s.authenticatedAPI(s.handlePasskeyVerification, true))
 	s.memoryRoutes(mux)
 	s.modelRoutes(mux)
 	s.insightRoutes(mux)
@@ -685,6 +686,10 @@ func userFrom(r *http.Request) string {
 // api requires a session, and for anything but GET an X-CSRF-Token header
 // that matches it and a same-origin request.
 func (s *Server) api(h http.HandlerFunc) http.Handler {
+	return s.authenticatedAPI(h, false)
+}
+
+func (s *Server) authenticatedAPI(h http.HandlerFunc, settingsVerification bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sess, ok := s.session(r)
 		if !ok {
@@ -723,7 +728,11 @@ func (s *Server) api(h http.HandlerFunc) http.Handler {
 		if r.Method != http.MethodGet || r.Header.Get("Accept") != "text/event-stream" {
 			s.builds.note(sess.User, r.Header.Get("X-Hub-Build"), r.Method+" "+routeOf(r))
 		}
-		h(w, r.WithContext(hub.WithAnsweredAt(context.WithValue(r.Context(), userKey{}, sess.User), sess.At)))
+		ctx := hub.WithAnsweredAt(context.WithValue(r.Context(), userKey{}, sess.User), sess.At)
+		if settingsVerification {
+			ctx = context.WithValue(ctx, settingsVerificationKey{}, s.settingsVerificationAt(sess))
+		}
+		h(w, r.WithContext(ctx))
 	})
 }
 

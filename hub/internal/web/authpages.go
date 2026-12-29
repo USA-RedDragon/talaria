@@ -61,14 +61,14 @@ func serveAuthPage(w http.ResponseWriter, _ *http.Request, static *assets, file 
 // has to set the hub up first.
 func (s *Server) handleLoginPage(static *assets) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		next := safeNext(r.URL.Query().Get("next"))
+		next := safeNext(r.URL.Query().Get(loginNextKey))
 		switch {
 		case s.mode != config.AuthLocal:
 			http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(next), http.StatusFound)
 		case s.needsSetup(r.Context()):
 			http.Redirect(w, r, "/setup", http.StatusFound)
 		default:
-			if _, ok := s.session(r); ok {
+			if _, ok := s.session(r); ok && r.URL.Query().Get("fresh") != "1" {
 				redirectNext(w, r, next)
 				return
 			}
@@ -141,5 +141,5 @@ func (s *Server) renderRefused(w http.ResponseWriter, _ *http.Request, id auth.I
 // valid identity, with what to check.
 func (s *Server) renderProxyError(w http.ResponseWriter, r *http.Request) {
 	s.renderDoc(w, http.StatusUnauthorized, s.proxyPage, docView{Title: "The proxy did not say who you are",
-		Retry: "/auth/login?next=" + url.QueryEscape(safeNext(r.URL.Query().Get("next")))})
+		Retry: "/auth/login?next=" + url.QueryEscape(safeNext(r.URL.Query().Get(loginNextKey)))})
 }

@@ -110,6 +110,11 @@ func (s *Server) PasskeyGrants(ctx context.Context, user, deviceID string) (hub.
 	if out.Creds == nil {
 		out.Creds = []hub.PasskeyCred{}
 	}
+	for i, c := range out.Creds {
+		if c.Staged || out.Locked || !out.Selectable || !passkeygrant.ValidSelection(c.Selection) {
+			out.Creds[i].Selection = ""
+		}
+	}
 	out.DeviceID = deviceID
 	joinAccounts(&out)
 	return out, nil
@@ -118,20 +123,27 @@ func (s *Server) PasskeyGrants(ctx context.Context, user, deviceID string) (hub.
 // joinAccounts puts the account of a site's credential on its grants and
 // activity rows, when the computer did not.
 func joinAccounts(l *hub.PasskeyGrantList) {
-	account := map[string]string{}
+	byRP := map[string]hub.PasskeyCred{}
 	for _, c := range l.Creds {
-		if c.Account != "" && account[c.RpID] == "" {
-			account[c.RpID] = c.Account
+		if c.Staged {
+			continue
 		}
+		if _, exists := byRP[c.RpID]; exists {
+			byRP[c.RpID] = hub.PasskeyCred{}
+			continue
+		}
+		byRP[c.RpID] = c
 	}
 	for i := range l.Grants {
-		if l.Grants[i].Account == "" {
-			l.Grants[i].Account = account[l.Grants[i].RpID]
+		g := &l.Grants[i]
+		if c := byRP[g.RpID]; g.Account == "" && g.Scope != passkeygrant.ScopeSelected && (g.Origin == "" || g.Origin == c.Origin) {
+			g.Account = c.Account
 		}
 	}
 	for i := range l.Audit {
-		if l.Audit[i].Account == "" {
-			l.Audit[i].Account = account[l.Audit[i].Site]
+		a := &l.Audit[i]
+		if c := byRP[a.Site]; a.Account == "" && a.Scope != passkeygrant.ScopeSelected && (a.Origin == "" || a.Origin == c.Origin) {
+			a.Account = c.Account
 		}
 	}
 }

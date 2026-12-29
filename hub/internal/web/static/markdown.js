@@ -148,7 +148,8 @@ window.hubMarkdown = (() => {
             const inner = s.slice(close + 2, end).trim();
             const angle = /^<([^>\n]*)>/.exec(inner);
             const target = angle ? angle[1] : inner.split(/\s+/)[0] || "";
-            const href = safeURL(target);
+            const setup = !isImage && /^#passkeys\?device=[A-Za-z0-9_-]{1,64}&site=https%3A%2F%2F[a-z0-9.-]+(?:%3A[0-9]{1,5})?$/i.test(target);
+            const href = setup ? "/" + target : safeURL(target);
             const label = s.slice(open + 1, close);
             flush();
             const local = !href && localMedia && target[0] === "/" ? localMedia(target, label, isImage) : null;

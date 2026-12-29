@@ -189,6 +189,13 @@ type PasskeySite struct {
 // calls. kind is one of the KindPasskey constants.
 type PasskeyHandler func(ctx context.Context, kind string, args json.RawMessage) (any, error)
 
+type passkeyPeerKey struct{}
+
+func PasskeyPeerFromContext(ctx context.Context) uint64 {
+	peer, _ := ctx.Value(passkeyPeerKey{}).(uint64)
+	return peer
+}
+
 // VaultHandler answers the extension's passkey_vault calls. The blob is
 // end-to-end encrypted; the daemon never sees plaintext.
 type VaultHandler func(ctx context.Context, args json.RawMessage) (any, error)
@@ -299,6 +306,7 @@ type Broker struct {
 	deviceID     string
 	// pluginVersion is the plugin's version, from its welcome.
 	pluginVersion string
+	passkeyPeer   uint64
 	// passkey answers the extension's passkey_request and passkey_use
 	// calls (the grant gate); nil until SetPasskeyHandler.
 	passkey PasskeyHandler
@@ -313,12 +321,13 @@ type Broker struct {
 }
 
 type conn struct {
-	c       net.Conn
-	hello   Hello
-	writeMu sync.Mutex
-	mu      sync.Mutex
-	pending map[string]chan Message
-	done    chan struct{}
+	c           net.Conn
+	hello       Hello
+	writeMu     sync.Mutex
+	mu          sync.Mutex
+	pending     map[string]chan Message
+	done        chan struct{}
+	passkeyPeer uint64
 	// dns holds the in-flight lookup ids, at most MaxDNSConcurrent.
 	dns map[string]struct{}
 }
@@ -521,6 +530,8 @@ func (b *Broker) connect(ctx context.Context, c net.Conn, hh Message) {
 	}
 	b.installation = cn.hello.InstallationID
 	old := b.cur
+	b.passkeyPeer++
+	cn.passkeyPeer = b.passkeyPeer
 	b.cur = cn
 	b.notifyLocked()
 	b.mu.Unlock()
@@ -648,6 +659,15 @@ func (b *Broker) SetVaultHandler(h VaultHandler) {
 	b.mu.Lock()
 	b.vault = h
 	b.mu.Unlock()
+}
+
+func (b *Broker) PasskeyPeer() uint64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.cur == nil {
+		return 0
+	}
+	return b.cur.passkeyPeer
 }
 
 // SetPasskeySites replaces the sites that have a passkey grant and sends the
@@ -991,8 +1011,12 @@ func (b *Broker) startPasskey(parent context.Context, cn *conn, m Message, kind 
 	}
 	b.mu.Lock()
 	handler, vault := b.passkey, b.vault
+	active := b.cur == cn
 	b.mu.Unlock()
 	switch {
+	case !active:
+		passkeyFail(cn, m.ID, CodeRefused, "browser connection was replaced")
+		return
 	case kind != "" && handler == nil:
 		passkeyFail(cn, m.ID, CodeRefused, "passkeys are not enabled on this daemon")
 		return
@@ -1034,7 +1058,7 @@ func (b *Broker) startPasskey(parent context.Context, cn *conn, m Message, kind 
 		if kind == "" {
 			res, err = vault(ctx, m.Args)
 		} else {
-			res, err = handler(ctx, kind, m.Args)
+			res, err = handler(context.WithValue(ctx, passkeyPeerKey{}, cn.passkeyPeer), kind, m.Args)
 		}
 		out := Message{Type: TypePasskeyResult, ID: m.ID}
 		var berr *Error

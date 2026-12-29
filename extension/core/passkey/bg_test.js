@@ -12,8 +12,7 @@ const vm = require('node:vm');
 const RPID = 'login.example.com';
 const ORIGIN = 'https://login.example.com';
 
-function rig() {
-  const storage = {};
+function rig(storage = {}) {
   const opened = [];
   const event = () => ({ fns: [], addListener(fn) { this.fns.push(fn); }, removeListener() {} });
   const browser = {
@@ -69,7 +68,7 @@ test('creds reports metadata only, never keys, ids or user handles', async () =>
   assert.ok(c.created > 0 && c.created <= Math.ceil(before / 1000));
   const raw = JSON.stringify(out);
   for (const secret of [Object.keys(r.pk.state.store.creds)[0], 'dXNlci0x', r.pk.state.store.creds[Object.keys(r.pk.state.store.creds)[0]].pkcs8]) {
-    assert.ok(!raw.includes(secret), 'creds leaked ' + secret);
+    assert.ok(!raw.includes(secret), 'creds leaked credential material');
   }
 });
 
@@ -77,7 +76,7 @@ test('creds while locked is empty and says so', async () => {
   const r = rig();
   await r.pk.state.ready;
   const out = await r.pk.creds();
-  assert.deepEqual(out, { creds: [], locked: true });
+  assert.deepEqual(out, { creds: [], locked: true, selectable: true });
 });
 
 test('a backup after a credential was made counts as its last backup', async () => {
@@ -189,14 +188,14 @@ test('list gives the popup metadata only, and whether a store exists', async () 
   assert.equal(out.creds[0].rp_name, 'Example Login');
   const id = Object.keys(r.pk.state.store.creds)[0];
   for (const secret of [id, 'dXNlci0x', r.pk.state.store.creds[id].pkcs8]) {
-    assert.ok(!JSON.stringify(out).includes(secret), 'list leaked ' + secret);
+    assert.ok(!JSON.stringify(out).includes(secret), 'list leaked credential material');
   }
 });
 
 test('list while locked says locked and carries no passkeys', async () => {
   const r = rig();
   await r.pk.state.ready;
-  assert.deepEqual(await r.pk.uiCommand({ cmd: 'list' }, POPUP), { creds: [], locked: true, has_store: false });
+  assert.deepEqual(await r.pk.uiCommand({ cmd: 'list' }, POPUP), { creds: [], locked: true, selectable: true, has_store: false });
 });
 
 test('the popup opens Backups, Sync and Delete for one passkey, with the stored name and account', async () => {
@@ -242,4 +241,149 @@ test('the popup Unlock opens the extension\'s unlock window and says whether it 
   assert.ok(!r.opened.at(-1).includes('&d='), 'no passphrase or data goes in the window url');
   await r.pk.uiCommand({ cmd: 'answer', flow: 'flow1', answer: null }, {});
   assert.deepEqual(await pending, { ok: true, unlocked: false });
+});
+
+async function confirmKey(r, name, origin = ORIGIN) {
+  const key = await r.pk.state.authn.create({ rpId: RPID, origin, challenge: 'fixture-create', rpName: 'Example Login',
+    user: { id: btoa(name), name } });
+  assert.equal((await r.pk.uiCommand({ cmd: 'confirm', credential: key.id }, {})).ok, true);
+  return key;
+}
+
+function respondToGet(r, decision) {
+  const requests = [], uses = [];
+  r.setSend(({ type, id, args }) => {
+    if (type === 'passkey_request') { requests.push(args); }
+    if (type === 'passkey_use') { uses.push(args); }
+    setImmediate(() => r.pk.daemonAnswer({ id, ok: true, result: type === 'passkey_request' ? decision : {} }));
+  });
+  return { requests, uses };
+}
+
+function get(r, opts = {}, origin = ORIGIN) {
+  return r.pk.ceremony({ op: 'get', opts: { rpId: RPID, challenge: 'fixture-get', ...opts } },
+    { url: origin + '/login', frameId: 0, tab: { id: 1 } });
+}
+
+test('a selected grant signs with the picked passkey, not the first credential on the site', async () => {
+  const r = rig();
+  await enrolled(r);
+  const first = await confirmKey(r, 'first@example.test');
+  const second = await confirmKey(r, 'second@example.test');
+  const out = await r.pk.creds();
+  assert.equal(out.selectable, true, 'must advertise account-binding capability');
+  assert.equal(out.locked, false);
+  assert.equal(out.creds.find((c) => c.staged).selection, undefined);
+  const a = out.creds.find((c) => c.account === 'first@example.test');
+  const b = out.creds.find((c) => c.account === 'second@example.test');
+  assert.ok(/^v1\.[A-Za-z0-9_-]{43}$/.test(a.selection), 'first key must have an opaque selection');
+  assert.ok(/^v1\.[A-Za-z0-9_-]{43}$/.test(b.selection), 'second key must have an opaque selection');
+  assert.ok(a.selection !== b.selection, 'the two keys must have different selections');
+  const raw = JSON.stringify(out);
+  for (const [id, c] of Object.entries(r.pk.state.store.creds)) {
+    assert.ok(![id, c.user.id, c.pkcs8].some((v) => raw.includes(v)), 'metadata leaked credential material');
+  }
+  const { requests, uses } = respondToGet(r, { allow: true, scope: 'selected', selection: b.selection });
+  const actual = await get(r, { allowCredentials: [first.id, second.id] });
+  assert.ok(actual.result?.id === second.id && actual.result?.response.signature, 'the selected credential must sign');
+  assert.ok(!Object.hasOwn(actual.result, 'selection'), 'the selection must not go to the site');
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].selectable, true);
+  assert.ok(!JSON.stringify(requests).includes(b.selection), 'the site cannot send any credential selection hint');
+  assert.equal(uses.length, 1);
+  assert.equal(uses[0].account, 'second@example.test');
+});
+
+test('selected grants do not fall back for a missing, malformed, stale or ineligible selection', async (t) => {
+  const r = rig();
+  await enrolled(r);
+  const first = await confirmKey(r, 'first@example.test');
+  const second = await confirmKey(r, 'second@example.test');
+  const choice = (await r.pk.creds()).creds.find((c) => c.account === 'second@example.test').selection;
+  assert.ok(choice, 'the candidate must be selectable before the negative cases');
+  for (const [name, selection, opts, origin, scope] of [
+    ['missing selection', undefined],
+    ['unsupported version', 'v2.' + choice.slice(3)],
+    ['unknown selection', 'v1.' + 'A'.repeat(43)],
+    ['RP allowlist excludes selected credential', choice, { allowCredentials: [first.id] }],
+    ['malformed RP allowlist', choice, { allowCredentials: second.id }],
+    ['other port on the same RP', choice, {}, ORIGIN + ':8443'],
+    ['non-selected grant carrying a selection', choice, {}, ORIGIN, 'device'],
+  ]) {
+    await t.test(name, async () => {
+      const { uses } = respondToGet(r, { allow: true, scope: scope || 'selected', selection });
+      const failed = await get(r, opts, origin);
+      assert.ok(failed.error && !failed.result && !failed.decline, 'a bound grant must not fall back to any authenticator');
+      assert.equal(uses.length, 1);
+      assert.equal(uses[0].account, '');
+      assert.ok(uses[0].result !== 'ok');
+    });
+  }
+  const { uses } = respondToGet(r, { allow: true, scope: 'device' });
+  const legacy = await get(r, { allowCredentials: [second.id] });
+  assert.ok(legacy.result?.id === second.id, 'legacy authorization must still use WebAuthn eligibility');
+  assert.equal(uses[0].account, 'second@example.test');
+});
+
+test('selections survive a background restart but are local to one browser profile', async () => {
+  const r = rig();
+  await enrolled(r);
+  const key = await confirmKey(r, 'first@example.test');
+  const pick = async (rig) => (await rig.pk.creds()).creds.find((c) => !c.staged).selection;
+  const choice = await pick(r);
+  assert.ok(choice, 'a confirmed key must have a selection');
+  const restarted = rig(r.storage);
+  assert.equal((await restarted.pk.unlock('pw')).ok, true);
+  assert.ok(await pick(restarted) === choice, 'the reference must survive unlock in the same profile');
+  respondToGet(restarted, { allow: true, scope: 'selected', selection: choice });
+  assert.ok((await get(restarted)).result?.id === key.id, 'the saved selection must remain usable');
+
+  const clonedVault = rig({ passkey_store: r.storage.passkey_store, passkey_meta: r.storage.passkey_meta });
+  assert.equal((await clonedVault.pk.unlock('pw')).ok, true);
+  assert.ok(await pick(clonedVault) !== choice, 'sharing the credential vault must not share a selection');
+  respondToGet(clonedVault, { allow: true, scope: 'selected', selection: choice });
+  assert.ok((await get(clonedVault)).error, 'another profile cannot spend the old selection');
+});
+
+test('deleting or replacing the selected key cannot authorize a different or restored key', async () => {
+  const r = rig();
+  await enrolled(r);
+  const key = await confirmKey(r, 'work@example.test');
+  const previous = (await r.pk.creds()).creds.find((c) => !c.staged).selection;
+  assert.ok(previous, 'the original key must have a selection');
+  const { blob } = await r.pk.uiCommand({ cmd: 'export', passphrase: 'fixture backup' }, {});
+  assert.ok(blob && blob.ct, 'the backup must be available');
+  assert.equal((await r.pk.uiCommand({ cmd: 'delete', rp_id: RPID }, {})).ok, true);
+
+  const replacement = await confirmKey(r, 'work@example.test');
+  respondToGet(r, { allow: true, scope: 'selected', selection: previous });
+  assert.ok((await get(r)).error, 'another key with the same account label must not inherit the grant');
+
+  assert.equal((await r.pk.uiCommand({ cmd: 'restore', blob, passphrase: 'fixture backup' }, {})).ok, true);
+  const both = (await r.pk.creds()).creds.filter((c) => !c.staged);
+  assert.equal(both.length, 2);
+  assert.ok(both.every((c) => c.selection && c.selection !== previous), 'restoring an old key must not revive the grant');
+  assert.ok((await get(r, { allowCredentials: [key.id, replacement.id] })).error, 'the old selection must remain refused');
+
+  const newChoice = both[0].selection;
+  respondToGet(r, { allow: true, scope: 'selected', selection: newChoice });
+  const renewed = await get(r);
+  assert.ok(renewed.result, 'a new permission may authorize a restored or replacement key');
+});
+
+test('vault sync may replace the selected record with an identical copy during signing', async () => {
+  const r = rig();
+  await enrolled(r);
+  const key = await confirmKey(r, 'work@example.test');
+  const choice = (await r.pk.creds()).creds.find((c) => !c.staged).selection;
+  assert.ok(choice, 'the selected credential must be live');
+  const authn = r.pk.state.authn;
+  const realGet = authn.get.bind(authn);
+  authn.get = async (options) => {
+    const out = await realGet(options);
+    authn.store.creds[key.id] = { ...authn.store.creds[key.id] };
+    return out;
+  };
+  respondToGet(r, { allow: true, scope: 'selected', selection: choice });
+  assert.ok((await get(r)).result?.id === key.id, 'an unchanged credential must remain usable after a vault merge');
 });

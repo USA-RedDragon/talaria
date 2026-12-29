@@ -2975,6 +2975,8 @@
     const us = location.hash.match(/^#\/usage(?:\/(.*))?$/);
     const sc = location.hash.match(/^#\/scheduled(?:\/([^/]+)\/([^/]+))?\/?$/);
     const lo = /^#\/leftovers\/?$/.test(location.hash);
+    const passkeyLink = location.hash.startsWith("#passkeys?");
+    if (!passkeyLink && prev.startsWith("#passkeys?")) prefs.close();
     const dec = (x) => { try { return decodeURIComponent(x); } catch (_) { return null; } };
     const same = (b, s) => view && view.backend === b && view.session === s;
     if (page) {
@@ -3010,6 +3012,11 @@
       else if (!m && us && me.usage) showUsage(us[1] || "");
       else if (!m && sc && me.scheduled) showScheduled(sc[1] && sc[2] ? [dec(sc[1]), dec(sc[2])] : null);
       else if (!m && lo && me.leftovers) showLeftovers();
+      else if (passkeyLink && !pageMode) {
+        showWelcome();
+        const link = new URLSearchParams(location.hash.slice("#passkeys?".length));
+        if (link.getAll("device").length === 1 && link.getAll("site").length === 1) prefs.openPasskeys(link.get("device"), link.get("site"));
+      }
       else if (!m) showWelcome();
     }
     menuOpen = false;

@@ -36,6 +36,7 @@ type issuer struct {
 	badNonce bool
 	email    string
 	verified bool
+	authTime *int64
 }
 
 type grant struct {
@@ -85,6 +86,10 @@ func newIssuer(t *testing.T) *issuer {
 		g, found := is.codes[r.PostForm.Get(fieldCode)]
 		delete(is.codes, r.PostForm.Get(fieldCode))
 		user, groups, badNonce, sub, email, verified := is.user, is.groups, is.badNonce, is.sub, is.email, is.verified
+		at := time.Now().Unix()
+		if is.authTime != nil {
+			at = *is.authTime
+		}
 		is.mu.Unlock()
 		sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
 		if id != is.clientID || sec != is.secret || !found || base64.RawURLEncoding.EncodeToString(sum[:]) != g.challenge ||
@@ -100,10 +105,14 @@ func newIssuer(t *testing.T) *issuer {
 			nonce = "other"
 		}
 		signer, _ := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: is.key}, (&jose.SignerOptions{}).WithHeader("kid", "k1"))
+		claims := map[string]any{"nonce": nonce, "preferred_username": user, "groups": groups, "email": email, "email_verified": verified}
+		if at != 0 {
+			claims["auth_time"] = at
+		}
 		tok, _ := jwt.Signed(signer).Claims(jwt.Claims{
 			Issuer: is.srv.URL, Subject: sub, Audience: jwt.Audience{is.clientID},
 			Expiry: jwt.NewNumericDate(time.Now().Add(time.Hour)), IssuedAt: jwt.NewNumericDate(time.Now()),
-		}).Claims(map[string]any{"nonce": nonce, "preferred_username": user, "groups": groups, "email": email, "email_verified": verified}).Serialize()
+		}).Claims(claims).Serialize()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "at", "token_type": "Bearer", "expires_in": 3600, "id_token": tok})
 	})

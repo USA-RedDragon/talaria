@@ -155,6 +155,15 @@ func NewPlugin(gw *gatewaytest.Gateway, backendID string, key ed25519.PublicKey)
 	gw.Handle("GET "+base+"/devices", http.HandlerFunc(p.devices), true)
 	gw.Handle("GET "+base+"/devices/{device}/dirs", http.HandlerFunc(p.dirs), true)
 	gw.Handle("GET "+base+"/bindings", http.HandlerFunc(p.listBindings), true)
+	gw.Handle("GET "+base+"/devices/{device}/passkey-bindings", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var sessions []string
+		for _, b := range p.Bindings() {
+			if b.DeviceID == r.PathValue("device") {
+				sessions = append(sessions, b.SessionID)
+			}
+		}
+		answer(w, map[string]any{"sessions": sessions})
+	}), true)
 	gw.Handle("GET "+base+"/sessions/{session}/binding", http.HandlerFunc(p.getBinding), true)
 	gw.Handle("PUT "+base+"/sessions/{session}/binding", http.HandlerFunc(p.putBinding), true)
 	gw.Handle("DELETE "+base+"/sessions/{session}/binding", http.HandlerFunc(p.deleteBinding), true)
@@ -167,7 +176,7 @@ func NewPlugin(gw *gatewaytest.Gateway, backendID string, key ed25519.PublicKey)
 	gw.Handle("GET "+protocol.PluginExecPath, http.HandlerFunc(p.exec), false)
 	p.mountFileRoutes(base)
 	p.mountLoginGrants(base)
-	p.mountPasskeyGrants(base)
+	p.mountPasskeyGrants(base, key)
 	p.mountLeftovers(base)
 	return p
 }

@@ -13,6 +13,9 @@ globalThis.talariaPasskey = (() => {
   const SYNC = self.PKSYNC;
   const UNLOCK_WAIT_MS = 2 * 60 * 1000;
   const CEREMONY_OP = "passkey_ceremony";
+  const SELECTED_SCOPE = "selected";
+  const SELECTION_KEY = "passkey_selection_key";
+  const SELECTION_FORMAT = /^v1\.[A-Za-z0-9_-]{43}$/;
   const genericOps = new Set(["eval", "screenshot", "snapshot", "read_text", "read_refs", "click", "type",
     "press", "scroll", "hover", "wait_for", "settle", "frames", "inspect", "fill"]);
 
@@ -49,6 +52,34 @@ globalThis.talariaPasskey = (() => {
 
   function hasStore() {
     return load().then((s) => !!(s && s.ct));
+  }
+
+  let selectionKey;
+  function localSelectionKey() {
+    if (!selectionKey) {
+      selectionKey = (async () => {
+        const stored = await browser.storage.local.get([SELECTION_KEY]);
+        let key = stored[SELECTION_KEY];
+        if (!key) {
+          key = PK.b64u(crypto.getRandomValues(new Uint8Array(32)));
+          await browser.storage.local.set({ [SELECTION_KEY]: key });
+        }
+        return crypto.subtle.importKey("raw", PK.unb64u(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+      })().catch((err) => { selectionKey = undefined; throw err; });
+    }
+    return selectionKey;
+  }
+
+  function selectionInput(id, c) {
+    if (!c || c.confirmed !== true || c.deleted || !c.pkcs8 || typeof c.origin !== "string") { return undefined; }
+    const origin = originOk({ frameId: 0, url: c.origin });
+    if (!origin || origin.origin !== c.origin || origin.hostname !== c.rpId) { return undefined; }
+    return JSON.stringify([id, c.pkcs8, c.rpId, c.origin, c.user?.id, c.created, c.restored, c.selection_generation]);
+  }
+
+  async function selectionOf(data) {
+    const tag = await crypto.subtle.sign("HMAC", await localSelectionKey(), PK.te.encode(data));
+    return "v1." + PK.b64u(new Uint8Array(tag));
   }
 
   // ---- unlock / lock ----
@@ -214,7 +245,10 @@ globalThis.talariaPasskey = (() => {
       const now = Date.now();
       for (const [id, c] of Object.entries(creds)) {
         const mine = state.store.creds[id];
-        if (!mine || mine.deleted) { state.store.creds[id] = Object.assign({}, c, { restored: now }); }
+        if (!mine || mine.deleted) {
+          state.store.creds[id] = Object.assign({}, c, { restored: now,
+            selection_generation: PK.b64u(crypto.getRandomValues(new Uint8Array(16))) });
+        }
       }
       state.authn = new AUTHN.Authenticator(state.store);
       await persist();
@@ -286,10 +320,23 @@ globalThis.talariaPasskey = (() => {
     return { ok: true };
   }
 
-  // accountOf names the site account of rpId's passkey, for audit records.
-  function accountOf(rpId) {
-    const c = Object.values(state.store.creds).find((x) => x.rpId === rpId && !x.deleted);
-    return c && c.user ? String(c.user.name || c.user.displayName || "") : "";
+  function accountOf(c) {
+    return String(c?.user?.name || c?.user?.displayName || "");
+  }
+
+  async function selectedCredential(authn, rpId, origin, allowed, selection) {
+    const unavailable = "refused: selected passkey is not available for this sign-in";
+    if (typeof selection !== "string" || !SELECTION_FORMAT.test(selection) || !Array.isArray(allowed)) {
+      throw new Error(unavailable);
+    }
+    const candidates = authn.usable(rpId, allowed).map((id) => [id, authn.store.creds[id]]);
+    for (const [id, c] of candidates) {
+      const input = c.origin === origin && selectionInput(id, c);
+      if (input && await selectionOf(input) === selection) {
+        return { id, input, account: accountOf(c) };
+      }
+    }
+    throw new Error(unavailable);
   }
 
   // ---- the page's ceremony (from the relay) ----
@@ -353,22 +400,44 @@ globalThis.talariaPasskey = (() => {
       if (!(await ensureUnlocked())) {
         return { decline: true };
       }
-      const decision = await daemonCall("passkey_request", { tab_id: tabId, rp_id: rpId, origin,
+      const decision = await daemonCall("passkey_request", { tab_id: tabId, rp_id: rpId, origin, selectable: true,
         user_verification: msg.opts.userVerification });
-      if (!decision.allow) { return { decline: true }; }
+      if (decision.allow !== true) { return { decline: true }; }
       state.ceremonies.set(tabId, Date.now());
+      let account = "";
+      const report = (result) => daemonCall("passkey_use", { rp_id: rpId, origin, approval_id: decision.approval_id,
+        scope: decision.scope, auth_time: decision.auth_time, uv: decision.uv, account, result }).catch(() => {});
       try {
-        const result = await state.authn.get({ rpId, origin, challenge: msg.opts.challenge,
-          allowCredentials: msg.opts.allowCredentials, userVerification: msg.opts.userVerification,
+        const authn = state.authn;
+        if (!state.unlocked || !authn) { throw new Error("refused: locked"); }
+        let allowed = msg.opts.allowCredentials === undefined ? [] : msg.opts.allowCredentials;
+        let selected;
+        if (decision.scope === SELECTED_SCOPE) {
+          selected = await selectedCredential(authn, rpId, origin, allowed, decision.selection);
+          allowed = [selected.id];
+          account = selected.account;
+        } else if (decision.selection !== undefined && decision.selection !== "") {
+          throw new Error("refused: unknown passkey selection scope");
+        }
+        const checkSelection = () => {
+          if (selected && (!state.unlocked || state.authn !== authn ||
+            selectionInput(selected.id, authn.store.creds[selected.id]) !== selected.input)) {
+            throw new Error("refused: the selected passkey changed during sign-in");
+          }
+        };
+        checkSelection();
+        const result = await authn.get({ rpId, origin, challenge: msg.opts.challenge,
+          allowCredentials: allowed, userVerification: msg.opts.userVerification,
           allow: true, grant: { id: decision.approval_id, scope: decision.scope,
             authTime: decision.auth_time, uv: decision.uv } });
+        checkSelection();
+        account = accountOf(authn.store.creds[result.id]);
         await persist();
-        daemonCall("passkey_use", { rp_id: rpId, origin, approval_id: decision.approval_id,
-          scope: decision.scope, auth_time: decision.auth_time, uv: decision.uv, account: accountOf(rpId), result: "ok" }).catch(() => {});
+        checkSelection();
+        report("ok");
         return { result };
       } catch (err) {
-        daemonCall("passkey_use", { rp_id: rpId, origin, approval_id: decision.approval_id,
-          scope: decision.scope, auth_time: decision.auth_time, uv: decision.uv, account: accountOf(rpId), result: err.message }).catch(() => {});
+        report(err.message);
         return { error: err.message };
       } finally {
         state.ceremonies.delete(tabId);
@@ -382,18 +451,27 @@ globalThis.talariaPasskey = (() => {
   // Locked, nothing is known (the plaintext lives only in memory).
   async function creds() {
     await state.ready;
-    if (!state.unlocked) { return { creds: [], locked: true }; }
+    const authn = state.authn;
+    if (!state.unlocked || !authn) { return { creds: [], locked: true, selectable: true }; }
     const sec = (ms) => Math.floor((ms || 0) / 1000);
     const m = state.meta;
-    return { creds: Object.values(state.store.creds).filter((c) => !c.deleted).map((c) => {
+    const rows = await Promise.all(Object.entries(authn.store.creds).filter(([, c]) => !c.deleted).map(async ([id, c]) => {
       const created = c.created || 0;
       let sync = "none";
       if (m.synced === false) { sync = "off"; } else if (m.last_sync && m.last_sync >= created) { sync = "synced"; } else if (m.vault_version || m.last_sync) { sync = "pending"; }
-      return { rp_id: String(c.rpId), rp_name: String(c.rpName || ""), origin: String(c.origin || "https://" + c.rpId),
-        account: String(c.user && (c.user.name || c.user.displayName) || ""), created: sec(created),
+      const input = selectionInput(id, c);
+      const selection = input && await selectionOf(input);
+      const metadata = { rp_id: String(c.rpId), rp_name: String(c.rpName || ""), origin: String(c.origin || "https://" + c.rpId),
+        account: accountOf(c), created: sec(created),
         last_backup: m.last_backup && m.last_backup >= created ? sec(m.last_backup) : 0,
         sync, last_sync: sec(m.last_sync), staged: c.confirmed === false };
-    }) };
+      if (selection) { metadata.selection = selection; }
+      return { id, c, input, metadata };
+    }));
+    const locked = !state.unlocked;
+    const current = ({ id, c, input }) => input ? selectionInput(id, authn.store.creds[id]) === input : authn.store.creds[id] === c;
+    const creds = !locked && state.authn === authn ? rows.filter(current).map(({ metadata }) => metadata) : [];
+    return { creds, locked, selectable: true };
   }
 
   // open is the daemon's passkey_open op: the hub asks this extension to
