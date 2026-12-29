@@ -3921,6 +3921,11 @@ class PasskeyTests(BrowserBase):
             out = self.run_tool("browser_passkey", url="https://login.example.com/signin")
         self.assertIn("was not run", out["error"])
         self.assertIn("only the user can allow it", out["error"])
+        self.assertIn("Always for this site", out["error"])
+        self.assertIn("browser_passkey", out["error"])
+        self.assertIn("attended chat", out["error"])
+        self.assertNotIn("None", out["error"])
+        self.assertNotIn("arm", [r["args"].get("action") for r in self.fake.requests if r["op"] == "passkey_grants"])
 
     def test_unattended_with_job_grant_arms(self):
         self._site()

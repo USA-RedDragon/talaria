@@ -1571,22 +1571,13 @@ def _decide_passkey(args: dict, conn: Any, where: str) -> tuple[dict, Optional[d
         # The user allowed this site before, from a hub card: no second question.
         return {"passkey_site": rp_id, "passkey_origin": origin}, None
     if no_user():
-        return {}, {"action": "block", "message": _passkey_grant_unattended(args, conn, rp_id)}
+        return {}, {"action": "block", "message": (
+            f"browser_passkey was not run: the Talaria passkey for {rp_id} is enrolled but this run lacks a grant; "
+            "only the user can allow it. Do not retry. Tell the user to request browser_passkey on that site's "
+            "sign-in tab in an attended chat on the same computer. Choosing 'Always for this site' on the "
+            "passkey card also permits scheduled jobs on that computer to sign in without asking.")}
     card = passkey_grant_card(conn, rp_id, origin, str(enrolled.get("account") or ""), str(enrolled.get("rp_name") or ""))
     return {}, card
-
-
-def _passkey_grant_unattended(args: dict, conn: Any, rp_id: str) -> Optional[str]:
-    """No user can answer the passkey card in this run. A scheduled run whose chat was told now
-    waits for the grant in the handler (job_wait), like a sign-in grant."""
-    try:
-        told = _jobs().ask_chat(_session(""), _rule("passkey-grant", f"{conn.device_id}:{rp_id}"), "browser_passkey")
-    except Exception:
-        _core().logger.warning("device-browser: could not tell the job's chat", exc_info=True)
-        told = ""
-    return (f"browser_passkey was not run: signing in on {rp_id} with the Talaria passkey has not been allowed by "
-            f"the user, only the user can allow it, and no user is present in this run (a scheduled job or a "
-            f"one-shot query). Do not retry it; report that the user can allow it from the job's chat.{told}")
 
 
 def _decide_eval(args: dict, conn: Any, where: str) -> tuple[dict, Optional[dict]]:
