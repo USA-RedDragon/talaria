@@ -35,7 +35,7 @@ internal/acphost/acphost.go	274	215
 internal/acphost/proc_unix.go	3	1
 internal/acphost/rewrite.go	260	237
 internal/acphost/sweep.go	30	28
-internal/acphost/sweep_linux.go	49	36
+internal/acphost/sweep_linux.go	49	35
 internal/allowlist/allowlist.go	27	26
 internal/attest/attest.go	139	121
 internal/attest/bundle.go	243	207
@@ -46,13 +46,13 @@ internal/autoupdate/daemon.go	71	63
 internal/autoupdate/notice.go	24	23
 internal/autoupdate/release.go	107	84
 internal/browser/bidi/bidi.go	49	0
-internal/browser/broker/broker.go	409	347
+internal/browser/broker/broker.go	421	358
 internal/browser/broker/peercred_linux.go	13	9
-internal/browser/grants/gate.go	205	181
-internal/browser/grants/keys.go	19	17
+internal/browser/grants/gate.go	205	182
+internal/browser/grants/keys.go	19	18
 internal/browser/grants/logins.go	60	49
-internal/browser/grants/passkeygate.go	188	145
-internal/browser/grants/passkeys.go	177	144
+internal/browser/grants/passkeygate.go	296	253
+internal/browser/grants/passkeys.go	235	196
 internal/browser/grants/store.go	218	196
 internal/browser/headless/group_unix.go	6	5
 internal/browser/headless/headless.go	70	55
@@ -149,5 +149,5 @@ internal/userdir/userdir.go	3	2
 internal/winshell/winshell.go	52	42
 logingrant/logingrant.go	75	67
 main.go	11	0
-passkeygrant/passkeygrant.go	97	88
+passkeygrant/passkeygrant.go	129	120
 plugin/embed.go	4	3
