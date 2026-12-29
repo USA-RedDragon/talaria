@@ -226,11 +226,12 @@ def _fingerprint(e: Mapping) -> tuple:
 
 def _generation(store, chat: str) -> Any:
     """The ledger's journal generation (its record file and journal stamp), or None when the store has none."""
-    ledger = getattr(store, "_ledger", None)
-    if ledger is None:
-        return None
     try:
-        return ledger(chat).stamp
+        generation = getattr(store, "listing_generation", None)
+        if generation is not None:
+            return generation(chat)
+        ledger = getattr(store, "_ledger", None)
+        return ledger(chat).stamp if ledger is not None else None
     except Exception:
         return None
 

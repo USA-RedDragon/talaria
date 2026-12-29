@@ -75,6 +75,14 @@ class LeftoversTests(unittest.TestCase):
         legacy = types.SimpleNamespace(_covered=cp._covered)
         self.assertEqual(self.leftovers._live(legacy, data), entries)
 
+    def test_refresh_can_read_generation_without_materializing_history(self):
+        store = types.SimpleNamespace(listing_generation=lambda chat: (chat, 3), _ledger=mock.Mock())
+        self.assertEqual(self.leftovers._generation(store, "chat-1"), ("chat-1", 3))
+        store._ledger.assert_not_called()
+        del store.listing_generation
+        store._ledger.return_value.stamp = ("chat-1", 4)
+        self.assertEqual(self.leftovers._generation(store, "chat-1"), ("chat-1", 4))
+
     def test_listing_prefers_visible_rows_without_loading_the_ledger(self):
         path = self.make("small", 10)
         original = cp.load("chat-1")
