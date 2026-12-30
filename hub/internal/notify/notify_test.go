@@ -589,15 +589,16 @@ func TestPrivateChatWithTopicsGetsNoticesInItsMainChat(t *testing.T) {
 // nothing of the chat.
 func TestClaudeSignInReachesAdminWithoutAccessWithoutTheChat(t *testing.T) {
 	t.Parallel()
+	const privateSession = "private.chat"
 	e := setup(t, nil)
-	n := hub.Notice{Kind: hub.NoticeClaudeSignIn, BackendID: backend, SessionID: session, Key: "claude:desk:account1:1",
+	n := hub.Notice{Kind: hub.NoticeClaudeSignIn, BackendID: backend, SessionID: privateSession, Key: "claude:desk:account1:1",
 		Title: title, Detail: "Claude (account1) needs a sign-in: this is its first sign-in. Open the hub to sign in.",
 		Users: []string{alice, bob}, Account: "account1"}
 	e.n.HandleNow(context.Background(), n)
 	if e.tg.count() != 2 || e.push.count() != 2 {
 		t.Fatalf("telegram %d, push %d", e.tg.count(), e.push.count())
 	}
-	if a := e.tg.sent[0]; a.chat != 11 || a.m.Title != title || a.m.URL != chatURL {
+	if a := e.tg.sent[0]; a.chat != 11 || a.m.Title != title || a.m.URL != hubURL+"#/s/desk/"+privateSession {
 		t.Fatalf("alice's notice = %+v", a)
 	}
 	got := e.tg.sent[1]
@@ -605,11 +606,12 @@ func TestClaudeSignInReachesAdminWithoutAccessWithoutTheChat(t *testing.T) {
 		got.m.Record.SessionID != "" || got.m.URL != hubURL || got.m.Backend != "Desk" {
 		t.Fatalf("telegram = %+v", got)
 	}
-	if p := e.push.sent[1]; p.sub.Endpoint != endpoint+bob || strings.Contains(p.raw, title) || strings.Contains(p.raw, session) {
+	if p := e.push.sent[1]; p.sub.Endpoint != endpoint+bob || p.payload.URL != "/" ||
+		strings.Contains(p.raw, title) || strings.Contains(p.raw, privateSession) {
 		t.Fatalf("push = %+v", p)
 	}
 	// Only the sign-in notice passes: an approval of that chat does not.
-	e.n.HandleNow(context.Background(), hub.Notice{Kind: hub.NoticeApproval, BackendID: backend, SessionID: session, Key: "p:1",
+	e.n.HandleNow(context.Background(), hub.Notice{Kind: hub.NoticeApproval, BackendID: backend, SessionID: privateSession, Key: "p:1",
 		Title: title, Users: []string{bob}, Prompt: &hub.PromptInfo{ID: "p1", Kind: hub.PromptApproval, Command: command, Choices: []string{"once", "deny"}}})
 	if e.tg.count() != 2 {
 		t.Fatalf("an approval reached a user without access: %d", e.tg.count())
