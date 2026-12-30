@@ -40,6 +40,22 @@ class Births:
 
 
 class ProcessTests(unittest.TestCase):
+    def test_small_ready_output_needs_no_writer_wakeup(self):
+        proc = core.DeviceProcess("ready", lambda: True)
+        self.addCleanup(proc.stdout.close)
+        wake = threading.Event()
+        proc.watch_output(wake.set)
+        with mock.patch.object(core._PIPE_WRITER, "watch", wraps=core._PIPE_WRITER.watch) as watch:
+            for i in range(90):
+                part = f"{i} é\n"
+                self.assertTrue(proc.feed_at(part, proc.received))
+                self.assertTrue(wake.wait(1))
+                wake.clear()
+                self.assertEqual(proc.stdout.readline(), part)
+            proc.finish(0)
+            self.assertEqual(proc.wait(1), 0)
+            self.assertEqual(watch.call_count, 0)
+
     def test_no_thread_per_process(self):
         with Births() as births:
             procs = [core.DeviceProcess(f"r{i}", lambda: True) for i in range(20)]

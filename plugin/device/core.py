@@ -723,6 +723,20 @@ class DeviceProcess:
         if self._write_fd < 0:
             return
         idle = not self._unwritten
+        if idle and len(chunk) <= _PIPE_WRITE_SIZE and not os.get_blocking(self._write_fd):
+            try:
+                written = os.write(self._write_fd, chunk)
+            except BlockingIOError:
+                pass
+            except OSError:
+                self._close_pipe_locked()
+                return
+            else:
+                if self._output_wake is not None:
+                    self._output_wake()
+                if written == len(chunk):
+                    return
+                chunk = chunk[written:]
         for offset in range(0, len(chunk), _PIPE_WRITE_SIZE):
             part = chunk[offset:offset + _PIPE_WRITE_SIZE]
             tail = self._unwritten[-1] if len(self._unwritten) > 1 else None
