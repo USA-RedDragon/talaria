@@ -488,8 +488,7 @@ func contract() map[string][]string {
 		"tui_gateway/contracts/canonical_sessions.py#inflight":     {"    inflight_reply: CanonicalInflightReply | None = None", "class CanonicalInflightReply(Result):\n    text: str\n    sequence: int"},
 		"tui_gateway/contracts/canonical_sessions.py#inflightturn": {"    inflight_turn: CanonicalInflightTurn | None = None", "class CanonicalInflightTurn(Result):\n    events: list[dict[str, JsonValue]]\n    sequence: int"},
 		"gateway/session_authority.py#inflight":                    {"            live.event_stream.note_reply(generation, event_type, payload)"},
-		"gateway/session_authority.py#inflightturn": {"            live.event_stream.note_turn(generation, event_type, payload)",
-			"            turn = {'events': frames, 'sequence': sequence} if active_generation is not None else None"},
+		"gateway/session_authority.py#inflightturn":                {"            live.event_stream.note_turn(generation, event_type, payload)", "inflight_turn=turn"},
 		"gateway/session_controls.py#picker": {
 			"if (set(params) - {'limit', 'title', 'include_hidden', 'scope', 'workspace', 'picker'",
 		},
@@ -593,6 +592,21 @@ func contract() map[string][]string {
 	}
 }
 
+func inflightTurnContract(source string) bool {
+	const direct = `frames = live.event_stream.turn_for(active_generation) if active_generation is not None else []
+                    turn = {'events': frames, 'sequence': sequence} if active_generation is not None else None`
+	const freeze = `frozen = live.event_stream.freeze_turn(active_generation) if active_generation is not None else None
+                    turn = {'events': [], 'sequence': sequence} if active_generation is not None else None`
+	const project = `if frozen is not None:
+                turn['events'] = await asyncio.to_thread(live.event_stream.project_turn, frozen)`
+	_, tail, frozen := strings.Cut(source, freeze)
+	if !frozen {
+		return strings.Contains(source, direct)
+	}
+	_, tail, projected := strings.Cut(tail, project)
+	return projected && strings.Contains(tail, "return snapshot")
+}
+
 func TestContractAgainstSource(t *testing.T) {
 	t.Parallel()
 	src := gatewaytest.HermesSource(t, filepath.Join("gateway", "session_contract.py"))
@@ -602,6 +616,9 @@ func TestContractAgainstSource(t *testing.T) {
 		if err != nil {
 			t.Errorf("%s: %v", file, err)
 			continue
+		}
+		if key == "gateway/session_authority.py#inflightturn" && !inflightTurnContract(string(b)) {
+			t.Errorf("%s no longer returns the running turn's events at the snapshot sequence", file)
 		}
 		for _, line := range lines {
 			if !strings.Contains(string(b), line) {
