@@ -206,6 +206,25 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(set(devices[0]), {"device_id", "name", "hostname", "os", "arch", "home", "roots",
                                            "client_version", "connected_at", "capabilities"})
 
+    def test_device_frame_counts_are_closed_over_fixed_kinds(self):
+        from agent.phase_cpu import snapshot
+
+        def counts():
+            return {key.removeprefix("gateway.device.receive."): row["count"]
+                    for key, row in snapshot().items() if key.startswith("gateway.device.receive.")}
+
+        ws = self.connect()
+        ws.receive_json()
+        before = counts()
+        for kind in ("output", "private-kind", ["private-kind"], "pong", "exit"):
+            ws.send_json({"type": kind, "id": "private-request"})
+        ws.send_bytes(b"private-bytes")
+        ws.send_json({"type": "ping", "seq": 1})
+        self.assertEqual(ws.receive_json(), {"type": "pong", "seq": 1})
+        after = counts()
+        self.assertEqual({k: v - before.get(k, 0) for k, v in after.items() if v != before.get(k)},
+                         {"output": 1, "other": 2, "pong": 1, "exit": 1, "binary": 1, "ping": 1})
+
     def test_pings_both_ways(self):
         with mock.patch.object(core, "PING_INTERVAL_S", 0.1):
             ws = self.connect()

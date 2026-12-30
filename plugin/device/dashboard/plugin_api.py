@@ -21,7 +21,13 @@ from urllib.parse import quote
 from fastapi import APIRouter, Request, WebSocket
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+from agent.phase_cpu import count_event
+
 router = APIRouter()
+_RECEIVE_LABELS = {kind: "gateway.device.receive." + kind for kind in (
+    "output", "exit", "ping", "pong", "standby_ready", "trace", "browser_status", "browser_result",
+    "mcp_result", "file_result", "proc_owner_result",
+)}
 logger = logging.getLogger("hermes_device")
 _CORE = "hermes_device_core"
 
@@ -924,6 +930,7 @@ async def device_socket(ws: WebSocket) -> None:
             last = loop.time()
             link = relay.link_for(conn)
             if data is not None:
+                count_event("gateway.device.receive.binary")
                 # A binary frame: the 32 id bytes of a file_read, then file bytes (section 4.11).
                 if link is not None and link.takes_frame(data):
                     await link.deliver(data)
@@ -937,6 +944,7 @@ async def device_socket(ws: WebSocket) -> None:
             if not isinstance(msg, dict):
                 continue
             kind = msg.get("type")
+            count_event(_RECEIVE_LABELS.get(kind if isinstance(kind, str) else None, "gateway.device.receive.other"))
             if claims is not None and text == '{"type":"standby_ready"}':
                 conn.standby_until = loop.time() + 25.0
             elif kind == core.TYPE_PING:
