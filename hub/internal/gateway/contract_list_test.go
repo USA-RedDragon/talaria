@@ -63,8 +63,10 @@ func TestListLookupAgainstSource(t *testing.T) {
 		t.Log("no session_ids lookup in this Hermes: the hub falls back to the deep read")
 		return
 	}
+	if !regexp.MustCompile(`\bsession_ids=params\.get\('session_ids'\)[,)]`).MatchString(controls) {
+		t.Error("session.list no longer forwards session_ids")
+	}
 	for file, lines := range map[string][]string{
-		"gateway/session_controls.py": {"session_ids=params.get('session_ids'))"},
 		"gateway/session_listing.py": {
 			"MAX_SESSION_IDS = " + strconv.Itoa(gateway.MaxSessionIDs),
 			"candidates = _asked_candidates(authority, actor, store, session_ids, rule, own_profile=own_profile)",
