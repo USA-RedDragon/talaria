@@ -805,6 +805,10 @@ type inputResumeKey struct{}
 // submit sends one prompt.submit. Hermes answers a repeated submission ID
 // with the admission it already has, so a retry never runs a prompt twice.
 func (b *backend) submit(ctx context.Context, sessionID, id, text string, atts []gateway.Attachment, displayKind string) (gateway.Receipt, error) {
+	return retryReleased(ctx, func() (gateway.Receipt, error) { return b.submitOnce(ctx, sessionID, id, text, atts, displayKind) })
+}
+
+func (b *backend) submitOnce(ctx context.Context, sessionID, id, text string, atts []gateway.Attachment, displayKind string) (gateway.Receipt, error) {
 	ctx = context.WithValue(ctx, inputResumeKey{}, true)
 	ls, err := b.session(ctx, sessionID)
 	if err != nil {
@@ -1753,6 +1757,10 @@ func (b *backend) listWith(ctx context.Context, lists []gateway.ListParams) ([]h
 // listRows is listWith; withRoster adds each chat's subagents and background
 // work (subagent.roster).
 func (b *backend) listRows(ctx context.Context, lists []gateway.ListParams, withRoster bool) ([]hub.Session, error) {
+	return retryReleased(ctx, func() ([]hub.Session, error) { return b.listRowsOnce(ctx, lists, withRoster) })
+}
+
+func (b *backend) listRowsOnce(ctx context.Context, lists []gateway.ListParams, withRoster bool) ([]hub.Session, error) {
 	c, err := b.conn(ctx)
 	if err != nil {
 		return nil, err
@@ -1845,6 +1853,11 @@ func (b *backend) needs(id string) (string, int) {
 }
 
 func (b *backend) create(ctx context.Context, cwd, rowCWD string) (hub.Session, error) {
+	id := uuid.NewString()
+	return retryReleased(ctx, func() (hub.Session, error) { return b.createOnce(ctx, id, cwd, rowCWD) })
+}
+
+func (b *backend) createOnce(ctx context.Context, id, cwd, rowCWD string) (hub.Session, error) {
 	c, err := b.conn(ctx)
 	if err != nil {
 		return hub.Session{}, err
@@ -1853,7 +1866,7 @@ func (b *backend) create(ctx context.Context, cwd, rowCWD string) (hub.Session, 
 	defer cancel()
 	var snap gateway.Snapshot
 	if err := c.Call(cctx, gateway.MethodSessionCreate, gateway.CreateParams{
-		RequestID: uuid.NewString(), Source: gateway.SourceGUI, CWD: cwd, RowCWD: rowCWD, Synthetic: hub.Synthetic(ctx),
+		RequestID: id, Source: gateway.SourceGUI, CWD: cwd, RowCWD: rowCWD, Synthetic: hub.Synthetic(ctx),
 	}, &snap); err != nil {
 		var rerr *gateway.RPCError
 		if errors.As(err, &rerr) && rerr.Message == gateway.ReasonNoModel {
@@ -2009,6 +2022,10 @@ func (b *backend) sessionOnce(ctx context.Context, id string) (*live, error) {
 // after a lost connection a replay through session.events.since and then a
 // resume.
 func (b *backend) ensure(ctx context.Context, ls *live) (*gateway.Client, error) {
+	return retryReleased(ctx, func() (*gateway.Client, error) { return b.ensureOnce(ctx, ls) })
+}
+
+func (b *backend) ensureOnce(ctx context.Context, ls *live) (*gateway.Client, error) {
 	if ctx.Value(inputResumeKey{}) == true {
 		ls.mu.Lock()
 		ls.inputWaiters++
@@ -2450,6 +2467,11 @@ func (b *backend) call(ctx context.Context, ls *live, method string, params, out
 
 // callWithin is call with its own bound: d, or CallTimeout for 0.
 func (b *backend) callWithin(ctx context.Context, ls *live, d time.Duration, method string, params, out any) error {
+	_, err := retryReleased(ctx, func() (struct{}, error) { return struct{}{}, b.callWithinOnce(ctx, ls, d, method, params, out) })
+	return err
+}
+
+func (b *backend) callWithinOnce(ctx context.Context, ls *live, d time.Duration, method string, params, out any) error {
 	c, err := b.ensure(ctx, ls)
 	if err != nil {
 		return err
@@ -2503,10 +2525,19 @@ func retryRead(ctx context.Context, try func() error) error {
 		if err == nil || !gateway.Retryable(err) || ctx.Err() != nil || !time.Now().Add(delay).Before(deadline) {
 			return err
 		}
+		ready := gateway.Released(err)
+		wait := delay
+		if ready != nil {
+			wait = time.Until(deadline)
+		}
 		select {
 		case <-ctx.Done():
 			return err
-		case <-time.After(delay):
+		case <-ready:
+		case <-time.After(wait):
+			if ready != nil {
+				return err
+			}
 		}
 		delay = min(delay*2, 2*time.Second)
 	}

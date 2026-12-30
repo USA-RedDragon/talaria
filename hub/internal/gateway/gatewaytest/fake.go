@@ -419,7 +419,8 @@ type conn struct {
 	writeMu sync.Mutex
 	// hint says the dial asked for gateway.successor_ready
 	// (gateway.SuccessorHintQuery).
-	hint bool
+	hint          bool
+	retryReleased bool
 }
 
 // send writes v, giving the write its own deadline within ctx.
@@ -1090,7 +1091,7 @@ func (g *Gateway) ws(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws.SetReadLimit(64 << 20)
-	c := &conn{ws: ws, hint: r.URL.Query().Get("successor_hint") == "1"}
+	c := &conn{ws: ws, hint: r.URL.Query().Get("successor_hint") == "1", retryReleased: r.URL.Query().Get("retry_released") == "1"}
 	g.mu.Lock()
 	g.conns[c] = true
 	g.opened++
@@ -1215,6 +1216,10 @@ func (g *Gateway) refusalLocked(method string, p map[string]any, reason string) 
 	}
 	reason, detail, _ := strings.Cut(reason, "|")
 	data := map[string]any{"reason": reason}
+	if reason == "released" {
+		reason = gateway.ReasonRuntimeDraining
+		data["reason"], data["admitted"] = reason, false
+	}
 	if detail != "" {
 		data["detail"] = detail
 	}
@@ -1347,6 +1352,9 @@ func (g *Gateway) dispatchOrRefuse(c *conn, method string, p map[string]any) (an
 		return nil, gateway.ReasonRuntimeDraining, nil
 	}
 	if reason := g.refusedCalls[method]; reason != "" {
+		if reason == "released" && !c.retryReleased {
+			return nil, "missing retry_released", nil
+		}
 		return nil, reason, nil
 	}
 	return g.dispatch(c, method, p)

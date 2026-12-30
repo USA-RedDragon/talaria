@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/config"
+	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
 	"github.com/USA-RedDragon/talaria/hub/internal/service"
@@ -35,6 +36,74 @@ const (
 	// logLevelInfo is the hub's log level in these tests.
 	logLevelInfo = "info"
 )
+
+func TestTakeoverRetriesReleasedCalls(t *testing.T) {
+	t.Parallel()
+	for _, method := range []string{gateway.MethodSessionList, gateway.MethodTranscript, gateway.MethodPromptSubmit, gateway.MethodSteerQueued, gateway.MethodSessionResume, gateway.MethodSessionCreate, gateway.MethodCommandsCatalog} {
+		t.Run(method, func(t *testing.T) {
+			t.Parallel()
+			tk := newTakeover(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			tk.old.QueueWhileRunning, tk.next.QueueWhileRunning = true, true
+			tk.old.RefuseCalls(method, "released")
+			result := make(chan error, 1)
+			go func() {
+				switch method {
+				case gateway.MethodSessionCreate:
+					_, err := tk.svc.NewSession(ctx, userAlice, backendPC)
+					result <- err
+				case gateway.MethodCommandsCatalog:
+					_, err := tk.svc.Commands(ctx, userAlice, backendPC, sCarried)
+					result <- err
+				case gateway.MethodSessionList:
+					rows, err := tk.svc.Sessions(ctx, userAlice)
+					if err == nil && len(rows) == 0 {
+						err = fmt.Errorf("empty picker")
+					}
+					result <- err
+				case gateway.MethodTranscript:
+					tr, err := tk.svc.Transcript(ctx, userAlice, backendPC, sCarried)
+					if err == nil && len(tr.Messages) != 1 {
+						err = fmt.Errorf("transcript length %d", len(tr.Messages))
+					}
+					result <- err
+				default:
+					res, err := tk.svc.Prompt(hub.WithSteer(ctx), userAlice, backendPC, sCarried, textSteer)
+					if err == nil && (!res.Steered || res.Held) {
+						err = fmt.Errorf("lost steer: %+v", res)
+					}
+					result <- err
+				}
+			}()
+			waitFor(t, "carrier refusal", func() bool {
+				for _, call := range tk.old.Calls() {
+					if call.Method == method && !call.Answered.IsZero() {
+						return true
+					}
+				}
+				return false
+			})
+			tk.front.Route(tk.next)
+			tk.old.HandOver(tk.next, true)
+			select {
+			case err := <-result:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			switch method {
+			case gateway.MethodPromptSubmit, gateway.MethodSteerQueued, gateway.MethodSessionResume:
+				session, _ := tk.next.Session(sCarried)
+				if len(tk.next.Steered()) != 1 || len(session.Pending) != 1 {
+					t.Fatalf("steers=%d pending=%d", len(tk.next.Steered()), len(session.Pending))
+				}
+			}
+		})
+	}
+}
 
 func newTakeover(t *testing.T) *takeover {
 	t.Helper()

@@ -167,6 +167,7 @@ func (b *backend) handover(old *gateway.Client, to gateway.SuccessorReady) {
 	}
 	b.client, b.lastErr = c, ""
 	b.handed[old] = true
+	old.Replaced()
 	var sessions []*live
 	for _, ls := range b.sessions {
 		if !containsLive(sessions, ls) {
@@ -194,6 +195,25 @@ func (b *backend) handover(old *gateway.Client, to gateway.SuccessorReady) {
 	}
 	old.Close()
 	b.log.Info("moved to the gateway that took over", "sessions", moved, "took", time.Since(start).Round(time.Millisecond).String())
+}
+
+func retryReleased[T any](ctx context.Context, try func() (T, error)) (T, error) {
+	result, err := try()
+	if err == nil {
+		return result, nil
+	}
+	ready := gateway.Released(err)
+	if ready == nil {
+		return result, err
+	}
+	select {
+	case <-ready:
+		return try()
+	case <-ctx.Done():
+		return result, ctx.Err()
+	case <-time.After(gateway.RestartBudget):
+		return result, err
+	}
 }
 
 func containsLive(list []*live, ls *live) bool {

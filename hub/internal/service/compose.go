@@ -665,14 +665,8 @@ func (s *Service) Commands(ctx context.Context, user, backendID, _ string) ([]hu
 	if err != nil {
 		return nil, err
 	}
-	c, err := b.conn(ctx)
-	if err != nil {
-		return nil, err
-	}
-	cctx, cancel := b.timeout(ctx)
-	defer cancel()
 	var res gateway.CatalogResult
-	if err := c.Call(cctx, gateway.MethodCommandsCatalog, map[string]any{}, &res); err != nil {
+	if err := b.readConn(ctx, gateway.MethodCommandsCatalog, map[string]any{}, &res); err != nil {
 		return nil, refusal(err)
 	}
 	b.cmdMu.Lock()

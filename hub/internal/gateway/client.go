@@ -70,9 +70,25 @@ func RestartClose(err error) bool {
 
 // RPCError is a JSON-RPC error answer from the gateway.
 type RPCError struct {
-	Code    int             `json:"code"`
-	Message string          `json:"message"`
-	Data    json.RawMessage `json:"data,omitempty"`
+	Code     int             `json:"code"`
+	Message  string          `json:"message"`
+	Data     json.RawMessage `json:"data,omitempty"`
+	replaced <-chan struct{}
+}
+
+func Released(err error) <-chan struct{} {
+	var rpc *RPCError
+	if !errors.As(err, &rpc) || rpc.Code != 4001 || rpc.Message != ReasonRuntimeDraining {
+		return nil
+	}
+	var data struct {
+		Reason   string `json:"reason"`
+		Admitted *bool  `json:"admitted"`
+	}
+	if json.Unmarshal(rpc.Data, &data) != nil || data.Reason != ReasonRuntimeDraining || data.Admitted == nil || *data.Admitted {
+		return nil
+	}
+	return rpc.replaced
 }
 
 func (e *RPCError) Error() string {
@@ -192,7 +208,7 @@ func (d *Dialer) Dial(ctx context.Context, onEvent func(Event)) (*Client, error)
 
 func (d *Dialer) dial(ctx context.Context, onEvent func(Event), waitReady time.Duration) (*Client, error) {
 	for attempt := 1; ; attempt++ {
-		conn, err := d.dialRaw(ctx, "&"+SuccessorHintQuery)
+		conn, err := d.dialRaw(ctx, "&"+SuccessorHintQuery+"&retry_released=1")
 		if err != nil {
 			return nil, err
 		}
@@ -419,12 +435,14 @@ type Client struct {
 	conn    *websocket.Conn
 	onEvent func(Event)
 
-	writeMu sync.Mutex
-	mu      sync.Mutex
-	nextID  int64
-	pending map[int64]waiter
-	done    chan struct{}
-	err     error
+	writeMu     sync.Mutex
+	mu          sync.Mutex
+	nextID      int64
+	pending     map[int64]waiter
+	done        chan struct{}
+	replaced    chan struct{}
+	replaceOnce sync.Once
+	err         error
 	// stallAfter is how long a request may wait for its answer before a
 	// deadline that ends it also ends the connection (see Call).
 	stallAfter time.Duration
@@ -446,7 +464,7 @@ func (c *Client) SetStallAfter(d time.Duration) {
 
 func newClient(ctx context.Context, conn *websocket.Conn, onEvent func(Event), waitReady time.Duration) (*Client, error) {
 	c := &Client{conn: conn, onEvent: onEvent, pending: map[int64]waiter{}, done: make(chan struct{}),
-		stallAfter: DefaultStallAfter}
+		stallAfter: DefaultStallAfter, replaced: make(chan struct{})}
 	readyCtx, cancel := context.WithTimeout(ctx, waitReady)
 	defer cancel()
 	var ready struct {
@@ -501,6 +519,7 @@ func (c *Client) read(ctx context.Context) {
 				delete(c.pending, *f.ID)
 				a := answer{result: f.Result}
 				if f.Error != nil {
+					f.Error.replaced = c.replaced
 					a.err = f.Error
 				}
 				w.deliver(a)
@@ -578,7 +597,10 @@ func (c *Client) fail(err error) {
 		delete(c.pending, id)
 	}
 	close(c.done)
+	c.Replaced()
 }
+
+func (c *Client) Replaced() { c.replaceOnce.Do(func() { close(c.replaced) }) }
 
 // Done is closed when the connection ends.
 func (c *Client) Done() <-chan struct{} { return c.done }
