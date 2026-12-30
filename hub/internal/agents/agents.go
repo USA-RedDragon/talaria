@@ -69,6 +69,7 @@ const (
 // *service.Service is one.
 type Sessions interface {
 	SessionsOf(ctx context.Context, backendID string) ([]hub.Session, error)
+	SessionsUntil(ctx context.Context, backendID string, enough func([]hub.Session) bool) ([]hub.Session, error)
 	SubmitAgent(ctx context.Context, backendID, sessionID, id, text string, steer bool) (string, error)
 }
 
@@ -630,7 +631,9 @@ func (r *Router) resolve(ctx context.Context, b config.Backend, c device.AgentCa
 		return target{}, refuse("unknown_peer", "%s is not a running subagent of your delegation tree; "+
 			"call agent_peers", label(to))
 	}
-	sessions, err := r.opts.Sessions.SessionsOf(ctx, b.ID)
+	sessions, err := r.opts.Sessions.SessionsUntil(ctx, b.ID, func(page []hub.Session) bool {
+		return slices.ContainsFunc(page, func(s hub.Session) bool { return s.ID == to && peerSource(s.Source) })
+	})
 	if err != nil {
 		return target{}, err
 	}
@@ -723,7 +726,9 @@ func cronLabel(j *device.AgentCronJob) string {
 }
 
 func (r *Router) sender(ctx context.Context, b config.Backend, c device.AgentCaller) (string, string, error) {
-	sessions, err := r.opts.Sessions.SessionsOf(ctx, b.ID)
+	sessions, err := r.opts.Sessions.SessionsUntil(ctx, b.ID, func(page []hub.Session) bool {
+		return c.CronJob != nil || slices.ContainsFunc(page, func(s hub.Session) bool { return s.ID == c.RootSessionID })
+	})
 	if err != nil {
 		return "", "", err
 	}

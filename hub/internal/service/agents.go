@@ -29,6 +29,10 @@ var (
 // page's rows win, since they carry what runs now; the deep read adds the
 // rest, waiting at most agentDeepWait for it when the hub has no copy yet.
 func (s *Service) SessionsOf(ctx context.Context, backendID string) ([]hub.Session, error) {
+	return s.SessionsUntil(ctx, backendID, nil)
+}
+
+func (s *Service) SessionsUntil(ctx context.Context, backendID string, enough func([]hub.Session) bool) ([]hub.Session, error) {
 	b, ok := s.backends[backendID]
 	if !ok {
 		return nil, hub.ErrUnknownBackend
@@ -36,6 +40,9 @@ func (s *Service) SessionsOf(ctx context.Context, backendID string) ([]hub.Sessi
 	list, err := b.list(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if enough != nil && enough(list) {
+		return list, nil
 	}
 	dctx, cancel := context.WithTimeout(ctx, agentDeepWait)
 	defer cancel()

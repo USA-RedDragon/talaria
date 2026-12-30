@@ -16,7 +16,10 @@ import (
 	"github.com/USA-RedDragon/talaria/hub/internal/alerts"
 	"github.com/USA-RedDragon/talaria/hub/internal/config"
 	"github.com/USA-RedDragon/talaria/hub/internal/device"
+	"github.com/USA-RedDragon/talaria/hub/internal/gateway"
+	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
+	"github.com/USA-RedDragon/talaria/hub/internal/service"
 	"github.com/USA-RedDragon/talaria/hub/internal/store"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -59,6 +62,10 @@ func (f *fakeSessions) SessionsOf(_ context.Context, backendID string) ([]hub.Se
 		return nil, hub.ErrUnknownBackend
 	}
 	return f.sessions, nil
+}
+
+func (f *fakeSessions) SessionsUntil(ctx context.Context, backendID string, _ func([]hub.Session) bool) ([]hub.Session, error) {
+	return f.SessionsOf(ctx, backendID)
 }
 
 func (f *fakeSessions) SubmitAgent(_ context.Context, _, sessionID, id, text string, steer bool) (string, error) {
@@ -142,6 +149,11 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvWithSessions(t, nil)
+}
+
+func newEnvWithSessions(t *testing.T, sessions agents.Sessions) *env {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "hub.db"))
 	if err != nil {
@@ -159,6 +171,9 @@ func newEnv(t *testing.T) *env {
 			{ID: "old", BackendID: "b1", Title: "Old", UpdatedAt: time.Unix(1_700_000_000, 0), Source: gui},
 		}}}
 	st.SetClock(func() time.Time { return e.now })
+	if sessions == nil {
+		sessions = e.sessions
+	}
 	yes := true
 	r := agents.New(agents.Options{
 		Alerts: alerts.New(st, []config.Backend{{ID: "b1", Devices: true, Users: []string{alice}}}, nil, prometheus.NewRegistry()),
@@ -170,7 +185,7 @@ func newEnv(t *testing.T) *env {
 			}
 			return nil
 		},
-		Sessions: e.sessions, Places: fakePlaces{}, Store: st, Marks: st, Now: func() time.Time { return e.now },
+		Sessions: sessions, Places: fakePlaces{}, Store: st, Marks: st, Now: func() time.Time { return e.now },
 	})
 	done := make(chan struct{})
 	go func() { r.Run(ctx); close(done) }()
@@ -225,6 +240,59 @@ func TestEnabled(t *testing.T) {
 		if got := agents.Enabled(c.b); got != c.want {
 			t.Errorf("case %d: Enabled = %v, want %v", i, got, c.want)
 		}
+	}
+}
+
+func sendEnv(t *testing.T) (*env, *gatewaytest.Gateway) {
+	t.Helper()
+	gw := gatewaytest.New("hub", "pw")
+	t.Cleanup(gw.Close)
+	gw.AddSession(&gatewaytest.Session{ID: "s1", Source: gui, Live: true, StartedAt: 3000})
+	gw.AddSession(&gatewaytest.Session{ID: "s2", Source: gui, Live: true, StartedAt: 2000})
+	svc := service.New([]config.Backend{{ID: "b1", URL: gw.URL(), Provider: "basic", Username: "hub", Password: "pw"}}, nil, service.Options{})
+	t.Cleanup(svc.Close)
+	return newEnvWithSessions(t, svc), gw
+}
+
+func TestSendByRecentIDSkipsDeepList(t *testing.T) {
+	t.Parallel()
+	e, gw := sendEnv(t)
+	for _, caller := range []device.AgentCaller{chat("s1"), cron("faab67fa8abd", research)} {
+		before := len(gw.Calls())
+		a := e.do("send", caller, map[string]string{"to": "s2", keyText: keyPing})
+		if a.code != "" {
+			t.Fatalf("refused: %s %s", a.code, a.msg)
+		}
+		stored := 0
+		for _, c := range gw.Calls()[before:] {
+			if c.Method != gateway.MethodSessionList {
+				continue
+			}
+			if c.Params["limit"] != float64(200) {
+				t.Fatalf("unexpected list for %s: %v", caller.SessionID, c.Params)
+			}
+			if c.Params["scope"] == gateway.ScopeStored {
+				stored++
+			}
+		}
+		if stored != 2 {
+			t.Fatalf("got %d stored reads, want a fresh page for both recipient and sender", stored)
+		}
+	}
+}
+
+func TestNonPeerIDDoesNotHideOlderTitleCollision(t *testing.T) {
+	t.Parallel()
+	e, gw := sendEnv(t)
+	gw.AddSession(&gatewaytest.Session{ID: research, Source: "telegram", StartedAt: 4000})
+	gw.AddSession(&gatewaytest.Session{ID: "recent", Title: research, Source: gui, StartedAt: 3500})
+	for i := range 200 {
+		gw.AddSession(&gatewaytest.Session{ID: fmt.Sprintf("filler%d", i), StartedAt: 1000})
+	}
+	gw.AddSession(&gatewaytest.Session{ID: "older", Title: research, Source: gui, StartedAt: 100})
+	a := e.do("send", chat("s1"), map[string]string{"to": research, keyText: keyPing})
+	if a.code != "ambiguous" || !strings.Contains(a.msg, "older") {
+		t.Fatalf("expected older title collision, got %s %s", a.code, a.msg)
 	}
 }
 
