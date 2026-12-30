@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/USA-RedDragon/talaria/hub/internal/gateway/gatewaytest"
 	"github.com/USA-RedDragon/talaria/hub/internal/hub"
@@ -221,16 +222,16 @@ func TestLateJoinSeedsTheReplyAndKeepsStreaming(t *testing.T) {
 
 // midTurn runs a turn of tools tool calls, each with its result, a reply
 // between them, and the start of a last reply, n deltas, on session id.
-func midTurn(e *env, id string, tools int) (toolIDs []string, replySoFar string) {
+func midTurn(e *env, id, tool string, tools int) (toolIDs []string, replySoFar string) {
 	e.gw.Publish(id, "message.start", map[string]any{})
 	for i := range tools {
 		tid := "t" + strings.Repeat("x", i%3) + string(rune('a'+i%26)) + strings.Repeat("0", i/26)
 		toolIDs = append(toolIDs, tid)
-		e.gw.Publish(id, "tool.start", map[string]any{kToolID: tid, kName: toolTerm})
+		e.gw.Publish(id, "tool.start", map[string]any{kToolID: tid, kName: tool})
 		for range 5 {
 			e.gw.Publish(id, "tool.progress", map[string]any{kToolID: tid, "message": "running"})
 		}
-		e.gw.Publish(id, "tool.complete", map[string]any{kToolID: tid, kName: toolTerm, "result": "ok"})
+		e.gw.Publish(id, "tool.complete", map[string]any{kToolID: tid, kName: tool, "result": "ok"})
 		for k := range 10 {
 			e.gw.Publish(id, "message.delta", map[string]any{kText: "step " + string(rune('0'+k)) + " "})
 		}
@@ -291,7 +292,7 @@ func TestColdOpenMidTurnShowsTheWholeTurn(t *testing.T) {
 	e.gw.InflightTurn = true
 	e.gw.AddSession(&gatewaytest.Session{ID: "s-cold", Live: true, Running: true,
 		Messages: []map[string]any{{kRole: roleUser, kText: "do it"}}})
-	tools, soFar := midTurn(e, "s-cold", 30)
+	tools, soFar := midTurn(e, "s-cold", toolTerm, 30)
 	ch, stop, err := e.svc.Attach(context.Background(), userAlice, backendPC, "s-cold", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -319,7 +320,12 @@ func TestWarmOpenMidTurnShowsTheWholeTurn(t *testing.T) {
 	until(t, first, hub.KindSnapshot)
 	stop1()
 	e.gw.SetRunning("s-warm", true)
-	tools, soFar := midTurn(e, "s-warm", 30)
+	tools, soFar := midTurn(e, "s-warm", "read_file", 30)
+	consumed := e.svc.WatchActivity(t.Context(), backendPC, "s-warm")
+	e.gw.Publish("s-warm", "todo.updated", map[string]any{})
+	if !woke(consumed, 5*time.Second) {
+		t.Fatal("the hub did not consume the end of the turn backlog")
+	}
 	ch, stop, err := e.svc.Attach(context.Background(), userAlice, backendPC, "s-warm", 0)
 	if err != nil {
 		t.Fatal(err)
