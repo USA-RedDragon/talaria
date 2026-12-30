@@ -31,11 +31,11 @@ extension/embed.go	70	61
 internal/acpbridge/acpbridge.go	472	410
 internal/acpbridge/inline.go	38	35
 internal/acpbridge/place.go	141	130
-internal/acphost/acphost.go	274	216
+internal/acphost/acphost.go	274	215
 internal/acphost/proc_unix.go	3	1
 internal/acphost/rewrite.go	260	237
-internal/acphost/sweep.go	30	25
-internal/acphost/sweep_linux.go	49	35
+internal/acphost/sweep.go	30	28
+internal/acphost/sweep_linux.go	49	37
 internal/allowlist/allowlist.go	27	26
 internal/attest/attest.go	139	121
 internal/attest/bundle.go	243	207
@@ -79,7 +79,7 @@ internal/device/device.go	917	813
 internal/device/disk.go	42	40
 internal/device/files.go	200	145
 internal/device/files_unix.go	5	4
-internal/device/kernel_input.go	62	61
+internal/device/kernel_input.go	62	60
 internal/device/late_trace.go	170	140
 internal/device/mcp.go	69	60
 internal/device/procowner.go	27	22
