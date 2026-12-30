@@ -78,7 +78,7 @@ func targz(t *testing.T, name, body string) []byte {
 func autoBase(t *testing.T, version string, verify setup.AttestationVerifier) (*base, string) {
 	t.Helper()
 	home := t.TempDir()
-	bin := filepath.Join(home, setup.BinDir, setup.BinaryName)
+	bin := setup.InstalledPath(home)
 	if err := os.MkdirAll(filepath.Dir(bin), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -150,6 +150,9 @@ func TestDaemonDownloadsAtEarliestScheduledCheck(t *testing.T) {
 		return &autoupdate.Releases{APIURL: srv.URL, Client: srv.Client(), Path: path, Now: func() time.Time { return now }}
 	}
 	updater := b.daemonUpdater(&config.Config{Update: config.Update{Auto: true, Interval: time.Hour}})
+	if updater == nil {
+		t.Fatal("auto-update disabled for the installed daemon")
+	}
 	updater.Rand = func() float64 { return 0 }
 	updater.Drain = func() bool { return true }
 	if tag := updater.Check(t.Context()); tag != "" {
