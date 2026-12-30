@@ -63,9 +63,16 @@ jobs:
             VERSION=${VERSION%%@*}
             config=$(docker buildx imagetools inspect "$image" --format '{{json .Image}}')
             revision=$(jq -er --arg version "$VERSION" --arg repo "$repo" '
-              .config.Labels
-              | select(."org.opencontainers.image.version" == $version and ."org.opencontainers.image.source" == $repo)
-              | ."org.opencontainers.image.revision" | select(test("^[a-f0-9]{40}$"))
+              # Buildx returns one image or a map of images keyed by platform.
+              if has("config") then [.] else [.[]] end
+              | map(.config.Labels
+                  | if ."org.opencontainers.image.version" != $version or ."org.opencontainers.image.source" != $repo
+                    then error("expected version \($version) and source \($repo) on every platform")
+                    else ."org.opencontainers.image.revision" end)
+              | unique
+              | if length != 1 then error("expected one common revision across all platforms")
+                elif (.[0] // "" | test("^[a-f0-9]{40}\\z")) then .[0]
+                else error("invalid agent revision: expected 40 lowercase hex characters") end
             ' <<< "$config")
             git init --quiet "$src"
             git -C "$src" fetch --quiet --depth 1 "$repo" "$revision"
