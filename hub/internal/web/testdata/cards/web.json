@@ -1,0 +1,3 @@
+[
+ {"name":"web search keeps the provider error on replay","call":{"name":"web_search","args":{"query":"q"},"result":{"success":false,"error":"The provider returned no result"}},"want":{"status":"The provider returned no result","state":"bad","blocks":[]}}
+]

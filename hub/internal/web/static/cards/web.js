@@ -31,6 +31,7 @@
 
   function searchError(c, res) {
     if (isObj(res.content) && typeof res.content.error_code === "string") return searchErrors[res.content.error_code] || upperFirst(res.content.error_code.replace(/_/g, " "));
+    if (res.success === false && res.error === "Not run") return "The provider returned no search result";
     return errorText(res) || str(c.error) || first(c.out);
   }
 
