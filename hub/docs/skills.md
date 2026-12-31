@@ -1,6 +1,6 @@
 # Skills
 
-A skill is a set of instructions the agent loads when a task needs it: a `SKILL.md` file with a name and a one-line description at the top, and optional linked files next to it in `references/`, `templates/`, `scripts/` and `assets/`. The agent sees the name and description of every skill that is on, and reads the rest only when it uses the skill.
+A skill is a set of instructions the agent loads when a task needs it: a `SKILL.md` file with a name and a one-line description at the top, and optional supporting files. These can sit beside `SKILL.md` or in folders such as `references/`, `templates/`, `scripts/` and `assets/`. The agent sees the name and description of every skill that is on, and reads the rest only when it uses the skill.
 
 Skills live in **Settings, Skills and tools, Skills**. Only the agent admins of a backend (`agent.admins`, or the hub's admins when that is empty) see this page, since a skill changes what the agent does in every chat on that backend.
 
@@ -38,7 +38,13 @@ Each row in the list shows the description, the origin and, in plain words, when
 
 ## Importing
 
-**Import** takes a `.zip` or `.skill.md` exported from Talaria, up to <!-- docgen:const pkg=internal/agentcfg name=MaxSkillUpload print=raw code=false -->10485760<!-- /docgen:const --> bytes. The agent unpacks it into a quarantine folder and refuses absolute paths, `..`, links, hidden files, files outside the four folders, more than 200 files and more than 50 MB unpacked. It then runs the same security scan as a catalog install. The preview shows the name, the description, every file, each script with its text (**Read**), and the scan's result. Nothing in the file runs, and nothing is installed until you press **Install**. A skill the scan blocks cannot be installed. An imported skill shows as **Imported from** *the file name*.
+**Import** accepts a `SKILL.md`, a `.skill.md` export or a ZIP of one skill. The upload limit is <!-- docgen:const pkg=internal/agentcfg name=MaxSkillUpload print=raw code=false -->10485760<!-- /docgen:const --> bytes.
+
+Put `SKILL.md` at the root of the ZIP or inside a single enclosing folder. Its front matter must include a valid name and a nonempty description. Include only files you want to install: the agent keeps files such as `README.md`, `OTHER.md` and `.env.example` even if the instructions never mention them. It skips `.git/`, `.svn/`, `.hg/`, `.DS_Store`, `__MACOSX/`, `__pycache__/` and `.pyc` files.
+
+The agent copies the contents of relative ZIP links to files inside the skill. For example, `SKILL.md` can point to `GUIDE.md`. Absolute paths, paths that escape the skill, broken links and link cycles are refused. Keep the bundle within 200 files and 50 MiB unpacked, including copies made from links.
+
+The agent unpacks the skill in quarantine and runs the same security scan as a catalog install. The preview shows the name, the description, every file, each script with its text (**Read**), and the scan's result. Nothing in the file runs, and nothing is installed until you press **Install**. A skill the scan blocks cannot be installed. An imported skill shows as **Imported from** *the file name*.
 
 ## Sharing
 

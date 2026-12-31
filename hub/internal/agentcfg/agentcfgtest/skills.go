@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"path"
 	"regexp"
@@ -14,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/goccy/go-yaml"
 )
 
 // What the fake agent's skill routes answer follows the contract in the
@@ -86,12 +89,11 @@ const (
 	provExternal   = "external"
 	provHub        = "hub"
 	provImported   = "imported"
+	skillEntry     = "SKILL.md"
 	fmtZip         = "zip"
 	fmtSkillMD     = "skill.md"
 	unknownSkill   = "Skill not found."
 )
-
-func allowedDirs() []string { return []string{"references/", "templates/", "scripts/", "assets/"} }
 
 type refusal string
 
@@ -187,32 +189,20 @@ type fm struct {
 	body       string
 }
 
-// frontMatter reads the front matter of a SKILL.md as the agent does for
-// the keys it needs: a line of key: value between two --- lines.
 func frontMatter(content string) fm {
-	rest, ok := strings.CutPrefix(content, "---\n")
+	text := strings.ReplaceAll(strings.TrimPrefix(content, "\ufeff"), "\r\n", "\n")
+	rest, ok := strings.CutPrefix(text, "---\n")
 	if !ok {
 		return fm{body: content}
 	}
 	head, body, ok := strings.Cut(rest, "\n---")
-	if !ok {
+	var fields map[string]any
+	if !ok || strings.ContainsRune(text, 0) || yaml.Unmarshal([]byte(head), &fields) != nil {
 		return fm{body: content}
 	}
-	out := fm{found: true, body: strings.TrimLeft(strings.TrimPrefix(body, "\n"), "\n")}
-	for _, line := range strings.Split(head, "\n") {
-		k, v, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
-		}
-		v = strings.Trim(strings.TrimSpace(v), `"'`)
-		switch strings.TrimSpace(k) {
-		case kName:
-			out.name = v
-		case "description":
-			out.desc = v
-		}
-	}
-	return out
+	name, _ := fields[kName].(string)
+	desc, _ := fields["description"].(string)
+	return fm{found: true, body: strings.TrimLeft(body, "\n"), name: name, desc: desc}
 }
 
 var skillName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
@@ -544,7 +534,7 @@ func Export(name string, body SkillBody, format string) (ExportedSkill, error) {
 			_, err = io.WriteString(w, content)
 			return err
 		}
-		if err := put("SKILL.md", body.Content); err != nil {
+		if err := put(skillEntry, body.Content); err != nil {
 			return e, err
 		}
 		for _, f := range body.Files {
@@ -672,16 +662,18 @@ func ParseSkillMarkdown(text string) (SkillBody, error) {
 	return body, nil
 }
 
-func safeLinked(p string) bool {
-	if p == "" || strings.HasPrefix(p, "/") || strings.Contains(p, "\\") || path.Clean(p) != p {
-		return false
-	}
-	for _, seg := range strings.Split(p, "/") {
-		if seg == ".." {
-			return false
+func safeMember(p string) bool {
+	return fs.ValidPath(p) && p != "." && !strings.ContainsAny(p, "\\:\x00")
+}
+
+func metadata(p string) bool {
+	for part := range strings.SplitSeq(p, "/") {
+		switch part {
+		case ".git", ".svn", ".hg", ".DS_Store", "__MACOSX", "__pycache__":
+			return true
 		}
 	}
-	return slices.ContainsFunc(allowedDirs(), func(d string) bool { return strings.HasPrefix(p, d) })
+	return strings.HasSuffix(p, ".pyc")
 }
 
 func (a *Agent) unpack(filename string, raw []byte) (SkillBody, error) {
@@ -699,6 +691,17 @@ func (a *Agent) unpack(filename string, raw []byte) (SkillBody, error) {
 	if err != nil {
 		return SkillBody{}, refuse("That file is not a skill: %v.", err)
 	}
+	if len(body.Files) >= maxZipFiles {
+		return SkillBody{}, refuse("The skill has more than %d files.", maxZipFiles)
+	}
+	seen := map[string]bool{skillEntry: true}
+	for _, file := range body.Files {
+		if !safeMember(file.Path) || seen[file.Path] {
+			return SkillBody{}, refuse("The skill holds an unsafe or repeated path.")
+		}
+		seen[file.Path] = true
+	}
+	body.Files = slices.DeleteFunc(body.Files, func(file SkillFile) bool { return metadata(file.Path) })
 	return body, nil
 }
 
@@ -707,72 +710,101 @@ func unzipSkill(raw []byte) (SkillBody, error) {
 	if err != nil {
 		return SkillBody{}, refuse("That file is not a zip archive.")
 	}
-	if len(zr.File) > maxZipFiles {
-		return SkillBody{}, refuse("The archive has more than %d files.", maxZipFiles)
-	}
 	var total uint64
-	names := make([]string, 0, len(zr.File))
+	members := make(map[string]*zip.File)
 	for _, f := range zr.File {
-		if f.FileInfo().IsDir() {
-			continue
-		}
-		n := f.Name
-		if f.Mode()&0o170000 == 0o120000 {
-			return SkillBody{}, refuse("The archive holds a symlink.")
-		}
-		if strings.HasPrefix(n, "/") || slices.Contains(strings.Split(n, "/"), "..") || strings.Contains(n, "\\") {
+		if !safeMember(strings.TrimSuffix(f.Name, "/")) {
 			return SkillBody{}, refuse("The archive holds an unsafe path.")
 		}
+		if f.FileInfo().IsDir() || metadata(f.Name) {
+			continue
+		}
+		if len(members) >= maxZipFiles {
+			return SkillBody{}, refuse("The archive has more than %d files.", maxZipFiles)
+		}
+		if f.UncompressedSize64 > maxUnpacked-total {
+			return SkillBody{}, refuse("The archive is larger than 50 MB unpacked.")
+		}
 		total += f.UncompressedSize64
-		names = append(names, n)
-	}
-	if total > maxUnpacked {
-		return SkillBody{}, refuse("The archive is larger than 50 MB unpacked.")
+		if members[f.Name] != nil {
+			return SkillBody{}, refuse("The archive holds a duplicate file.")
+		}
+		members[f.Name] = f
 	}
 	prefix := ""
-	if !slices.Contains(names, "SKILL.md") {
-		top := ""
-		for _, n := range names {
-			t, _, ok := strings.Cut(n, "/")
-			if !ok || (top != "" && t != top) {
-				top = ""
+	if members[skillEntry] == nil {
+		for name := range members {
+			if strings.Count(name, "/") == 1 && path.Base(name) == skillEntry {
+				prefix = path.Dir(name) + "/"
 				break
 			}
-			top = t
-		}
-		prefix = top
-		if prefix != "" {
-			prefix += "/"
 		}
 	}
-	var body SkillBody
-	found := false
-	for _, f := range zr.File {
-		if f.FileInfo().IsDir() {
-			continue
+	files := make(map[string]SkillFile)
+	links := make(map[string]string)
+	for name, f := range members {
+		rel, ok := strings.CutPrefix(name, prefix)
+		if !ok {
+			return SkillBody{}, refuse("The archive holds a file outside the skill.")
 		}
-		rel := strings.TrimPrefix(f.Name, prefix)
 		rc, err := f.Open()
 		if err != nil {
-			return body, err
+			return SkillBody{}, err
 		}
-		data, err := io.ReadAll(io.LimitReader(rc, maxUnpacked))
+		data, err := io.ReadAll(io.LimitReader(rc, maxUnpacked+1))
 		_ = rc.Close()
 		if err != nil {
-			return body, err
+			return SkillBody{}, err
 		}
-		if rel == "SKILL.md" {
-			body.Content, found = string(data), true
-			continue
+		if f.Mode()&fs.ModeSymlink != 0 {
+			target := string(data)
+			if target == "" || path.IsAbs(target) || strings.ContainsAny(target, "\\:\x00") {
+				return SkillBody{}, refuse("The archive holds an unsafe link.")
+			}
+			links[rel] = path.Join(path.Dir(rel), target)
 		}
-		if !safeLinked(rel) {
-			return body, refuse("The archive holds a file a skill may not have: %s.", f.Name)
-		}
-		body.Files = append(body.Files, SkillFile{Path: rel, Content: string(data), Binary: !utf8.Valid(data), Exec: f.Mode()&0o111 != 0})
+		files[rel] = SkillFile{Path: rel, Content: string(data), Binary: !utf8.Valid(data), Exec: f.Mode()&0o111 != 0}
 	}
-	if !found {
+	return flattenSkill(files, links)
+}
+
+func flattenSkill(files map[string]SkillFile, links map[string]string) (SkillBody, error) {
+	var body SkillBody
+	if _, ok := files[skillEntry]; !ok {
 		return body, refuse("There is no SKILL.md in this file.")
 	}
+	remaining := maxUnpacked
+	for name := range files {
+		for i := range name {
+			if name[i] == '/' {
+				if _, exists := files[name[:i]]; exists {
+					return body, refuse("A file is also a directory.")
+				}
+			}
+		}
+		target := name
+		for i := 0; links[target] != ""; i++ {
+			if i >= len(links) {
+				return body, refuse("The archive holds a circular link.")
+			}
+			target = links[target]
+		}
+		file, ok := files[target]
+		if !ok {
+			return body, refuse("The archive holds a link outside the skill or to a missing file.")
+		}
+		remaining -= len(file.Content)
+		if remaining < 0 {
+			return body, refuse("The archive is larger than 50 MB unpacked.")
+		}
+		if name == skillEntry {
+			body.Content = file.Content
+		} else {
+			file.Path = name
+			body.Files = append(body.Files, file)
+		}
+	}
+	slices.SortFunc(body.Files, func(a, b SkillFile) int { return strings.Compare(a.Path, b.Path) })
 	return body, nil
 }
 
@@ -800,7 +832,7 @@ func scan(body SkillBody) (map[string]any, bool) {
 	verdict, policy, reason, summary := "safe", "allow", "No problems found.", "No problems found."
 	switch {
 	case block:
-		findings = append(findings, scanFinding{"critical", "malicious", "SKILL.md", 1, "The skill asks the agent to run a destructive command."})
+		findings = append(findings, scanFinding{"critical", "malicious", skillEntry, 1, "The skill asks the agent to run a destructive command."})
 		counts["critical"]++
 		verdict, policy, reason, summary = "dangerous", "block", "The scan found a critical problem.", "One critical finding."
 	case len(findings) > 0:
@@ -833,7 +865,7 @@ func (a *Agent) importPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := frontMatter(body.Content)
-	if !f.found || f.name == "" || !skillName.MatchString(f.name) {
+	if !f.found || !skillName.MatchString(f.name) || strings.TrimSpace(f.desc) == "" || !utf8.ValidString(body.Content) {
 		detailErr(w, http.StatusBadRequest, "SKILL.md needs front matter with a valid name and a description.")
 		return
 	}

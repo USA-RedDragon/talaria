@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -16,18 +18,23 @@ import (
 )
 
 const (
-	kFile     = "file"
-	kWriting  = "writing"
-	kGlobal   = "global"
-	kCheckSh  = "scripts/check.sh"
-	kProject  = "project"
-	kTidy     = "tidy-notes"
-	kInvoice  = "invoice-check.skill.md"
-	user      = "alice"
-	backend   = "pc"
-	relNotes  = "release-notes"
-	formatMD  = "skill.md"
-	formatZip = "zip"
+	readmeMD    = "README.md"
+	otherMD     = "OTHER.md"
+	demoZip     = "demo.zip"
+	policyAllow = "allow"
+	demoSkill   = "demo/SKILL.md"
+	kFile       = "file"
+	kWriting    = "writing"
+	kGlobal     = "global"
+	kCheckSh    = "scripts/check.sh"
+	kProject    = "project"
+	kTidy       = "tidy-notes"
+	kInvoice    = "invoice-check.skill.md"
+	user        = "alice"
+	backend     = "pc"
+	relNotes    = "release-notes"
+	formatMD    = "skill.md"
+	formatZip   = "zip"
 )
 
 func newSvc(t *testing.T) (*agentcfg.Service, *agentcfgtest.Agent) {
@@ -246,7 +253,7 @@ func TestImportPreviewInstallDiscard(t *testing.T) {
 		t.Fatal(err)
 	}
 	if p.Token == "" || p.Name != relNotes || !p.Exists || len(p.Files) != 2 || len(p.Scripts) != 1 || p.Scripts[0].Path != kCheckSh ||
-		p.Scan.Policy != "allow" || len(p.Scan.Findings) != 1 || p.Scan.Findings[0].File != kCheckSh {
+		p.Scan.Policy != policyAllow || len(p.Scan.Findings) != 1 || p.Scan.Findings[0].File != kCheckSh {
 		t.Fatalf("preview = %+v", p)
 	}
 	_, err = s.InstallImport(ctx, user, backend, agentcfg.InstallRequest{Token: p.Token, Source: "release-notes.zip", SourceKind: kFile})
@@ -258,7 +265,7 @@ func TestImportPreviewInstallDiscard(t *testing.T) {
 	// A plain .skill.md of a new name installs, off, with its origin.
 	text := "---\nname: invoice-check\ndescription: Check invoices.\n---\n\nCheck them.\n"
 	p, err = s.PreviewImport(ctx, user, backend, kInvoice, []byte(text))
-	if err != nil || p.Exists || p.Scan.Policy != "allow" || len(p.Files) != 0 || p.SkillMD != text {
+	if err != nil || p.Exists || p.Scan.Policy != policyAllow || len(p.Files) != 0 || p.SkillMD != text {
 		t.Fatalf("plain preview = %+v %v", p, err)
 	}
 	out, err := s.InstallImport(ctx, user, backend, agentcfg.InstallRequest{Token: p.Token, Scope: kGlobal, Source: kInvoice, SourceKind: kFile, Enabled: false})
@@ -284,6 +291,153 @@ func TestImportInstallUsesThePreviewedFilename(t *testing.T) {
 	}
 	if d, _ := s.SkillDetail(ctx, user, backend, "invoice-check", ""); d.Source != kInvoice || d.SourceKind != kFile {
 		t.Fatalf("source = %q %q", d.Source, d.SourceKind)
+	}
+}
+
+const uploadMD = "---\nname: normal-upload\ndescription: Read the notes\n---\nSee README.md.\n"
+
+func uploadZip(t *testing.T, files, links map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for i, entries := range []map[string]string{files, links} {
+		for name, text := range entries {
+			h := &zip.FileHeader{Name: name, Method: zip.Deflate}
+			if i == 1 {
+				h.SetMode(fs.ModeSymlink | 0o777)
+			}
+			w, err := zw.CreateHeader(h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.WriteString(w, text); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestImportSkillFolder(t *testing.T) {
+	t.Parallel()
+	s, _ := newSvc(t)
+	files := map[string]string{
+		demoSkill: uploadMD, "demo/.env.example": "KEY=", "demo/README.md": "read", "demo/OTHER.md": "other",
+		"demo/.git/config": agentcfgtest.BlockMarker, "demo/.svn/data": agentcfgtest.BlockMarker, "demo/.hg/store": agentcfgtest.BlockMarker,
+		".DS_Store": agentcfgtest.BlockMarker, "__MACOSX/demo/._SKILL.md": agentcfgtest.BlockMarker,
+	}
+	p, err := s.PreviewImport(t.Context(), user, backend, demoZip, uploadZip(t, files, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Scan.Policy != policyAllow || len(p.Files) != 3 {
+		t.Fatalf("preview = %+v", p)
+	}
+	if _, err := s.InstallImport(t.Context(), user, backend, agentcfg.InstallRequest{Token: p.Token, SourceKind: kFile}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".env.example", readmeMD, otherMD} {
+		file, err := s.SkillFile(t.Context(), user, backend, p.Name, name, "")
+		if err != nil || file.Content != files["demo/"+name] {
+			t.Fatalf("%s = %+v %v", name, file, err)
+		}
+	}
+}
+
+func TestImportSkillLinks(t *testing.T) {
+	t.Parallel()
+	s, _ := newSvc(t)
+	files := map[string]string{"demo/GUIDE.md": uploadMD, "demo/OTHER.md": "notes"}
+	links := map[string]string{demoSkill: "GUIDE.md", "demo/references/notes.md": "../OTHER.md"}
+	p, err := s.PreviewImport(t.Context(), user, backend, demoZip, uploadZip(t, files, links))
+	if err != nil || p.SkillMD != uploadMD || len(p.Files) != 3 {
+		t.Fatalf("preview = %+v %v", p, err)
+	}
+	if _, err := s.InstallImport(t.Context(), user, backend, agentcfg.InstallRequest{Token: p.Token, SourceKind: kFile}); err != nil {
+		t.Fatal(err)
+	}
+	z, err := s.ExportSkill(t.Context(), user, backend, p.Name, formatZip, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := unzip(t, z.Data)
+	if out[p.Name+"/SKILL.md"] != uploadMD || out[p.Name+"/references/notes.md"] != "notes" {
+		t.Fatalf("export = %v", out)
+	}
+}
+
+func TestImportSkillLinkRefusals(t *testing.T) {
+	t.Parallel()
+	s, _ := newSvc(t)
+	files := map[string]string{demoSkill: uploadMD}
+	for _, target := range []string{"../demo/SKILL.md", "/SKILL.md", "missing", "alias", `C:\file`} {
+		_, err := s.PreviewImport(t.Context(), user, backend, demoZip, uploadZip(t, files, map[string]string{"demo/alias": target}))
+		wantStatus(t, err, http.StatusBadRequest)
+	}
+	files["demo/data"] = "file"
+	_, err := s.PreviewImport(t.Context(), user, backend, demoZip, uploadZip(t, files, map[string]string{"demo/data/child": "../SKILL.md"}))
+	wantStatus(t, err, http.StatusBadRequest)
+	files["demo/data"] = strings.Repeat("x", 1<<20)
+	links := make(map[string]string)
+	for i := range 50 {
+		links["demo/link"+strconv.Itoa(i)] = "data"
+	}
+	_, err = s.PreviewImport(t.Context(), user, backend, demoZip, uploadZip(t, files, links))
+	wantStatus(t, err, http.StatusBadRequest)
+}
+
+func TestImportSkillRequirements(t *testing.T) {
+	t.Parallel()
+	s, _ := newSvc(t)
+	for _, content := range []string{
+		"---\nname: Bad Name\ndescription: notes\n---\n",
+		"---\nname: notes\n---\n",
+		"---\nname: notes\ndescription: [not, text]\n---\n",
+		"---\nname: notes\ndescription: ' '\n---\n",
+	} {
+		_, err := s.PreviewImport(t.Context(), user, backend, kInvoice, []byte(content))
+		wantStatus(t, err, http.StatusBadRequest)
+	}
+}
+
+func TestImportSkillFileLimit(t *testing.T) {
+	t.Parallel()
+	s, _ := newSvc(t)
+	files := map[string]string{readmeMD: uploadMD}
+	_, err := s.PreviewImport(t.Context(), user, backend, demoZip, uploadZip(t, files, nil))
+	wantStatus(t, err, http.StatusBadRequest)
+	files["SKILL.md"] = uploadMD
+	for i := range 198 {
+		files[strconv.Itoa(i)] = ""
+	}
+	files["__pycache__/cache"] = agentcfgtest.BlockMarker
+	files["notes.pyc"] = agentcfgtest.BlockMarker
+	if _, err = s.PreviewImport(t.Context(), user, backend, demoZip, uploadZip(t, files, nil)); err != nil {
+		t.Fatal(err)
+	}
+	files["extra"] = ""
+	_, err = s.PreviewImport(t.Context(), user, backend, demoZip, uploadZip(t, files, nil))
+	wantStatus(t, err, http.StatusBadRequest)
+}
+
+func TestImportSkillBlocks(t *testing.T) {
+	t.Parallel()
+	s, _ := newSvc(t)
+	md := func(path string) []byte {
+		return []byte(agentcfgtest.SkillMarkdown(agentcfgtest.SkillBody{Content: uploadMD, Files: []agentcfgtest.SkillFile{
+			{Path: ".git/config", Content: agentcfgtest.BlockMarker}, {Path: path, Content: "keep"},
+		}}))
+	}
+	p, err := s.PreviewImport(t.Context(), user, backend, kInvoice, md(otherMD))
+	if err != nil || len(p.Files) != 1 || p.Files[0].Path != otherMD || p.Scan.Policy != policyAllow {
+		t.Fatalf("preview = %+v %v", p, err)
+	}
+	for _, path := range []string{"../outside", "/absolute"} {
+		_, err = s.PreviewImport(t.Context(), user, backend, kInvoice, md(path))
+		wantStatus(t, err, http.StatusBadRequest)
 	}
 }
 
