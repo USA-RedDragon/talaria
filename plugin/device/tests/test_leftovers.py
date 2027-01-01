@@ -92,6 +92,28 @@ class LeftoversTests(unittest.TestCase):
         listing.assert_called_once_with("chat-1")
         self.assertEqual(result["items"][0]["path"], path)
 
+    def test_only_returned_rows_are_rendered_but_all_live_chats_refresh(self):
+        left = self.leftovers
+        rows = {
+            "first": [{"path": "/tie", "size": "2"}, {"path": "/tie", "size": 2}],
+            "second": [{"path": "/tie", "size": 2}, {"path": "/z", "size": 10}, {"path": "/a", "size": 2}],
+            "small": [{"path": "/b", "size": None}],
+            "empty": [],
+        }
+        store = types.SimpleNamespace(chats=lambda: list(rows), load_listing=lambda chat: {"entries": rows[chat]})
+        with (mock.patch.object(left, "_store", return_value=store),
+              mock.patch.object(left, "MAX_ITEMS", 3),
+              mock.patch.object(left, "_schedule_refresh") as refresh,
+              mock.patch.object(left, "_Machine", wraps=left._Machine) as machine,
+              mock.patch.object(left, "_item", wraps=left._item) as render):
+            result = left.list_items()
+        self.assertEqual([(it["chat"], it["path"]) for it in result["items"]],
+                         [("second", "/z"), ("second", "/a"), ("first", "/tie")])
+        self.assertEqual(result["total_size"], 14)
+        refresh.assert_called_once_with(store, ["first", "second", "small"])
+        self.assertEqual(render.call_count, 3)
+        self.assertCountEqual(machine.call_args_list, [mock.call("first"), mock.call("second")])
+
     def test_list_is_biggest_first_with_task_names(self):
         small = self.make("small", 10)
         big = self.make("big", 50000, "sa-0-abc", "Build file tracking for the hub")

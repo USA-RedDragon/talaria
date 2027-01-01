@@ -4,6 +4,7 @@ hub's Leftovers list and the end-of-task card. The record is Hermes's (Talaria H
 and only on the machine that chat runs on. Nothing is deleted without the user's request."""
 from __future__ import annotations
 
+import heapq
 import logging
 import os
 import posixpath
@@ -447,31 +448,30 @@ def list_items(session_id: str = "", refresh: bool = True) -> dict:
         return {"items": [], "total_size": 0}
     db = _db()
     chats = [_session_chat(db, session_id)] if session_id else store.chats()
-    items: list[dict] = []
-    stale: list[str] = []
     listing = getattr(store, "load_listing", None)
-    found = []
-    for chat in chats:
-        data = listing(chat) if listing else store.load(chat)
-        live = data["entries"] if listing else _live(store, data)
-        if live:
-            found.append((chat, data, live))
-    facts = _chats_facts(db, [chat for chat, _, _ in found])
-    for chat, data, live in found:
-        if refresh:
-            stale.append(chat)
-        tip, title = facts[chat]
-        machine = ""
+    names = {}
+
+    def candidates():
+        for chat in chats:
+            data = listing(chat) if listing else store.load(chat)
+            live = data["entries"] if listing else _live(store, data)
+            if live:
+                names[chat] = data.get("names") or {}
+                for entry in live:
+                    yield chat, entry
+
+    selected = heapq.nsmallest(MAX_ITEMS, candidates(), key=lambda pair: (-int(pair[1].get("size") or 0), pair[1]["path"]))
+    visible = list(dict.fromkeys(chat for chat, _ in selected))
+    facts = _chats_facts(db, visible)
+    machines = {}
+    for chat in visible:
         try:
-            machine = _Machine(chat).name
+            machines[chat] = _Machine(chat).name
         except Refused:
-            machine = ""
-        names = data.get("names") or {}
-        items += [_item(e, chat, tip, title, names, machine) for e in live]
-    if stale:
-        _schedule_refresh(store, stale)
-    items.sort(key=lambda it: (-it["size"], it["path"]))
-    items = items[:MAX_ITEMS]
+            machines[chat] = ""
+    items = [_item(entry, chat, *facts[chat], names[chat], machines[chat]) for chat, entry in selected]
+    if refresh and names:
+        _schedule_refresh(store, list(names))
     return {"items": items, "total_size": sum(it["size"] for it in items)}
 
 
