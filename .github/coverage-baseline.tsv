@@ -1,4 +1,4 @@
-assertion/assertion.go	106	89
+assertion/assertion.go	106	88
 cmd/acp.go	29	1
 cmd/acphost.go	57	23
 cmd/autoupdate.go	71	56
@@ -75,7 +75,7 @@ internal/claudeusage/timeline.go	96	86
 internal/config/config.go	113	100
 internal/config/load.go	18	17
 internal/daemonstate/daemonstate.go	17	13
-internal/device/device.go	917	812
+internal/device/device.go	917	813
 internal/device/disk.go	42	40
 internal/device/files.go	200	145
 internal/device/files_unix.go	5	4
@@ -115,7 +115,7 @@ internal/hermesbuild/launch.go	61	58
 internal/hermesbuild/relocate.go	38	31
 internal/hubapi/hubapi.go	124	108
 internal/legacy/legacy.go	8	8
-internal/mcp/mcp.go	504	436
+internal/mcp/mcp.go	504	438
 internal/mcp/mcptest/fake.go	121	98
 internal/oci/extract.go	130	106
 internal/oci/ocitest/ocitest.go	124	115
