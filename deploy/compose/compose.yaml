@@ -299,7 +299,7 @@ services:
   # --- profile ollama: local models on this host (a GPU helps a lot) ---
   ollama:
     profiles: [ollama]
-    image: docker.io/ollama/ollama:0.40.16@sha256:910d0d8107b538fb0894e63163eb195de0cc7aefcbc666dc62d3b18f71124592
+    image: docker.io/ollama/ollama:0.40.26@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5
     restart: unless-stopped
     environment:
       OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-65536}
@@ -316,7 +316,7 @@ services:
   # Downloads TALARIA_OLLAMA_PULL (for example llama3.2:3b) once
   ollama-pull:
     profiles: [ollama]
-    image: docker.io/ollama/ollama:0.40.16@sha256:910d0d8107b538fb0894e63163eb195de0cc7aefcbc666dc62d3b18f71124592
+    image: docker.io/ollama/ollama:0.40.26@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5
     depends_on:
       ollama:
         condition: service_healthy
