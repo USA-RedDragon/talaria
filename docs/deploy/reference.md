@@ -109,7 +109,7 @@ dependencies:
   # from a plain checkout
   - name: common
     repository: oci://ghcr.io/bjw-s-labs/helm
-    version: 5.3.0
+    version: 5.5.2
 ```
 <!-- /docgen:code -->
 
@@ -320,7 +320,7 @@ Every install pulls these, pinned by digest. [Images](images.md) says what each 
 <!-- docgen:output exec="grep -oE '(ghcr\.io|docker\.io)/[a-z0-9./_-]+:[A-Za-z0-9._-]+' deploy/compose/compose.yaml | sort -u" -->
 ```text
 docker.io/library/caddy:2.10-alpine
-docker.io/ollama/ollama:0.40.16
+docker.io/ollama/ollama:0.40.26
 docker.io/searxng/searxng:2026.11.13-8a53a6aa5
 ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t297
 ghcr.io/usa-reddragon/talaria-hub:v0.26.235
