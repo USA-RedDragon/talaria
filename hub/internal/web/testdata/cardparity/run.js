@@ -196,6 +196,32 @@ let proc;
   // The cards say something: no card has an empty title.
   const titles = await ev(`[...document.querySelectorAll("#log .tool .notice-title")].map((t) => t.textContent)`);
   assert.ok(titles.every((t) => t.trim()), JSON.stringify(titles));
+  if (!firefox) {
+    for (const width of [1600, 390]) {
+      await c.send("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: width === 390 });
+      const rows = await ev(`(() => {
+        const list = ${main("sr01")}.querySelector(".tool-kv");
+        return [...list.querySelectorAll("dd")].map((dd) => {
+          const status = dd.getBoundingClientRect();
+          const command = dd.previousElementSibling.getBoundingClientRect();
+          const text = document.createRange();
+          text.selectNodeContents(dd);
+          return { text: dd.textContent, fits: status.width > 0 && dd.scrollWidth <= dd.clientWidth, lines: status.height / parseFloat(getComputedStyle(dd).lineHeight),
+            stacked: status.top >= command.bottom, inset: list.getBoundingClientRect().right - text.getBoundingClientRect().right };
+        });
+      })()`);
+      assert.strictEqual(rows.length, 5);
+      for (const row of rows) {
+        assert.ok(row.fits && row.lines <= 1.05, JSON.stringify(row));
+        assert.strictEqual(row.stacked, width === 390, JSON.stringify(row));
+        if (!row.stacked) assert.ok(Math.abs(row.inset) < 1, JSON.stringify(row));
+      }
+      assert.ok(await ev(`(() => {
+        const list = ${main("ar01")}.querySelector(".tool-kv");
+        return list.querySelector("dd").offsetWidth >= list.offsetWidth / 3;
+      })()`), "a long chat title squeezed the peer details");
+    }
+  }
   if (shots && !firefox) await takeShots(c, main, mini);
   c.close();
   process.exit(0);

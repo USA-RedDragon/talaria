@@ -134,22 +134,22 @@
    "processes": [
     {
      "session_id": "proc_6e1a4a12f62d",
-     "command": "cat",
+     "command": "GOOS=linux GOARCH=amd64 CGO_ENABLED=1 GOMAXPROCS=8 GOMODCACHE=/home/alice/WORKSPACE/modules GOWORK=off go test -race -count=1 -parallel=3 -timeout=20m ./internal/web -run TestCardParityChrome",
      "cwd": "/home/alice/work",
      "pid": 331723,
      "owner_task_id": "t1",
      "started_at": "2026-11-16T23:40:21",
      "started_at_unix": 1794894021.9598646,
-     "uptime_seconds": 0,
+     "uptime_seconds": 150,
      "status": "exited",
      "output_preview": "",
      "exit_code": 0,
-     "exited_at": 1794894022.102051,
+     "exited_at": 1794894172.102051,
      "completion_reason": "exited"
     },
     {
      "session_id": "proc_87ea91cb2ccb",
-     "command": "echo boom >&2; exit 3",
+     "command": "set -o pipefail; ./scripts/verify-build --workspace=/home/alice/work --report=artifacts/reports/integration-results.json 2>&1 | tee build.log",
      "cwd": "/home/alice/work",
      "pid": 331758,
      "owner_task_id": "t1",
@@ -164,7 +164,7 @@
     },
     {
      "session_id": "proc_54cd8fe4944d",
-     "command": "echo hello; echo world; sleep 1",
+     "command": "python3 -m http.server --bind 127.0.0.1 --directory /home/alice/work/artifacts/documentation/generated/reference/manual/site 8080",
      "cwd": "/home/alice/work",
      "pid": 331703,
      "owner_task_id": "t1",

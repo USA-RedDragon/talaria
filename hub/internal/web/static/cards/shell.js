@@ -324,6 +324,7 @@
           out.blocks.push({
             label: "Commands",
             kind: "kv",
+            cls: "statuses",
             rows: list.map((p) => {
               const st = str(p.status);
               const done = st === "exited" || typeof p.exit_code === "number";

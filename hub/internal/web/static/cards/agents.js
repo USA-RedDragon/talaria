@@ -279,7 +279,7 @@
       const rel = str(x.relation).startsWith("parent") ? "parent" : str(x.relation);
       rows.push({ k: "Subagent", v: [subName(x).replace(/^the subagent /, "") + (rel ? " \u00b7 " + rel : "")] });
     }
-    if (rows.length) out.blocks.push({ kind: "kv", rows });
+    if (rows.length) out.blocks.push({ kind: "kv", cls: "statuses", rows });
     return out;
   }
 
