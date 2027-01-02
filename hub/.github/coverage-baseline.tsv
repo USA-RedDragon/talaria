@@ -54,7 +54,7 @@ internal/device/exec_bridge.go	117	92
 internal/device/files.go	180	140
 internal/device/gateway.go	419	331
 internal/device/leftovers.go	15	15
-internal/device/legs.go	208	186
+internal/device/legs.go	208	189
 internal/device/logingrants.go	68	64
 internal/device/pair.go	52	29
 internal/device/passkeybindings.go	9	8
@@ -67,7 +67,7 @@ internal/device/sessioncheck.go	23	22
 internal/device/standby.go	168	136
 internal/device/usage.go	50	40
 internal/device/views.go	19	19
-internal/gateway/client.go	394	349
+internal/gateway/client.go	394	351
 internal/gateway/companion.go	4	0
 internal/gateway/gatewaytest/activity.go	167	145
 internal/gateway/gatewaytest/companion.go	146	128
@@ -151,10 +151,10 @@ internal/service/cmdq.go	187	140
 internal/service/companion.go	30	26
 internal/service/compose.go	371	327
 internal/service/files.go	118	90
-internal/service/handover.go	204	181
+internal/service/handover.go	204	188
 internal/service/hold.go	277	244
 internal/service/inputs.go	15	14
-internal/service/join.go	73	60
+internal/service/join.go	73	59
 internal/service/listpush.go	231	192
 internal/service/live.go	602	539
 internal/service/logingrant.go	88	75
@@ -162,14 +162,14 @@ internal/service/manage.go	202	188
 internal/service/media.go	182	152
 internal/service/modelask.go	24	21
 internal/service/observe.go	61	50
-internal/service/outcome.go	95	88
+internal/service/outcome.go	95	90
 internal/service/page.go	63	57
 internal/service/passkeygrant.go	59	44
 internal/service/pdf.go	74	55
 internal/service/review.go	84	64
 internal/service/rows.go	22	21
 internal/service/seenimages.go	29	21
-internal/service/service.go	1320	1237
+internal/service/service.go	1320	1239
 internal/service/stagecache.go	36	30
 internal/service/stopsend.go	93	77
 internal/service/subagentlog.go	228	200
@@ -198,7 +198,7 @@ internal/store/settings.go	27	14
 internal/store/skillshares.go	42	36
 internal/store/store.go	87	75
 internal/store/storetest/storetest.go	26	20
-internal/store/subagentlog.go	95	76
+internal/store/subagentlog.go	95	77
 internal/store/telegram.go	73	63
 internal/store/views.go	8	8
 internal/subagents/settings.go	30	26
@@ -210,8 +210,8 @@ internal/telegram/claude.go	107	89
 internal/telegram/commands.go	245	203
 internal/telegram/computers.go	188	147
 internal/telegram/config.go	18	18
-internal/telegram/dmtopics.go	105	86
-internal/telegram/draft.go	81	67
+internal/telegram/dmtopics.go	105	88
+internal/telegram/draft.go	81	66
 internal/telegram/echo.go	139	119
 internal/telegram/format.go	126	123
 internal/telegram/library.go	49	43
@@ -224,7 +224,7 @@ internal/telegram/sendfile.go	74	58
 internal/telegram/sentlog.go	41	34
 internal/telegram/status.go	59	53
 internal/telegram/todo.go	58	51
-internal/telegram/topics.go	521	382
+internal/telegram/topics.go	521	380
 internal/updates/updates.go	113	98
 internal/web/accounts.go	257	194
 internal/web/activity.go	154	104
@@ -260,7 +260,7 @@ internal/web/modelsettings.go	33	29
 internal/web/notify.go	148	106
 internal/web/page.go	79	72
 internal/web/pagechat.go	50	40
-internal/web/pagestream.go	175	160
+internal/web/pagestream.go	175	159
 internal/web/partners.go	99	80
 internal/web/passkeysettings.go	56	50
 internal/web/passkeytargets.go	33	28
@@ -276,7 +276,7 @@ internal/web/snapcache.go	53	50
 internal/web/snapsplit.go	65	56
 internal/web/stream.go	32	30
 internal/web/subagents.go	19	17
-internal/web/subagentstream.go	144	120
+internal/web/subagentstream.go	144	121
 internal/web/swrcache.go	71	68
 internal/web/timing.go	24	23
 internal/web/toolout.go	97	87
