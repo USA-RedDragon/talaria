@@ -9,7 +9,7 @@ sandbox or the agent image moves these pins on `main` by itself and publishes a 
 <!-- docgen:output exec="grep -oE '(ghcr\.io|docker\.io)/[a-z0-9./_-]+:[A-Za-z0-9._-]+' deploy/compose/compose.yaml | sort -u" -->
 ```text
 docker.io/library/caddy:2.10-alpine
-docker.io/ollama/ollama:0.40.16
+docker.io/ollama/ollama:0.40.26
 docker.io/searxng/searxng:2026.11.13-8a53a6aa5
 ghcr.io/usa-reddragon/talaria-hermes:v0.23.5-t297
 ghcr.io/usa-reddragon/talaria-hub:v0.26.235

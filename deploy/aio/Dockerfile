@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # Talaria all-in-one: the hub, Hermes and the sandbox in one container, for Unraid, TrueNAS and
 # anyone who wants a single container. Build from the repository root:
 #   docker build -f deploy/aio/Dockerfile -t talaria-aio deploy
@@ -10,7 +10,7 @@ ARG HUB_IMAGE=ghcr.io/usa-reddragon/talaria-hub:v0.26.235@sha256:890e70e1f526d3b
 ARG DEVICE_IMAGE=ghcr.io/usa-reddragon/talaria:v0.32.86@sha256:67ef7a5fca996ec3d5af7de9a7af0c4403b6123ec5f3256e532ee2185cd511c0
 # SearXNG, the agent's web search: its code and package versions come from this image
 ARG SEARXNG_IMAGE=docker.io/searxng/searxng:2026.11.13-8a53a6aa5@sha256:82b222dd1854c43241874874fbc985006556230804dc819ef2a639eeb574d0e2
-ARG CADDY_IMAGE=docker.io/library/caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+ARG CADDY_IMAGE=docker.io/library/caddy:2.11-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 
 FROM ${HUB_IMAGE} AS hub
 FROM ${DEVICE_IMAGE} AS device

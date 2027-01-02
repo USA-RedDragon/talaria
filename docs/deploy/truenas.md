@@ -71,7 +71,7 @@ YAML, with the all-in-one image ([design](all-in-one.md)). Tested on TrueNAS SCA
 # file, change the lines marked CHANGE, and save. See https://usa-reddragon.github.io/talaria/deploy/truenas.html
 services:
   talaria:
-    image: ghcr.io/usa-reddragon/talaria-aio:latest
+    image: ghcr.io/usa-reddragon/talaria-aio:latest@sha256:820e90fac5aec0a7a614d47a332940732b9919eaba8799095feaf13a7e5db676
     restart: unless-stopped
     stop_grace_period: 2m
     ports:
